@@ -1,6 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { Note, NoteMeta } from '../../shared/types'
-import { Graph } from './Graph'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { X } from 'lucide-react'
+import type { GraphData, Note, NoteMeta } from '../../shared/types'
+import { Graph, type GraphHandle } from './Graph'
+import { colorVar, label, loadSettings, saveSettings, type GraphSettings } from './graph/model'
+import './graph.css'
 
 export function Memory(): React.JSX.Element {
   const [query, setQuery] = useState('')
@@ -8,7 +11,16 @@ export function Memory(): React.JSX.Element {
   const [id, setId] = useState<string | null>(null)
   const [note, setNote] = useState<Note | null>(null)
   const [view, setView] = useState<'netz' | 'liste'>('netz')
+  const [data, setData] = useState<GraphData>({ nodes: [], edges: [] })
+  const [loaded, setLoaded] = useState(false)
   const [version, setVersion] = useState(0)
+  const [settings, setSettingsState] = useState<GraphSettings>(loadSettings)
+  const graph = useRef<GraphHandle>(null)
+
+  const setSettings = useCallback((s: GraphSettings) => {
+    setSettingsState(s)
+    saveSettings(s)
+  }, [])
 
   const load = useCallback(() => {
     void window.bax.notes(query).then(setNotes)
@@ -23,13 +35,33 @@ export function Memory(): React.JSX.Element {
   }, [load])
 
   useEffect(() => {
+    let alive = true
+    void window.bax.graph().then((g) => {
+      if (!alive) return
+      setData(g)
+      setLoaded(true)
+    })
+    return () => {
+      alive = false
+    }
+  }, [version])
+
+  useEffect(() => {
     if (!id) return setNote(null)
     let alive = true
     void window.bax.note(id).then((n) => alive && setNote(n))
     return () => {
       alive = false
     }
-  }, [id, notes])
+  }, [id, version])
+
+  const titles = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.title])), [data])
+
+  /** Aus dem Detailbereich: auswählen und im Netz dorthin springen. */
+  const jump = (target: string): void => {
+    setId(target)
+    if (view === 'netz') graph.current?.focus(target)
+  }
 
   return (
     <>
@@ -50,57 +82,78 @@ export function Memory(): React.JSX.Element {
           Vault-Ordner öffnen
         </button>
       </header>
-      <div className="memory">
+      <div className="mem">
         {view === 'netz' && (
-          <section className="panel graph-wrap" aria-label="Netz">
-            <Graph selected={id} onPick={setId} version={version} />
+          <section className="mem-graph" aria-label="Netz">
+            <Graph ref={graph} data={data} loaded={loaded} settings={settings} onSettings={setSettings} selected={id} onSelect={setId} />
           </section>
         )}
-        <section className="panel note-list" aria-label="Notizen" hidden={view !== 'liste'}>
-          <input aria-label="Notizen durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
-          <div className="note-items">
-            {notes.map((n) => (
-              <button key={n.id} className="note-item" aria-current={n.id === id} onClick={() => setId(n.id)}>
-                <span>{n.title}</span>
-                <small>
-                  {n.team} · {n.type}
-                </small>
-              </button>
-            ))}
-            {notes.length === 0 && <p className="muted" style={{ padding: 'var(--space-3)' }}>Keine Notizen gefunden.</p>}
-          </div>
-        </section>
-        <section className={view === 'netz' ? 'panel note-view side' : 'panel note-view'} aria-label="Notiz">
-          {!note && <p className="empty">Wähle eine Notiz.</p>}
-          {note && (
-            <>
-              <span className="chip">
-                {note.team} · {note.type}
-              </span>
-              <h2>{note.title}</h2>
-              <div className="note-body">{note.body.replace(/^#\s+.*\n+/, '').trim()}</div>
-              <LinkRow label="Verweist auf" ids={note.links} onPick={setId} />
-              <LinkRow label="Verlinkt von" ids={note.backlinks} onPick={setId} />
-            </>
-          )}
-        </section>
+        {view === 'liste' && (
+          <section className="mem-list" aria-label="Notizen">
+            <input aria-label="Notizen durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <div className="mem-items">
+              {notes.map((n) => (
+                <button key={n.id} className="mem-item" aria-current={n.id === id} onClick={() => setId(n.id)}>
+                  <span className="mem-item-title">
+                    <span className="gx-dot" style={{ background: `var(${colorVar('team', n.team)})` }} aria-hidden="true" />
+                    {n.title}
+                  </span>
+                  <small>
+                    {label('team', n.team)} · {label('type', n.type)}
+                  </small>
+                </button>
+              ))}
+              {notes.length === 0 && <p className="mem-list-empty">{query ? 'Keine Notizen gefunden' : 'Noch keine Notizen'}</p>}
+            </div>
+          </section>
+        )}
+        {(view === 'liste' || id) && (
+          <section className={view === 'netz' ? 'mem-detail side' : 'mem-detail'} aria-label="Notiz" aria-live="polite">
+            {!note && <p className="mem-detail-empty">{id ? 'Notiz wird geladen' : 'Wähle eine Notiz'}</p>}
+            {note && (
+              <>
+                <div className="mem-detail-head">
+                  <span className="mem-meta">
+                    <span className="gx-dot" style={{ background: `var(${colorVar('team', note.team)})` }} aria-hidden="true" />
+                    {label('team', note.team)} · {label('type', note.type)}
+                  </span>
+                  <button className="gx-icon" onClick={() => setId(null)} aria-label="Notiz schließen" title="Schließen">
+                    <X size={16} strokeWidth={1.5} />
+                  </button>
+                </div>
+                <h2 className="mem-detail-title">{note.title}</h2>
+                <div className="note-body">{note.body.replace(/^#\s+.*\n+/, '').trim()}</div>
+                <LinkRow label="Verweist auf" ids={note.links} titles={titles} onPick={jump} />
+                <LinkRow label="Verlinkt von" ids={note.backlinks} titles={titles} onPick={jump} />
+              </>
+            )}
+          </section>
+        )}
       </div>
     </>
   )
 }
 
-function LinkRow({ label, ids, onPick }: { label: string; ids: string[]; onPick: (id: string) => void }): React.JSX.Element | null {
+function LinkRow({ label: heading, ids, titles, onPick }: { label: string; ids: string[]; titles: Map<string, string>; onPick: (id: string) => void }): React.JSX.Element | null {
   if (!ids.length) return null
   return (
-    <div>
-      <div className="muted" style={{ marginBottom: 'var(--space-2)' }}>{label}</div>
-      <div className="links">
-        {ids.map((l) => (
-          <button key={l} className="link" onClick={() => onPick(l)}>
-            {l}
-          </button>
-        ))}
+    <div className="mem-links">
+      <div className="mem-links-head">
+        {heading}
+        <span className="gx-num">{ids.length}</span>
       </div>
+      <ul>
+        {ids.map((l) => {
+          const known = titles.has(l)
+          return (
+            <li key={l}>
+              <button className="mem-link" onClick={() => onPick(l)} disabled={!known} title={known ? undefined : 'Diese Notiz gibt es noch nicht'}>
+                {titles.get(l) ?? l}
+              </button>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
