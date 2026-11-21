@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react'
-import { CATEGORIES, RATIOS, TEAMS, type Card, type Category, type ImageJob, type ImageStatus, type Ratio } from '../../shared/types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowUp, X } from 'lucide-react'
+import { AutoTextarea, IconButton, teamName } from './ui'
+import { CATEGORIES, RATIOS, type Card, type Category, type ImageJob, type ImageStatus, type Ratio } from '../../shared/types'
 
 const RATIO_LIST = Object.keys(RATIOS) as Ratio[]
 const aspect = (r: Ratio): string => r.replace(':', ' / ')
-const who = (s: string): string => (s === 'du' ? 'von dir' : `vom ${TEAMS.find((t) => t.id === s)?.name ?? s}-Team`)
+const who = (s: string): string => (s === 'du' ? 'von dir' : `vom ${teamName(s)}-Team`)
 
 export function Images({ onOpenConnections }: { onOpenConnections: () => void }): React.JSX.Element {
   const [jobs, setJobs] = useState<ImageJob[]>([])
@@ -15,6 +17,8 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
   const [category, setCategory] = useState<Category>('Content')
   const [refs, setRefs] = useState<string[]>([])
   const [msg, setMsg] = useState('')
+  const [sending, setSending] = useState(false)
+  const input = useRef<HTMLTextAreaElement>(null)
 
   const load = useCallback(() => {
     void window.bax.images().then(setJobs)
@@ -27,11 +31,21 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
   }, [load])
 
   const submit = (): void => {
-    if (!prompt.trim()) return
-    void window.bax.generateImages({ prompt, ratio, count, refCards: refs, category }).then((err) => {
-      setMsg(err)
-      if (!err) setPrompt('')
-    })
+    if (!prompt.trim() || sending) return
+    setSending(true)
+    void window.bax
+      .generateImages({ prompt, ratio, count, refCards: refs, category })
+      .then(
+        (err) => {
+          setMsg(err)
+          if (!err) setPrompt('')
+        },
+        () => setMsg('Der Auftrag konnte nicht gestartet werden. Versuch es noch einmal.')
+      )
+      .finally(() => {
+        setSending(false)
+        input.current?.focus()
+      })
   }
   const provider = status?.provider === 'openai' ? 'OpenAI-API' : 'ChatGPT-Abo'
   const notReady = status && ((status.provider === 'chatgpt' && !status.codexInstalled) || (status.provider === 'openai' && !status.openaiKey))
@@ -46,18 +60,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
           submit()
         }}
       >
-        <textarea
-          aria-label="Bildbeschreibung"
-          placeholder="Beschreibe, was entstehen soll"
-          value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
+        <AutoTextarea ref={input} autoFocus aria-label="Bildbeschreibung" placeholder="Beschreibe, was entstehen soll" value={prompt} onChange={(e) => setPrompt(e.target.value)} onEnter={submit} />
         {refs.length > 0 && (
           <div className="ref-row">
             {refs.map((id) => {
@@ -65,9 +68,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
               return c ? (
                 <span key={id} className="ref">
                   <img src={`bax-asset://a/${c.asset}`} alt={c.title} />
-                  <button type="button" aria-label={`Referenz ${c.title} entfernen`} onClick={() => setRefs((r) => r.filter((x) => x !== id))}>
-                    ×
-                  </button>
+                  <IconButton icon={X} className="ref-remove" label={`Referenz ${c.title} entfernen`} onClick={() => setRefs((r) => r.filter((x) => x !== id))} />
                 </span>
               ) : null
             })}
@@ -103,24 +104,22 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
             ))}
           </select>
           <span className="grow" />
-          <button className="go" type="submit" aria-label="Bilder erzeugen" disabled={!prompt.trim()}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 19V5M5 12l7-7 7 7" />
-            </svg>
+          <button className="go" type="submit" aria-label="Bilder erzeugen" title="Bilder erzeugen (Enter)" disabled={!prompt.trim() || sending}>
+            <ArrowUp size={20} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
       </form>
       {(msg || notReady) && (
-        <p className="muted" role="status">
-          {msg || (status?.provider === 'chatgpt' ? 'Die Codex-CLI wurde auf diesem Rechner nicht gefunden. Sie wird für Bilder über das ChatGPT-Abo gebraucht.' : 'Für OpenAI fehlt der API-Schlüssel.')}{' '}
-          <button className="keep" style={{ display: 'inline-block' }} onClick={onOpenConnections}>
+        <p className="studio-note error-text" role="alert">
+          {msg || (status?.provider === 'chatgpt' ? 'Die Codex-CLI wurde auf diesem Rechner nicht gefunden. Sie wird für Bilder über das ChatGPT-Abo gebraucht.' : 'Für OpenAI fehlt der API-Schlüssel. Trag ihn unter Verbindungen ein.')}{' '}
+          <button className="keep" onClick={onOpenConnections}>
             Zu den Verbindungen
           </button>
         </p>
       )}
       {status && (
         <div className="muted">
-          Heute {status.usedToday} von {status.dailyLimit} Bildern · Ergebnisse landen im Referenz-Board
+          Heute <span className="mono">{status.usedToday}</span> von <span className="mono">{status.dailyLimit}</span> Bildern · Ergebnisse landen im Referenz-Board
         </div>
       )}
       {jobs.length > 0 && (
@@ -128,12 +127,18 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
           {jobs.map((j) => (
             <section key={j.id} aria-label={`Auftrag ${j.prompt.slice(0, 40)}`}>
               <div className="job-head">
-                <span className="job-prompt">{j.prompt}</span>
+                <span className="job-prompt" title={j.prompt}>
+                  {j.prompt}
+                </span>
                 <span className="muted">
                   {j.ratio} · {j.provider === 'openai' ? 'OpenAI-API' : 'ChatGPT-Abo'} · {who(j.source)}
                 </span>
               </div>
-              {j.error && <p className={j.status === 'fehler' ? 'card-text' : 'muted'} style={j.status === 'fehler' ? { color: 'var(--error)' } : undefined}>{j.error}</p>}
+              {j.error && (
+                <p className={j.status === 'fehler' ? 'error-text' : 'muted'} role={j.status === 'fehler' ? 'alert' : undefined}>
+                  {j.error}
+                </p>
+              )}
               <div className="shots">
                 {j.cards.map((c) => (
                   <a key={c.id} className="shot" style={{ aspectRatio: aspect(j.ratio) }} href={`bax-asset://a/${c.asset}`} target="_blank" rel="noreferrer">
@@ -143,6 +148,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
                 {j.status === 'laeuft' &&
                   Array.from({ length: j.count }, (_, i) => (
                     <div key={i} className="shot wait" style={{ aspectRatio: aspect(j.ratio) }} role="status">
+                      <span className="dot live" aria-hidden="true" />
                       wird erzeugt
                     </div>
                   ))}

@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { addEdge, Background, Controls, Handle, Position, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
+import { Plus } from 'lucide-react'
 import { TEAMS, type Card, type MotionBoard, type MotionNode, type TeamId } from '../../shared/types'
+import { PageHeader } from './ui'
 
 type Data = MotionNode['data'] & { kind: MotionNode['type']; cards: Card[]; set: (patch: MotionNode['data']) => void }
 const LABEL: Record<MotionNode['type'], string> = { referenz: 'Referenz', prompt: 'Prompt', generierung: 'Generierung', ergebnis: 'Ergebnis' }
@@ -16,7 +18,7 @@ function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
       <span className="chip">{LABEL[k]}</span>
       {k === 'referenz' && (
         <select className="nodrag" aria-label="Karte aus dem Board" value={data.cardId ?? ''} onChange={(e) => data.set({ cardId: e.target.value })}>
-          <option value="">Karte wählen …</option>
+          <option value="">Karte wählen</option>
           {data.cards.map((c) => (
             <option key={c.id} value={c.id}>
               {c.title}
@@ -64,7 +66,8 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
   const [name, setName] = useState('')
   const [cards, setCards] = useState<Card[]>([])
   const [team, setTeam] = useState<TeamId>('marketing')
-  const [msg, setMsg] = useState('')
+  const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null)
+  const [running, setRunning] = useState(false)
   const [nodes, setNodes, onNodesChange] = useNodesState<Node<Data>>([])
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
@@ -77,7 +80,7 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
       setName(b.name)
       setNodes(b.nodes.map((n) => toFlow(n, cs)))
       setEdges(b.edges.map((e) => ({ ...e })))
-      setMsg('')
+      setMsg(null)
     },
     [setNodes, setEdges, toFlow]
   )
@@ -118,11 +121,7 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
 
   return (
     <>
-      <header className="header">
-        <div className="grow">
-          <div className="crumb">Werkzeuge / Motion</div>
-          <h1 className="title">Motion</h1>
-        </div>
+      <PageHeader crumb="Werkzeuge / Motion" title="Motion">
         <select aria-label="Board" value={id ?? ''} onChange={(e) => void save().then(() => show(boards.find((b) => b.id === e.target.value)!, cards))}>
           {boards.map((b) => (
             <option key={b.id} value={b.id}>
@@ -142,16 +141,17 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
         >
           Neues Board
         </button>
-      </header>
+      </PageHeader>
       <div className="motion-bar">
         <input aria-label="Name des Boards" value={name} onChange={(e) => setName(e.target.value)} />
         {(['referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => (
-          <button key={t} className="btn" onClick={() => add(t)}>
-            + {LABEL[t]}
+          <button key={t} className="btn with-icon" onClick={() => add(t)} title={`Knoten „${LABEL[t]}“ hinzufügen`}>
+            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            {LABEL[t]}
           </button>
         ))}
         <span className="grow" />
-        <button className="btn" onClick={() => void save().then(() => setMsg('Gespeichert'))}>
+        <button className="btn" onClick={() => void save().then(() => setMsg({ text: 'Gespeichert' }))}>
           Speichern
         </button>
         <select aria-label="Team für die Ausführung" value={team} onChange={(e) => setTeam(e.target.value as TeamId)}>
@@ -161,11 +161,24 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
             </option>
           ))}
         </select>
-        <button className="btn primary" onClick={() => void save().then((b) => b && window.bax.runMotion(b.id, team).then((err) => (err ? setMsg(err) : onOpenTeam(team))))}>
-          Ausführen
+        <button
+          className="btn primary"
+          disabled={running}
+          onClick={() => {
+            setRunning(true)
+            void save()
+              .then((b) => b && window.bax.runMotion(b.id, team).then((err) => (err ? setMsg({ text: err, error: true }) : onOpenTeam(team))))
+              .finally(() => setRunning(false))
+          }}
+        >
+          {running ? 'Startet' : 'Ausführen'}
         </button>
       </div>
-      {msg && <div className="muted" role="status">{msg}</div>}
+      {msg && (
+        <div className={msg.error ? 'error-text' : 'muted'} role={msg.error ? 'alert' : 'status'}>
+          {msg.text}
+        </div>
+      )}
       <div className="panel motion-canvas">
         <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} className="dark" fitView proOptions={{ hideAttribution: true }} deleteKeyCode={['Backspace', 'Delete']}>
           <Background gap={24} />

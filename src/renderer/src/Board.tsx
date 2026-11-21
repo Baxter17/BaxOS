@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { X } from 'lucide-react'
 import { CATEGORIES, type ArtifactView, type Card, type Category } from '../../shared/types'
+import { Markdown } from './Markdown'
+import { CARD_KIND, CARD_SOURCE, IconButton, PageHeader, plain, teamName } from './ui'
 
 const FILTERS = ['Alle', ...CATEGORIES, 'Zu prüfen']
-const KIND: Record<Card['kind'], string> = { image: 'Bild', url: 'Link', text: 'Text', artifact: 'Artifact' }
 const isUrl = (s: string): boolean => /^https?:\/\/\S+$/i.test(s.trim())
 
-export function Board(): React.JSX.Element {
-  const [cards, setCards] = useState<Card[]>([])
+/** focus: Karte, die beim Öffnen des Boards direkt im Tab erscheinen soll (aus Palette oder Übersicht). */
+export function Board({ focus }: { focus?: { id: string; at: number } }): React.JSX.Element {
+  const [cards, setCards] = useState<Card[] | null>(null)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState('Alle')
   const [tabs, setTabs] = useState<string[]>([])
@@ -15,6 +18,7 @@ export function Board(): React.JSX.Element {
   const [draft, setDraft] = useState('')
   const [over, setOver] = useState(false)
   const [hint, setHint] = useState('')
+  const [adding, setAdding] = useState(false)
   const state = useRef({ query, filter })
   state.current = { query, filter }
 
@@ -28,6 +32,9 @@ export function Board(): React.JSX.Element {
   }, [])
 
   useEffect(load, [load, query, filter])
+  useEffect(() => {
+    if (focus) open(focus.id)
+  }, [focus, open])
   useEffect(
     () =>
       window.bax.onBoardChanged((opened) => {
@@ -40,14 +47,22 @@ export function Board(): React.JSX.Element {
   const addFiles = async (files: Iterable<File>, source: Card['source']): Promise<void> => {
     let skipped = 0
     for (const f of files) if (!(await window.bax.addImage(f.name || 'bild.png', await f.arrayBuffer(), source))) skipped++
-    setHint(skipped ? `${skipped} Datei(en) übersprungen. Angenommen werden PNG, JPG, WebP und GIF bis 25 MB.` : '')
+    setHint(skipped ? `${skipped === 1 ? 'Eine Datei wurde' : `${skipped} Dateien wurden`} übersprungen. Angenommen werden PNG, JPG, WebP und GIF bis 25 MB.` : '')
   }
   const addDraft = async (): Promise<void> => {
     const text = draft.trim()
     if (!text) return
-    if (isUrl(text)) setHint((await window.bax.addUrl(text)) ? '' : 'Der Link ist ungültig.')
-    else await window.bax.addText(text.split('\n')[0].slice(0, 60), text, 'paste')
-    setDraft('')
+    setAdding(true)
+    try {
+      if (isUrl(text)) {
+        const ok = await window.bax.addUrl(text)
+        setHint(ok ? '' : 'Der Link ist ungültig. Prüfe, ob er mit http:// oder https:// beginnt.')
+        if (!ok) return
+      } else await window.bax.addText(text.split('\n')[0].slice(0, 60), text, 'paste')
+      setDraft('')
+    } finally {
+      setAdding(false)
+    }
   }
 
   const close = (id: string): void => {
@@ -56,30 +71,24 @@ export function Board(): React.JSX.Element {
   }
   const byId = (id: string): Card | undefined => all.find((c) => c.id === id)
   const current = active ? byId(active) : undefined
+  const filtered = query.trim() || filter !== 'Alle'
 
   return (
     <>
-      <header className="header">
-        <div className="grow">
-          <div className="crumb">Werkzeuge / Referenz-Board</div>
-          <h1 className="title">Referenz-Board</h1>
-        </div>
-      </header>
+      <PageHeader crumb="Werkzeuge / Referenz-Board" title="Referenz-Board" />
       <div className="tabs" role="tablist" aria-label="Offene Karten">
         <button role="tab" aria-selected={!current} className="tab" onClick={() => setActive(null)}>
-          Board
+          Alle Karten
         </button>
         {tabs.map((id) => {
           const c = byId(id)
           if (!c) return null
           return (
             <span key={id} className="tab-wrap">
-              <button role="tab" aria-selected={active === id} className="tab" onClick={() => setActive(id)}>
+              <button role="tab" aria-selected={active === id} className="tab" title={c.title} onClick={() => setActive(id)}>
                 {c.title}
               </button>
-              <button className="tab-close" aria-label={`${c.title} schließen`} onClick={() => close(id)}>
-                ×
-              </button>
+              <IconButton icon={X} className="tab-close" label={`${c.title} schließen`} onClick={() => close(id)} />
             </span>
           )
         })}
@@ -115,10 +124,10 @@ export function Board(): React.JSX.Element {
               void addDraft()
             }}
           >
-            <input aria-label="Board durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input type="search" className="search" aria-label="Board durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
             <input className="grow" aria-label="Link oder Text hinzufügen" placeholder="Link oder Text einfügen, Bilder hierher ziehen" value={draft} onChange={(e) => setDraft(e.target.value)} />
-            <button className="btn primary" type="submit" disabled={!draft.trim()}>
-              Hinzufügen
+            <button className="btn primary" type="submit" disabled={!draft.trim() || adding}>
+              {adding ? 'Fügt hinzu' : 'Hinzufügen'}
             </button>
           </form>
           <div className="pills" role="group" aria-label="Kategorie">
@@ -128,19 +137,27 @@ export function Board(): React.JSX.Element {
               </button>
             ))}
           </div>
-          {hint && <p className="muted" role="status">{hint}</p>}
-          {cards.length === 0 ? (
-            <p className="panel empty-card">Noch keine Karten. Zieh Bilder hierher, füge einen Link ein oder lass ein Team ein Artifact speichern.</p>
+          {hint && (
+            <p className="error-text" role="alert">
+              {hint}
+            </p>
+          )}
+          {!cards ? (
+            <p className="muted" role="status">
+              Lädt
+            </p>
+          ) : cards.length === 0 ? (
+            <p className="panel empty-card">{filtered ? 'Keine Karten zu dieser Suche oder Kategorie.' : 'Noch keine Karten. Zieh Bilder hierher, füge einen Link ein oder lass ein Team ein Artifact speichern.'}</p>
           ) : (
             <div className="grid">
               {cards.map((c) => (
                 <button key={c.id} className="panel tile" onClick={() => open(c.id)}>
-                  {c.kind === 'image' ? <img src={`bax-asset://a/${c.asset}`} alt="" loading="lazy" /> : <span className="tile-kind">{KIND[c.kind]}</span>}
+                  {c.kind === 'image' ? <img src={`bax-asset://a/${c.asset}`} alt="" loading="lazy" /> : <span className="tile-kind">{c.kind === 'text' && c.text ? <span className="tile-excerpt">{plain(c.text).slice(0, 240)}</span> : CARD_KIND[c.kind]}</span>}
                   <span className="tile-title">{c.title}</span>
                   <span className="tile-meta">
                     <span className="chip">{c.category}</span>
                     {c.review && <span className="chip state-wartet">Zu prüfen</span>}
-                    {c.team && <span className="muted">{c.team}</span>}
+                    {c.team && <span className="muted">{teamName(c.team)}</span>}
                   </span>
                 </button>
               ))}
@@ -158,28 +175,50 @@ function Detail({ card, onRemoved }: { card: Card; onRemoved: () => void }): Rea
   const [title, setTitle] = useState(card.title)
   const [note, setNote] = useState(card.note)
   const [tags, setTags] = useState(card.tags.join(', '))
+  const [confirm, setConfirm] = useState(false)
 
   useEffect(() => {
     if (card.artifactId) void window.bax.artifact(card.artifactId, version).then(setView)
   }, [card.artifactId, version, card])
 
   const save = (patch: Parameters<typeof window.bax.updateCard>[1]): void => void window.bax.updateCard(card.id, patch)
+  const artifactLoading = card.kind === 'artifact' && !view
 
   return (
     <div className="detail">
-      <section className="panel preview" aria-label="Vorschau">
+      <section className={card.kind === 'image' ? 'panel preview media' : 'panel preview'} aria-label="Vorschau">
         {card.kind === 'image' && <img src={`bax-asset://a/${card.asset}`} alt={card.title} />}
-        {card.kind === 'text' && <pre>{card.text}</pre>}
+        {card.kind === 'text' && (
+          <div className="reading">
+            <Markdown text={card.text ?? ''} />
+          </div>
+        )}
         {card.kind === 'url' && (
-          <p className="empty">
+          <div className="empty">
+            <p>Links öffnen sich im Browser.</p>
             <a href={card.url} target="_blank" rel="noreferrer">
               {card.url}
             </a>
+          </div>
+        )}
+        {artifactLoading && (
+          <p className="empty" role="status">
+            Lädt
           </p>
         )}
-        {card.kind === 'artifact' && view && (view.artifact.kind === 'html' ? <iframe title={card.title} sandbox="" srcDoc={view.content} /> : <pre>{view.content}</pre>)}
+        {card.kind === 'artifact' &&
+          view &&
+          (view.artifact.kind === 'html' ? (
+            <iframe title={card.title} sandbox="" srcDoc={view.content} />
+          ) : view.artifact.kind === 'markdown' ? (
+            <div className="reading">
+              <Markdown text={view.content} />
+            </div>
+          ) : (
+            <pre className="plain">{view.content}</pre>
+          ))}
       </section>
-      <aside className="panel fields">
+      <aside className="panel fields" aria-label="Angaben zur Karte">
         <label>
           Titel
           <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== card.title && save({ title })} />
@@ -198,7 +237,7 @@ function Detail({ card, onRemoved }: { card: Card; onRemoved: () => void }): Rea
           </button>
         )}
         <label>
-          Tags (mit Komma getrennt)
+          Tags, mit Komma getrennt
           <input value={tags} onChange={(e) => setTags(e.target.value)} onBlur={() => save({ tags: tags.split(',') })} />
         </label>
         <label>
@@ -218,18 +257,31 @@ function Detail({ card, onRemoved }: { card: Card; onRemoved: () => void }): Rea
           </label>
         )}
         <div className="muted">
-          {KIND[card.kind]} · Quelle: {card.source}
-          {card.team ? ` · ${card.team}` : ''}
+          {CARD_KIND[card.kind]} · {CARD_SOURCE[card.source] ?? card.source}
+          {card.team ? ` · ${teamName(card.team)}` : ''} · {new Date(card.createdAt).toLocaleDateString('de-DE')}
         </div>
-        <button
-          className="btn"
-          onClick={() => {
-            void window.bax.removeCard(card.id)
-            onRemoved()
-          }}
-        >
-          Aus dem Board entfernen
-        </button>
+        <div className="field-actions">
+          {confirm ? (
+            <>
+              <button
+                className="btn danger"
+                onClick={() => {
+                  void window.bax.removeCard(card.id)
+                  onRemoved()
+                }}
+              >
+                Endgültig entfernen
+              </button>
+              <button className="btn" onClick={() => setConfirm(false)}>
+                Behalten
+              </button>
+            </>
+          ) : (
+            <button className="btn" onClick={() => setConfirm(true)}>
+              Aus dem Board entfernen
+            </button>
+          )}
+        </div>
       </aside>
     </div>
   )

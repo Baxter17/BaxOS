@@ -352,11 +352,12 @@ function buildMenu(): void {
     { label: 'Bearbeiten', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     {
       label: 'Darstellung',
-      submenu: [go('Seitenleiste ein- oder ausblenden', 'sidebar', 'CmdOrCtrl+B'), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }]
+      submenu: [go('Befehlspalette', 'palette', 'CmdOrCtrl+K'), go('Seitenleiste ein- oder ausblenden', 'sidebar', 'CmdOrCtrl+B'), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }]
     },
     {
       label: 'Gehe zu',
       submenu: [
+        go('Übersicht', 'overview', 'CmdOrCtrl+Shift+H'),
         go('Master', 'master', 'CmdOrCtrl+0'),
         ...TEAMS.map((t, i) => go(`${t.name}-Team`, t.id, `CmdOrCtrl+${i + 1}`)),
         { type: 'separator' },
@@ -365,7 +366,7 @@ function buildMenu(): void {
         go('Bilder', 'images', 'CmdOrCtrl+7'),
         go('Motion', 'motion', 'CmdOrCtrl+8'),
         go('Gedächtnis', 'memory', 'CmdOrCtrl+9'),
-        go('Skills und Lernen', 'skills'),
+        go('Skills und Lernen', 'skills', 'CmdOrCtrl+Shift+L'),
         go('Verbindungen', 'connections')
       ]
     },

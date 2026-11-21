@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, Plug, Workflow, type LucideIcon } from 'lucide-react'
+import { Bell, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, Plug, Search, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type TeamId, type UsageSummary } from '../../shared/types'
 import { Board } from './Board'
 import { Chat } from './Chat'
@@ -9,14 +9,20 @@ import { Master } from './Master'
 import { Images } from './Images'
 import { Memory } from './Memory'
 import { Motion } from './Motion'
+import { Overview } from './Overview'
+import { Palette, type PaletteTarget } from './Palette'
 import { SkillsScreen } from './Skills'
+import { AREA_LABEL, fmt, type Area } from './ui'
 
-type Screen = { kind: 'chat'; team: TeamId } | { kind: 'memory' } | { kind: 'master' } | { kind: 'connections' } | { kind: 'board' } | { kind: 'claude' } | { kind: 'skills' } | { kind: 'motion' } | { kind: 'images' }
+type Screen = { kind: 'chat'; team: TeamId } | { kind: Area }
 
-const fmt = new Intl.NumberFormat('de-DE')
+const isArea = (s: string): s is Area => s in AREA_LABEL
+const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
 
 export function App(): React.JSX.Element {
-  const [screen, setScreen] = useState<Screen>({ kind: 'chat', team: 'coding' })
+  const [screen, setScreen] = useState<Screen>({ kind: 'overview' })
+  const [palette, setPalette] = useState(false)
+  const [boardFocus, setBoardFocus] = useState<{ id: string; at: number } | undefined>(undefined)
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [usage, setUsage] = useState<UsageSummary | null>(null)
   const [open, setOpen] = useState(0)
@@ -30,10 +36,40 @@ export function App(): React.JSX.Element {
     () =>
       window.bax.onMenu((cmd) => {
         if (cmd === 'sidebar') setNavHidden((h) => !h)
+        else if (cmd === 'palette') setPalette(true)
         else if (TEAMS.some((t) => t.id === cmd)) setScreen({ kind: 'chat', team: cmd as TeamId })
-        else setScreen({ kind: cmd } as Screen)
+        else if (isArea(cmd)) setScreen({ kind: cmd })
       }),
     []
+  )
+
+  // Strg/Cmd+K öffnet die Befehlspalette auch dann, wenn das Menü den Tastendruck nicht abfängt.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPalette(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const openCard = useCallback((id: string) => {
+    setBoardFocus({ id, at: Date.now() })
+    setScreen({ kind: 'board' })
+  }, [])
+  const openTeam = useCallback((team: TeamId) => setScreen({ kind: 'chat', team }), [])
+  const paletteGo = useCallback(
+    (t: PaletteTarget) => {
+      setPalette(false)
+      if (t.kind === 'area') setScreen({ kind: t.area })
+      else if (t.kind === 'team') setScreen({ kind: 'chat', team: t.team })
+      else if (t.kind === 'card') openCard(t.id)
+      else if (t.kind === 'note') setScreen({ kind: 'memory' })
+      else setNavHidden((h) => !h)
+    },
+    [openCard]
   )
 
   const refreshUsage = useCallback(() => void window.bax.usageToday().then(setUsage), [])
@@ -71,7 +107,7 @@ export function App(): React.JSX.Element {
   }, [screen])
 
   const markBusy = useCallback((team: TeamId) => setBusy((b) => ({ ...b, [team]: true })), [])
-  const item = (kind: Exclude<Screen['kind'], 'chat'>, label: string, Icon: LucideIcon, count?: number): React.JSX.Element => (
+  const item = (kind: Area, label: string, Icon: LucideIcon, count?: number): React.JSX.Element => (
     <button className="nav-item" aria-current={screen.kind === kind ? 'page' : undefined} onClick={() => setScreen({ kind })}>
       <span className="nav-icon" aria-hidden="true">
         <Icon size={16} strokeWidth={1.5} />
@@ -86,9 +122,14 @@ export function App(): React.JSX.Element {
       <nav className={window.bax.platform === 'darwin' ? 'nav mac' : 'nav'} aria-label="Hauptnavigation" hidden={navHidden}>
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">B</span>
-          BaxOS
+          <span className="grow">BaxOS</span>
+          <button className="nav-search" onClick={() => setPalette(true)} aria-label="Befehlspalette öffnen" title={`Befehlspalette (${mod}K)`}>
+            <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+            <kbd>{mod}K</kbd>
+          </button>
         </div>
         <div className="nav-group">
+          {item('overview', 'Übersicht', Gauge)}
           {item('master', 'Master', Bell, open)}
           {item('claude', 'Claude-App', MessageSquare)}
         </div>
@@ -100,7 +141,12 @@ export function App(): React.JSX.Element {
                 <span className="dot" style={{ background: `var(${t.colorVar})` }} />
               </span>
               <span className="grow">{t.name}</span>
-              {busy[t.id] && <span className="count" role="status">arbeitet</span>}
+              {busy[t.id] && (
+                <span className="nav-status" role="status">
+                  <span className="dot live" aria-hidden="true" />
+                  arbeitet
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -123,15 +169,17 @@ export function App(): React.JSX.Element {
         {TEAMS.map((t) => (
           <Chat key={t.id} team={t} hidden={!(screen.kind === 'chat' && screen.team === t.id)} busy={!!busy[t.id]} onSend={markBusy} />
         ))}
+        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openTeam} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onSent={markBusy} />}
         {screen.kind === 'memory' && <Memory />}
-        {screen.kind === 'master' && <Master onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
+        {screen.kind === 'master' && <Master onOpenTeam={openTeam} />}
         {screen.kind === 'connections' && <Connections />}
-        {screen.kind === 'board' && <Board />}
+        {screen.kind === 'board' && <Board focus={boardFocus} />}
         {screen.kind === 'images' && <Images onOpenConnections={() => setScreen({ kind: 'connections' })} />}
-        {screen.kind === 'skills' && <SkillsScreen onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
-        {screen.kind === 'motion' && <Motion onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
+        {screen.kind === 'skills' && <SkillsScreen onOpenTeam={openTeam} />}
+        {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} />}
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}
       </main>
+      {palette && <Palette busy={busy} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
     </div>
   )
 }

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
+import { RotateCw, X } from 'lucide-react'
 import { chatIdFromUrl, MARK_COLORS, marksCss, type ChatMark, type MarkColor } from '../../shared/chatmarks'
+import { IconButton, PageHeader } from './ui'
 
 const COLORS = Object.keys(MARK_COLORS) as MarkColor[]
 
@@ -15,6 +17,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
   const [filter, setFilter] = useState<MarkColor | null>(null)
   const [hint, setHint] = useState('')
   const [panel, setPanel] = useState(true)
+  const [page, setPage] = useState<'laedt' | 'bereit' | 'fehler'>('laedt')
 
   const chatId = chatIdFromUrl(url)
   const current = marks.find((m) => m.id === chatId)
@@ -50,11 +53,22 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
       setTitle(w.getTitle())
       void window.bax.chatMarks().then((m) => paint(m))
     }
+    const start = (): void => setPage((p) => (p === 'fehler' ? p : 'laedt'))
+    const stop = (): void => setPage((p) => (p === 'fehler' ? p : 'bereit'))
+    const fail = (e: { errorCode: number; isMainFrame: boolean }): void => {
+      if (e.isMainFrame && e.errorCode !== -3) setPage('fehler')
+    }
+    w.addEventListener('did-start-loading', start)
+    w.addEventListener('did-stop-loading', stop)
+    w.addEventListener('did-fail-load', fail)
     w.addEventListener('did-navigate', nav)
     w.addEventListener('did-navigate-in-page', nav)
     w.addEventListener('page-title-updated', named)
     w.addEventListener('dom-ready', dom)
     return () => {
+      w.removeEventListener('did-start-loading', start)
+      w.removeEventListener('did-stop-loading', stop)
+      w.removeEventListener('did-fail-load', fail)
       w.removeEventListener('did-navigate', nav)
       w.removeEventListener('did-navigate-in-page', nav)
       w.removeEventListener('page-title-updated', named)
@@ -102,19 +116,23 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
   const shown = marks.filter((m) => !filter || m.color === filter)
   return (
     <div className="claude" hidden={hidden}>
-      <header className="header">
-        <div className="grow">
-          <div className="crumb">Claude</div>
-          <h1 className="title">Claude-App</h1>
-        </div>
+      <PageHeader crumb="Claude" title="Claude-App">
+        <IconButton
+          icon={RotateCw}
+          label="Neu laden"
+          onClick={() => {
+            setPage('laedt')
+            view.current?.reload()
+          }}
+        />
         <button className="btn" aria-pressed={panel} onClick={() => setPanel((p) => !p)}>
-          Markierte Chats ({marks.length})
+          Markierte Chats <span className="mono">{marks.length}</span>
         </button>
-      </header>
+      </PageHeader>
       <div className="claude-bar">
         <div className="swatches" role="group" aria-label="Diesen Chat farbig markieren">
           {COLORS.map((c) => (
-            <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`${MARK_COLORS[c].label}${current?.color === c ? ', Markierung entfernen' : ''}`} aria-pressed={current?.color === c} disabled={!chatId} onClick={() => mark(c)} />
+            <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`${MARK_COLORS[c].label}${current?.color === c ? ', Markierung entfernen' : ''}`} title={chatId ? `${current?.color === c ? 'Markierung entfernen' : `${MARK_COLORS[c].label} markieren`}` : 'Öffne zuerst einen Chat'} aria-pressed={current?.color === c} disabled={!chatId} onClick={() => mark(c)} />
           ))}
         </div>
         <button className="btn" disabled={!chatId} onClick={() => void refChat()}>
@@ -131,7 +149,30 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
         </span>
       </div>
       <div className="claude-body">
-        <webview ref={view} className="panel claude-view" src="https://claude.ai/" partition="persist:claude" />
+        <div className="panel claude-view">
+          <webview ref={view} src="https://claude.ai/" partition="persist:claude" />
+          {page !== 'bereit' && (
+            <div className="claude-state" role={page === 'fehler' ? 'alert' : 'status'}>
+              {page === 'laedt' ? (
+                <p className="muted">claude.ai lädt</p>
+              ) : (
+                <>
+                  <p>claude.ai lässt sich gerade nicht laden.</p>
+                  <p className="muted">Prüfe deine Internetverbindung und lade die Seite neu.</p>
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      setPage('laedt')
+                      view.current?.reload()
+                    }}
+                  >
+                    Neu laden
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
         {panel && (
           <aside className="panel marks" aria-label="Markierte Chats">
             <div className="swatches" role="group" aria-label="Nach Farbe filtern">
@@ -139,7 +180,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
                 Alle
               </button>
               {COLORS.map((c) => (
-                <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`Nur ${MARK_COLORS[c].label}`} aria-pressed={filter === c} onClick={() => setFilter(filter === c ? null : c)} />
+                <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`Nur ${MARK_COLORS[c].label}`} title={`Nur ${MARK_COLORS[c].label}`} aria-pressed={filter === c} onClick={() => setFilter(filter === c ? null : c)} />
               ))}
             </div>
             {shown.length === 0 && <p className="muted">{marks.length ? 'Keine Chats in dieser Farbe.' : 'Noch keine markierten Chats. Öffne einen Chat und wähle oben eine Farbe.'}</p>}
@@ -149,9 +190,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
                   <span className="mark-dot" style={{ background: MARK_COLORS[m.color].hex }} aria-hidden="true" />
                   <span className="mark-title">{m.title}</span>
                 </button>
-                <button className="tab-close" aria-label={`Markierung von ${m.title} entfernen`} onClick={() => void window.bax.unmarkChat(m.id).then(load)}>
-                  ×
-                </button>
+                <IconButton icon={X} className="tab-close" label={`Markierung von ${m.title} entfernen`} onClick={() => void window.bax.unmarkChat(m.id).then(load)} />
               </div>
             ))}
           </aside>
