@@ -83,7 +83,7 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
                   <strong>{who(m)}</strong> {m.text}
                 </div>
               ) : (
-                <Message key={m.id} who={who(m)} text={m.text} color={m.role === 'user' ? 'var(--text)' : m.who ? 'var(--role)' : color} error={m.role === 'error'} />
+                <Message key={m.id} who={who(m)} text={m.text} color={m.role === 'user' ? 'var(--text)' : m.who ? 'var(--role)' : color} error={m.role === 'error'} onKeep={m.role === 'assistant' && !m.who ? () => void window.bax.addText(m.text.split('\n')[0].slice(0, 60), m.text, 'chat', team.id) : undefined} />
               )
             )}
             {live && <Message who={`${team.name}-Team`} text={live} color={color} />}
@@ -169,7 +169,8 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
   )
 }
 
-function Message({ who, text, color, error }: { who: string; text: string; color: string; error?: boolean }): React.JSX.Element {
+function Message({ who, text, color, error, onKeep }: { who: string; text: string; color: string; error?: boolean; onKeep?: () => void }): React.JSX.Element {
+  const [kept, setKept] = useState(false)
   return (
     <div className={error ? 'msg error' : 'msg'}>
       <span className="badge" aria-hidden="true" style={{ background: error ? 'var(--error)' : color, flex: 'none' }}>
@@ -178,6 +179,18 @@ function Message({ who, text, color, error }: { who: string; text: string; color
       <div className="msg-body">
         <span className="msg-who">{who}</span>
         <div className="msg-text">{text}</div>
+        {onKeep && (
+          <button
+            className="keep"
+            disabled={kept}
+            onClick={() => {
+              onKeep()
+              setKept(true)
+            }}
+          >
+            {kept ? 'Im Board abgelegt' : 'Zum Board'}
+          </button>
+        )}
       </div>
     </div>
   )

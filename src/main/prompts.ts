@@ -31,7 +31,8 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     '- Antworte auf Deutsch, kurz und ohne Einleitung. Liefere das Ergebnis, keinen Bericht über deine Arbeit.',
     '- Arbeite token-sparsam: lies nur, was du für den Auftrag brauchst.',
     `- Das Gedächtnis liegt als Markdown-Vault unter ${vaultDir}. Suche dort mit Grep oder Glob und lies einzelne Notizen mit Read, bevor du etwas annimmst.`,
-    '- Du darfst keine Dateien schreiben.',
+    '- Du darfst keine Dateien schreiben. Referenzen findest du mit board_search und board_get.',
+    '- Ergebnisse, die Thomas ansehen oder weiterverwenden soll (Entwürfe, HTML-Seiten, längere Texte), speicherst du mit artifact_save und nennst in der Antwort nur Titel und Kernaussage. Überarbeitungen gehen mit artifact_update in dasselbe Artifact.',
     connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort brauchen die Freigabe von Thomas und können abgelehnt werden.` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.'
   ]
@@ -74,3 +75,12 @@ export const CONSOLIDATOR_SYSTEM = [
 export function consolidatorPrompt(task: string, result: string, ids: string[]): string {
   return `Aufgabe:\n${task.slice(0, 1500)}\n\nErgebnis:\n${result.slice(0, 5000)}\n\nVorhandene Notiz-IDs:\n${ids.join(', ') || '(keine)'}`
 }
+
+export const CATEGORIZER_SYSTEM = [
+  'Du ordnest Karten im Referenz-Board von BaxOS ein.',
+  'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
+  '{"kategorie": "UI-Design" | "Content" | "Marketing" | "Motion" | "Coding" | "Sonstiges", "tags": string[], "sicher": boolean}',
+  'Regeln:',
+  '- tags: höchstens 4 kurze Schlagworte in Kleinbuchstaben.',
+  '- sicher ist nur true, wenn die Kategorie aus den Angaben eindeutig hervorgeht. Bei bloßem Dateinamen ohne Aussage: false.'
+].join('\n')

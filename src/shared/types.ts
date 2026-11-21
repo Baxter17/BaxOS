@@ -23,7 +23,7 @@ export interface ChatMessage {
   at: string
 }
 
-export type Role = 'orchestrator' | 'executor' | 'analyzer' | 'consolidator'
+export type Role = 'orchestrator' | 'executor' | 'analyzer' | 'consolidator' | 'categorizer'
 
 export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' | 'freigegeben' | 'wartet' | 'eskaliert' | 'verworfen' | 'fehler'
 
@@ -77,6 +77,46 @@ export interface GraphData {
   edges: [string, string][]
 }
 
+export const CATEGORIES = ['UI-Design', 'Content', 'Marketing', 'Motion', 'Coding', 'Sonstiges'] as const
+export type Category = (typeof CATEGORIES)[number]
+
+export interface Card {
+  id: string
+  kind: 'image' | 'url' | 'text' | 'artifact'
+  title: string
+  note: string
+  category: Category
+  tags: string[]
+  source: 'drop' | 'paste' | 'url' | 'chat' | 'agent' | 'claude'
+  team?: TeamId
+  url?: string
+  text?: string
+  /** Dateiname im Asset-Ordner (Bilder). */
+  asset?: string
+  artifactId?: string
+  /** true = Kategorie ist unsicher und sollte von Thomas geprüft werden. */
+  review: boolean
+  createdAt: string
+  archived?: boolean
+}
+
+export type ArtifactKind = 'html' | 'markdown' | 'text'
+
+export interface Artifact {
+  id: string
+  title: string
+  kind: ArtifactKind
+  team?: TeamId
+  cardId: string
+  versions: { n: number; file: string; at: string }[]
+}
+
+export interface ArtifactView {
+  artifact: Artifact
+  version: number
+  content: string
+}
+
 export interface ConnectorInfo {
   id: string
   label: string
@@ -87,7 +127,7 @@ export interface ConnectorInfo {
 
 export interface UsageEntry {
   at: string
-  team: TeamId
+  team: TeamId | 'system'
   model: string
   role?: Role
   inputTokens: number
@@ -146,6 +186,14 @@ export interface BaxApi {
   graph(): Promise<GraphData>
   connectors(): Promise<ConnectorInfo[]>
   openSettings(): Promise<void>
+  cards(query: string, category: string): Promise<Card[]>
+  addText(title: string, text: string, source: Card['source'], team?: TeamId): Promise<Card>
+  addUrl(url: string): Promise<Card | null>
+  addImage(name: string, data: ArrayBuffer, source: Card['source']): Promise<Card | null>
+  updateCard(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags'>>): Promise<void>
+  removeCard(id: string): Promise<void>
+  artifact(id: string, version?: number): Promise<ArtifactView | null>
+  onBoardChanged(cb: (openedCardId?: string) => void): () => void
 }
 
 /** Nachrichten zwischen Main-Prozess und Agent-Worker. */
@@ -166,12 +214,16 @@ export interface RunRequest {
   extraArgs?: Record<string, string | null>
   /** Regex-Quelle: MCP-Werkzeuge mit passendem Namen laufen ohne Rückfrage. */
   autoAllow?: string
+  /** true = der Lauf bekommt die BaxOS-Werkzeuge für Board und Artifacts. */
+  boardTools?: boolean
+  extraDirs?: string[]
 }
 
-export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permission-reply'; permId: string; allow: boolean }
+export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permission-reply'; permId: string; allow: boolean } | { type: 'rpc-reply'; rpcId: string; result: string }
 
 export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
   | { type: 'permission'; runId: string; permId: string; tool: string; input: string }
+  | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[] }
   | { type: 'error'; runId: string; message: string }

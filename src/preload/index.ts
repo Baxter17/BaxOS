@@ -31,7 +31,19 @@ const api: BaxApi = {
   resolveAttention: (id, action) => ipcRenderer.invoke('attention:resolve', id, action),
   graph: () => ipcRenderer.invoke('vault:graph'),
   connectors: () => ipcRenderer.invoke('connectors:list'),
-  openSettings: () => ipcRenderer.invoke('settings:open')
+  openSettings: () => ipcRenderer.invoke('settings:open'),
+  cards: (query, category) => ipcRenderer.invoke('board:cards', query, category),
+  addText: (title, text, source, team) => ipcRenderer.invoke('board:addText', title, text, source, team),
+  addUrl: (url) => ipcRenderer.invoke('board:addUrl', url),
+  addImage: (name, data, source) => ipcRenderer.invoke('board:addImage', name, data, source),
+  updateCard: (id, patch) => ipcRenderer.invoke('board:update', id, patch),
+  removeCard: (id) => ipcRenderer.invoke('board:remove', id),
+  artifact: (id, version) => ipcRenderer.invoke('artifact:get', id, version),
+  onBoardChanged: (cb) => {
+    const fn = (_e: IpcRendererEvent, opened?: string): void => cb(opened)
+    ipcRenderer.on('board:changed', fn)
+    return () => ipcRenderer.removeListener('board:changed', fn)
+  }
 }
 
 contextBridge.exposeInMainWorld('bax', api)

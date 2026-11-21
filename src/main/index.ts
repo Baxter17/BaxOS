@@ -1,13 +1,15 @@
-import { app, BrowserWindow, ipcMain, Notification, shell, utilityProcess, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, ipcMain, net, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { TEAMS, type AgentEvent, type ChatMessage, type RunRequest, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { TEAMS, type AgentEvent, type Card, type ChatMessage, type RunRequest, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { Attention } from './attention'
+import { ASSET_NAME, Board, isCategory } from './board'
 import { Ledger } from './ledger'
-import { Pipeline, type StepRequest, type StepResult } from './pipeline'
-import { executorSystem, orchestratorSystem } from './prompts'
+import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
+import { CATEGORIZER_SYSTEM, executorSystem, orchestratorSystem } from './prompts'
 import { connectorInfos, connectorsFor, loadSettings } from './settings'
 import { ensureVault, Vault } from './vault'
 
@@ -16,6 +18,11 @@ const VAULT_DIR = join(ROOT, 'vault')
 const CHAT_DIR = join(ROOT, 'chats')
 const WORK_DIR = join(ROOT, 'workspaces')
 const SETTINGS_FILE = join(ROOT, 'settings.json')
+
+type WorkerKey = TeamId | 'system'
+
+// Bilder aus dem Asset-Ordner laufen über ein eigenes Schema, damit das Fenster keinen Dateizugriff braucht.
+protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true } }])
 
 interface ChatState {
   sessionId?: string
@@ -34,9 +41,10 @@ let vault: Vault
 let ledger: Ledger
 let attention: Attention
 let pipeline: Pipeline
+let board: Board
 const chats = new Map<TeamId, ChatState>()
-const workers = new Map<TeamId, UtilityProcess>()
-const runs = new Map<TeamId, ActiveRun>()
+const workers = new Map<WorkerKey, UtilityProcess>()
+const runs = new Map<WorkerKey, ActiveRun>()
 const busy = new Set<TeamId>()
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
 const permissions = new Map<string, { team: TeamId; permId: string }>()
@@ -76,7 +84,7 @@ function say(team: TeamId, role: ChatMessage['role'], who: string, text: string)
 }
 
 /** Ein eigener Prozess pro Team: stürzt ein Team ab, laufen die anderen weiter. */
-function worker(team: TeamId): UtilityProcess {
+function worker(team: WorkerKey): UtilityProcess {
   let w = workers.get(team)
   if (w) return w
   w = utilityProcess.fork(join(import.meta.dirname, 'agentWorker.js'), [], { serviceName: `baxos-${team}` })
@@ -91,12 +99,17 @@ function worker(team: TeamId): UtilityProcess {
   return w
 }
 
-function onWorkerEvent(team: TeamId, ev: WorkerEvent): void {
+function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
   const run = runs.get(team)
   if (!run || run.runId !== ev.runId) return
   if (ev.type === 'delta') {
-    if (run.stream) emit({ team, type: 'delta', text: ev.text })
+    if (run.stream && team !== 'system') emit({ team, type: 'delta', text: ev.text })
+  } else if (ev.type === 'rpc') {
+    const r = team === 'system' ? { text: 'Nicht verfügbar.' } : board.tool(ev.method, ev.params, team)
+    workers.get(team)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result: r.text } satisfies WorkerRequest)
+    if (r.changed) boardChanged(r.changed.kind === 'artifact' ? r.changed.id : undefined)
   } else if (ev.type === 'permission') {
+    if (team === 'system') return
     const item = attention.add({
       team,
       kind: 'freigabe',
@@ -108,7 +121,7 @@ function onWorkerEvent(team: TeamId, ev: WorkerEvent): void {
       ]
     })
     permissions.set(item.id, { team, permId: ev.permId })
-  } else {
+  } else if (ev.type === 'done' || ev.type === 'error') {
     runs.delete(team)
     if (ev.type === 'done') {
       const at = new Date().toISOString()
@@ -123,18 +136,41 @@ function onWorkerEvent(team: TeamId, ev: WorkerEvent): void {
 }
 
 /** Führt einen Schritt der Aufgabe im Agent-Prozess des Teams aus. */
-function runStep(team: TeamId, step: StepRequest): Promise<StepResult> {
+function runStep(team: WorkerKey, step: StepRequest): Promise<StepResult> {
   return new Promise((resolve, reject) => {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const cwd = join(WORK_DIR, team)
     mkdirSync(cwd, { recursive: true })
     const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream }
-    if (step.tools) {
+    if (step.tools && team !== 'system') {
       const c = connectorsFor(loadSettings(SETTINGS_FILE), team, process.env)
-      Object.assign(req, { tools: ['Read', 'Glob', 'Grep'], maxTurns: 25, mcpServers: c.mcpServers, extraArgs: c.extraArgs, autoAllow: c.autoAllow || undefined })
+      Object.assign(req, { tools: ['Read', 'Glob', 'Grep'], maxTurns: 25, mcpServers: c.mcpServers, extraArgs: c.extraArgs, autoAllow: c.autoAllow || undefined, boardTools: true, extraDirs: [board.assets] })
     }
     runs.set(team, { runId, role: step.role, stream: step.stream, resolve, reject })
     worker(team).postMessage(req)
+  })
+}
+
+function boardChanged(openedCardId?: string): void {
+  win?.webContents.send('board:changed', openedCardId)
+}
+
+let systemQueue: Promise<void> = Promise.resolve()
+
+/** Lässt Haiku eine neue Karte einordnen. Läuft nacheinander im Hintergrund, ein Fehler lässt die Karte bei „Zu prüfen“. */
+function categorize(card: Card): void {
+  systemQueue = systemQueue.then(async () => {
+    try {
+      const facts = [`Titel: ${card.title}`, `Art: ${card.kind}`, card.url && `Link: ${card.url}`, card.text && `Text: ${card.text.slice(0, 1200)}`].filter(Boolean).join('\n')
+      const r = await runStep('system', { role: 'categorizer', model: loadSettings(SETTINGS_FILE).models.analyzer, system: CATEGORIZER_SYSTEM, prompt: facts, tools: false, stream: false })
+      const j = extractJson<Record<string, unknown>>(r.text)
+      // Hat Thomas die Karte inzwischen selbst eingeordnet oder entfernt, gilt seine Entscheidung.
+      if (!j || !isCategory(j.kategorie) || !board.card(card.id)?.review) return
+      board.update(card.id, { category: j.kategorie, tags: Array.isArray(j.tags) ? (j.tags as string[]).slice(0, 4) : [], review: j.sicher !== true })
+      boardChanged()
+    } catch {
+      // bleibt bei „Zu prüfen“
+    }
   })
 }
 
@@ -169,8 +205,16 @@ function createWindow(): void {
       preload: join(import.meta.dirname, '../preload/index.mjs'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false
+      sandbox: false,
+      webviewTag: true
     }
+  })
+  // Der eingebettete Claude-Tab darf nur claude.ai laden und bekommt keine BaxOS-Rechte.
+  win.webContents.on('will-attach-webview', (event, prefs, params) => {
+    delete prefs.preload
+    prefs.nodeIntegration = false
+    prefs.contextIsolation = true
+    if (!params.src.startsWith('https://claude.ai/')) event.preventDefault()
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
@@ -193,6 +237,12 @@ void app.whenReady().then(() => {
   vault = new Vault(VAULT_DIR)
   vault.reload()
   ledger = new Ledger(join(ROOT, 'usage.jsonl'))
+  board = new Board(ROOT)
+  protocol.handle('bax-asset', (request) => {
+    const name = basename(new URL(request.url).pathname)
+    if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
+    return net.fetch(pathToFileURL(join(board.assets, name)).toString())
+  })
 
   attention = new Attention(join(ROOT, 'attention.json'), (open, added) => {
     app.setBadgeCount(open)
@@ -286,6 +336,37 @@ void app.whenReady().then(() => {
       void pipeline.resolve(item.taskId, action).finally(() => release(item.team))
     }
   })
+  ipcMain.handle('board:cards', (_e, q: unknown, cat: unknown) => board.cards(typeof q === 'string' ? q : '', typeof cat === 'string' ? cat : ''))
+  const added = (card: Card | null, fresh: boolean): Card | null => {
+    if (card) {
+      boardChanged()
+      if (fresh && card.review && card.kind !== 'image') categorize(card)
+    }
+    return card
+  }
+  ipcMain.handle('board:addText', (_e, title: unknown, text: unknown, source: unknown, team: unknown) => {
+    if (typeof text !== 'string' || !text.trim()) return null
+    return added(board.addText(typeof title === 'string' ? title : '', text, source === 'chat' ? 'chat' : 'paste', { team: isTeam(team) ? team : undefined }), true)
+  })
+  ipcMain.handle('board:addUrl', (_e, url: unknown) => {
+    if (typeof url !== 'string') return null
+    const before = board.cards().length
+    const card = board.addUrl(url, 'url')
+    return added(card, board.cards().length > before)
+  })
+  ipcMain.handle('board:addImage', (_e, name: unknown, data: unknown, source: unknown) => {
+    if (typeof name !== 'string' || !(data instanceof ArrayBuffer) || data.byteLength > 25 * 1024 * 1024) return null
+    return added(board.addImage(name, Buffer.from(data), source === 'claude' ? 'claude' : source === 'paste' ? 'paste' : 'drop'), false)
+  })
+  ipcMain.handle('board:update', (_e, id: unknown, patch: unknown) => {
+    if (typeof id === 'string' && patch && typeof patch === 'object' && board.update(id, patch as Parameters<Board['update']>[1])) boardChanged()
+  })
+  ipcMain.handle('board:remove', (_e, id: unknown) => {
+    if (typeof id !== 'string') return
+    board.remove(id)
+    boardChanged()
+  })
+  ipcMain.handle('artifact:get', (_e, id: unknown, version: unknown) => (typeof id === 'string' ? board.artifact(id, typeof version === 'number' ? version : undefined) : null))
   ipcMain.handle('connectors:list', () => connectorInfos(loadSettings(SETTINGS_FILE)))
   ipcMain.handle('settings:open', () => shell.openPath(SETTINGS_FILE))
 

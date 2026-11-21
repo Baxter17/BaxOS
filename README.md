@@ -14,7 +14,7 @@ npm run typecheck
 npm run dist       # Installer für macOS (dmg) bzw. Windows (nsis), jeweils auf dem Zielsystem bauen
 ```
 
-## Stand: Phase 2
+## Stand: Phase 3
 
 - Vier Team-Chats (Coding, Design, Marketing, Content), je ein eigener Agent-Prozess mit dem Claude Agent SDK.
 - Ablauf jeder Aufgabe: Fable plant und legt Akzeptanzkriterien fest, Sonnet oder Opus führt aus, Haiku prüft nur Ergebnis plus Kriterien. Höchstens zwei Nachbesserungen.
@@ -22,11 +22,15 @@ npm run dist       # Installer für macOS (dmg) bzw. Windows (nsis), jeweils auf
 - Master: sammelt Rückfragen, gescheiterte Prüfungen, Budget-Pausen, Fehler und Freigaben für schreibende Aktionen. Meldet sich per Systembenachrichtigung, wenn BaxOS nicht im Vordergrund ist.
 - Gedächtnis als Markdown-Vault mit `[[Links]]`, Suche, Netz-Ansicht und Live-Aktualisierung. Nach jeder freigegebenen Aufgabe schreibt Haiku eine Sitzungsnotiz.
 - Verbindungen (Meta Ads, Lexware Office, Chrome-Erweiterung) als abschaltbare Einträge in `settings.json`. Lesende Werkzeuge laufen direkt, alles andere braucht eine Freigabe im Master.
+- Referenz-Board: Karten für Bilder, Links, Texte und Artifacts. Erfassen per Ziehen, Einfügen, Eingabefeld oder „Zum Board“ im Chat. Haiku ordnet Text- und Link-Karten ein, Unsicheres landet unter „Zu prüfen“.
+- Artifacts: Agents speichern Ergebnisse mit eigenen Werkzeugen (`artifact_save`, `artifact_update`). Jedes Artifact öffnet einen Tab im Board und ist zugleich eine Karte, jede Änderung ist eine neue Version. HTML wird ohne Skripte angezeigt.
+- Board-Werkzeuge für Agents: `board_search`, `board_get`, `board_add`.
+- Claude-App als eingebetteter Tab mit eigener Anmeldung. „Ansicht zum Board“ legt ein Bildschirmfoto ab.
 - Verbrauchs-Protokoll pro Lauf, Team, Rolle und Modell.
 
 Agents haben weiterhin nur Leserechte auf dem Rechner (Read, Glob, Grep).
 
-Noch nicht enthalten: Referenz-Board mit Artifact-Tabs, Skills mit Versionen, übertragbare Workflows, Vorschläge zwischen Teams, Lernen aus Videos, Motion-Canvas.
+Noch nicht enthalten: Skills mit Versionen, übertragbare Workflows, Vorschläge zwischen Teams, Lernen aus Videos, Motion-Canvas.
 
 ## Verbindungen einrichten
 
@@ -46,6 +50,7 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `chats/` Verlauf pro Team
 - `usage.jsonl` Verbrauchs-Protokoll
 - `attention.json` Einträge des Masters
+- `board.json` und `assets/` Referenz-Board, Bilder und Artifact-Versionen
 - `settings.json` Modelle pro Rolle und Verbindungen
 
 ## Aufbau
@@ -54,6 +59,7 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `src/main/agentWorker.ts` Agent SDK im eigenen Prozess
 - `src/main/pipeline.ts` Ablauf Plan, Ausführung, Prüfung, Freigabe
 - `src/main/attention.ts` Master
+- `src/main/board.ts` Referenz-Board und Artifacts
 - `src/main/settings.ts` Modelle und Verbindungen
 - `src/main/vault.ts`, `ledger.ts`, `prompts.ts` Gedächtnis, Verbrauch, Prompts
 - `src/preload/index.ts` typisierte Brücke zum Fenster
