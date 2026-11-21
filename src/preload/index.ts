@@ -1,7 +1,9 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { AgentEvent, BaxApi } from '../shared/types'
+import { uiApi } from './ui'
 
 const api: BaxApi = {
+  ...uiApi,
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options) => ipcRenderer.invoke('chat:send', team, text, options),

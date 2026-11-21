@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Bot, Bug, Check, Camera, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, Bot, Bug, Check, Camera, CircleX, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, type Card, type ChatMessage, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { AutoTextarea, CARD_KIND, fmt, IconButton, Menu, PageHeader, STATUS_LABEL, STEP_OF, STEPS, useMedia, useOutside } from './ui'
+import { failedStep, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
+import { useMic } from './Mic'
 
 interface Props {
   team: TeamDef
   hidden: boolean
   busy: boolean
   onSend: (team: TeamId) => void
-  onOpenConnections: () => void
+  onOpenConnections: (focus?: string) => void
 }
 
 /** Ein Eintrag für /befehle: Skill des Teams oder gespeicherter Workflow. */
@@ -23,9 +25,9 @@ interface Command {
 
 type Model = 'auto' | Plan['modell']
 const MODELS: { id: Model; label: string; hint: string }[] = [
-  { id: 'auto', label: 'Automatisch', hint: 'Fable entscheidet' },
-  { id: 'standard', label: 'Sonnet', hint: 'für die meisten Aufgaben' },
-  { id: 'stark', label: 'Opus', hint: 'für schwere Aufgaben' }
+  { id: 'auto', label: 'Automatisch', hint: 'der Plan entscheidet' },
+  { id: 'standard', label: 'Standard', hint: 'Sonnet, für die meisten Aufgaben' },
+  { id: 'stark', label: 'Stark', hint: 'Opus, für schwere Aufgaben' }
 ]
 
 /** Symbole für Verbindungen und Konten. Unbekanntes bekommt den Stecker. */
@@ -155,7 +157,14 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
   }
 
   const color = `var(${team.colorVar})`
-  const who = (m: ChatMessage): string => m.who ?? (m.role === 'user' ? 'Du' : m.role === 'error' ? 'Fehler' : `${team.name}-Team`)
+  const who = (m: ChatMessage): string => roleName(m.role, m.who)
+  // „Erneut versuchen“ nach einem Fehler: die letzte eigene Nachricht noch einmal senden, ohne Neustart.
+  const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user')
+  const lastError = [...(messages ?? [])].reverse().find((m) => m.role === 'error')
+  const retry = lastUser && !busy ? (): void => {
+    onSend(team.id)
+    void window.bax.send(team.id, ownText(lastUser.text))
+  } : undefined
   const insert = (slug: string): void => {
     const el = input.current
     const at = el ? el.selectionStart : draft.length
@@ -196,12 +205,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
               )}
               {messages?.map((m) =>
                 m.role === 'note' ? (
-                  <div key={m.id} className="note-line">
-                    <span className="dot" aria-hidden="true" style={{ background: m.who === 'Master' ? 'var(--text-muted)' : 'var(--role)' }} />
-                    <span>
-                      <strong>{who(m)}</strong> {m.text}
-                    </span>
-                  </div>
+                  <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} />
                 ) : m.role === 'user' ? (
                   <div key={m.id} className="msg mine">
                     <span className="sr-only">Du: </span>
@@ -215,11 +219,21 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
                     rich={m.role === 'assistant'}
                     color={m.who ? 'var(--role)' : color}
                     error={m.role === 'error'}
-                    onKeep={m.role === 'assistant' && !m.who ? () => window.bax.addText(m.text.replace(/^#+\s*/, '').split('\n')[0].slice(0, 60), m.text, 'chat', team.id) : undefined}
+                    login={m.role === 'error' && isLoginError(m.text) ? { latest: m.id === lastError?.id, onRetry: retry, onOpenConnections: () => onOpenConnections('claude') } : undefined}
+                    onKeep={
+                      m.role === 'assistant' && !m.who
+                        ? async () => {
+                            const card = await window.bax.addText(m.text.replace(/^#+\s*/, '').split('\n')[0].slice(0, 60), m.text, 'chat', team.id)
+                            // Kategorie aus dem Team übernehmen, statt sie doppelt einordnen zu lassen.
+                            const cat = TEAM_CATEGORY[team.id]
+                            if (card && cat) await window.bax.updateCard(card.id, { category: cat })
+                          }
+                        : undefined
+                    }
                   />
                 )
               )}
-              {live && <Message who={`${team.name}-Team`} text={live} color={color} rich />}
+              {live && <Message who={roleName('assistant')} text={live} color={color} rich />}
               {busy && !live && (
                 <div className="note-line" role="status">
                   <span className="dot live" aria-hidden="true" />
@@ -327,7 +341,7 @@ interface ComposerProps {
   onCancel: () => void
   onInsert: (slug: string) => void
   onDebug: () => void
-  onOpenConnections: () => void
+  onOpenConnections: (focus?: string) => void
 }
 
 /** Eingabefeld als Karte: Anhänge, Text mit /befehlen, Leiste mit Karten, Verbindungen, Skills, Modus, Modell und Senden. */
@@ -343,6 +357,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
     if (restore && was) triggers.current[was]?.focus()
   }
   const toggle = (o: Exclude<Open, null>): void => setOpen((x) => (x === o ? null : o))
+  const mic = useMic({ target: p.inputRef, value: p.draft, setValue: p.setDraft, onOpenConnections: () => p.onOpenConnections('diktat') })
 
   const known = new Set(p.commands.map((c) => c.slug))
   const matches = slash ? p.commands.filter((c) => c.slug.includes(slash.query) || c.name.toLowerCase().includes(slash.query)).slice(0, 8) : []
@@ -478,6 +493,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           onEnter={p.onSubmit}
         />
       </div>
+      {mic.status}
       <div className="composer-bar">
         <div className="chip-wrap">
           <button ref={(el) => void (triggers.current.cards = el)} type="button" className="round-btn" aria-label="Karten aus dem Board anhängen" title="Karten aus dem Board anhängen" aria-haspopup="dialog" aria-expanded={open === 'cards'} onClick={() => toggle('cards')}>
@@ -589,12 +605,13 @@ function Composer(p: ComposerProps): React.JSX.Element {
             {p.error}
           </span>
         )}
+        {mic.button}
         {p.busy ? (
           <button type="button" className="send stop" aria-label="Abbrechen" title="Abbrechen" onClick={p.onCancel}>
             <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
           </button>
         ) : (
-          <button type="submit" className="send" aria-label="Senden" title="Senden (Enter), neue Zeile mit Umschalt+Enter" disabled={!p.draft.trim()}>
+          <button type="submit" className="send" aria-label="Senden" title="Senden (Enter), neue Zeile mit Umschalt+Enter" disabled={!p.draft.trim() || mic.recording}>
             <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
           </button>
         )}
@@ -694,7 +711,8 @@ function CardPicker({ attached, onToggle, onClose }: { attached: Card[]; onToggl
 }
 
 function TaskPanel({ task }: { task: Task }): React.JSX.Element {
-  const at = STEP_OF[task.status]
+  const failed = failedStep(task)
+  const at = failed ?? STEP_OF[task.status]
   const share = Math.min(100, Math.round((task.tokens / Math.max(1, task.budget)) * 100))
   const [flowName, setFlowName] = useState('')
   const [saved, setSaved] = useState('')
@@ -712,16 +730,25 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
         {ownText(task.text)}
       </p>
       <ol className="steps">
-        {STEPS.map((s, i) => (
-          <li key={s} className={i < at ? 'done' : i === at ? 'now' : ''} aria-current={i === at ? 'step' : undefined}>
-            <span aria-hidden="true">{i + 1}</span>
-            {s}
-          </li>
-        ))}
+        {STEPS.map((s, i) =>
+          i === failed ? (
+            <li key={s} className="failed" aria-current="step">
+              <CircleX size={20} strokeWidth={1.5} aria-hidden="true" />
+              <small className="sr-only">Gescheitert: </small>
+              {s}
+              <small className="step-note">gescheitert</small>
+            </li>
+          ) : (
+            <li key={s} className={i < at ? 'done' : i === at && failed === null ? 'now' : ''} aria-current={i === at && failed === null ? 'step' : undefined}>
+              <span aria-hidden="true">{i + 1}</span>
+              {s}
+            </li>
+          )
+        )}
       </ol>
       {task.plan && !task.plan.rueckfrage && task.plan.kriterien.length > 0 && (
         <div>
-          <div className="muted">Akzeptanzkriterien</div>
+          <div className="muted">Geprüft wird</div>
           <ul className="criteria">
             {task.plan.kriterien.map((k) => (
               <li key={k}>{k}</li>
@@ -740,15 +767,19 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
         </div>
       )}
       <div className="task-meta">
-        <div className="muted">
-          {task.model ? `Modell ${task.model} · ` : ''}Versuch {Math.max(1, task.attempts)}
-        </div>
+        <div className="muted">Versuch {Math.max(1, task.attempts)}</div>
         <div className="muted mono">
           {fmt.format(task.tokens)} von {fmt.format(task.budget)} Token
         </div>
         <div className="meter" role="img" aria-label={`${share} Prozent des Budgets verbraucht`}>
           <div style={{ width: `${share}%`, background: share >= 80 ? 'var(--warn)' : 'var(--text-muted)' }} />
         </div>
+        {(task.model || task.plan) && (
+          <details className="tech">
+            <summary>Details</summary>
+            <span className="mono">{[task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')}</span>
+          </details>
+        )}
       </div>
       {task.workspace && <Changes task={task} />}
       {task.status === 'freigegeben' && !task.workflowId && !task.plan?.rueckfrage && (
@@ -804,9 +835,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
   return (
     <section className="changes" aria-label="Änderungen im Projekt">
       <h3>Änderungen</h3>
-      <div className="path">
-        {c.project} · {c.branch}
-      </div>
+      <div className="path">{c.project}</div>
       {c.note && <p className="muted">{c.note}</p>}
       {c.error && (
         <p className="error-text" role="alert">
@@ -949,8 +978,86 @@ function DiffView({ title, diff, truncated, onClose, onOpenFile }: { title: stri
   )
 }
 
-function Message({ who, text, color, error, rich, onKeep }: { who: string; text: string; color: string; error?: boolean; rich?: boolean; onKeep?: () => Promise<unknown> }): React.JSX.Element {
+/** Kurze Meldung im Verlauf. Technische Angaben (Stufe, Modell, Branch) stehen aufklappbar unter „Details“. */
+function NoteLine({ who, text, master }: { who: string; text: string; master: boolean }): React.JSX.Element {
+  const { main, details } = splitDetails(text)
+  return (
+    <div className="note-line">
+      <span className="dot" aria-hidden="true" style={{ background: master ? 'var(--text-muted)' : 'var(--role)' }} />
+      <span className="grow">
+        {/* „Plan steht“ braucht kein zweites „Plan“ davor. */}
+        {!main.toLowerCase().startsWith(who.toLowerCase()) && <strong>{who} </strong>}
+        {main}
+        {details.length > 0 && (
+          <details className="tech">
+            <summary>Details</summary>
+            <span className="mono">{details.join(' · ')}</span>
+          </details>
+        )}
+      </span>
+    </div>
+  )
+}
+
+/** Fehlende Claude-Anmeldung: was los ist, „Erneut versuchen“ ohne Neustart, Sprung zu Verbindungen. */
+function LoginError({ latest, onRetry, onOpenConnections }: { latest: boolean; onRetry?: () => void; onOpenConnections: () => void }): React.JSX.Element {
+  const [check, setCheck] = useState<'' | 'laeuft' | 'fehlt'>('')
+  const again = (): void => {
+    setCheck('laeuft')
+    void window.bax.health().then(
+      (h) => {
+        const claude = h.items.find((i) => i.id === 'claude')
+        if (claude?.state === 'fehlt') return setCheck('fehlt')
+        setCheck('')
+        onRetry?.()
+      },
+      () => {
+        setCheck('')
+        onRetry?.()
+      }
+    )
+  }
+  return (
+    <div className="login-error">
+      <p className="msg-text">Claude ist auf diesem Rechner nicht angemeldet. Ohne Anmeldung kann das Team nicht arbeiten.</p>
+      {latest && (
+        <>
+          <p className="muted">Die Anmeldung dauert zwei Minuten, die Anleitung steht unter Verbindungen. Danach geht es hier ohne Neustart weiter.</p>
+          <div className="change-actions">
+            <button className="btn primary" disabled={!onRetry || check === 'laeuft'} onClick={again}>
+              {check === 'laeuft' ? 'Wird geprüft' : 'Erneut versuchen'}
+            </button>
+            <button className="btn" onClick={onOpenConnections}>
+              Zu Verbindungen
+            </button>
+          </div>
+          {check === 'fehlt' && (
+            <p className="error-text" role="alert">
+              Noch nicht angemeldet. Folge den zwei Schritten unter Verbindungen und versuch es dann noch einmal.
+            </p>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function Message({ who, text, color, error, rich, login, onKeep }: { who: string; text: string; color: string; error?: boolean; rich?: boolean; login?: { latest: boolean; onRetry?: () => void; onOpenConnections: () => void }; onKeep?: () => Promise<unknown> }): React.JSX.Element {
   const [kept, setKept] = useState<'' | 'ok' | 'fehler'>('')
+  if (login)
+    return (
+      <div className="msg reply error" role="alert">
+        <span className="msg-who">
+          <span className="dot" aria-hidden="true" style={{ background: 'var(--error)' }} />
+          Anmeldung fehlt
+        </span>
+        <LoginError {...login} />
+        <details className="tech">
+          <summary>Details</summary>
+          <span className="mono">{text}</span>
+        </details>
+      </div>
+    )
   return (
     <div className={error ? 'msg reply error' : 'msg reply'} role={error ? 'alert' : undefined}>
       <span className="msg-who">

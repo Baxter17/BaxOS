@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { FolderOpen, Maximize, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react'
+import { ChevronDown, FolderOpen, Maximize, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react'
 import type { GraphData } from '../../shared/types'
 import { GraphEngine } from './graph/engine'
 import { colorVar, DEFAULTS, groupOf, groups as makeGroups, label, num, visible, type GraphSettings } from './graph/model'
@@ -18,12 +18,14 @@ interface Props {
   selected: string | null
   onSelect: (id: string | null) => void
   ref?: React.Ref<GraphHandle>
+  /** true = Suche oder Filter von außen schränken die Notizen ein. */
+  filtered?: boolean
 }
 
 /** Ab dieser Zahl an Notizen gilt das Netz nicht mehr als „fast leer“. */
 const FEW = 6
 
-export function Graph({ data, loaded, settings, onSettings, selected, onSelect, ref }: Props): React.JSX.Element {
+export function Graph({ data, loaded, settings, onSettings, selected, onSelect, ref, filtered = false }: Props): React.JSX.Element {
   const stageRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const engineRef = useRef<GraphEngine | null>(null)
@@ -134,8 +136,9 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
   }
 
   const total = shown.nodes.length
-  const empty = loaded && data.nodes.length === 0
-  const few = loaded && data.nodes.length > 0 && data.nodes.length < FEW
+  const none = loaded && data.nodes.length === 0
+  const empty = none && !filtered
+  const few = loaded && !filtered && data.nodes.length > 0 && data.nodes.length < FEW
   const filteredAway = loaded && data.nodes.length > 0 && total === 0
   const top = useMemo(
     () =>
@@ -158,11 +161,12 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
 
       {!empty && (
         <div className="gx-legend" role="group" aria-label={settings.groupBy === 'team' ? 'Teams' : 'Typen'}>
-          <div className="gx-legend-head">
-            <span>{settings.groupBy === 'team' ? 'Teams' : 'Typen'}</span>
+          <button className="gx-legend-head" aria-expanded={settings.legendOpen} onClick={() => set({ legendOpen: !settings.legendOpen })} title={settings.legendOpen ? 'Legende einklappen' : 'Legende aufklappen'}>
+            <span className="grow">{settings.groupBy === 'team' ? 'Teams' : 'Arten'}</span>
             <span className="gx-num">{num(total)}</span>
-          </div>
-          {allGroups.map((g) => {
+            <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="gx-chevron" />
+          </button>
+          {settings.legendOpen && allGroups.map((g) => {
             const off = hidden.has(g.key)
             return (
               <button key={g.key} className="gx-legend-row" aria-pressed={!off} onClick={() => toggleGroup(g.key)} title={off ? `${g.name} einblenden` : `${g.name} ausblenden`}>
@@ -175,9 +179,11 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
               </button>
             )
           })}
-          <div className="gx-legend-foot gx-num">
-            {num(shown.edges.length)} {shown.edges.length === 1 ? 'Verbindung' : 'Verbindungen'}
-          </div>
+          {settings.legendOpen && (
+            <div className="gx-legend-foot gx-num">
+              {num(shown.edges.length)} {shown.edges.length === 1 ? 'Verbindung' : 'Verbindungen'}
+            </div>
+          )}
         </div>
       )}
 
@@ -253,21 +259,22 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
             <circle cx="70" cy="58" r="2.5" className="faint-dot" />
           </svg>
           <h2>Das Gedächtnis ist noch leer</h2>
-          <p>Notizen entstehen, wenn Teams aus ihren Sitzungen lernen oder du Markdown-Dateien mit [[Verweisen]] in den Vault-Ordner legst</p>
+          <p>Notizen entstehen, wenn Teams aus ihren Sitzungen lernen oder du Notizen mit Verweisen in den Gedächtnis-Ordner legst</p>
           <button className="btn" onClick={() => void window.bax.openVault()}>
             <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
-            Vault-Ordner öffnen
+            Gedächtnis-Ordner öffnen
           </button>
         </div>
       )}
 
       {few && (
         <div className="gx-note">
-          Erst {num(data.nodes.length)} {data.nodes.length === 1 ? 'Notiz' : 'Notizen'}. Das Netz wächst mit jeder Sitzung und jedem [[Verweis]]
+          Erst {num(data.nodes.length)} {data.nodes.length === 1 ? 'Notiz' : 'Notizen'}. Das Netz wächst mit jeder Sitzung und jedem Verweis zwischen Notizen
         </div>
       )}
 
       {filteredAway && <div className="gx-note">Alle Notizen sind ausgefiltert. Blende Gruppen in der Legende wieder ein</div>}
+      {none && filtered && <div className="gx-note">Keine Notiz passt zu Suche und Filter</div>}
     </div>
   )
 }

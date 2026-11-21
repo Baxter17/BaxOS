@@ -1,47 +1,295 @@
-import { useCallback, useEffect, useState } from 'react'
+
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
+import type { HealthReport, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
+import { CONNECTOR_HINT } from './labels'
 import { PageHeader } from './ui'
 
-export function Connections(): React.JSX.Element {
+type GroupId = 'noetig' | 'empfohlen' | 'optional'
+const GROUP_LABEL: Record<GroupId, string> = { noetig: 'Nötig', empfohlen: 'Empfohlen', optional: 'Optional' }
+const GROUP_HINT: Record<GroupId, string> = {
+  noetig: 'Ohne das arbeitet kein Team.',
+  empfohlen: 'Macht den Alltag leichter: Code, Diktat, Termine, Programme.',
+  optional: 'Nur, wenn du den Dienst nutzt.'
+}
+
+/** Anleitung zur Claude-Anmeldung in zwei Schritten. */
+export const LOGIN_STEPS: [string, string][] = [
+  ['Im Terminal anmelden', 'Öffne das Programm Terminal, gib „claude auth login“ ein und drück Enter. Die Anmeldung bei Claude öffnet sich im Browser.'],
+  ['Zurück in BaxOS prüfen', 'Melde dich im Browser mit deinem Claude-Konto an und komm zurück. Klick hier auf „Erneut prüfen“. Ein Neustart ist nicht nötig.']
+]
+
+/** Bereit-Zustand je Karte für die Zusammenfassung oben. */
+interface Readiness {
+  id: string
+  group: GroupId
+  ready: boolean
+}
+
+export function Connections({ focus }: { focus?: { id: string; at: number } }): React.JSX.Element {
   const [list, setList] = useState<ConnectorInfo[] | null>(null)
   const [img, setImg] = useState<ImageStatus | null>(null)
   const [accounts, setAccounts] = useState<AccountInfo[] | null>(null)
+  const [projects, setProjects] = useState<ProjectInfo[] | null>(null)
+  const [health, setHealth] = useState<HealthReport | null>(null)
+  const [checking, setChecking] = useState(false)
+  const [voice, setVoice] = useState<VoiceStatus | null>(null)
+  const [cal, setCal] = useState<CalendarStatus | null>(null)
+  const page = useRef<HTMLDivElement>(null)
   const load = useCallback(() => {
     void window.bax.connectors().then(setList)
     void window.bax.imageStatus().then(setImg)
     void window.bax.accounts().then(setAccounts)
+    void window.bax.voiceStatus().then(setVoice)
+    void window.bax.calendarStatus().then(setCal)
+  }, [])
+  const loadProjects = useCallback(() => void window.bax.projects().then(setProjects), [])
+  const recheck = useCallback(() => {
+    setChecking(true)
+    void window.bax
+      .health()
+      .then(setHealth)
+      .finally(() => setChecking(false))
   }, [])
   const githubToken = !!list?.find((c) => c.id === 'github')?.secrets.find((x) => x.name === 'GITHUB_TOKEN')?.set
   useEffect(() => {
     load()
-    return window.bax.onImagesChanged(load)
-  }, [load])
+    loadProjects()
+    recheck()
+    const off = [window.bax.onImagesChanged(load), window.bax.onCalendarChanged(load)]
+    return () => off.forEach((f) => f())
+  }, [load, loadProjects, recheck])
+  useEffect(() => {
+    if (!focus) return
+    const t = setTimeout(() => page.current?.querySelector(`#conn-${focus.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80)
+    return () => clearTimeout(t)
+  }, [focus])
+
+  const claude = health?.items.find((i) => i.id === 'claude')
+  const git = health?.items.find((i) => i.id === 'git')
+  const chrome = list?.find((c) => c.id === 'chrome')
+  const ghIssues = list?.find((c) => c.id === 'github')
+  const others = list?.filter((c) => c.id !== 'chrome' && c.id !== 'github') ?? []
+  const imgReady = !!img && (img.provider === 'chatgpt' ? img.codexInstalled : img.provider === 'openai' ? img.openaiKey : img.provider === 'gemini' ? img.geminiKey : !img.browser[img.provider])
+  const ready: Readiness[] = [
+    { id: 'claude', group: 'noetig', ready: claude?.state === 'ok' },
+    { id: 'github', group: 'empfohlen', ready: !!projects?.length },
+    { id: 'diktat', group: 'empfohlen', ready: !!voice?.active },
+    { id: 'kalender', group: 'empfohlen', ready: !!(cal?.google || cal?.ics) },
+    { id: 'programme', group: 'empfohlen', ready: git?.state === 'ok' },
+    { id: 'bilder', group: 'optional', ready: imgReady },
+    { id: 'chrome', group: 'optional', ready: !!chrome?.enabled },
+    { id: 'konten', group: 'optional', ready: !!accounts?.some((a) => a.enabled && a.chrome) },
+    ...others.map((c) => ({ id: c.id, group: 'optional' as const, ready: c.enabled && c.ready }))
+  ]
+  const count = (g: GroupId): [number, number] => [ready.filter((r) => r.group === g && r.ready).length, ready.filter((r) => r.group === g).length]
+  const jump = (id: string): void => page.current?.querySelector(`#conn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  const secure = img?.secureStorage
 
   return (
     <>
       <PageHeader crumb="Werkzeuge / Verbindungen" title="Verbindungen" />
-      <div className="scroll">
-        {!list && (
-          <p className="muted" role="status">
-            Lädt
-          </p>
-        )}
-        {img && !img.secureStorage && (
+      <div className="scroll conn-page" ref={page}>
+        <nav className="conn-summary" aria-label="Stand der Verbindungen">
+          {(Object.keys(GROUP_LABEL) as GroupId[]).map((g) => {
+            const [done, all] = count(g)
+            const full = done === all
+            return (
+              <button key={g} className="conn-sum" onClick={() => jump(g)}>
+                <span className="dot" aria-hidden="true" style={{ background: g === 'noetig' && !full ? 'var(--warn)' : full ? 'var(--ok)' : 'var(--text-muted)' }} />
+                <span className="conn-sum-name">{GROUP_LABEL[g]}</span>
+                <span className="muted">
+                  <span className="mono">{done}</span> von <span className="mono">{all}</span> {g === 'noetig' && !full ? 'erledigt, fehlt noch' : 'bereit'}
+                </span>
+              </button>
+            )
+          })}
+        </nav>
+        {secure === false && (
           <p className="panel empty-card notice" role="alert">
             <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
             Auf diesem Rechner ist keine sichere Ablage verfügbar. Zugangsdaten lassen sich deshalb nicht speichern.
           </p>
         )}
-        {list && <GitHub tokenSet={githubToken} onChange={load} />}
+
+        <GroupHead id="noetig" count={count('noetig')} />
+        <ClaudeCard health={health} checking={checking} onRecheck={recheck} />
+
+        <GroupHead id="empfohlen" count={count('empfohlen')} />
+        {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
+        <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
         <GoogleCalendar />
-        {accounts && <Accounts accounts={accounts} onChange={load} />}
-        {img && <ImageSettings img={img} onChange={load} />}
-        {list?.map((c) => (
+        <Programs health={health} checking={checking} onRecheck={recheck} />
+
+        <GroupHead id="optional" count={count('optional')} />
+        {img && <ImageSettings img={img} onChange={load} onJump={jump} />}
+        {chrome && <Connector c={chrome} onChange={load} />}
+        {accounts && <Accounts accounts={accounts} onChange={load} onJump={jump} />}
+        {others.map((c) => (
           <Connector key={c.id} c={c} onChange={load} />
         ))}
-        <p className="muted">Zugangsdaten werden verschlüsselt im Schlüsselbund deines Systems abgelegt und nie wieder angezeigt. Lesende Aktionen laufen direkt, alles andere fragt im Master nach.</p>
+        {!list && (
+          <p className="muted" role="status">
+            Lädt
+          </p>
+        )}
+        <p className="muted conn-foot">
+          {secure === false
+            ? 'Zugangsdaten lassen sich auf diesem Rechner nicht verschlüsselt ablegen und werden deshalb nicht gespeichert. Lesende Aktionen laufen direkt, alles andere fragt im Master nach.'
+            : 'Zugangsdaten liegen verschlüsselt im Schlüsselbund deines Systems und werden nie wieder angezeigt. Lesende Aktionen laufen direkt, alles andere fragt im Master nach.'}
+        </p>
       </div>
     </>
+  )
+}
+
+function GroupHead({ id, count }: { id: GroupId; count: [number, number] }): React.JSX.Element {
+  return (
+    <div className="conn-group" id={`conn-${id}`}>
+      <h2>{GROUP_LABEL[id]}</h2>
+      <span className="muted">
+        <span className="mono">{count[0]}</span> von <span className="mono">{count[1]}</span> bereit · {GROUP_HINT[id]}
+      </span>
+    </div>
+  )
+}
+
+const STATE_TEXT = { ok: 'angemeldet', fehlt: 'nicht angemeldet', unbekannt: 'unbekannt' } as const
+
+/** Erste Karte: Claude-Anmeldung mit „Erneut prüfen“ und Anleitung in zwei Schritten. */
+function ClaudeCard({ health, checking, onRecheck }: { health: HealthReport | null; checking: boolean; onRecheck: () => void }): React.JSX.Element {
+  const c = health?.items.find((i) => i.id === 'claude')
+  const state = c?.state
+  return (
+    <article className="panel card" id="conn-claude" aria-labelledby="claude-title">
+      <div className="conn-head">
+        <h2 className="grow" id="claude-title">
+          Claude
+        </h2>
+        <span className={state === 'ok' ? 'chip ok' : state === 'fehlt' ? 'chip state-fehler' : 'chip state-wartet'}>{checking && !c ? 'wird geprüft' : state ? STATE_TEXT[state] : 'wird geprüft'}</span>
+        <button className="btn" disabled={checking} onClick={onRecheck}>
+          {checking ? 'Wird geprüft' : 'Erneut prüfen'}
+        </button>
+      </div>
+      <p className="card-text">{c?.detail ?? 'BaxOS prüft die Anmeldung bei Claude, ohne ein Modell zu benutzen.'}</p>
+      <p className="muted">Alle Teams arbeiten mit deiner Anmeldung bei Claude Code auf diesem Rechner. BaxOS hat kein eigenes Login und kein eigenes Passwort.</p>
+      {state !== 'ok' && (
+        <ol className="steps-guide" aria-label="Anmelden in zwei Schritten">
+          {LOGIN_STEPS.map(([t, d], i) => (
+            <li key={t}>
+              <span className="step-num mono" aria-hidden="true">
+                {i + 1}
+              </span>
+              <span>
+                <strong>{t}</strong>
+                <span className="muted"> {d}</span>
+              </span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </article>
+  )
+}
+
+/** Programme auf diesem Rechner, aus dem Selbsttest. */
+function Programs({ health, checking, onRecheck }: { health: HealthReport | null; checking: boolean; onRecheck: () => void }): React.JSX.Element {
+  const items = health?.items.filter((i) => i.id !== 'claude') ?? []
+  return (
+    <article className="panel card" id="conn-programme" aria-labelledby="prog-title">
+      <div className="conn-head">
+        <h2 className="grow" id="prog-title">
+          Programme auf diesem Rechner
+        </h2>
+        <button className="btn ghost" disabled={checking} onClick={onRecheck}>
+          {checking ? 'Wird geprüft' : 'Erneut prüfen'}
+        </button>
+      </div>
+      {!health && (
+        <p className="muted" role="status">
+          Wird geprüft
+        </p>
+      )}
+      <ul className="rows" aria-label="Programme">
+        {items.map((i) => (
+          <li key={i.id} className="prog-row">
+            <span className="prog-name">{i.label}</span>
+            <span className={i.state === 'ok' ? 'chip ok' : i.id === 'git' ? 'chip state-wartet' : 'chip'}>{i.state === 'ok' ? 'gefunden' : 'nicht gefunden'}</span>
+            <span className="muted grow">{i.detail}</span>
+          </li>
+        ))}
+      </ul>
+      {health?.path === 'ergaenzt' && <p className="muted">Der Suchpfad deiner Anmelde-Shell ließ sich nicht lesen. BaxOS sucht zusätzlich an den üblichen Orten.</p>}
+    </article>
+  )
+}
+
+const ROUTES: { id: VoiceRoute; label: string }[] = [
+  { id: 'auto', label: 'Automatisch' },
+  { id: 'lokal', label: 'Auf diesem Rechner' },
+  { id: 'openai', label: 'Über OpenAI' }
+]
+
+/** Diktat: welcher Weg aktiv ist, Auswahl, und ehrlich, wann der Ton das Gerät verlässt. */
+function Dictation({ voice, openaiKey, onChange }: { voice: VoiceStatus | null; openaiKey: boolean; onChange: () => void }): React.JSX.Element {
+  const [model, setModel] = useState('')
+  useEffect(() => setModel(voice?.openaiModel ?? ''), [voice?.openaiModel])
+  const set = (patch: Parameters<typeof window.bax.setVoice>[0]): void => void window.bax.setVoice(patch).then(onChange)
+  const active = voice?.active
+  return (
+    <article className="panel card" id="conn-diktat" aria-labelledby="voice-title">
+      <div className="conn-head">
+        <h2 className="grow" id="voice-title">
+          Diktat
+        </h2>
+        <span className={active ? 'chip ok' : 'chip state-wartet'}>{!voice ? 'wird geprüft' : active === 'lokal' ? 'auf diesem Rechner' : active === 'openai' ? 'über OpenAI' : 'kein Weg eingerichtet'}</span>
+      </div>
+      <p className="card-text">Im Chat und im Schnellfeld der Übersicht nimmt das Mikrofon deine Sprache auf und setzt den Text an der Cursor-Stelle ein. Gesendet wird erst, wenn du es willst.</p>
+      <div className="segment self-start wrap" role="group" aria-label="Weg der Erkennung">
+        {ROUTES.map((r) => (
+          <button key={r.id} aria-pressed={voice?.route === r.id} onClick={() => set({ route: r.id })}>
+            {r.label}
+          </button>
+        ))}
+      </div>
+      <p className="muted">
+        {voice?.route === 'lokal'
+          ? 'Erkennung mit Whisper auf diesem Rechner. Der Ton bleibt auf dem Gerät.'
+          : voice?.route === 'openai'
+            ? 'Erkennung bei OpenAI. Dabei verlässt der Ton deinen Rechner und geht an OpenAI.'
+            : 'Automatisch nimmt Whisper auf diesem Rechner, wenn es da ist. Sonst geht der Ton an OpenAI und verlässt dabei deinen Rechner.'}{' '}
+        In beiden Fällen löscht BaxOS die Aufnahme gleich nach der Erkennung.
+      </p>
+      {voice && !voice.active && (
+        <p className="notice" role="note">
+          <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
+          {voice.missing}
+        </p>
+      )}
+      <div className="secret">
+        <span className="field-label">Whisper</span>
+        <span className={voice?.whisper ? 'chip ok' : 'chip'}>{voice?.whisper ? 'gefunden' : 'nicht gefunden'}</span>
+      </div>
+      {voice?.route !== 'lokal' && (
+        <>
+          <Secret name="OPENAI_API_KEY" label="OpenAI-Schlüssel" set={openaiKey} onChange={onChange} />
+          <form
+            className="secret"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (model.trim()) set({ openaiModel: model.trim() })
+            }}
+          >
+            <label htmlFor="voice-model">Modell bei OpenAI</label>
+            <input id="voice-model" className="mono" autoComplete="off" spellCheck={false} value={model} onChange={(e) => setModel(e.target.value)} />
+            <button className="btn" type="submit" disabled={!model.trim() || model.trim() === voice?.openaiModel}>
+              Übernehmen
+            </button>
+          </form>
+          <p className="muted">Derselbe Schlüssel wie bei der Bildgenerierung über OpenAI. Sprache: Deutsch.</p>
+        </>
+      )}
+    </article>
   )
 }
 
@@ -85,7 +333,7 @@ function Secret({ name, label, set, onChange }: { name: string; label: string; s
   )
 }
 
-function Connector({ c, onChange }: { c: ConnectorInfo; onChange: () => void }): React.JSX.Element {
+function Connector({ c, onChange, nested }: { c: ConnectorInfo; onChange: () => void; nested?: boolean }): React.JSX.Element {
   const update = (patch: Parameters<typeof window.bax.updateConnector>[1]): void => void window.bax.updateConnector(c.id, patch).then(onChange)
   const teams = c.teams === 'alle' ? TEAMS.map((t) => t.id) : c.teams
   const toggleTeam = (id: TeamId): void => {
@@ -93,17 +341,20 @@ function Connector({ c, onChange }: { c: ConnectorInfo; onChange: () => void }):
     update({ teams: next.length === TEAMS.length ? 'alle' : next })
   }
   const state = !c.enabled ? 'aus' : c.ready ? 'aktiv' : 'Zugangsdaten fehlen'
+  const Box = nested ? 'section' : 'article'
   return (
-    <article className="panel card">
+    <Box className={nested ? 'conn-sub' : 'panel card'} id={nested ? undefined : `conn-${c.id}`} aria-label={c.label}>
       <div className="conn-head">
-        <h2 className="grow">{c.label}</h2>
+        {nested ? <h3 className="grow">{c.id === 'github' ? 'Issues und Pull Requests' : c.label}</h3> : <h2 className="grow">{c.label}</h2>}
         <span className={c.enabled && c.ready ? 'chip ok' : c.enabled ? 'chip state-wartet' : 'chip'}>{state}</span>
         <button className="switch" role="switch" aria-checked={c.enabled} aria-label={c.label} title={c.enabled ? 'Ausschalten' : 'Einschalten'} onClick={() => update({ enabled: !c.enabled })} />
       </div>
-      <p className="card-text">{c.hint}</p>
-      {c.secrets.map((s) => (
-        <Secret key={s.name} {...s} onChange={onChange} />
-      ))}
+      <p className="card-text">{CONNECTOR_HINT[c.id] ?? c.hint}</p>
+      {c.secrets
+        .filter((x) => !(nested && x.name === 'GITHUB_TOKEN'))
+        .map((x) => (
+          <Secret key={x.name} {...x} onChange={onChange} />
+        ))}
       <div className="team-checks" role="group" aria-label={`Teams für ${c.label}`}>
         <span className="field-label">Teams</span>
         {TEAMS.map((t) => (
@@ -112,7 +363,7 @@ function Connector({ c, onChange }: { c: ConnectorInfo; onChange: () => void }):
           </button>
         ))}
       </div>
-    </article>
+    </Box>
   )
 }
 
@@ -132,14 +383,12 @@ function TeamPills({ label, teams, onToggle }: { label: string; teams: TeamId[];
 
 const toggled = (teams: TeamId[], id: TeamId): TeamId[] => (teams.includes(id) ? teams.filter((t) => t !== id) : [...teams, id])
 
-function GitHub({ tokenSet, onChange }: { tokenSet: boolean; onChange: () => void }): React.JSX.Element {
-  const [projects, setProjects] = useState<ProjectInfo[] | null>(null)
+function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; projects: ProjectInfo[] | null; issues?: ConnectorInfo; onChange: () => void }): React.JSX.Element {
   const [repo, setRepo] = useState('')
   const [working, setWorking] = useState('')
   const [error, setError] = useState('')
   const [editor, setEditor] = useState(true)
-  const load = useCallback(() => void window.bax.projects().then(setProjects), [])
-  useEffect(load, [load])
+  const load = onChange
   useEffect(() => void window.bax.editorStatus().then((s) => setEditor(s.found)), [])
   const run = (label: string, job: () => Promise<string>): void => {
     setWorking(label)
@@ -159,23 +408,15 @@ function GitHub({ tokenSet, onChange }: { tokenSet: boolean; onChange: () => voi
   }
   const valid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo.trim())
   return (
-    <article className="panel card" aria-labelledby="gh-title">
+    <article className="panel card" id="conn-github" aria-labelledby="gh-title">
       <div className="conn-head">
         <h2 className="grow" id="gh-title">
-          GitHub
+          GitHub und Projekte
         </h2>
         <span className={projects?.length ? 'chip ok' : 'chip'}>{projects?.length ? `${projects.length} ${projects.length === 1 ? 'Projekt' : 'Projekte'}` : 'kein Projekt'}</span>
       </div>
       <p className="card-text">Verbinde ein Repo, damit das Coding-Team im Code arbeitet. Es arbeitet auf einem eigenen Branch und committet dort. Pushen und Pull Requests löst du selbst aus.</p>
-      <Secret
-        name="GITHUB_TOKEN"
-        label="Token"
-        set={tokenSet}
-        onChange={() => {
-          onChange()
-          load()
-        }}
-      />
+      <Secret name="GITHUB_TOKEN" label="Token" set={tokenSet} onChange={onChange} />
       <form
         className="secret"
         onSubmit={(e) => {
@@ -212,6 +453,7 @@ function GitHub({ tokenSet, onChange }: { tokenSet: boolean; onChange: () => voi
           ))}
         </ul>
       )}
+      {issues && <Connector c={issues} onChange={onChange} nested />}
     </article>
   )
 }
@@ -304,7 +546,7 @@ function GoogleCalendar(): React.JSX.Element {
       })
   }
   return (
-    <article className="panel card" aria-labelledby="gcal-title">
+    <article className="panel card" id="conn-kalender" aria-labelledby="gcal-title">
       <div className="conn-head">
         <h2 className="grow" id="gcal-title">
           Google Kalender
@@ -357,10 +599,10 @@ function GoogleCalendar(): React.JSX.Element {
   )
 }
 
-function Accounts({ accounts, onChange }: { accounts: AccountInfo[]; onChange: () => void }): React.JSX.Element {
+function Accounts({ accounts, onChange, onJump }: { accounts: AccountInfo[]; onChange: () => void; onJump: (id: string) => void }): React.JSX.Element {
   const chrome = accounts[0]?.chrome ?? false
   return (
-    <article className="panel card" aria-labelledby="acc-title">
+    <article className="panel card" id="conn-konten" aria-labelledby="acc-title">
       <div className="conn-head">
         <h2 className="grow" id="acc-title">
           Konten
@@ -371,7 +613,10 @@ function Accounts({ accounts, onChange }: { accounts: AccountInfo[]; onChange: (
       {!chrome && (
         <p className="notice" role="note">
           <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
-          Die Chrome-Erweiterung ist aus. Solange sie aus ist, wirken diese Konten nicht. Du schaltest sie weiter unten an.
+          <span className="grow">Konten hängen an der Chrome-Erweiterung. Solange sie aus ist, wirken sie nicht.</span>
+          <button className="btn" onClick={() => onJump('chrome')}>
+            Zur Chrome-Erweiterung
+          </button>
         </p>
       )}
       <ul className="rows" aria-label="Konten">
@@ -405,13 +650,15 @@ function AccountRow({ a, onChange }: { a: AccountInfo; onChange: () => void }): 
   )
 }
 
-function ImageSettings({ img, onChange }: { img: ImageStatus; onChange: () => void }): React.JSX.Element {
+function ImageSettings({ img, onChange, onJump }: { img: ImageStatus; onChange: () => void; onJump: (id: string) => void }): React.JSX.Element {
   const [limit, setLimit] = useState(String(img.dailyLimit))
   const set = (patch: Parameters<typeof window.bax.setImageSettings>[0]): void => void window.bax.setImageSettings(patch).then(onChange)
   return (
-    <article className="panel card">
+    <article className="panel card" id="conn-bilder" aria-labelledby="img-title">
       <div className="conn-head">
-        <h2 className="grow">Bildgenerierung</h2>
+        <h2 className="grow" id="img-title">
+          Bildgenerierung
+        </h2>
         <span className="muted">
           heute <span className="mono">{img.usedToday}</span> von <span className="mono">{img.dailyLimit}</span>
         </span>
@@ -455,8 +702,16 @@ function ImageSettings({ img, onChange }: { img: ImageStatus; onChange: () => vo
       )}
       {(['chatgpt-browser', 'gemini-browser'] as const).map((id) =>
         img.browser[id] && img.provider !== id ? (
-          <p key={id} className="muted">
-            {IMAGE_PROVIDERS[id]}: {img.browser[id].replace(' Das schaltest du unter Verbindungen an.', '')} Du schaltest das oben unter Konten und unten bei der Chrome-Erweiterung an.
+          <p key={id} className="muted conn-dep">
+            <span className="grow">
+              {IMAGE_PROVIDERS[id]} hängt an der Chrome-Erweiterung und am {id === 'chatgpt-browser' ? 'ChatGPT' : 'Gemini'}-Konto.
+            </span>
+            <button className="keep" onClick={() => onJump('chrome')}>
+              Chrome-Erweiterung
+            </button>
+            <button className="keep" onClick={() => onJump('konten')}>
+              Konten
+            </button>
           </p>
         ) : null
       )}

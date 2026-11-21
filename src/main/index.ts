@@ -30,6 +30,8 @@ import { ensureVault, Vault } from './vault'
 import { fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
 import { compactDue, compactTeam, type CompactState } from './compact'
 import { parseGeneralized } from '../shared/placeholders'
+import { importLoginPath } from './health'
+import { registerUi } from './uiIpc'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -990,7 +992,10 @@ function createWindow(): void {
 
 const isTeam = (v: unknown): v is TeamId => TEAMS.some((t) => t.id === v)
 
-void app.whenReady().then(() => {
+// Suchpfad der Anmelde-Shell übernehmen, bevor irgendein Programm gestartet wird (Start aus dem Finder).
+const loginPath = importLoginPath()
+
+void Promise.all([app.whenReady(), loginPath]).then(() => {
   for (const d of [ROOT, CHAT_DIR, WORK_DIR]) mkdirSync(d, { recursive: true })
   ensureVault(
     VAULT_DIR,
@@ -1660,6 +1665,7 @@ void app.whenReady().then(() => {
     win?.webContents.send('images:changed')
   })
 
+  registerUi({ root: ROOT, window: () => win, openaiKey: () => secrets.get('OPENAI_API_KEY'), fetch: (u, init) => net.fetch(u, init), path: loginPath })
   buildMenu()
   createWindow()
   // Nachrichten, die vor dem Neustart in der Warteschlange standen, starten jetzt.

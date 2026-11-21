@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeft, Play, Plug, Search, Send, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Mic, Network, PanelLeft, Play, Plug, Search, Send, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, teamColor, teamName, type Area } from './ui'
+import { DICTATE_EVENT, MIC_KEY_LABEL } from './Mic'
 
 export type PaletteTarget = { kind: 'area'; area: Area } | { kind: 'team'; team: TeamId } | { kind: 'card'; id: string } | { kind: 'note'; id: string } | { kind: 'sidebar' }
 
@@ -85,7 +86,9 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
       ...TEAMS.map((t) => ({ id: `team-${t.id}`, group: 'Gehe zu', label: `${t.name}-Chat`, team: t.id, hint: busy[t.id] ? 'arbeitet' : undefined, keywords: `team ${t.focus}`, run: go({ kind: 'team', team: t.id }) })),
       ...TEAMS.map((t) => ({ id: `task-${t.id}`, group: 'Aufgabe', label: `Aufgabe an ${t.name}`, icon: Send, team: t.id, hint: busy[t.id] ? 'arbeitet gerade' : undefined, keywords: 'senden auftrag', run: () => setMode({ kind: 'task', team: t.id }) })),
       ...flows.map((f) => ({ id: `flow-${f.id}`, group: 'Workflow starten', label: f.name, icon: Play, team: f.team, hint: teamName(f.team), keywords: `workflow ${f.auftrag}`, run: () => setMode({ kind: 'flow', flow: f }) })),
-      { id: 'sidebar', group: 'Darstellung', label: 'Seitenleiste ein- oder ausblenden', icon: PanelLeft, keywords: 'navigation', run: go({ kind: 'sidebar' }) }
+      { id: 'sidebar', group: 'Darstellung', label: 'Seitenleiste ein- oder ausblenden', icon: PanelLeft, keywords: 'navigation', run: go({ kind: 'sidebar' }) },
+      // Diktat im sichtbaren Eingabefeld (Chat oder Schnellfeld der Übersicht).
+      { id: 'dictate', group: 'Diktat', label: 'Diktat starten oder beenden', icon: Mic, hint: MIC_KEY_LABEL, keywords: 'mikrofon sprechen sprache aufnahme', run: () => (onClose(), setTimeout(() => window.dispatchEvent(new Event(DICTATE_EVENT)), 60)) }
     ]
     const q = norm(query.trim())
     const found = q

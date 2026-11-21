@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { CATEGORIES, type ArtifactView, type Card, type Category } from '../../shared/types'
 import { Markdown } from './Markdown'
+import { categoryFromTeam } from './labels'
 import { CARD_KIND, CARD_SOURCE, IconButton, PageHeader, plain, teamName } from './ui'
 
 const FILTERS = ['Alle', ...CATEGORIES, 'Zu prüfen']
@@ -32,6 +33,17 @@ export function Board({ focus }: { focus?: { id: string; at: number } }): React.
   }, [])
 
   useEffect(load, [load, query, filter])
+  // Ordnet die Einordnung nichts Besseres zu, gilt die Kategorie des Teams, statt die Karte doppelt prüfen zu lassen.
+  const fixed = useRef(new Set<string>())
+  useEffect(() => {
+    const old = Date.now() - 2 * 60_000
+    for (const c of all) {
+      const cat = categoryFromTeam(c)
+      if (!cat || fixed.current.has(c.id) || Date.parse(c.createdAt) > old) continue
+      fixed.current.add(c.id)
+      void window.bax.updateCard(c.id, { category: cat })
+    }
+  }, [all])
   useEffect(() => {
     if (focus) open(focus.id)
   }, [focus, open])
@@ -153,11 +165,13 @@ export function Board({ focus }: { focus?: { id: string; at: number } }): React.
               {cards.map((c) => (
                 <button key={c.id} className="panel tile" onClick={() => open(c.id)}>
                   {c.kind === 'image' ? <img src={`bax-asset://a/${c.asset}`} alt="" loading="lazy" /> : <span className="tile-kind">{c.kind === 'text' && c.text ? <span className="tile-excerpt">{plain(c.text).slice(0, 240)}</span> : CARD_KIND[c.kind]}</span>}
-                  <span className="tile-title">{c.title}</span>
+                  <span className="tile-title" title={c.title}>
+                    {c.title}
+                  </span>
                   <span className="tile-meta">
                     <span className="chip">{c.category}</span>
                     {c.review && <span className="chip state-wartet">Zu prüfen</span>}
-                    {c.team && <span className="muted">{teamName(c.team)}</span>}
+                    {c.team && teamName(c.team) !== c.category && <span className="muted">{teamName(c.team)}</span>}
                   </span>
                 </button>
               ))}
