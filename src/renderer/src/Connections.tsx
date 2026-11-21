@@ -1,22 +1,51 @@
-
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
-import { CONNECTOR_HINT, MODEL_ALIASES, validModel } from './labels'
-import { PageHeader } from './ui'
+import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
+import { InfoTip, PageHeader, Tip } from './ui'
 
 type GroupId = 'noetig' | 'empfohlen' | 'optional'
 const GROUP_LABEL: Record<GroupId, string> = { noetig: 'Nötig', empfohlen: 'Empfohlen', optional: 'Optional' }
-const GROUP_HINT: Record<GroupId, string> = {
-  noetig: 'Ohne das arbeitet kein Team.',
-  empfohlen: 'Macht den Alltag leichter: Code, Diktat, Termine, Programme.',
-  optional: 'Nur, wenn du den Dienst nutzt.'
+
+/** Zeile, die aufgeklappt werden soll: aus einem anderen Bereich angesprungen oder innerhalb der Seite. */
+const FocusCtx = createContext<{ id: string; at: number } | undefined>(undefined)
+
+/**
+ * Eine Verbindung als Zeile: Name, Zustand und die eine Aktion. Einzelheiten erst beim Aufklappen.
+ * status bleibt auch eingeklappt sichtbar: Fehler, laufende Vorgänge, Warnungen.
+ */
+function ConnRow({ id, title, tip, state, action, status, children }: { id: string; title: string; tip?: ReactNode; state?: ReactNode; action?: ReactNode; status?: ReactNode; children?: ReactNode }): React.JSX.Element {
+  const focus = useContext(FocusCtx)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (focus?.id === id) setOpen(true)
+  }, [focus, id])
+  return (
+    <section className="conn-row" id={`conn-${id}`} aria-labelledby={`conn-${id}-title`}>
+      <div className="conn-line">
+        <h3 className="conn-name" id={`conn-${id}-title`}>
+          <button type="button" className="conn-toggle" aria-expanded={open} aria-controls={`conn-${id}-body`} onClick={() => setOpen((o) => !o)}>
+            <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+            <span className="ellipsis">{title}</span>
+          </button>
+          {tip && <InfoTip text={tip} label={`Hinweis zu ${title}`} />}
+        </h3>
+        {state}
+        {action}
+      </div>
+      {status && <div className="conn-status">{status}</div>}
+      <div className="conn-body" id={`conn-${id}-body`} hidden={!open}>
+        {children}
+      </div>
+    </section>
+  )
 }
 
 /** Anleitung zur Claude-Anmeldung in zwei Schritten. */
 export const LOGIN_STEPS: [string, string][] = [
-  ['Im Terminal anmelden', 'Öffne das Programm Terminal, gib „claude auth login“ ein und drück Enter. Die Anmeldung bei Claude öffnet sich im Browser.'],
-  ['Zurück in BaxOS prüfen', 'Melde dich im Browser mit deinem Claude-Konto an und komm zurück. Klick hier auf „Erneut prüfen“. Ein Neustart ist nicht nötig.']
+  ['Im Terminal anmelden', 'Im Programm Terminal „claude auth login“ eingeben und Enter drücken. Die Anmeldung öffnet sich im Browser.'],
+  ['Zurück in BaxOS prüfen', 'Im Browser mit deinem Claude-Konto anmelden, dann hier „Erneut prüfen“. Ohne Neustart.']
 ]
 
 /** Bereit-Zustand je Karte für die Zusammenfassung oben. */
@@ -35,6 +64,8 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
   const [checking, setChecking] = useState(false)
   const [voice, setVoice] = useState<VoiceStatus | null>(null)
   const [cal, setCal] = useState<CalendarStatus | null>(null)
+  const [opened, setOpened] = useState(focus)
+  useEffect(() => setOpened(focus), [focus])
   const page = useRef<HTMLDivElement>(null)
   const load = useCallback(() => {
     void window.bax.connectors().then(setList)
@@ -83,12 +114,23 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
     ...others.map((c) => ({ id: c.id, group: 'optional' as const, ready: c.enabled && c.ready }))
   ]
   const count = (g: GroupId): [number, number] => [ready.filter((r) => r.group === g && r.ready).length, ready.filter((r) => r.group === g).length]
-  const jump = (id: string): void => page.current?.querySelector(`#conn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  const jump = (id: string): void => {
+    setOpened({ id, at: Date.now() })
+    page.current?.querySelector(`#conn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
   const secure = img?.secureStorage
 
   return (
-    <>
-      <PageHeader crumb="Werkzeuge / Verbindungen" title="Verbindungen" />
+    <FocusCtx.Provider value={opened}>
+      <PageHeader
+        crumb="Werkzeuge / Verbindungen"
+        title="Verbindungen"
+        info={
+          secure === false
+            ? 'Lesende Aktionen laufen direkt, alles andere fragt im Master nach.'
+            : 'Zugangsdaten liegen verschlüsselt im Schlüsselbund deines Systems und werden nie wieder angezeigt. Lesende Aktionen laufen direkt, alles andere fragt im Master nach.'
+        }
+      />
       <div className="scroll conn-page" ref={page}>
         <nav className="conn-summary" aria-label="Stand der Verbindungen">
           {(Object.keys(GROUP_LABEL) as GroupId[]).map((g) => {
@@ -108,39 +150,40 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
         {secure === false && (
           <p className="panel empty-card notice" role="alert">
             <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
-            Auf diesem Rechner ist keine sichere Ablage verfügbar. Zugangsdaten lassen sich deshalb nicht speichern.
+            Keine sichere Ablage auf diesem Rechner. Zugangsdaten lassen sich nicht speichern.
           </p>
         )}
 
         <GroupHead id="noetig" count={count('noetig')} />
-        <ClaudeCard health={health} checking={checking} onRecheck={recheck} />
+        <div className="panel conn-list">
+          <ClaudeCard health={health} checking={checking} onRecheck={recheck} />
+        </div>
 
         <GroupHead id="empfohlen" count={count('empfohlen')} />
-        {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
-        <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
-        <GoogleCalendar />
-        <Programs health={health} checking={checking} onRecheck={recheck} />
+        <div className="panel conn-list">
+          {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
+          <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
+          <GoogleCalendar />
+          <Programs health={health} checking={checking} onRecheck={recheck} />
+        </div>
 
         <GroupHead id="optional" count={count('optional')} />
-        {img && <ImageSettings img={img} onChange={load} onJump={jump} />}
-        <RoleModelsCard />
-        {chrome && <Connector c={chrome} onChange={load} />}
-        {accounts && <Accounts accounts={accounts} onChange={load} onJump={jump} />}
-        {others.map((c) => (
-          <Connector key={c.id} c={c} onChange={load} />
-        ))}
+        <div className="panel conn-list">
+          {img && <ImageSettings img={img} ready={imgReady} onChange={load} onJump={jump} />}
+          <RoleModelsCard />
+          {chrome && <Connector c={chrome} onChange={load} />}
+          {accounts && <Accounts accounts={accounts} onChange={load} onJump={jump} />}
+          {others.map((c) => (
+            <Connector key={c.id} c={c} onChange={load} />
+          ))}
+        </div>
         {!list && (
           <p className="muted" role="status">
             Lädt
           </p>
         )}
-        <p className="muted conn-foot">
-          {secure === false
-            ? 'Zugangsdaten lassen sich auf diesem Rechner nicht verschlüsselt ablegen und werden deshalb nicht gespeichert. Lesende Aktionen laufen direkt, alles andere fragt im Master nach.'
-            : 'Zugangsdaten liegen verschlüsselt im Schlüsselbund deines Systems und werden nie wieder angezeigt. Lesende Aktionen laufen direkt, alles andere fragt im Master nach.'}
-        </p>
       </div>
-    </>
+    </FocusCtx.Provider>
   )
 }
 
@@ -149,7 +192,7 @@ function GroupHead({ id, count }: { id: GroupId; count: [number, number] }): Rea
     <div className="conn-group" id={`conn-${id}`}>
       <h2>{GROUP_LABEL[id]}</h2>
       <span className="muted">
-        <span className="mono">{count[0]}</span> von <span className="mono">{count[1]}</span> bereit · {GROUP_HINT[id]}
+        <span className="mono">{count[0]}</span> von <span className="mono">{count[1]}</span> bereit
       </span>
     </div>
   )
@@ -178,41 +221,54 @@ function ClaudeCard({ health, checking, onRecheck }: { health: HealthReport | nu
         onRecheck()
       })
   }
+  const recheckBtn = (
+    <button className="btn ghost" disabled={checking} onClick={onRecheck}>
+      {checking ? 'Wird geprüft' : 'Erneut prüfen'}
+    </button>
+  )
   return (
-    <article className="panel card" id="conn-claude" aria-labelledby="claude-title">
-      <div className="conn-head">
-        <h2 className="grow" id="claude-title">
-          Claude
-        </h2>
-        <span className={state === 'ok' ? 'chip ok' : state === 'fehlt' ? 'chip state-fehler' : 'chip state-wartet'}>{checking && !c ? 'wird geprüft' : state ? STATE_TEXT[state] : 'wird geprüft'}</span>
-        <button className="btn ghost" disabled={checking} onClick={onRecheck}>
-          {checking ? 'Wird geprüft' : 'Erneut prüfen'}
-        </button>
-      </div>
-      <p className="card-text">{c?.detail ?? 'BaxOS prüft die Anmeldung bei Claude, ohne ein Modell zu benutzen.'}</p>
-      <p className="muted">Alle Teams arbeiten mit deiner Anmeldung bei Claude Code auf diesem Rechner. BaxOS hat kein eigenes Login und kein eigenes Passwort.</p>
-      {state !== 'ok' && (
-        <>
-          <div className="card-actions">
+    <ConnRow
+      id="claude"
+      title="Claude"
+      tip="Alle Teams arbeiten mit deiner Anmeldung bei Claude Code auf diesem Rechner. BaxOS hat kein eigenes Login und kein eigenes Passwort."
+      state={<span className={state === 'ok' ? 'chip ok' : state === 'fehlt' ? 'chip state-fehler' : 'chip state-wartet'}>{checking && !c ? 'wird geprüft' : state ? STATE_TEXT[state] : 'wird geprüft'}</span>}
+      action={
+        state === 'ok' ? (
+          recheckBtn
+        ) : (
+          <Tip text="Startet die offizielle Anmeldung von Claude Code. Sie öffnet deinen Browser, du meldest dich mit deinem Claude-Konto an.">
             <button className="btn primary" disabled={login === 'laeuft'} onClick={start}>
               {login === 'laeuft' ? 'Warte auf den Browser' : 'Bei Claude anmelden'}
             </button>
+          </Tip>
+        )
+      }
+      status={
+        (state === 'unbekannt' || login === 'laeuft' || msg) && (
+          <>
+            {state === 'unbekannt' && c && <p className="card-text">{c.detail}</p>}
             {login === 'laeuft' && (
-              <button className="btn ghost" onClick={() => void window.bax.claudeLoginCancel()}>
-                Abbrechen
-              </button>
+              <p className="muted notice" role="status">
+                <span className="dot live" aria-hidden="true" />
+                <span className="grow">Melde dich im Browser an, danach prüft BaxOS von selbst. Höchstens fünf Minuten.</span>
+                <button className="btn ghost" onClick={() => void window.bax.claudeLoginCancel()}>
+                  Abbrechen
+                </button>
+              </p>
             )}
-          </div>
-          <p className="muted">
-            {login === 'laeuft'
-              ? 'Claude Code hat die Anmeldung im Browser geöffnet. Melde dich dort an, danach prüft BaxOS von selbst. Höchstens fünf Minuten.'
-              : 'Der Knopf startet die offizielle Anmeldung von Claude Code. Sie öffnet deinen Browser, du meldest dich mit deinem Claude-Konto an, fertig.'}
-          </p>
-          {msg && (
-            <p className="error-text" role="alert">
-              {msg}
-            </p>
-          )}
+            {msg && (
+              <p className="error-text" role="alert">
+                {msg}
+              </p>
+            )}
+          </>
+        )
+      }
+    >
+      {state === 'ok' && c && <p className="card-text">{c.detail}</p>}
+      {state !== 'ok' && (
+        <>
+          <div className="card-actions">{recheckBtn}</div>
           <details className="guide">
             <summary>Lieber im Terminal anmelden</summary>
             <ol>
@@ -241,39 +297,40 @@ function ClaudeCard({ health, checking, onRecheck }: { health: HealthReport | nu
           </details>
         </>
       )}
-    </article>
+    </ConnRow>
   )
 }
 
 /** Programme auf diesem Rechner, aus dem Selbsttest. */
 function Programs({ health, checking, onRecheck }: { health: HealthReport | null; checking: boolean; onRecheck: () => void }): React.JSX.Element {
   const items = health?.items.filter((i) => i.id !== 'claude') ?? []
+  const found = items.filter((i) => i.state === 'ok').length
+  const git = items.find((i) => i.id === 'git')
+  // „Gefunden.“ und „Nicht gefunden.“ sagt schon der Zustand, der Rest des Satzes wandert in den Tooltip.
+  const rest = (d: string): string => d.replace(/^(Nicht )?[Gg]efunden\.\s*/, '')
   return (
-    <article className="panel card" id="conn-programme" aria-labelledby="prog-title">
-      <div className="conn-head">
-        <h2 className="grow" id="prog-title">
-          Programme auf diesem Rechner
-        </h2>
+    <ConnRow
+      id="programme"
+      title="Programme auf diesem Rechner"
+      tip={health?.path === 'ergaenzt' ? 'Der Suchpfad deiner Anmelde-Shell ließ sich nicht lesen. BaxOS sucht zusätzlich an den üblichen Orten.' : undefined}
+      state={!health ? <span className="chip" role="status">wird geprüft</span> : git && git.state !== 'ok' ? <span className="chip state-wartet">Git fehlt</span> : <span className="chip ok"><span className="mono">{found}</span> von <span className="mono">{items.length}</span> gefunden</span>}
+      action={
         <button className="btn ghost" disabled={checking} onClick={onRecheck}>
           {checking ? 'Wird geprüft' : 'Erneut prüfen'}
         </button>
-      </div>
-      {!health && (
-        <p className="muted" role="status">
-          Wird geprüft
-        </p>
-      )}
+      }
+      status={git && git.state !== 'ok' && <p className="card-text">{git.detail}</p>}
+    >
       <ul className="rows" aria-label="Programme">
         {items.map((i) => (
           <li key={i.id} className="prog-row">
             <span className="prog-name">{i.label}</span>
             <span className={i.state === 'ok' ? 'chip ok' : i.id === 'git' ? 'chip state-wartet' : 'chip'}>{i.state === 'ok' ? 'gefunden' : 'nicht gefunden'}</span>
-            <span className="muted grow">{i.detail}</span>
+            {rest(i.detail) && i.id !== 'git' && <InfoTip text={rest(i.detail)} label={`Hinweis zu ${i.label}`} />}
           </li>
         ))}
       </ul>
-      {health?.path === 'ergaenzt' && <p className="muted">Der Suchpfad deiner Anmelde-Shell ließ sich nicht lesen. BaxOS sucht zusätzlich an den üblichen Orten.</p>}
-    </article>
+    </ConnRow>
   )
 }
 
@@ -290,14 +347,20 @@ function Dictation({ voice, openaiKey, onChange }: { voice: VoiceStatus | null; 
   const set = (patch: Parameters<typeof window.bax.setVoice>[0]): void => void window.bax.setVoice(patch).then(onChange)
   const active = voice?.active
   return (
-    <article className="panel card" id="conn-diktat" aria-labelledby="voice-title">
-      <div className="conn-head">
-        <h2 className="grow" id="voice-title">
-          Diktat
-        </h2>
-        <span className={active ? 'chip ok' : 'chip state-wartet'}>{!voice ? 'wird geprüft' : active === 'lokal' ? 'auf diesem Rechner' : active === 'openai' ? 'über OpenAI' : 'kein Weg eingerichtet'}</span>
-      </div>
-      <p className="card-text">Im Chat und im Schnellfeld der Übersicht nimmt das Mikrofon deine Sprache auf und setzt den Text an der Cursor-Stelle ein. Gesendet wird erst, wenn du es willst.</p>
+    <ConnRow
+      id="diktat"
+      title="Diktat"
+      tip="Im Chat und im Schnellfeld setzt das Mikrofon deine Sprache als Text an der Cursor-Stelle ein. Gesendet wird erst, wenn du es willst, die Aufnahme löscht BaxOS gleich nach der Erkennung."
+      state={<span className={active ? 'chip ok' : 'chip state-wartet'}>{!voice ? 'wird geprüft' : active === 'lokal' ? 'auf diesem Rechner' : active === 'openai' ? 'über OpenAI' : 'kein Weg eingerichtet'}</span>}
+      status={
+        active === 'openai' && (
+          <p className="notice" role="note">
+            <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
+            Der Ton geht zur Erkennung an OpenAI und verlässt deinen Rechner.
+          </p>
+        )
+      }
+    >
       <div className="segment self-start wrap" role="group" aria-label="Weg der Erkennung">
         {ROUTES.map((r) => (
           <button key={r.id} aria-pressed={voice?.route === r.id} onClick={() => set({ route: r.id })}>
@@ -305,14 +368,7 @@ function Dictation({ voice, openaiKey, onChange }: { voice: VoiceStatus | null; 
           </button>
         ))}
       </div>
-      <p className="muted">
-        {voice?.route === 'lokal'
-          ? 'Erkennung mit Whisper auf diesem Rechner. Der Ton bleibt auf dem Gerät.'
-          : voice?.route === 'openai'
-            ? 'Erkennung bei OpenAI. Dabei verlässt der Ton deinen Rechner und geht an OpenAI.'
-            : 'Automatisch nimmt Whisper auf diesem Rechner, wenn es da ist. Sonst geht der Ton an OpenAI und verlässt dabei deinen Rechner.'}{' '}
-        In beiden Fällen löscht BaxOS die Aufnahme gleich nach der Erkennung.
-      </p>
+      {voice?.route !== 'openai' && <p className="muted">{voice?.route === 'lokal' ? 'Der Ton bleibt auf dem Gerät.' : 'Mit Whisper bleibt der Ton auf dem Gerät, sonst geht er an OpenAI.'}</p>}
       {voice && !voice.active && (
         <p className="notice" role="note">
           <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
@@ -325,7 +381,7 @@ function Dictation({ voice, openaiKey, onChange }: { voice: VoiceStatus | null; 
       </div>
       {voice?.route !== 'lokal' && (
         <>
-          <Secret name="OPENAI_API_KEY" label="OpenAI-Schlüssel" set={openaiKey} onChange={onChange} />
+          <Secret name="OPENAI_API_KEY" label="OpenAI-Schlüssel" tip="Derselbe Schlüssel wie bei Bildern über OpenAI." set={openaiKey} onChange={onChange} />
           <form
             className="secret"
             onSubmit={(e) => {
@@ -339,14 +395,14 @@ function Dictation({ voice, openaiKey, onChange }: { voice: VoiceStatus | null; 
               Übernehmen
             </button>
           </form>
-          <p className="muted">Derselbe Schlüssel wie bei der Bildgenerierung über OpenAI. Sprache: Deutsch.</p>
         </>
       )}
-    </article>
+    </ConnRow>
   )
 }
 
-function Secret({ name, label, set, onChange }: { name: string; label: string; set: boolean; onChange: () => void }): React.JSX.Element {
+/** Feld für einen geheimen Wert. Der Zustand steht im Chip daneben, nicht im Platzhalter. */
+function Secret({ name, label, tip, set, onChange }: { name: string; label: string; tip?: string; set: boolean; onChange: () => void }): React.JSX.Element {
   const [value, setValue] = useState('')
   const [msg, setMsg] = useState('')
   const [failed, setFailed] = useState(false)
@@ -366,8 +422,15 @@ function Secret({ name, label, set, onChange }: { name: string; label: string; s
         if (value.trim()) store(value)
       }}
     >
-      <label htmlFor={id}>{label}</label>
-      <input id={id} type={/(MCP_URL|CLIENT_ID)$/.test(name) ? 'text' : 'password'} autoComplete="off" spellCheck={false} placeholder={set ? 'gespeichert, neuer Wert ersetzt ihn' : 'noch nicht gesetzt'} value={value} onChange={(e) => setValue(e.target.value)} />
+      {tip ? (
+        <span className="field-label with-tip">
+          <label htmlFor={id}>{label}</label>
+          <InfoTip text={tip} label={`Hinweis zu ${label}`} />
+        </span>
+      ) : (
+        <label htmlFor={id}>{label}</label>
+      )}
+      <input id={id} type={/(MCP_URL|CLIENT_ID)$/.test(name) ? 'text' : 'password'} autoComplete="off" spellCheck={false} placeholder={set ? '••••••••' : undefined} aria-description={set ? 'Gespeichert, ein neuer Wert ersetzt ihn' : undefined} value={value} onChange={(e) => setValue(e.target.value)} />
       <button className="btn" type="submit" disabled={!value.trim()}>
         Speichern
       </button>
@@ -394,15 +457,21 @@ function Connector({ c, onChange, nested }: { c: ConnectorInfo; onChange: () => 
     update({ teams: next.length === TEAMS.length ? 'alle' : next })
   }
   const state = !c.enabled ? 'aus' : c.ready ? 'aktiv' : 'Zugangsdaten fehlen'
-  const Box = nested ? 'section' : 'article'
-  return (
-    <Box className={nested ? 'conn-sub' : 'panel card'} id={nested ? undefined : `conn-${c.id}`} aria-label={c.label}>
-      <div className="conn-head">
-        {nested ? <h3 className="grow">{c.id === 'github' ? 'Issues und Pull Requests' : c.label}</h3> : <h2 className="grow">{c.label}</h2>}
-        <span className={c.enabled && c.ready ? 'chip ok' : c.enabled ? 'chip state-wartet' : 'chip'}>{state}</span>
-        <button className="switch" role="switch" aria-checked={c.enabled} aria-label={c.label} title={c.enabled ? 'Ausschalten' : 'Einschalten'} onClick={() => update({ enabled: !c.enabled })} />
-      </div>
-      <p className="card-text">{CONNECTOR_HINT[c.id] ?? c.hint}</p>
+  const chip = <span className={c.enabled && c.ready ? 'chip ok' : c.enabled ? 'chip state-wartet' : 'chip'}>{state}</span>
+  const toggle = (
+    <Tip text={c.enabled ? 'Ausschalten' : 'Einschalten'}>
+      <button className="switch" role="switch" aria-checked={c.enabled} aria-label={c.label} onClick={() => update({ enabled: !c.enabled })} />
+    </Tip>
+  )
+  const hint = CONNECTOR_HINT[c.id] ?? c.hint
+  const warn = CONNECTOR_WARN[c.id] && (
+    <p className="notice" role="note">
+      <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
+      {CONNECTOR_WARN[c.id]}
+    </p>
+  )
+  const body = (
+    <>
       {c.secrets
         .filter((x) => !(nested && x.name === 'GITHUB_TOKEN'))
         .map((x) => (
@@ -416,7 +485,27 @@ function Connector({ c, onChange, nested }: { c: ConnectorInfo; onChange: () => 
           </button>
         ))}
       </div>
-    </Box>
+    </>
+  )
+  if (nested)
+    return (
+      <section className="conn-sub" aria-label={c.label}>
+        <div className="conn-head">
+          <h4 className="grow with-tip">
+            {c.id === 'github' ? 'Issues und Pull Requests' : c.label}
+            {hint && <InfoTip text={hint} label={`Hinweis zu ${c.label}`} />}
+          </h4>
+          {chip}
+          {toggle}
+        </div>
+        {warn}
+        {body}
+      </section>
+    )
+  return (
+    <ConnRow id={c.id} title={c.label} tip={hint} state={chip} action={toggle} status={warn}>
+      {body}
+    </ConnRow>
   )
 }
 
@@ -461,15 +550,30 @@ function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; p
   }
   const valid = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo.trim())
   return (
-    <article className="panel card" id="conn-github" aria-labelledby="gh-title">
-      <div className="conn-head">
-        <h2 className="grow" id="gh-title">
-          GitHub und Projekte
-        </h2>
-        <span className={projects?.length ? 'chip ok' : 'chip'}>{projects?.length ? `${projects.length} ${projects.length === 1 ? 'Projekt' : 'Projekte'}` : 'kein Projekt'}</span>
-      </div>
-      <p className="card-text">Verbinde ein Repo, damit das Coding-Team im Code arbeitet. Es arbeitet auf einem eigenen Branch und committet dort. Pushen und Pull Requests löst du selbst aus.</p>
-      <Secret name="GITHUB_TOKEN" label="Token" set={tokenSet} onChange={onChange} />
+    <ConnRow
+      id="github"
+      title="GitHub und Projekte"
+      tip="Mit einem verbundenen Repo arbeitet das Coding-Team in deinem Code, auf einem eigenen Branch. Pushen und Pull Requests löst du selbst aus."
+      state={<span className={projects?.length ? 'chip ok' : 'chip'}>{projects?.length ? `${projects.length} ${projects.length === 1 ? 'Projekt' : 'Projekte'}` : 'kein Projekt'}</span>}
+      status={
+        (working || error) && (
+          <>
+            {working && (
+              <p className="muted notice" role="status">
+                <span className="dot live" aria-hidden="true" />
+                {working}
+              </p>
+            )}
+            {error && (
+              <p className="error-text" role="alert">
+                {error}
+              </p>
+            )}
+          </>
+        )
+      }
+    >
+      <Secret name="GITHUB_TOKEN" label="Token" tip="Ohne Token klappen nur öffentliche Repos und lokale Ordner mit eigener Anmeldung. Pull Requests brauchen das Token." set={tokenSet} onChange={onChange} />
       <form
         className="secret"
         onSubmit={(e) => {
@@ -478,7 +582,7 @@ function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; p
         }}
       >
         <label htmlFor="gh-repo">Repo</label>
-        <input id="gh-repo" autoComplete="off" spellCheck={false} placeholder="owner/name" value={repo} onChange={(e) => setRepo(e.target.value)} />
+        <input id="gh-repo" autoComplete="off" spellCheck={false} placeholder="immomvp/app" value={repo} onChange={(e) => setRepo(e.target.value)} />
         <button className="btn" type="submit" disabled={!valid || !!working}>
           Repo verbinden
         </button>
@@ -486,19 +590,6 @@ function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; p
           Lokalen Ordner verbinden
         </button>
       </form>
-      {working && (
-        <p className="muted notice" role="status">
-          <span className="dot live" aria-hidden="true" />
-          {working}
-        </p>
-      )}
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
-      {!editor && <p className="muted">VS Code wurde auf diesem Rechner nicht gefunden. Installiere es oder richte den Befehl „code“ ein, dann erscheinen hier Knöpfe zum Öffnen.</p>}
-      {!tokenSet && <p className="muted">Ohne Token klappen nur öffentliche Repos und lokale Ordner mit eigener Anmeldung. Pull Requests brauchen das Token.</p>}
       {projects && projects.length > 0 && (
         <ul className="rows" aria-label="Verbundene Projekte">
           {projects.map((p) => (
@@ -507,7 +598,7 @@ function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; p
         </ul>
       )}
       {issues && <Connector c={issues} onChange={onChange} nested />}
-    </article>
+    </ConnRow>
   )
 }
 
@@ -529,9 +620,11 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
             In VS Code öffnen
           </button>
         )}
-        <button className="btn ghost" onClick={() => void window.bax.removeProject(p.id).then(onChange)} title="Trennt das Projekt von BaxOS. Auf der Platte bleibt alles">
-          Trennen
-        </button>
+        <Tip text="Trennt das Projekt von BaxOS. Auf der Platte bleibt alles.">
+          <button className="btn ghost" onClick={() => void window.bax.removeProject(p.id).then(onChange)}>
+            Trennen
+          </button>
+        </Tip>
       </div>
       <div className="path">
         {p.path}
@@ -545,7 +638,10 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
         </p>
       )}
       <div className="secret">
-        <span className="field-label">Arbeitsweise</span>
+        <span className="field-label with-tip">
+          Arbeitsweise
+          <InfoTip label="Hinweis zur Arbeitsweise" text="Eigene Arbeitskopie: jede Aufgabe bekommt eine Kopie unter ~/BaxOS/worktrees, dein Ordner und deine offenen Änderungen bleiben unberührt. Im Projektordner: das Team arbeitet direkt bei dir auf einem eigenen Branch." />
+        </span>
         <div className="segment" role="group" aria-label={`Arbeitsweise für ${p.name}`}>
           <button aria-pressed={mode === 'worktree'} onClick={() => void window.bax.updateProject(p.id, { mode: 'worktree' }).then(onChange)}>
             Eigene Arbeitskopie
@@ -555,15 +651,19 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
           </button>
         </div>
       </div>
-      <p className="muted">
-        {mode === 'worktree'
-          ? 'Jede Aufgabe bekommt eine eigene Arbeitskopie unter ~/BaxOS/worktrees. Dein Ordner, dein Branch und deine offenen Änderungen bleiben unberührt, du kannst parallel in VS Code debuggen.'
-          : 'Das Team arbeitet direkt in deinem Ordner auf einem eigenen Branch. Das geht nur, wenn dort nichts offen ist, und wechselt deinen Branch.'}
-      </p>
+      {mode === 'direkt' && (
+        <p className="notice" role="note">
+          <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
+          Wechselt deinen Branch und geht nur, wenn im Ordner nichts offen ist.
+        </p>
+      )}
       <TeamPills label={`Teams für ${p.name}`} teams={p.teams} onToggle={(id) => void window.bax.updateProject(p.id, { teams: toggled(p.teams, id) }).then(onChange)} />
       {p.allowedCommands && p.allowedCommands.length > 0 && (
         <div className="allowed">
-          <span className="field-label">Immer erlaubt</span>
+          <span className="field-label with-tip">
+            Immer erlaubt
+            <InfoTip label="Hinweis zu erlaubten Befehlen" text="Diese Befehle laufen in diesem Projekt ohne Rückfrage. Nach dem Entziehen fragt das Team wieder im Master." />
+          </span>
           <ul className="allowed-list" aria-label={`Dauerhaft erlaubte Befehle in ${p.name}`}>
             {p.allowedCommands.map((c) => (
               <li key={c}>
@@ -574,7 +674,6 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
               </li>
             ))}
           </ul>
-          <p className="muted">Diese Befehle laufen in diesem Projekt ohne Rückfrage. Entziehen heißt: beim nächsten Mal fragt das Team wieder im Master.</p>
         </div>
       )}
       {p.shadowed.length > 0 && <p className="muted">Für {p.shadowed.map((t) => TEAMS.find((x) => x.id === t)?.name).join(' und ')} gilt ein anderes Projekt weiter oben. Je Team arbeitet nur das erste.</p>}
@@ -615,15 +714,30 @@ function GoogleCalendar(): React.JSX.Element {
       })
   }
   return (
-    <article className="panel card" id="conn-kalender" aria-labelledby="gcal-title">
-      <div className="conn-head">
-        <h2 className="grow" id="gcal-title">
-          Google Kalender
-        </h2>
-        <span className={st.google ? 'chip ok' : st.ics ? 'chip state-wartet' : 'chip'}>{state}</span>
-      </div>
-      <p className="card-text">Damit siehst du deine Termine in BaxOS, und das Assistenz-Team pflegt sie für dich. Jede Änderung durch ein Team legt BaxOS dir vorher im Master vor. Zeitzone: {st.tz}.</p>
-      <Secret name="GCAL_ICS_URL" label="iCal-Adresse" set={st.ics} onChange={load} />
+    <ConnRow
+      id="kalender"
+      title="Google Kalender"
+      tip={`Du siehst deine Termine in BaxOS, das Assistenz-Team pflegt sie für dich. Jede Änderung durch ein Team legt BaxOS dir vorher im Master vor. Zeitzone: ${st.tz}.`}
+      state={<span className={st.google ? 'chip ok' : st.ics ? 'chip state-wartet' : 'chip'}>{state}</span>}
+      status={
+        (working || error) && (
+          <>
+            {working && (
+              <p className="muted notice" role="status">
+                <span className="dot live" aria-hidden="true" />
+                Warte auf die Anmeldung im Browser, höchstens 5 Minuten
+              </p>
+            )}
+            {error && (
+              <p className="error-text" role="alert">
+                {error}
+              </p>
+            )}
+          </>
+        )
+      }
+    >
+      <Secret name="GCAL_ICS_URL" label="iCal-Adresse" tip="Reicht zum Lesen. Sie ist geheim: wer sie kennt, sieht deine Termine." set={st.ics} onChange={load} />
       <Secret name="GOOGLE_CLIENT_ID" label="Client-ID" set={st.client} onChange={load} />
       <Secret name="GOOGLE_CLIENT_SECRET" label="Client-Secret" set={st.client} onChange={load} />
       <div className="secret">
@@ -636,23 +750,18 @@ function GoogleCalendar(): React.JSX.Element {
             </button>
           </>
         ) : (
-          <button className="btn" disabled={!st.client || working} onClick={connect} title={st.client ? undefined : 'Erst Client-ID und Client-Secret eintragen'}>
-            Mit Google verbinden
-          </button>
+          <>
+            <button className="btn" disabled={!st.client || working} onClick={connect} aria-describedby={st.client ? undefined : 'gcal-need'}>
+              Mit Google verbinden
+            </button>
+            {!st.client && (
+              <span className="conn-hint" id="gcal-need">
+                Erst Client-ID und Client-Secret eintragen
+              </span>
+            )}
+          </>
         )}
       </div>
-      {working && (
-        <p className="muted notice" role="status">
-          <span className="dot live" aria-hidden="true" />
-          Warte auf die Anmeldung im Browser, höchstens 5 Minuten
-        </p>
-      )}
-      {error && (
-        <p className="error-text" role="alert">
-          {error}
-        </p>
-      )}
-      {!st.client && !st.google && <p className="muted">Zum Schreiben brauchst du einen eigenen OAuth-Client. Die Anleitung unten zeigt, wie das geht.</p>}
       <details className="guide">
         <summary>Schritt für Schritt einrichten</summary>
         <ol>
@@ -664,36 +773,36 @@ function GoogleCalendar(): React.JSX.Element {
           ))}
         </ol>
       </details>
-    </article>
+    </ConnRow>
   )
 }
 
 function Accounts({ accounts, onChange, onJump }: { accounts: AccountInfo[]; onChange: () => void; onJump: (id: string) => void }): React.JSX.Element {
   const chrome = accounts[0]?.chrome ?? false
   return (
-    <article className="panel card" id="conn-konten" aria-labelledby="acc-title">
-      <div className="conn-head">
-        <h2 className="grow" id="acc-title">
-          Konten
-        </h2>
-        <span className={chrome ? 'chip ok' : 'chip state-wartet'}>{chrome ? 'Chrome an' : 'Chrome aus'}</span>
-      </div>
-      <p className="card-text">Die Teams bedienen diese Konten über die Chrome-Erweiterung in deinem angemeldeten Browser. BaxOS speichert dafür keine Passwörter. Vor jedem Veröffentlichen, Senden, Löschen oder Kaufen fragen sie dich im Master.</p>
-      {!chrome && (
-        <p className="notice" role="note">
-          <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
-          <span className="grow">Konten hängen an der Chrome-Erweiterung. Solange sie aus ist, wirken sie nicht.</span>
-          <button className="btn" onClick={() => onJump('chrome')}>
-            Zur Chrome-Erweiterung
-          </button>
-        </p>
-      )}
+    <ConnRow
+      id="konten"
+      title="Konten"
+      tip="Die Teams bedienen diese Konten über die Chrome-Erweiterung in deinem angemeldeten Browser, ohne gespeicherte Passwörter. Vor jedem Veröffentlichen, Senden, Löschen oder Kaufen fragen sie dich im Master."
+      state={<span className={chrome ? 'chip ok' : 'chip state-wartet'}>{chrome ? 'Chrome an' : 'Chrome aus'}</span>}
+      status={
+        !chrome && (
+          <p className="notice" role="note">
+            <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
+            <span className="grow">Wirken erst mit der Chrome-Erweiterung.</span>
+            <button className="btn" onClick={() => onJump('chrome')}>
+              Zur Chrome-Erweiterung
+            </button>
+          </p>
+        )
+      }
+    >
       <ul className="rows" aria-label="Konten">
         {accounts.map((a) => (
           <AccountRow key={a.id} a={a} onChange={onChange} />
         ))}
       </ul>
-    </article>
+    </ConnRow>
   )
 }
 
@@ -708,7 +817,9 @@ function AccountRow({ a, onChange }: { a: AccountInfo; onChange: () => void }): 
       <div className="conn-head">
         <h3 className="grow">{a.label}</h3>
         <span className={a.enabled && a.chrome && a.teams.length ? 'chip ok' : a.enabled ? 'chip state-wartet' : 'chip'}>{state}</span>
-        <button className="switch" role="switch" aria-checked={a.enabled} aria-label={a.label} title={a.enabled ? 'Ausschalten' : 'Einschalten'} onClick={() => update({ enabled: !a.enabled })} />
+        <Tip text={a.enabled ? 'Ausschalten' : 'Einschalten'}>
+          <button className="switch" role="switch" aria-checked={a.enabled} aria-label={a.label} onClick={() => update({ enabled: !a.enabled })} />
+        </Tip>
       </div>
       <div className="secret">
         <label htmlFor={id}>{a.id === 'chatgpt' || a.id === 'gemini' ? 'Adresse' : 'Profilname'}</label>
@@ -719,24 +830,28 @@ function AccountRow({ a, onChange }: { a: AccountInfo; onChange: () => void }): 
   )
 }
 
-function ImageSettings({ img, onChange, onJump }: { img: ImageStatus; onChange: () => void; onJump: (id: string) => void }): React.JSX.Element {
+function ImageSettings({ img, ready, onChange, onJump }: { img: ImageStatus; ready: boolean; onChange: () => void; onJump: (id: string) => void }): React.JSX.Element {
   const [limit, setLimit] = useState(String(img.dailyLimit))
   const set = (patch: Parameters<typeof window.bax.setImageSettings>[0]): void => void window.bax.setImageSettings(patch).then(onChange)
   return (
-    <article className="panel card" id="conn-bilder" aria-labelledby="img-title">
-      <div className="conn-head">
-        <h2 className="grow" id="img-title">
-          Bildgenerierung
-        </h2>
-        <span className="muted">
-          heute <span className="mono">{img.usedToday}</span> von <span className="mono">{img.dailyLimit}</span>
-        </span>
-      </div>
+    <ConnRow
+      id="bilder"
+      title="Bildgenerierung"
+      tip="Ergebnisse landen im Referenz-Board."
+      state={
+        <>
+          <span className="muted">
+            heute <span className="mono">{img.usedToday}</span> von <span className="mono">{img.dailyLimit}</span>
+          </span>
+          <span className={ready ? 'chip ok' : 'chip state-wartet'}>{ready ? IMAGE_PROVIDERS[img.provider] : 'nicht bereit'}</span>
+        </>
+      }
+    >
       <div className="segment self-start wrap" role="group" aria-label="Anbieter">
         {(Object.keys(IMAGE_PROVIDERS) as ImageProviderId[]).map((id) => {
           const blocker = id === 'chatgpt-browser' || id === 'gemini-browser' ? img.browser[id] : ''
           return (
-            <button key={id} aria-pressed={img.provider === id} disabled={!!blocker && img.provider !== id} title={blocker || undefined} onClick={() => set({ provider: id })}>
+            <button key={id} aria-pressed={img.provider === id} disabled={!!blocker && img.provider !== id} onClick={() => set({ provider: id })}>
               {IMAGE_PROVIDERS[id]}
             </button>
           )
@@ -744,28 +859,31 @@ function ImageSettings({ img, onChange, onJump }: { img: ImageStatus; onChange: 
       </div>
       {img.provider === 'chatgpt' && (
         <>
-          <p className="card-text">Nutzt dein ChatGPT-Abo über die Codex-CLI von OpenAI, ohne Kosten pro Bild, aber mit dem Bildkontingent des Abos. Führe einmalig im Terminal „codex login“ mit deinem ChatGPT-Konto aus.</p>
+          <p className="card-text">Einmalig im Terminal „codex login“ mit deinem ChatGPT-Konto ausführen.</p>
           <div className="secret">
-            <span className="field-label">Codex-CLI</span>
+            <span className="field-label with-tip">
+              Codex-CLI
+              <InfoTip label="Hinweis zur Codex-CLI" text="Nutzt das Bildkontingent deines ChatGPT-Abos über die Codex-CLI von OpenAI, ohne Kosten pro Bild." />
+            </span>
             <span className={img.codexInstalled ? 'chip ok' : 'chip state-wartet'}>{img.codexInstalled ? 'gefunden' : 'nicht gefunden'}</span>
           </div>
         </>
       )}
       {img.provider === 'openai' && (
         <>
-          <p className="card-text">Nutzt die Bild-API von OpenAI (Modell {img.openaiModel}) mit eigenem Schlüssel. Abrechnung pro Bild über dein OpenAI-Konto.</p>
-          <Secret name="OPENAI_API_KEY" label="API-Schlüssel" set={img.openaiKey} onChange={onChange} />
+          <p className="card-text">Kostet pro Bild, abgerechnet über dein OpenAI-Konto.</p>
+          <Secret name="OPENAI_API_KEY" label="API-Schlüssel" tip={`Bild-API von OpenAI, Modell ${img.openaiModel}.`} set={img.openaiKey} onChange={onChange} />
         </>
       )}
       {img.provider === 'gemini' && (
         <>
-          <p className="card-text">Nutzt die Gemini-API von Google (Modell {img.geminiModel}) mit eigenem Schlüssel aus dem Google AI Studio. Abrechnung pro Bild über dein Google-Konto.</p>
-          <Secret name="GEMINI_API_KEY" label="API-Schlüssel" set={img.geminiKey} onChange={onChange} />
+          <p className="card-text">Kostet pro Bild, abgerechnet über dein Google-Konto.</p>
+          <Secret name="GEMINI_API_KEY" label="API-Schlüssel" tip={`Schlüssel aus dem Google AI Studio, Modell ${img.geminiModel}.`} set={img.geminiKey} onChange={onChange} />
         </>
       )}
       {(img.provider === 'chatgpt-browser' || img.provider === 'gemini-browser') && (
         <p className="card-text">
-          Das Design-Team öffnet {img.provider === 'chatgpt-browser' ? 'ChatGPT' : 'Gemini'} in deinem angemeldeten Chrome, erzeugt dort die Bilder und legt sie im Board ab. Das läuft über dein Abo, dauert aber länger.
+          Das Design-Team erzeugt die Bilder in deinem angemeldeten Chrome, über dein Abo. Das dauert länger.
           {img.browser[img.provider] ? ` ${img.browser[img.provider]}` : ''}
         </p>
       )}
@@ -773,7 +891,7 @@ function ImageSettings({ img, onChange, onJump }: { img: ImageStatus; onChange: 
         img.browser[id] && img.provider !== id ? (
           <p key={id} className="muted conn-dep">
             <span className="grow">
-              {IMAGE_PROVIDERS[id]} hängt an der Chrome-Erweiterung und am {id === 'chatgpt-browser' ? 'ChatGPT' : 'Gemini'}-Konto.
+              {IMAGE_PROVIDERS[id]} braucht die Chrome-Erweiterung und das {id === 'chatgpt-browser' ? 'ChatGPT' : 'Gemini'}-Konto.
             </span>
             <button className="keep" onClick={() => onJump('chrome')}>
               Chrome-Erweiterung
@@ -798,7 +916,7 @@ function ImageSettings({ img, onChange, onJump }: { img: ImageStatus; onChange: 
           dürfen selbst Bilder erzeugen
         </span>
       </div>
-    </article>
+    </ConnRow>
   )
 }
 
@@ -818,13 +936,7 @@ function RoleModelsCard(): React.JSX.Element {
   const load = useCallback(() => void window.bax.roleModels().then(setModels), [])
   useEffect(load, [load])
   return (
-    <article className="panel card" id="conn-modelle" aria-labelledby="models-title">
-      <div className="conn-head">
-        <h2 className="grow" id="models-title">
-          Rollen und Modelle
-        </h2>
-      </div>
-      <p className="card-text">Jede Aufgabe läuft durch dieselben Rollen. Hier legst du fest, welches Claude-Modell welche Rolle übernimmt. Die Voreinstellung passt für fast alles.</p>
+    <ConnRow id="modelle" title="Rollen und Modelle" tip="Jede Aufgabe läuft durch dieselben Rollen. Hier legst du fest, welches Claude-Modell welche Rolle übernimmt. Die Voreinstellung passt für fast alles.">
       <datalist id="model-aliases">
         {MODEL_ALIASES.map((m) => (
           <option key={m} value={m} />
@@ -850,17 +962,20 @@ function RoleModelsCard(): React.JSX.Element {
                 })
               }}
             >
-              <label htmlFor={`model-${r.id}`}>{r.label}</label>
+              <span className="field-label with-tip">
+                <label htmlFor={`model-${r.id}`}>{r.label}</label>
+                <InfoTip text={r.text} label={`Hinweis zur Rolle ${r.label}`} />
+              </span>
               <input id={`model-${r.id}`} className="mono num-model" list="model-aliases" autoComplete="off" spellCheck={false} value={value} aria-invalid={bad} aria-describedby={`model-${r.id}-text`} onChange={(e) => setDraft({ ...draft, [r.id]: e.target.value })} />
               <button className="btn" type="submit" disabled={bad || value === models[r.id]}>
                 Übernehmen
               </button>
               <span className="muted grow" id={`model-${r.id}-text`}>
-                {bad ? 'Erlaubt: fable, opus, sonnet, haiku oder eine Kennung wie claude-sonnet-4-5' : msg[r.id] || r.text}
+                {bad ? 'Erlaubt: fable, opus, sonnet, haiku oder eine Kennung wie claude-sonnet-4-5' : msg[r.id]}
               </span>
             </form>
           )
         })}
-    </article>
+    </ConnRow>
   )
 }

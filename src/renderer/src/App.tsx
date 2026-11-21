@@ -13,8 +13,9 @@ import { Overview } from './Overview'
 import { Palette, type PaletteTarget } from './Palette'
 import { SkillsScreen } from './Skills'
 import { Termine } from './Termine'
-import { AREA_LABEL, fmt, Menu, type Area } from './ui'
+import { AREA_LABEL, fmt, Menu, Tip, type Area } from './ui'
 import './ui-v11.css'
+import './ui-v12.css'
 
 type Screen = { kind: 'chat'; team: TeamId } | { kind: Area }
 
@@ -180,14 +181,12 @@ export function App(): React.JSX.Element {
           </div>
         </div>
         <div className="nav-foot">
-          <button
-            className="usage"
-            onClick={() => setScreen({ kind: 'overview' })}
-            title={usage ? `${fmt.format(usage.runs)} Modell-Läufe, ${fmt.format(usage.cacheReadTokens)} Token aus dem Cache. Zur Übersicht` : 'Zur Übersicht'}
-          >
-            <span className="mono">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</span>
-            <span>Token heute</span>
-          </button>
+          <Tip text={usage ? `${fmt.format(usage.runs)} Modell-Läufe, ${fmt.format(usage.cacheReadTokens)} Token aus dem Cache. Klick öffnet die Übersicht.` : 'Klick öffnet die Übersicht.'}>
+            <button className="usage" onClick={() => setScreen({ kind: 'overview' })}>
+              <span className="mono">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</span>
+              <span>Token heute</span>
+            </button>
+          </Tip>
         </div>
       </nav>
       <main className="main">
@@ -195,7 +194,7 @@ export function App(): React.JSX.Element {
           <Chat key={t.id} team={t} hidden={!(screen.kind === 'chat' && screen.team === t.id)} busy={!!busy[t.id]} onSend={markBusy} onOpenConnections={openConnections} />
         ))}
         {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openTeam} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
-        {screen.kind === 'termine' && <Termine onOpenConnections={() => setScreen({ kind: 'connections' })} />}
+        {screen.kind === 'termine' && <Termine onOpenConnections={() => openConnections('kalender')} />}
         {screen.kind === 'memory' && <Memory />}
         {screen.kind === 'master' && <Master onOpenTeam={openTeam} />}
         {screen.kind === 'connections' && <Connections focus={connFocus} />}

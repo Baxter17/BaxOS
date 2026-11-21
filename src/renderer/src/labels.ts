@@ -66,13 +66,18 @@ export function categoryFromTeam(card: { review: boolean; category: Category; te
   return TEAM_CATEGORY[card.team] ?? null
 }
 
-/** Texte für Verbindungen ohne Technikwörter. Schlüssel: ID der Verbindung. */
+/** Texte für Verbindungen ohne Technikwörter, als Tooltip am Namen. Schlüssel: ID der Verbindung. */
 export const CONNECTOR_HINT: Record<string, string> = {
-  'meta-ads': 'Anzeigen bei Meta lesen und vorbereiten, über den offiziellen Dienst von Meta. Trag dein Zugangstoken ein und schalte die Verbindung an.',
-  lexware: 'Belege und Rechnungen in Lexware Office lesen. Lexware bietet dafür keinen eigenen Dienst, voreingestellt ist ein inoffizielles Zusatzpaket aus der Community: bitte vor dem Einschalten prüfen. Den API-Schlüssel erstellst du in Lexware Office unter den öffentlichen Schnittstellen.',
-  motion: 'Dienst für Bild- und Videogenerierung, den das Motion-Board nutzt, zum Beispiel Higgsfield. Trag Adresse und Token des Dienstes ein. Jede Generierung fragt vorher im Master nach.',
-  chrome: 'Die Teams nutzen die Claude-Erweiterung in deinem Chrome, mit deinen Anmeldungen. Erweiterung installieren und in Chrome anmelden, dann hier anschalten. Konten und Bilder im Browser hängen daran.',
-  github: 'Issues, Pull Requests und Reviews auf GitHub lesen und vorbereiten. Nutzt dasselbe Token wie die Projekte oben. Die Adresse des Dienstes ist nicht gegen GitHub geprüft.'
+  'meta-ads': 'Anzeigen bei Meta lesen und vorbereiten, über den offiziellen Dienst von Meta.',
+  lexware: 'Belege und Rechnungen in Lexware Office lesen. Den API-Schlüssel erstellst du in Lexware Office unter den öffentlichen Schnittstellen.',
+  motion: 'Dienst für Bild- und Videogenerierung im Motion-Board, zum Beispiel Higgsfield. Jede Generierung fragt vorher im Master nach.',
+  chrome: 'Die Teams nutzen die Claude-Erweiterung in deinem Chrome mit deinen Anmeldungen. Erweiterung installieren, in Chrome anmelden, dann hier anschalten.',
+  github: 'Issues, Pull Requests und Reviews lesen und vorbereiten, mit demselben Token wie die Projekte. Die Adresse des Dienstes ist nicht gegen GitHub geprüft.'
+}
+
+/** Warnungen, die sichtbar bleiben, weil ein Übersehen schadet. */
+export const CONNECTOR_WARN: Record<string, string> = {
+  lexware: 'Läuft über ein inoffizielles Zusatzpaket aus der Community. Prüf es vor dem Einschalten.'
 }
 
 // ── Ablauf einer Aufgabe ────────────────────────────────────────────────────

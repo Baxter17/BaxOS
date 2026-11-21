@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { X } from 'lucide-react'
+import { IconButton, InfoTip } from './ui'
 import { MAIN_PLACEHOLDER, placeholderLabel, placeholdersOf } from '../../shared/placeholders'
 import type { Workflow } from '../../shared/types'
 
@@ -40,12 +41,12 @@ export function FlowForm({ flow, initial, onSubmit, onClose }: { flow: Workflow;
         }}
       >
         <div className="diff-head flush">
-          <h2 id="flow-title">Workflow „{flow.name}“ starten</h2>
-          <button type="button" className="icon-btn" aria-label="Schließen" title="Schließen (Esc)" onClick={onClose}>
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <h2 id="flow-title" className="grow with-tip">
+            Workflow „{flow.name}“ starten
+            <InfoTip label="Hinweis zu leeren Feldern" text="Leere Felder füllt das Team selbst sinnvoll." />
+          </h2>
+          <IconButton icon={X} label="Schließen" tip="Schließen (Esc)" onClick={onClose} />
         </div>
-        <p className="muted">Der Workflow braucht diese Angaben. Leere Felder füllt das Team selbst sinnvoll.</p>
         {fields.map((f, i) => (
           <label key={f}>
             {placeholderLabel(f)}

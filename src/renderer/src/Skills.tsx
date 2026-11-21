@@ -4,7 +4,7 @@ import { TEAMS, type SkillInfo, type Suggestion, type TeamId, type Workflow } fr
 import { lineDiff, outcomeText } from '../../shared/diff'
 import { placeholderLabel } from '../../shared/placeholders'
 import { Markdown, stripFrontmatter } from './Markdown'
-import { AutoTextarea, PageHeader, teamName as nameOf } from './ui'
+import { AutoTextarea, InfoTip, PageHeader, teamName as nameOf } from './ui'
 import './skills.css'
 
 const teamName = (id: string): string => (id === 'lernen' ? 'Lernmaterial' : nameOf(id))
@@ -39,7 +39,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
             {open.length > 0 && <span className="count">{open.length}</span>}
           </div>
           {!sugs && loading}
-          {sugs && open.length === 0 && <p className="card-text muted">Keine offenen Vorschläge. Neue und geänderte Skills erscheinen hier, bevor sie gelten.</p>}
+          {sugs && open.length === 0 && <p className="card-text muted">Keine offenen Vorschläge, neue und geänderte Skills erscheinen hier, bevor sie gelten.</p>}
           {open.map((s) => (
             <SuggestionRow key={s.id} s={s} onDone={load} />
           ))}
@@ -48,7 +48,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
         <section className="panel card">
           <h2>Skills der Teams</h2>
           {!skills && loading}
-          {skills?.length === 0 && <p className="card-text muted">Noch keine Skills. Sie entstehen, wenn ein Team ein wiederholbares Vorgehen erarbeitet oder du einen Vorschlag übernimmst.</p>}
+          {skills?.length === 0 && <p className="card-text muted">Noch keine Skills, sie entstehen aus wiederholbaren Abläufen der Teams.</p>}
           {skills?.map((s) => (
             <SkillRow key={`${s.team}/${s.slug}`} skill={s} onDone={load} />
           ))}
@@ -57,7 +57,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
         <section className="panel card">
           <h2>Workflows</h2>
           {!flows && loading}
-          {flows?.length === 0 && <p className="card-text muted">Noch keine Workflows. Nach einer freigegebenen Aufgabe kannst du ihren Ablauf im Chat als Workflow speichern.</p>}
+          {flows?.length === 0 && <p className="card-text muted">Noch keine Workflows, du speicherst sie im Chat nach einer freigegebenen Aufgabe.</p>}
           {flows?.map((w) => (
             <FlowRow key={w.id} flow={w} onOpenTeam={onOpenTeam} />
           ))}
@@ -296,7 +296,7 @@ function FlowRow({ flow, onOpenTeam }: { flow: Workflow; onOpenTeam: (team: Team
             key={f}
             className="grow"
             aria-label={fields.length ? placeholderLabel(f) : 'Eingabe für diesen Lauf'}
-            placeholder={fields.length ? placeholderLabel(f) : 'Eingabe für diesen Lauf, z. B. Thema oder Datei'}
+            placeholder={fields.length ? placeholderLabel(f) : 'Thema'}
             value={values[f] ?? ''}
             onChange={(e) => setValues({ ...values, [f]: e.target.value })}
           />
@@ -322,8 +322,10 @@ function Learn(): React.JSX.Element {
   useEffect(() => window.bax.onLearnStatus(setStatus), [])
   return (
     <section className="panel card">
-      <h2>Aus Videos und Texten lernen</h2>
-      <p className="card-text muted">Füge ein Transkript ein oder wähle eine Datei. Daraus entsteht eine Notiz im Gedächtnis und, wenn ein Vorgehen beschrieben wird, ein Skill-Vorschlag. Video- und Audiodateien brauchen das Programm „whisper“ auf diesem Rechner.</p>
+      <h2 className="with-tip">
+        Aus Videos und Texten lernen
+        <InfoTip label="Hinweis zum Lernen" text="Aus Transkript oder Datei entsteht eine Notiz im Gedächtnis und, wenn ein Vorgehen beschrieben ist, ein Skill-Vorschlag. Video und Audio brauchen Whisper auf diesem Rechner." />
+      </h2>
       <div className="flow-run">
         <select aria-label="Ziel" value={team} onChange={(e) => setTeam(e.target.value as TeamId | 'shared')}>
           <option value="shared">Alle Teams</option>
@@ -333,7 +335,7 @@ function Learn(): React.JSX.Element {
             </option>
           ))}
         </select>
-        <input className="grow" aria-label="Titel" placeholder="Titel, z. B. Name des Videos" value={title} onChange={(e) => setTitle(e.target.value)} />
+        <input className="grow" aria-label="Titel" placeholder="Titel" value={title} onChange={(e) => setTitle(e.target.value)} />
         <button className="btn" onClick={() => void window.bax.learnFile(team).then((m) => m && setStatus(m))}>
           Datei wählen
         </button>

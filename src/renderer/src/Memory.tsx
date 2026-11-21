@@ -4,6 +4,7 @@ import { X } from 'lucide-react'
 import type { GraphData, Note, NoteMeta } from '../../shared/types'
 import { Graph, type GraphHandle } from './Graph'
 import { colorVar, filterNotes, isArchived, label, loadSettings, noteDate, saveSettings, TEAM_LABEL, TYPE_LABEL, type GraphSettings } from './graph/model'
+import { Tip } from './ui'
 import './graph.css'
 
 export function Memory(): React.JSX.Element {
@@ -106,7 +107,7 @@ export function Memory(): React.JSX.Element {
         </button>
       </header>
       <div className="mem-filter" role="search" aria-label="Notizen filtern">
-        <input type="search" className="mem-search" aria-label="Notizen durchsuchen, auch im Netz" placeholder="Suchen in Titel und Text" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <input type="search" className="mem-search" aria-label="Notizen durchsuchen, auch im Netz" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
         <select aria-label="Team" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
           <option value="">Alle Teams</option>
           {teamKeys.map((t) => (
@@ -123,9 +124,11 @@ export function Memory(): React.JSX.Element {
             </option>
           ))}
         </select>
-        <button className="pill" aria-pressed={archive} onClick={() => setArchive((a) => !a)} title="Archivierte Notizen sind zusammengefasst und standardmäßig ausgeblendet">
-          Archiv zeigen{archivedCount ? ` (${archivedCount})` : ''}
-        </button>
+        <Tip text="Archivierte Notizen sind zusammengefasst und sonst ausgeblendet.">
+          <button className="pill" aria-pressed={archive} onClick={() => setArchive((a) => !a)}>
+            Archiv zeigen{archivedCount ? ` (${archivedCount})` : ''}
+          </button>
+        </Tip>
         {filtered && (
           <>
             <span className="muted mono">
@@ -182,9 +185,11 @@ export function Memory(): React.JSX.Element {
                     {label('team', note.team)} · {label('type', note.type)}
                     {noteDate(note) ? ` · ${noteDate(note)}` : ''}
                   </span>
-                  <button className="gx-icon" onClick={() => setId(null)} aria-label="Notiz schließen" title="Schließen">
-                    <X size={16} strokeWidth={1.5} />
-                  </button>
+                  <Tip text="Schließen">
+                    <button className="gx-icon" onClick={() => setId(null)} aria-label="Notiz schließen">
+                      <X size={16} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  </Tip>
                 </div>
                 <h2 className="mem-detail-title">{note.title}</h2>
                 <div className="mem-item-path mono">{note.id}</div>
@@ -215,8 +220,9 @@ function LinkRow({ label: heading, ids, titles, onPick }: { label: string; ids: 
           const known = titles.has(l)
           return (
             <li key={l}>
-              <button className="mem-link" onClick={() => onPick(l)} disabled={!known} title={known ? undefined : 'Diese Notiz gibt es noch nicht'}>
+              <button className="mem-link" onClick={() => onPick(l)} disabled={!known}>
                 {titles.get(l) ?? l}
+                {!known && <span className="muted"> · fehlt noch</span>}
               </button>
             </li>
           )

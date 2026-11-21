@@ -4,6 +4,7 @@ import type { GraphData } from '../../shared/types'
 import { GraphEngine } from './graph/engine'
 import { colorVar, DEFAULTS, groupOf, groups as makeGroups, label, num, visible, type GraphSettings } from './graph/model'
 import { Panel } from './graph/Panel'
+import { Tip } from './ui'
 import './graph.css'
 
 export interface GraphHandle {
@@ -161,7 +162,7 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
 
       {!empty && (
         <div className="gx-legend" role="group" aria-label={settings.groupBy === 'team' ? 'Teams' : 'Typen'}>
-          <button className="gx-legend-head" aria-expanded={settings.legendOpen} onClick={() => set({ legendOpen: !settings.legendOpen })} title={settings.legendOpen ? 'Legende einklappen' : 'Legende aufklappen'}>
+          <button className="gx-legend-head" aria-expanded={settings.legendOpen} onClick={() => set({ legendOpen: !settings.legendOpen })}>
             <span className="grow">{settings.groupBy === 'team' ? 'Teams' : 'Arten'}</span>
             <span className="gx-num">{num(total)}</span>
             <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="gx-chevron" />
@@ -169,7 +170,7 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
           {settings.legendOpen && allGroups.map((g) => {
             const off = hidden.has(g.key)
             return (
-              <button key={g.key} className="gx-legend-row" aria-pressed={!off} onClick={() => toggleGroup(g.key)} title={off ? `${g.name} einblenden` : `${g.name} ausblenden`}>
+              <button key={g.key} className="gx-legend-row" aria-pressed={!off} onClick={() => toggleGroup(g.key)}>
                 <span className={off ? 'gx-dot off' : 'gx-dot'} style={{ '--c': `var(${g.colorVar})` } as React.CSSProperties} aria-hidden="true" />
                 <span className="gx-legend-text">
                   <span className="gx-legend-name">{g.name}</span>
@@ -198,20 +199,28 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
             </button>
           </div>
           <div className="gx-tools" role="group" aria-label="Ansicht">
-            <button className="gx-icon" onClick={() => engineRef.current?.zoomBy(0.8)} aria-label="Verkleinern" title="Verkleinern">
-              <ZoomOut size={16} strokeWidth={1.5} />
-            </button>
-            <button className="gx-icon" onClick={() => engineRef.current?.zoomBy(1.25)} aria-label="Vergrößern" title="Vergrößern">
-              <ZoomIn size={16} strokeWidth={1.5} />
-            </button>
-            <button className="gx-icon" onClick={() => engineRef.current?.fit()} aria-label="Einpassen" title="Einpassen">
-              <Maximize size={16} strokeWidth={1.5} />
-            </button>
+            <Tip text="Verkleinern">
+              <button className="gx-icon" onClick={() => engineRef.current?.zoomBy(0.8)} aria-label="Verkleinern">
+                <ZoomOut size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tip>
+            <Tip text="Vergrößern">
+              <button className="gx-icon" onClick={() => engineRef.current?.zoomBy(1.25)} aria-label="Vergrößern">
+                <ZoomIn size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tip>
+            <Tip text="Einpassen">
+              <button className="gx-icon" onClick={() => engineRef.current?.fit()} aria-label="Einpassen">
+                <Maximize size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tip>
           </div>
           {!settings.panelOpen && (
-            <button className="gx-icon gx-boxed" onClick={() => set({ panelOpen: true })} aria-label="Einstellungen öffnen" aria-expanded={false} title="Einstellungen">
-              <SlidersHorizontal size={16} strokeWidth={1.5} />
-            </button>
+            <Tip text="Einstellungen öffnen">
+              <button className="gx-icon gx-boxed" onClick={() => set({ panelOpen: true })} aria-label="Einstellungen öffnen" aria-expanded={false}>
+                <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tip>
           )}
         </div>
       )}
@@ -259,17 +268,18 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
             <circle cx="70" cy="58" r="2.5" className="faint-dot" />
           </svg>
           <h2>Das Gedächtnis ist noch leer</h2>
-          <p>Notizen entstehen, wenn Teams aus ihren Sitzungen lernen oder du Notizen mit Verweisen in den Gedächtnis-Ordner legst</p>
-          <button className="btn" onClick={() => void window.bax.openVault()}>
-            <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
-            Gedächtnis-Ordner öffnen
-          </button>
+          <Tip text="Notizen entstehen, wenn Teams aus ihren Sitzungen lernen oder du Notizen mit Verweisen in diesen Ordner legst.">
+            <button className="btn" onClick={() => void window.bax.openVault()}>
+              <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+              Gedächtnis-Ordner öffnen
+            </button>
+          </Tip>
         </div>
       )}
 
       {few && (
         <div className="gx-note">
-          Erst {num(data.nodes.length)} {data.nodes.length === 1 ? 'Notiz' : 'Notizen'}. Das Netz wächst mit jeder Sitzung und jedem Verweis zwischen Notizen
+          Erst {num(data.nodes.length)} {data.nodes.length === 1 ? 'Notiz' : 'Notizen'}
         </div>
       )}
 

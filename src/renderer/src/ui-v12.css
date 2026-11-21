@@ -1,0 +1,84 @@
+/*
+ * BaxOS 0.12: Ruhe. Tooltips statt Erklärtexten, Verbindungen als eingeklappte Zeilen, Abstände nachgezogen.
+ * Nur Tokens aus tokens.css. Kontrast: --text-soft auf --surface-raised 10,2:1, --text-muted auf --surface 6,2:1.
+ */
+
+/* ── Tooltip ───────────────────────────────────────────────────────────── */
+.tooltip {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 1000;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-m);
+  background: var(--surface-raised);
+  border: 1px solid var(--border-strong);
+  color: var(--text-soft);
+  font-size: 12px;
+  line-height: 1.45;
+  font-weight: 400;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--fast) var(--ease);
+}
+.tooltip[data-open='true'] { visibility: visible; opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .tooltip { transition: none; } }
+
+/* Info-Zeichen: 16 px gedämpft, Klickfläche 20 × 20 */
+.tip-info { flex: none; width: 20px; height: 20px; display: inline-grid; place-items: center; border-radius: var(--radius-s); color: var(--text-muted); vertical-align: middle; transition: color var(--fast) var(--ease), background-color var(--fast) var(--ease); }
+.tip-info:hover, .tip-info[aria-describedby]:focus-visible { color: var(--text-soft); background: var(--surface-raised); }
+.tip-info svg { display: block; }
+.with-tip { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+
+/* ── Verbindungen: Gruppen als Listen, Zeilen eingeklappt ──────────────── */
+.conn-page { gap: var(--space-2); }
+.conn-page .conn-group { padding-top: var(--space-4); }
+.conn-page .conn-group:first-of-type { padding-top: var(--space-2); }
+.conn-list { display: flex; flex-direction: column; padding: 0 var(--space-4); }
+.conn-row { display: flex; flex-direction: column; scroll-margin-top: var(--space-2); }
+.conn-row + .conn-row { border-top: 1px solid var(--border); }
+.conn-line { display: flex; align-items: center; gap: var(--space-2); min-height: 48px; padding: var(--space-2) 0; }
+.conn-toggle { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control); min-width: 0; padding: 0 var(--space-2) 0 var(--space-1); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-m); color: var(--text); font-weight: 500; text-align: left; transition: background-color var(--fast) var(--ease); }
+.conn-toggle:hover { background: var(--surface-raised); }
+.conn-toggle svg { flex: none; color: var(--text-muted); transition: transform var(--fast) var(--ease); }
+.conn-toggle[aria-expanded='false'] svg { transform: rotate(-90deg); }
+.conn-line .chip { flex: none; }
+.conn-body { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 0 var(--space-4) var(--space-6); }
+.conn-body[hidden] { display: none; }
+.conn-status { display: flex; flex-direction: column; gap: var(--space-2); padding: 0 0 var(--space-3) var(--space-6); }
+.conn-body .conn-sub { padding-top: var(--space-3); }
+.conn-body .guide { padding-top: var(--space-2); }
+.conn-body .rows .prog-row:first-child, .conn-body .rows .row-item:first-child { border-top: 0; padding-top: 0; }
+.conn-hint { font-size: 12px; color: var(--text-muted); }
+@media (max-width: 1000px) {
+  .conn-body, .conn-status { padding-left: 0; }
+  .conn-line { flex-wrap: wrap; }
+}
+
+/* ── Übersicht und Chat: weniger Text, dichter ─────────────────────────── */
+.start-steps li { gap: var(--space-1); }
+.ov-empty { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.login-error { gap: var(--space-3); }
+.chat-start-focus { padding-left: 22px; }
+.conn-name { margin: 0; flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-1); font-size: 13px; font-weight: 500; }
+.conn-sub h4 { margin: 0; font-size: 13px; font-weight: 500; }
+.conn-line .chip { align-self: center; }
+.secret .field-label.with-tip label, .secret .field-label.with-tip { color: var(--text-soft); }
+.secret .field-label.with-tip label { width: auto; flex: none; }
+.secret .field-label.with-tip { display: inline-flex; align-items: center; gap: var(--space-1); }
+.conn-group { padding-bottom: 0; }
+.title-row { display: flex; align-items: center; gap: var(--space-2); }
+.conn-body .chip, .conn-status .chip { align-self: center; }
+.secret .field-label.with-tip { width: auto; min-width: 128px; }
+.role-row .field-label.with-tip { min-width: 168px; }
+@media (max-width: 1000px) {
+  .secret .field-label.with-tip { min-width: 112px; }
+  .role-row .field-label.with-tip { min-width: 152px; }
+}
+.board-bar .tip-info, .header .tip-info { align-self: center; }

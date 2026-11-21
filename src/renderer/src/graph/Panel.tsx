@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { ChevronDown, RotateCcw, Search, X } from 'lucide-react'
 import { num, type GraphSettings, type Group } from './model'
+import { Tip } from '../ui'
 
 interface Props {
   settings: GraphSettings
@@ -23,12 +24,16 @@ export function Panel(p: Props): React.JSX.Element {
     <aside className="gx-panel" aria-label="Netz-Einstellungen">
       <div className="gx-panel-head">
         <span className="gx-panel-title">Einstellungen</span>
-        <button className="gx-icon" onClick={p.onReset} aria-label="Einstellungen zurücksetzen" title="Zurücksetzen">
-          <RotateCcw size={16} strokeWidth={1.5} />
-        </button>
-        <button className="gx-icon" onClick={p.onClose} aria-label="Einstellungen schließen" title="Schließen">
-          <X size={16} strokeWidth={1.5} />
-        </button>
+        <Tip text="Zurücksetzen">
+          <button className="gx-icon" onClick={p.onReset} aria-label="Einstellungen zurücksetzen">
+            <RotateCcw size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </Tip>
+        <Tip text="Schließen">
+          <button className="gx-icon" onClick={p.onClose} aria-label="Einstellungen schließen">
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </Tip>
       </div>
       <div className="gx-panel-body">
         <Section title="Filter">

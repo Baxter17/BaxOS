@@ -3,7 +3,7 @@ import { X } from 'lucide-react'
 import { CATEGORIES, type ArtifactView, type Card, type Category } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { categoryFromTeam } from './labels'
-import { CARD_KIND, CARD_SOURCE, IconButton, PageHeader, plain, teamName } from './ui'
+import { CARD_KIND, CARD_SOURCE, IconButton, InfoTip, PageHeader, plain, teamName } from './ui'
 
 const FILTERS = ['Alle', ...CATEGORIES, 'Zu prüfen']
 const isUrl = (s: string): boolean => /^https?:\/\/\S+$/i.test(s.trim())
@@ -137,7 +137,8 @@ export function Board({ focus }: { focus?: { id: string; at: number } }): React.
             }}
           >
             <input type="search" className="search" aria-label="Board durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <input className="grow" aria-label="Link oder Text hinzufügen" placeholder="Link oder Text einfügen, Bilder hierher ziehen" value={draft} onChange={(e) => setDraft(e.target.value)} />
+            <input className="grow" aria-label="Link oder Text hinzufügen" placeholder="https://immomvp.de oder ein Text" value={draft} onChange={(e) => setDraft(e.target.value)} />
+            <InfoTip label="Hinweis zu Bildern" text="Bilder ziehst du auf diese Fläche oder fügst sie mit Einfügen ein." />
             <button className="btn primary" type="submit" disabled={!draft.trim() || adding}>
               {adding ? 'Fügt hinzu' : 'Hinzufügen'}
             </button>
@@ -159,7 +160,7 @@ export function Board({ focus }: { focus?: { id: string; at: number } }): React.
               Lädt
             </p>
           ) : cards.length === 0 ? (
-            <p className="panel empty-card">{filtered ? 'Keine Karten zu dieser Suche oder Kategorie.' : 'Noch keine Karten. Zieh Bilder hierher, füge einen Link ein oder lass ein Team ein Artifact speichern.'}</p>
+            <p className="panel empty-card">{filtered ? 'Keine Karten zu dieser Suche oder Kategorie.' : 'Noch keine Karten, zieh Bilder hierher oder füg oben einen Link ein.'}</p>
           ) : (
             <div className="grid">
               {cards.map((c) => (
@@ -209,7 +210,6 @@ function Detail({ card, onRemoved }: { card: Card; onRemoved: () => void }): Rea
         )}
         {card.kind === 'url' && (
           <div className="empty">
-            <p>Links öffnen sich im Browser.</p>
             <a href={card.url} target="_blank" rel="noreferrer">
               {card.url}
             </a>
@@ -251,8 +251,8 @@ function Detail({ card, onRemoved }: { card: Card; onRemoved: () => void }): Rea
           </button>
         )}
         <label>
-          Tags, mit Komma getrennt
-          <input value={tags} onChange={(e) => setTags(e.target.value)} onBlur={() => save({ tags: tags.split(',') })} />
+          Tags
+          <input value={tags} placeholder="Fassade, Nacht" onChange={(e) => setTags(e.target.value)} onBlur={() => save({ tags: tags.split(',') })} />
         </label>
         <label>
           Notiz

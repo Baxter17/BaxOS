@@ -1,26 +1,164 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject, type TextareaHTMLAttributes } from 'react'
-import { Check, type LucideIcon } from 'lucide-react'
+import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type TextareaHTMLAttributes } from 'react'
+import { createPortal } from 'react-dom'
+import { Check, Info, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
+import { placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 
 /** Einheitliche Kopfzeile: Pfad, Titel, rechts die Aktionen des Bereichs. */
-export function PageHeader({ crumb, title, children }: { crumb: string; title: string; children?: ReactNode }): React.JSX.Element {
+export function PageHeader({ crumb, title, info, children }: { crumb: string; title: string; info?: ReactNode; children?: ReactNode }): React.JSX.Element {
   return (
     <header className="header">
       <div className="grow">
         <div className="crumb">{crumb}</div>
-        <h1 className="title">{title}</h1>
+        {info ? (
+          <div className="title-row">
+            <h1 className="title">{title}</h1>
+            <InfoTip text={info} label={`Hinweis zu ${title}`} side="bottom" />
+          </div>
+        ) : (
+          <h1 className="title">{title}</h1>
+        )}
       </div>
       {children && <div className="header-actions">{children}</div>}
     </header>
   )
 }
 
-/** Schaltfläche nur mit Symbol: Beschriftung für Vorleser und Tooltip kommen aus demselben Text. */
-export function IconButton({ icon: Icon, label, className, ...rest }: { icon: LucideIcon; label: string } & ButtonHTMLAttributes<HTMLButtonElement>): React.JSX.Element {
+/** Schaltfläche nur mit Symbol: Beschriftung für Vorleser und Tooltip kommen aus demselben Text, tip ergänzt ihn. */
+export function IconButton({ icon: Icon, label, tip, className, ...rest }: { icon: LucideIcon; label: string; tip?: string } & ButtonHTMLAttributes<HTMLButtonElement>): React.JSX.Element {
   return (
-    <button type="button" className={className ?? 'icon-btn'} aria-label={label} title={label} {...rest}>
-      <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
-    </button>
+    <Tip text={tip ?? label}>
+      <button type="button" className={className ?? 'icon-btn'} aria-label={label} {...rest}>
+        <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+      </button>
+    </Tip>
+  )
+}
+
+type TipChild = ReactElement<{
+  'aria-describedby'?: string
+  'aria-label'?: string
+  onMouseEnter?: (e: ReactMouseEvent<HTMLElement>) => void
+  onMouseLeave?: (e: ReactMouseEvent<HTMLElement>) => void
+  onFocus?: (e: ReactFocusEvent<HTMLElement>) => void
+  onBlur?: (e: ReactFocusEvent<HTMLElement>) => void
+  onClick?: (e: ReactMouseEvent<HTMLElement>) => void
+  onKeyDown?: (e: ReactKeyboardEvent<HTMLElement>) => void
+}>
+
+/**
+ * Tooltip an einem vorhandenen, per Tastatur erreichbaren Element (Knopf, Chip, Schalter).
+ * Erscheint beim Überfahren nach kurzer Verzögerung und beim Tastaturfokus sofort, verschwindet mit Esc,
+ * beim Verlassen und beim Klick. Der Text hängt über aria-describedby am Auslöser; gleicht er dessen
+ * aria-label, bleibt es bei der Benennung, damit Vorleser nichts doppelt sagen.
+ * toggle: ein Klick öffnet und schließt (für das Info-Zeichen).
+ * describe={false}: nur sehend, wenn der Text nichts zur Benennung hinzufügt (etwa ein Kürzel aus aria-keyshortcuts).
+ */
+export function Tip({ text, children, side = 'top', toggle = false, describe = true }: { text: ReactNode; children: TipChild; side?: Side; toggle?: boolean; describe?: boolean }): React.JSX.Element {
+  const id = useId()
+  const [open, setOpen] = useState(false)
+  const [pos, setPos] = useState<Placement | null>(null)
+  const anchor = useRef<HTMLElement | null>(null)
+  const box = useRef<HTMLDivElement>(null)
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const clear = (): void => clearTimeout(timer.current)
+  const show = useCallback((el: HTMLElement, delay: number) => {
+    anchor.current = el
+    clearTimeout(timer.current)
+    if (delay) timer.current = setTimeout(() => setOpen(true), delay)
+    else setOpen(true)
+  }, [])
+  const hide = useCallback((delay = 0) => {
+    clearTimeout(timer.current)
+    if (delay) timer.current = setTimeout(() => setOpen(false), delay)
+    else setOpen(false)
+  }, [])
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  // Platz messen, sobald der Tooltip offen ist, und beim Scrollen mitziehen. Ist der Auslöser weg, schließt er.
+  const place = useCallback(() => {
+    const el = anchor.current
+    const a = el?.getBoundingClientRect()
+    const t = box.current?.getBoundingClientRect()
+    if (!el?.isConnected || !a || !t || a.bottom < 0 || a.top > window.innerHeight) return setOpen(false)
+    setPos(placeTip(a, t, { width: window.innerWidth, height: window.innerHeight }, side))
+  }, [side])
+  useLayoutEffect(() => {
+    if (!open) return setPos(null)
+    place()
+  }, [open, place, text])
+  useEffect(() => {
+    if (!open) return
+    const esc = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', esc, true)
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('keydown', esc, true)
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open, place])
+
+  const p = children.props
+  const same = !describe || (typeof text === 'string' && text === p['aria-label'])
+  const trigger = cloneElement(children, {
+    'aria-describedby': same ? p['aria-describedby'] : [p['aria-describedby'], id].filter(Boolean).join(' '),
+    onMouseEnter: (e) => {
+      p.onMouseEnter?.(e)
+      show(e.currentTarget, TIP_DELAY)
+    },
+    onMouseLeave: (e) => {
+      p.onMouseLeave?.(e)
+      hide(120)
+    },
+    onFocus: (e) => {
+      p.onFocus?.(e)
+      if (e.currentTarget.matches(':focus-visible')) show(e.currentTarget, 0)
+    },
+    onBlur: (e) => {
+      p.onBlur?.(e)
+      hide()
+    },
+    onClick: (e) => {
+      p.onClick?.(e)
+      if (toggle && !open) show(e.currentTarget, 0)
+      else hide()
+    }
+  })
+  return (
+    <>
+      {trigger}
+      {createPortal(
+        <div
+          ref={box}
+          id={id}
+          role="tooltip"
+          className="tooltip"
+          data-open={open && !!pos}
+          data-side={pos?.side}
+          style={pos ? { left: pos.left, top: pos.top } : undefined}
+          onMouseEnter={clear}
+          onMouseLeave={() => hide(120)}
+        >
+          {text}
+        </div>,
+        document.body
+      )}
+    </>
+  )
+}
+
+/** Kleines Info-Zeichen neben einer Bezeichnung, wenn es kein passendes Element für den Tooltip gibt. */
+export function InfoTip({ text, label, side }: { text: ReactNode; label: string; side?: Side }): React.JSX.Element {
+  return (
+    <Tip text={text} side={side} toggle>
+      <button type="button" className="tip-info" aria-label={label}>
+        <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+      </button>
+    </Tip>
   )
 }
 

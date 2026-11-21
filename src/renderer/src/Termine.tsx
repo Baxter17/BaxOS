@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { agenda, dayOf, shiftDay, timeOf, type AgendaDay } from '../../shared/agenda'
 import type { CalEvent, CalendarView, EventInput } from '../../shared/types'
-import { PageHeader } from './ui'
+import { InfoTip, PageHeader } from './ui'
 
 const DAYS = 14
 const dayTitle = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })
@@ -91,17 +91,17 @@ export function Termine({ onOpenConnections }: { onOpenConnections: () => void }
           {view?.source === 'none' && (
             <div className="panel card">
               <h2>Kein Kalender verbunden</h2>
-              <p className="card-text">Verbinde Google Kalender unter Verbindungen: mit der iCal-Adresse zum Lesen oder mit der Anmeldung bei Google zum Lesen und Schreiben. Danach kann auch das Assistenz-Team Termine für dich pflegen.</p>
               <button className="btn self-start" onClick={onOpenConnections}>
-                Zu den Verbindungen
+                Kalender verbinden
               </button>
             </div>
           )}
           {view && view.source === 'ics' && (
-            <p className="muted">
-              Nur lesend über die iCal-Adresse{view.at ? `, Stand ${timeOf(Date.parse(view.at))} Uhr` : ''}. Zum Anlegen und Ändern melde dich unter Verbindungen mit Google an.{' '}
+            <p className="muted ov-empty">
+              Nur lesen{view.at ? `, Stand ${timeOf(Date.parse(view.at))} Uhr` : ''}
+              <InfoTip label="Hinweis zum Lesen" text="Über die iCal-Adresse kann BaxOS nur lesen. Zum Anlegen und Ändern melde dich unter Verbindungen mit Google an." />
               <button className="keep" onClick={onOpenConnections}>
-                Zu den Verbindungen
+                Mit Google verbinden
               </button>
             </p>
           )}
@@ -182,7 +182,7 @@ function EventForm({ form, saving, onChange, onSave, onCancel }: { form: { id?: 
       <h2>{form.id ? 'Termin bearbeiten' : 'Neuer Termin'}</h2>
       <div className="secret">
         <label htmlFor="ev-title">Titel</label>
-        <input id="ev-title" autoFocus value={i.title} onChange={(e) => onChange({ title: e.target.value })} placeholder="Zum Beispiel Zahnarzt" />
+        <input id="ev-title" autoFocus value={i.title} onChange={(e) => onChange({ title: e.target.value })} placeholder="Zahnarzt" />
       </div>
       <div className="secret">
         <label htmlFor="ev-date">Datum</label>

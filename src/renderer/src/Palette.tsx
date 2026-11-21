@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Mic, Network, PanelLeft, Play, Plug, Search, Send, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
-import { AREA_LABEL, AutoTextarea, CARD_KIND, teamColor, teamName, type Area } from './ui'
+import { AREA_LABEL, AutoTextarea, CARD_KIND, IconButton, teamColor, teamName, type Area } from './ui'
 import { DICTATE_EVENT, MIC_KEY_LABEL } from './Mic'
 import { flowFields } from './FlowForm'
 import { placeholderLabel } from '../../shared/placeholders'
@@ -196,14 +196,14 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
                 aria-activedescendant={active ? `pal-${active.id}` : undefined}
                 aria-autocomplete="list"
                 aria-label="Befehl, Bereich, Notiz oder Karte suchen"
-                placeholder="Wohin, oder was soll passieren"
+                placeholder="Suchen oder Befehl"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 spellCheck={false}
               />
             </div>
             <div className="palette-list" id="palette-list" role="listbox" aria-label="Treffer" ref={list}>
-              {items.length === 0 && <p className="palette-empty">Nichts gefunden. Notizen und Karten werden ab zwei Zeichen durchsucht.</p>}
+              {items.length === 0 && <p className="palette-empty">{query.trim().length < 2 ? 'Nichts gefunden, Notizen und Karten ab zwei Zeichen' : 'Nichts gefunden'}</p>}
               {groups.map((g) => (
                 <div key={g.name} role="group" aria-labelledby={`palg-${g.name}`}>
                   <div className="palette-group" id={`palg-${g.name}`} role="presentation">
@@ -239,12 +239,10 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
         ) : (
           <div className="palette-sub">
             <div className="palette-sub-head">
-              <button type="button" className="icon-btn" aria-label="Zurück" title="Zurück (Esc)" tabIndex={-1} onClick={back}>
-                <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
-              </button>
+              <IconButton icon={ArrowLeft} label="Zurück" tip="Zurück (Esc)" tabIndex={-1} onClick={back} />
               {subTeam && <span className="dot" aria-hidden="true" style={{ background: teamColor(subTeam) }} />}
               <span className="grow">{subTitle}</span>
-              {subTeam && busy[subTeam] && <span className="muted">{mode.kind === 'task' ? 'arbeitet, deine Nachricht wird eingereiht' : 'arbeitet gerade'}</span>}
+              {subTeam && busy[subTeam] && <span className="muted">{mode.kind === 'task' ? 'arbeitet, wird eingereiht' : 'arbeitet gerade'}</span>}
             </div>
             {multi ? (
               <form
@@ -266,7 +264,7 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
             <AutoTextarea
               ref={area}
               aria-label={mode.kind === 'task' ? `${subTitle}, Enter sendet` : 'Eingabe für diesen Lauf, Enter startet'}
-              placeholder={mode.kind === 'task' ? 'Was soll das Team tun' : 'Eingabe für diesen Lauf, z. B. Thema oder Datei'}
+              placeholder={mode.kind === 'task' ? 'Was soll das Team tun' : 'Thema'}
               rows={2}
               value={text}
               onChange={(e) => setText(e.target.value)}
