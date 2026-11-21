@@ -14,9 +14,12 @@ import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage } from './imports'
-import { agentEnv, TaskGrants } from './policy'
+import { agentEnv, persistableReason, projectAllows, TaskGrants } from './policy'
 import { gitRunner, projectFor, Projects, pullRequest } from './projects'
-import { Ledger } from './ledger'
+import { Ledger, SessionTotals, usageCost } from './ledger'
+import { reconcile, TaskQueue, TaskStore } from './tasks'
+import { artifactDigest, type RunOutput } from './critic'
+import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, seedBaxosSkills } from './baxosTeam'
 import { Secrets } from './secrets'
 import { Library, motionBrief } from './library'
 import { Skills, slugify } from './skills'
@@ -81,6 +84,8 @@ interface ActiveRun {
   runId: string
   role: StepRequest['role']
   stream: boolean
+  /** Sitzung, die dieser Lauf fortsetzt. */
+  resume?: string
   resolve(r: StepResult): void
   reject(e: Error): void
 }
@@ -120,13 +125,18 @@ const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
 const busy = new Set<TeamId>()
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
-const permissions = new Map<string, { team: TeamId; permId: string; key: string; taskId?: string }>()
+const permissions = new Map<string, { team: TeamId; permId: string; key: string; taskId?: string; command?: string; projectId?: string }>()
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
-const approvals = new Map<string, (approved: boolean) => void>()
-/** Push- und Pull-Request-Stand je Aufgabe. */
-const shipped = new Map<string, { pushed: boolean; prUrl?: string; removed?: boolean }>()
+const approvals = new Map<string, { team: TeamId; answer: (approved: boolean) => void }>()
+/** Aufgaben und Warteschlange über einen Neustart hinweg (tasks.json). */
+let store: TaskStore
+let queue: TaskQueue
+/** Was in einer Aufgabe an Artifacts und Bildern entstand: Karten-IDs für Prüfung und Kritik. */
+const outputs = new Map<string, Set<string>>()
+/** Verbrauch fortgesetzter Sitzungen nur einmal zählen. */
+const sessionTotals = new SessionTotals()
 const projects = new Projects({ run: gitRunner(), root: PROJECTS_DIR })
 
 const teamDef = (team: TeamId): TeamDef => TEAMS.find((t) => t.id === team)!
@@ -174,6 +184,7 @@ function worker(team: WorkerKey): UtilityProcess {
     workers.delete(team)
     const run = runs.get(team)
     runs.delete(team)
+    if (team !== 'system') closeStalePermissions(team)
     run?.reject(new Error('Der Agent-Prozess wurde unerwartet beendet.'))
   })
   workers.set(team, w)
@@ -206,7 +217,10 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     }
     const r = board.tool(ev.method, ev.params, team)
     reply(r.text)
-    if (r.changed) boardChanged(r.changed.kind === 'artifact' ? r.changed.id : undefined)
+    if (r.changed) {
+      if (r.changed.kind === 'artifact') remember(team, r.changed.id)
+      boardChanged(r.changed.kind === 'artifact' ? r.changed.id : undefined)
+    }
   } else if (ev.type === 'permission') {
     if (team === 'system') return
     const taskId = pipeline.task(team)?.id
@@ -216,6 +230,12 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     const name = teamDef(team).name
     const bash = ev.kind === 'bash'
     const chrome = ev.kind === 'chrome'
+    // „Für dieses Projekt immer erlauben“: nur exakter Befehlstext, nur Test, Analyse, Installation.
+    const command = bash && ev.key.startsWith('bash:') ? ev.key.slice(5) : ''
+    const proj = bash ? projectOf(pipeline.task(team)) : null
+    const roots = proj ? taskRoots(pipeline.task(team), proj) : null
+    if (command && proj && roots && projectAllows(command, proj.allowedCommands, roots)) return reply(true)
+    const persist = !!(command && proj && roots && !persistableReason(command, roots))
     const item = attention.add({
       team,
       taskId,
@@ -229,6 +249,7 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
           ? [
               { id: 'allow', label: 'Einmal erlauben', primary: true },
               { id: 'allow-task', label: bash ? 'Für diese Aufgabe erlauben' : 'Browser für diese Aufgabe erlauben' },
+              ...(persist ? [{ id: 'allow-project', label: 'Für dieses Projekt immer erlauben' }] : []),
               { id: 'deny', label: 'Ablehnen' }
             ]
           : [
@@ -236,17 +257,23 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
               { id: 'deny', label: 'Ablehnen' }
             ]
     })
-    permissions.set(item.id, { team, permId: ev.permId, key: ev.kind === 'mcp' ? '' : ev.key, taskId })
+    permissions.set(item.id, { team, permId: ev.permId, key: ev.kind === 'mcp' ? '' : ev.key, taskId, command: persist ? command : undefined, projectId: persist ? proj?.id : undefined })
+    pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
   } else if (ev.type === 'done' || ev.type === 'error') {
     runs.delete(team)
+    if (team !== 'system') closeStalePermissions(team)
     if (ev.type === 'done') {
       const at = new Date().toISOString()
       let tokens = 0
-      for (const u of ev.usage) {
+      let costUsd = 0
+      // Fortgesetzte Sitzungen melden die Summe seit Beginn, gebucht wird nur der Zuwachs.
+      for (const u of sessionTotals.delta(ev.sessionId, !!run.resume, ev.usage)) {
         ledger.add({ at, team, role: run.role, ...u })
         tokens += u.inputTokens + u.outputTokens
+        costUsd += usageCost(u)
       }
-      run.resolve({ text: ev.text, sessionId: ev.sessionId, tokens })
+      const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser/i.test(t))
+      run.resolve({ text: ev.text, sessionId: ev.sessionId, tokens, costUsd, webContent, stopped: ev.stopped })
     } else run.reject(new Error(ev.message))
   }
 }
@@ -260,15 +287,13 @@ function activeProject(team: TeamId, st: Settings = loadSettings(SETTINGS_FILE))
 /** Ordner, in dem eine Projekt-Aufgabe arbeitet: die Arbeitskopie oder der Projektordner. */
 const workPath = (task: Task | null, p: { path: string } | null): string | null => (p ? (task?.workspace?.path ?? p.path) : null)
 
-const executorCwd = (team: TeamId): string => workPath(pipeline.task(team), activeProject(team)) ?? join(WORK_DIR, team)
-
 /** Führt einen Schritt der Aufgabe im Agent-Prozess des Teams aus. */
 function runStep(team: WorkerKey, step: StepRequest): Promise<StepResult> {
   return new Promise((resolve, reject) => {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const work = join(WORK_DIR, team)
     mkdirSync(work, { recursive: true })
-    const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream }
+    const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd }
     if (step.tools && team !== 'system') {
       const st = loadSettings(SETTINGS_FILE)
       const c = connectorsFor(st, team, env())
@@ -290,9 +315,101 @@ function runStep(team: WorkerKey, step: StepRequest): Promise<StepResult> {
         extraDirs: [board.assets, work]
       })
     }
-    runs.set(team, { runId, role: step.role, stream: step.stream, resolve, reject })
+    runs.set(team, { runId, role: step.role, stream: step.stream, resume: step.resume, resolve, reject })
     worker(team).postMessage(req)
   })
+}
+
+/** Merkt eine Karte (Artifact oder Bild), die in der laufenden Aufgabe des Teams entstand. */
+function remember(team: TeamId, cardId: string): void {
+  const id = pipeline.task(team)?.id
+  if (!id) return
+  const set = outputs.get(id) ?? new Set<string>()
+  set.add(cardId)
+  outputs.set(id, set)
+}
+
+/** Inhalte der Artifacts dieser Aufgabe (gekürzt), Bilder nur mit Titel und Art. */
+function taskOutputs(task: Task): string {
+  const items: RunOutput[] = []
+  for (const cardId of outputs.get(task.id) ?? []) {
+    const card = board.card(cardId)
+    if (!card) continue
+    if (card.kind === 'artifact' && card.artifactId) {
+      const a = board.artifact(card.artifactId)
+      items.push({ title: card.title, kind: `Artifact ${a?.artifact.kind ?? ''}, Version ${a?.version ?? '?'}`.replace('  ', ' '), content: a?.content ?? '' })
+    } else items.push({ title: card.title, kind: card.kind === 'image' ? 'Bild' : card.kind })
+  }
+  return artifactDigest(items)
+}
+
+/** Rechte-Wurzeln einer Projekt-Aufgabe, wie sie der Agent-Lauf bekommt. */
+function taskRoots(task: Task | null, p: { path: string }): { cwd: string; read: string[]; write: string[] } | null {
+  const dir = workPath(task, p)
+  return dir ? { cwd: dir, read: [dir, VAULT_DIR], write: [dir] } : null
+}
+
+/** Offene Freigaben eines Teams, deren Lauf vorbei ist, sind nicht mehr bedienbar. */
+function closeStalePermissions(team: TeamId): void {
+  for (const [id, p] of permissions) {
+    if (p.team !== team) continue
+    permissions.delete(id)
+    attention.close(id, 'abgelaufen')
+  }
+  for (const [id, a] of approvals) {
+    if (a.team !== team) continue
+    approvals.delete(id)
+    a.answer(false)
+    attention.close(id, 'abgelaufen')
+  }
+  pipeline.unpause(team)
+}
+
+/**
+ * Push des Arbeits-Branches einer Aufgabe. Löst nur Thomas aus, nie ein Agent. Ein Push gilt als
+ * Freigabe durch ihn. Nach einem Neustart unterbrochene Aufgaben dürfen ihre Änderungen ebenfalls pushen.
+ */
+async function pushTask(task: Task | null): Promise<string> {
+  const p = projectOf(task)
+  if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
+  if (task.status !== 'freigegeben' && !task.interrupted) return 'Gepusht wird erst nach der Freigabe der Aufgabe.'
+  if (busy.has(task.team) && pipeline.task(task.team)?.id === task.id) return 'Das Team arbeitet noch.'
+  try {
+    const dir = workPath(task, p)!
+    if (!existsSync(dir)) return 'Die Arbeitskopie dieser Aufgabe fehlt.'
+    const st = await projects.status(dir)
+    if (st.branch !== task.workspace.branch) return `Im Projekt ist ${st.branch} ausgecheckt, nicht der Arbeits-Branch ${task.workspace.branch}.`
+    await projects.push(dir, githubToken(), p.defaultBranch)
+    pipeline.ship(task.id, { pushed: true })
+    return ''
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
+/** Pull Request zu einer gepushten Aufgabe. Gibt eine Fehlermeldung zurück oder ''. */
+async function pullRequestFor(task: Task | null): Promise<string> {
+  const p = projectOf(task)
+  const done = task?.shipped
+  if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
+  if (!done?.pushed) return 'Erst pushen, dann den Pull Request erstellen.'
+  if (!p.repo) return 'Dieses Projekt liegt nicht auf GitHub. Einen Pull Request gibt es nur für GitHub-Repos.'
+  const token = githubToken()
+  if (!token) return 'Für den Pull Request fehlt das GitHub-Token. Trag es unter Verbindungen ein.'
+  if (done.prUrl) {
+    void shell.openExternal(done.prUrl)
+    return ''
+  }
+  try {
+    const title = task.text.split('\n')[0].slice(0, 72)
+    const body = [`Aufgabe an das ${teamDef(task.team).name}-Team in BaxOS:`, task.text.slice(0, 2000), '', 'Ergebnis:', (task.result ?? '').slice(0, 6000)].join('\n')
+    const url = await pullRequest(p.repo, token, task.workspace.branch, p.defaultBranch, title, body, (u, init) => net.fetch(u, init))
+    pipeline.ship(task.id, { pushed: true, prUrl: url })
+    if (/^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
+    return ''
+  } catch (err) {
+    return err instanceof Error ? err.message : String(err)
+  }
 }
 
 /** Projekt einer laufenden oder fertigen Aufgabe, über die beim Start gemerkte ID. */
@@ -452,7 +569,8 @@ async function calendarTool(team: TeamId, method: string, p: Record<string, unkn
     // Immer einzeln freigeben, keine Freigabe für die ganze Aufgabe.
     const approved = await new Promise<boolean>((resolve) => {
       const item = attention.add({ team, taskId: pipeline.task(team)?.id, kind: 'freigabe', title, detail, actions: [{ id: 'approve', label: 'Freigeben', primary: true }, { id: 'deny', label: 'Ablehnen' }] })
-      approvals.set(item.id, resolve)
+      approvals.set(item.id, { team, answer: resolve })
+      pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
     })
     if (!approved) return 'Von Thomas abgelehnt, nichts geändert.'
     const result = await run()
@@ -502,7 +620,8 @@ function askApproval(team: TeamId, p: Record<string, unknown>, reply: (r: string
       { id: 'deny', label: 'Ablehnen' }
     ]
   })
-  approvals.set(item.id, send)
+  approvals.set(item.id, { team, answer: send })
+  pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
 }
 
 /** Werkzeug image_import: Bild von einer https-Adresse laden und als Karte ablegen. */
@@ -512,6 +631,7 @@ async function importImage(team: TeamId, p: Record<string, unknown>): Promise<st
     const title = (typeof p.titel === 'string' && p.titel.trim()) || 'Importiertes Bild'
     const card = board.addImage(`import.${ext}`, data, 'generiert', { title, note: `Quelle: ${String(p.url).slice(0, 500)}`, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['generiert', 'import'], team })
     if (!card) return 'Das Bild ließ sich nicht ablegen.'
+    remember(team, card.id)
     boardChanged()
     return `Im Board abgelegt. Karte: ${card.id}.`
   } catch (err) {
@@ -542,6 +662,7 @@ async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<st
       },
       team
     )
+    for (const c of job.cards) remember(team, c.id)
     boardChanged()
     if (job.status === 'fehler') return `Fehlgeschlagen: ${job.error}`
     return `${job.cards.length} Bild(er) erzeugt und im Board abgelegt. Karten: ${job.cards.map((c) => c.id).join(', ')}.${job.error ? ` ${job.error}` : ''}`
@@ -666,16 +787,40 @@ function transcribe(file: string): Promise<string> {
   })
 }
 
-async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}): Promise<void> {
-  if (busy.has(team)) return
+async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}, fromQueue = false): Promise<void> {
+  if (busy.has(team)) {
+    // Beschäftigt: Nachricht sichtbar in die Warteschlange, sie startet danach von selbst. Workflows starten nicht hier.
+    if (preset) return
+    say(team, 'user', '', text)
+    queue.add(team, text, options)
+    say(team, 'note', 'Master', 'In der Warteschlange, startet danach.')
+    return
+  }
   busy.add(team)
   // Eine neue Nachricht beantwortet offene Rückfragen dieses Teams.
   attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage', 'ok')
-  say(team, 'user', '', text)
-  // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
-  const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
-  const task = taskText(text, cards, skills.list(team))
+  if (!fromQueue) say(team, 'user', '', text)
+  else say(team, 'note', 'Master', `Aus der Warteschlange gestartet: „${text.slice(0, 80)}${text.length > 80 ? '…' : ''}“`)
   try {
+    // Das BaxOS-Team braucht seinen Klon. Fehlt er, sagt der Chat in einem Satz, was fehlt.
+    if (team === BAXOS_TEAM) {
+      if (!baxosProject(loadSettings(SETTINGS_FILE).projects)) say(team, 'note', 'Master', `BaxOS holt den Quelltext von ${BAXOS_REPO}, das dauert einen Moment.`)
+      const missing = await ensureBaxosProject({
+        projects: () => loadSettings(SETTINGS_FILE).projects,
+        save: (list) => saveSettings(SETTINGS_FILE, { ...loadSettings(SETTINGS_FILE), projects: list }),
+        exists: (path) => existsSync(path),
+        clone: (repo) => projects.connectRepo(repo, githubToken()),
+        hasToken: !!githubToken()
+      })
+      if (missing) {
+        say(team, 'note', 'Master', missing)
+        attention.add({ team, kind: 'rueckfrage', title: 'BaxOS-Projekt fehlt', detail: missing, actions: [{ id: 'open-connections', label: 'Zu Verbindungen', primary: true }, { id: 'ok', label: 'Später' }] })
+        return
+      }
+    }
+    // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
+    const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
+    const task = taskText(text, cards, skills.list(team))
     await pipeline.start(team, task, preset, { modell: options.model })
   } finally {
     release(team)
@@ -685,6 +830,10 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
 function release(team: TeamId): void {
   busy.delete(team)
   emit({ team, type: 'idle' })
+  // Nächste Nachricht aus der Warteschlange. Wartet die Aufgabe auf eine Entscheidung, geht es trotzdem weiter:
+  // die neue Nachricht ist eine neue Aufgabe, die alte bleibt im Master bedienbar.
+  const next = queue.next(team)
+  if (next) void send(team, next.text, undefined, next.options ?? {}, true)
 }
 
 /** Menüleiste: jeder Bereich hat einen Menüpunkt und ein Tastenkürzel, Einstellungen liegen im App-Menü. */
@@ -705,7 +854,8 @@ function buildMenu(): void {
       submenu: [
         go('Übersicht', 'overview', 'CmdOrCtrl+Shift+H'),
         go('Master', 'master', 'CmdOrCtrl+0'),
-        ...TEAMS.map((t, i) => go(`${t.name}-Team`, t.id, `CmdOrCtrl+${i + 1}`)),
+        // Ziffern 1 bis 5 für die ersten Teams (6 bis 9 sind belegt), weitere Teams mit Umschalt und Anfangsbuchstabe.
+        ...TEAMS.map((t, i) => go(`${t.name}-Team`, t.id, i < 5 ? `CmdOrCtrl+${i + 1}` : t.id === 'baxos' ? 'CmdOrCtrl+Shift+B' : undefined)),
         { type: 'separator' },
         go('Claude-App', 'claude', 'CmdOrCtrl+6'),
         go('Referenz-Board', 'board', 'CmdOrCtrl+7'),
@@ -807,6 +957,12 @@ void app.whenReady().then(() => {
   })
   // Mitgelieferter Skill für „Fehler untersuchen“, nur wenn das Coding-Team ihn noch nicht hat.
   if (!skills.list('coding').some((x) => x.slug === 'fehler-untersuchen')) skills.create('coding', 'Fehler untersuchen', 'Fehler im Projekt systematisch finden, mit Test nachstellen und beheben', DEBUG_SKILL)
+  // Mitgeliefertes Wissen des BaxOS-Teams (resources/baxos-team), vorhandene Skills bleiben unberührt.
+  seedBaxosSkills(
+    join(app.getAppPath(), 'resources', 'baxos-team'),
+    (slug) => skills.list(BAXOS_TEAM).some((x) => x.slug === slug),
+    (x) => void skills.create(BAXOS_TEAM, x.name, x.description, x.body)
+  )
   protocol.handle('bax-asset', (request) => {
     const name = basename(new URL(request.url).pathname)
     if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
@@ -827,6 +983,11 @@ void app.whenReady().then(() => {
     }
   })
   app.setBadgeCount(attention.openCount())
+  store = new TaskStore(join(ROOT, 'tasks.json'))
+  queue = new TaskQueue(store.queue(), (items) => {
+    store.setQueue(items)
+    for (const t of TEAMS) pipeline?.setQueued(t.id, queue.of(t.id))
+  })
 
   pipeline = new Pipeline({
     run: runStep,
@@ -868,7 +1029,11 @@ void app.whenReady().then(() => {
     onTask: (task) => {
       // Mit dem Ende der Aufgabe verfallen ihre Freigaben.
       if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') grants.end(task.team, task.id)
+      store.put(task)
+      if (task.status === 'verworfen') outputs.delete(task.id)
       emit({ team: task.team, type: 'task', task })
+      // Änderungen ohne Lauf (Freigabe, Push, Warteschlange): das Fenster soll das Team nicht für beschäftigt halten.
+      if (!busy.has(task.team)) emit({ team: task.team, type: 'idle' })
     },
     attention: (item) => void attention.add(item),
     saveSessionNote: (team, task, note) => {
@@ -892,14 +1057,17 @@ void app.whenReady().then(() => {
       otherTeams: TEAMS.filter((t) => t.id !== team).map((t) => `${t.id}: ${t.focus}`).join('\n')
     }),
     learn: (team, _task, j, noteId) => learn(team, j, noteId),
-    // Wechselt der Arbeitsordner (Projekt verbunden oder getrennt), beginnt eine neue Sitzung.
-    getSession: (team) => (chat(team).sessionCwd === executorCwd(team) || (!chat(team).sessionCwd && !activeProject(team)) ? chat(team).sessionId : undefined),
-    setSession: (team, id) => {
-      chat(team).sessionId = id
-      chat(team).sessionCwd = executorCwd(team)
-      saveChat(team)
-    }
+    artifacts: (task) => taskOutputs(task),
+    skillsOf: (team) => skills.list(team).map((x) => ({ slug: x.slug, name: x.name }))
+    // outcome: wird beim Zusammenführen mit recordSkillOutcome und recordWorkflowOutcome (LERN) verdrahtet.
   })
+  // Neustart: gespeicherte Aufgaben abgleichen. Was nicht mehr bedienbar ist, steht klar im Master.
+  const fixed = reconcile(store.tasks(), attention.list())
+  for (const id of fixed.close) attention.close(id, 'neustart')
+  pipeline.restore(fixed.tasks)
+  for (const t of fixed.tasks) store.put(t)
+  for (const item of fixed.add) attention.add(item)
+  for (const t of TEAMS) pipeline.setQueued(t.id, queue.of(t.id))
 
   let timer: NodeJS.Timeout | null = null
   watch(VAULT_DIR, { ignoreInitial: true }).on('all', () => {
@@ -918,6 +1086,9 @@ void app.whenReady().then(() => {
     if (isTeam(team)) workers.get(team)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
   })
   ipcMain.handle('chat:busy', () => [...busy])
+  ipcMain.handle('chat:unqueue', (_e, team: unknown, id: unknown) => {
+    if (isTeam(team) && typeof id === 'string' && queue.remove(team, id)) say(team, 'note', 'Master', 'Aus der Warteschlange genommen.')
+  })
   ipcMain.handle('task:get', (_e, team: unknown) => (isTeam(team) ? pipeline.task(team) : null))
   ipcMain.handle('usage:today', () => {
     const d = new Date()
@@ -929,22 +1100,74 @@ void app.whenReady().then(() => {
   ipcMain.handle('vault:graph', () => vault.graph())
   ipcMain.handle('vault:open', () => shell.openPath(VAULT_DIR))
   ipcMain.handle('attention:list', () => attention.list())
-  ipcMain.handle('attention:resolve', (_e, id: unknown, action: unknown) => {
+  ipcMain.handle('attention:resolve', async (_e, id: unknown, action: unknown) => {
     if (typeof id !== 'string' || typeof action !== 'string') return
     const item = attention.resolve(id, action)
     if (!item) return
+    if (action === 'open-connections') {
+      win?.webContents.send('menu:command', 'connections')
+      return
+    }
     if (item.kind === 'freigabe') {
       const answer = approvals.get(item.id)
       approvals.delete(item.id)
-      answer?.(action === 'approve')
+      answer?.answer(action === 'approve')
       const p = permissions.get(item.id)
       permissions.delete(item.id)
       if (p) {
         // Die Aufgaben-Freigabe gilt nur, solange dieselbe Aufgabe läuft.
         if (action === 'allow-task' && p.key && p.taskId && pipeline.task(p.team)?.id === p.taskId) grants.grant(p.team, p.taskId, p.key)
-        workers.get(p.team)?.postMessage({ type: 'permission-reply', permId: p.permId, allow: action === 'allow' || (action === 'allow-task' && !!p.key) } satisfies WorkerRequest)
+        // Für dieses Projekt immer erlauben: exakter Befehlstext, in den Projekteinstellungen widerrufbar.
+        if (action === 'allow-project' && p.command && p.projectId) {
+          const st = loadSettings(SETTINGS_FILE)
+          const proj = st.projects.find((x) => x.id === p.projectId)
+          if (proj) {
+            proj.allowedCommands = [...new Set([...(proj.allowedCommands ?? []), p.command])].slice(-50)
+            saveSettings(SETTINGS_FILE, st)
+            say(p.team, 'note', 'Master', `Für das Projekt ${proj.name} immer erlaubt: ${p.command}`)
+          }
+        }
+        const allow = action === 'allow' || ((action === 'allow-task' || action === 'allow-project') && !!p.key)
+        workers.get(p.team)?.postMessage({ type: 'permission-reply', permId: p.permId, allow } satisfies WorkerRequest)
       }
-    } else if ((item.kind === 'eskalation' || item.kind === 'budget') && item.taskId && !busy.has(item.team)) {
+      // Gibt es keine weitere offene Freigabe des Teams, läuft die Aufgabe sichtbar weiter.
+      if (![...permissions.values()].some((x) => x.team === item.team) && ![...approvals.values()].some((x) => x.team === item.team)) pipeline.unpause(item.team)
+      return
+    }
+    if (!item.taskId) return
+    const task = pipeline.byId(item.taskId)
+    if (!task) return
+    // Ergebnis prüfen: Thomas gibt frei, wahlweise mit Push und Pull Request.
+    if (item.kind === 'ergebnis' || (item.kind === 'neustart' && action === 'push')) {
+      if (action === 'discard') return pipeline.discard(task.id, 'Ergebnis verworfen. Der Branch bleibt erhalten.')
+      if (item.kind === 'ergebnis') pipeline.confirm(task.id)
+      if (action === 'approve') return
+      let err = await pushTask(pipeline.byId(task.id))
+      if (!err && action === 'approve-pr') err = await pullRequestFor(pipeline.byId(task.id))
+      if (err) {
+        say(task.team, 'error', '', err)
+        attention.add({ team: task.team, taskId: task.id, kind: item.kind, title: item.title, detail: `${item.detail}\n\nLetzter Versuch ging nicht: ${err}`, actions: item.actions })
+      } else say(task.team, 'note', 'Master', action === 'approve-pr' ? 'Gepusht und Pull Request erstellt.' : 'Gepusht.')
+      return
+    }
+    if (item.kind === 'neustart') {
+      if (action === 'discard') return pipeline.discard(task.id, 'Durch Neustart beendete Aufgabe verworfen.')
+      if (action === 'restart') {
+        pipeline.discard(task.id, 'Durch Neustart beendet. Die Aufgabe startet neu.')
+        // Gleicher Text. Die Zeile mit den Skills setzt send wieder aus den /namen zusammen.
+        void send(task.team, task.text.split('\n\nVerbindliche Skills für diese Aufgabe:')[0])
+      }
+      return
+    }
+    if (item.kind === 'eskalation' || item.kind === 'budget' || item.kind === 'fehler') {
+      if (action === 'discard') return void pipeline.resolve(item.taskId, action)
+      if (busy.has(item.team)) {
+        // Das Team arbeitet an etwas anderem: der Eintrag bleibt offen.
+        const { id: _id, at: _at, resolved: _r, ...rest } = item
+        attention.add(rest)
+        say(item.team, 'note', 'Master', 'Das Team arbeitet gerade an einer anderen Aufgabe. Der Eintrag bleibt im Master offen.')
+        return
+      }
       busy.add(item.team)
       void pipeline.resolve(item.taskId, action).finally(() => release(item.team))
     }
@@ -1189,6 +1412,13 @@ void app.whenReady().then(() => {
     if (o.mode === 'worktree' || o.mode === 'direkt') p.mode = o.mode
     saveSettings(SETTINGS_FILE, st)
   })
+  ipcMain.handle('projects:revokeCommand', (_e, id: unknown, command: unknown) => {
+    const st = loadSettings(SETTINGS_FILE)
+    const p = st.projects.find((x) => x.id === id)
+    if (!p || typeof command !== 'string' || !p.allowedCommands?.includes(command)) return
+    p.allowedCommands = p.allowedCommands.filter((c) => c !== command)
+    saveSettings(SETTINGS_FILE, st)
+  })
   ipcMain.handle('projects:remove', (_e, id: unknown) => {
     const st = loadSettings(SETTINGS_FILE)
     st.projects = st.projects.filter((x) => x.id !== id)
@@ -1199,10 +1429,10 @@ void app.whenReady().then(() => {
     const task = pipeline.task(team)
     if (!task?.workspace) return null
     const p = projectOf(task)
-    const s0 = shipped.get(task.id) ?? { pushed: false }
+    const s0 = task.shipped ?? { pushed: false }
     const base: TaskChanges = { project: task.workspace.project, branch: task.workspace.branch, base: p?.defaultBranch ?? '', note: task.workspace.note, files: [], diff: '', truncated: false, uncommitted: 0, approved: task.status === 'freigegeben', pushed: s0.pushed, prUrl: s0.prUrl, tokenSet: !!githubToken(), repo: p?.repo }
     const dir = workPath(task, p)
-    if (!p || !dir || !existsSync(dir)) return { ...base, error: task.workspace.worktree && shipped.get(task.id)?.removed ? '' : 'Das Projekt ist nicht mehr verbunden oder der Ordner fehlt.', removed: !!shipped.get(task.id)?.removed }
+    if (!p || !dir || !existsSync(dir)) return { ...base, error: task.workspace.worktree && task.shipped?.removed ? '' : 'Das Projekt ist nicht mehr verbunden oder der Ordner fehlt.', removed: !!task.shipped?.removed }
     try {
       const c = await projects.changes(dir, p.defaultBranch)
       return { ...base, branch: c.branch, files: c.files, diff: c.diff, truncated: c.truncated, uncommitted: c.uncommitted, path: dir, worktree: !!task.workspace.worktree, unpushed: await projects.unpushed(dir, p.defaultBranch) }
@@ -1213,46 +1443,11 @@ void app.whenReady().then(() => {
   // Push und Pull Request löst nur der Nutzer aus, nie ein Agent.
   ipcMain.handle('task:push', async (_e, team: unknown) => {
     if (!isTeam(team)) return 'Unbekanntes Team.'
-    const task = pipeline.task(team)
-    const p = projectOf(task)
-    if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
-    if (task.status !== 'freigegeben') return 'Gepusht wird erst nach der Freigabe der Aufgabe.'
-    if (busy.has(team)) return 'Das Team arbeitet noch.'
-    try {
-      const dir = workPath(task, p)!
-      const st = await projects.status(dir)
-      if (st.branch !== task.workspace.branch) return `Im Projekt ist ${st.branch} ausgecheckt, nicht der Arbeits-Branch ${task.workspace.branch}.`
-      await projects.push(dir, githubToken(), p.defaultBranch)
-      shipped.set(task.id, { ...shipped.get(task.id), pushed: true })
-      return ''
-    } catch (err) {
-      return err instanceof Error ? err.message : String(err)
-    }
+    return pushTask(pipeline.task(team))
   })
   ipcMain.handle('task:pullRequest', async (_e, team: unknown) => {
     if (!isTeam(team)) return 'Unbekanntes Team.'
-    const task = pipeline.task(team)
-    const p = projectOf(task)
-    const done = task && shipped.get(task.id)
-    if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
-    if (!done?.pushed) return 'Erst pushen, dann den Pull Request erstellen.'
-    if (!p.repo) return 'Dieses Projekt liegt nicht auf GitHub. Einen Pull Request gibt es nur für GitHub-Repos.'
-    const token = githubToken()
-    if (!token) return 'Für den Pull Request fehlt das GitHub-Token. Trag es unter Verbindungen ein.'
-    if (done.prUrl) {
-      void shell.openExternal(done.prUrl)
-      return ''
-    }
-    try {
-      const title = task.text.split('\n')[0].slice(0, 72)
-      const body = [`Aufgabe an das ${teamDef(team).name}-Team in BaxOS:`, task.text.slice(0, 2000), '', 'Ergebnis:', (task.result ?? '').slice(0, 6000)].join('\n')
-      const url = await pullRequest(p.repo, token, task.workspace.branch, p.defaultBranch, title, body, (u, init) => net.fetch(u, init))
-      shipped.set(task.id, { pushed: true, prUrl: url })
-      if (/^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
-      return ''
-    } catch (err) {
-      return err instanceof Error ? err.message : String(err)
-    }
+    return pullRequestFor(pipeline.task(team))
   })
   // Kalender: direkte Aktionen des Nutzers, ohne Master.
   ipcMain.handle('calendar:status', (): CalendarStatus => ({ ics: !!secretOr('GCAL_ICS_URL'), client: !!(secretOr('GOOGLE_CLIENT_ID') && secretOr('GOOGLE_CLIENT_SECRET')), google: google.connected(), tz: TZ, secureStorage: secrets.available() }))
@@ -1330,7 +1525,7 @@ void app.whenReady().then(() => {
     if (isTeam(team) && busy.has(team)) return 'Das Team arbeitet noch in der Arbeitskopie.'
     try {
       await projects.removeWorktree(p.path, task.workspace.path, p.defaultBranch, confirmed === true)
-      shipped.set(task.id, { ...(shipped.get(task.id) ?? { pushed: false }), removed: true })
+      pipeline.ship(task.id, { removed: true })
       return ''
     } catch (err) {
       return err instanceof Error ? err.message : String(err)
@@ -1369,6 +1564,11 @@ void app.whenReady().then(() => {
 
   buildMenu()
   createWindow()
+  // Nachrichten, die vor dem Neustart in der Warteschlange standen, starten jetzt.
+  for (const t of queue.teams()) {
+    const n = !busy.has(t) ? queue.next(t) : null
+    if (n) void send(t, n.text, undefined, n.options ?? {}, true)
+  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

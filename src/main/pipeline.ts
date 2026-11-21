@@ -1,4 +1,6 @@
-import type { AttentionItem, ChatMessage, Plan, Role, Task, TeamId, Verdict } from '../shared/types'
+import type { AttentionItem, ChatMessage, Critique, Plan, Role, Task, TaskStep, TeamId, Verdict } from '../shared/types'
+import { BAXOS_DONE_NOTE } from './baxosTeam'
+import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritique } from './critic'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
 
 export interface StepRequest {
@@ -10,12 +12,21 @@ export interface StepRequest {
   tools: boolean
   resume?: string
   stream: boolean
+  /** Kostengrenze dieses Laufs in US-Dollar. */
+  maxBudgetUsd?: number
 }
 
 export interface StepResult {
   text: string
   sessionId?: string
+  /** Eingabe plus Ausgabe, nur zur Anzeige. */
   tokens: number
+  /** Kosten des Laufs in US-Dollar, Cache eingeschlossen. Daran hängt die Budgetbremse. */
+  costUsd?: number
+  /** true = der Lauf hat Webinhalte gelesen (WebFetch, WebSearch, Browser). */
+  webContent?: boolean
+  /** budget = das SDK hat den Lauf an der Kostengrenze angehalten. */
+  stopped?: 'budget'
 }
 
 export interface SessionNote {
@@ -25,9 +36,20 @@ export interface SessionNote {
   links: string[]
 }
 
+/** Ausgang einer beendeten Aufgabe für die Skill- und Workflow-Statistik (LERN). */
+export interface TaskOutcome {
+  team: TeamId
+  taskId: string
+  skills: string[]
+  workflowId?: string
+  passed: boolean
+  attempts: number
+  webContent: boolean
+}
+
 export interface PipelineDeps {
   run(team: TeamId, req: StepRequest): Promise<StepResult>
-  models(): { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string }
+  models(): { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string; critic?: string }
   orchestratorSystem(team: TeamId): string
   executorSystem(team: TeamId): string
   memoryIndex(team: TeamId): string
@@ -40,18 +62,32 @@ export interface PipelineDeps {
   learnContext(team: TeamId): { skills: string; otherTeams: string }
   /** Skill-Vorschläge und Hinweise für andere Teams aus der Pflege. */
   learn(team: TeamId, task: Task, result: Record<string, unknown>, noteId: string | null): void
-  getSession(team: TeamId): string | undefined
-  setSession(team: TeamId, id: string | undefined): void
   /** Vor der ersten Ausführung: Projekt der Aufgabe vorbereiten (Arbeits-Branch). Ohne Projekt undefined. */
   prepare?(task: Task): Promise<Task['workspace'] | undefined>
   /** Heutiges Datum mit Wochentag und Zeitzone für die Planung. */
   today?(): string
-  /** Bei Projekt-Aufgaben: Dateiliste und gekürzter Diff für den Analyzer. */
+  /** Bei Projekt-Aufgaben: Dateiliste und gekürzter Diff für Prüfung und Kritik. */
   review?(task: Task): Promise<string>
+  /** Gekürzte Inhalte der Artifacts und Bilder, die in dieser Aufgabe entstanden sind. */
+  artifacts?(task: Task): string
+  /** Skills des Teams, um die im Auftrag genannten zu erkennen. */
+  skillsOf?(team: TeamId): { slug: string; name: string }[]
+  /** Genau ein Aufruf je beendeter Aufgabe. */
+  outcome?: (o: TaskOutcome) => void
 }
 
-/** Token-Budget je Komplexitätsstufe (Eingabe plus Ausgabe, ohne Cache-Treffer). */
+/** Token je Stufe, nur noch zur Anzeige im Aufgabenpanel. Die Bremse rechnet in US-Dollar (BUDGET_USD). */
 export const BUDGET = { S: 60_000, M: 200_000, L: 500_000 } as const
+/**
+ * Budget je Stufe in US-Dollar, geschätzt aus den Kosten, die das SDK je Lauf meldet (inklusive
+ * Cache-Lesen und -Schreiben). Grob: ein kurzer Sonnet-Lauf mit Prüfung kostet einige Cent, ein
+ * Projektlauf mit vielen Zügen einen Dollar und mehr.
+ */
+export const BUDGET_USD = { S: 0.5, M: 2, L: 6 } as const
+/** Pause, wenn so viel vom Budget verbraucht ist und die Prüfung noch nicht bestanden ist. */
+export const PAUSE_SHARE = 0.8
+/** Untergrenze für die Kostengrenze eines einzelnen Laufs. */
+const MIN_RUN_USD = 0.05
 /** Erster Versuch plus höchstens zwei Nachbesserungen. */
 export const MAX_ATTEMPTS = 3
 
@@ -73,12 +109,14 @@ export function parsePlan(text: string, task: string): Plan {
   const j = extractJson<Record<string, unknown>>(text)
   const kriterien = strings(j?.kriterien)
   const rueckfrage = typeof j?.rueckfrage === 'string' && j.rueckfrage.trim() ? j.rueckfrage.trim() : undefined
+  const kritiker = cleanAngles(j?.kritiker)
   return {
     rueckfrage,
     komplexitaet: j?.komplexitaet === 'S' || j?.komplexitaet === 'L' ? j.komplexitaet : 'M',
     modell: j?.modell === 'stark' ? 'stark' : 'standard',
     kriterien: kriterien.length ? kriterien.slice(0, 5) : ['Die Aufgabe ist vollständig und korrekt bearbeitet.'],
-    auftrag: typeof j?.auftrag === 'string' && j.auftrag.trim() ? j.auftrag.trim() : task
+    auftrag: typeof j?.auftrag === 'string' && j.auftrag.trim() ? j.auftrag.trim() : task,
+    ...(kritiker ? { kritiker } : {})
   }
 }
 
@@ -89,18 +127,32 @@ export function parseVerdict(text: string): Verdict {
   return { pass: j.pass && verletzt.length === 0, verletzt, hinweise: typeof j.hinweise === 'string' ? j.hinweise : '' }
 }
 
-const fingerprint = (v: Verdict): string => [...v.verletzt].map((s) => s.toLowerCase().trim()).sort().join('|')
+const fingerprint = (defects: string[]): string => [...defects].map((s) => s.toLowerCase().trim()).sort().join('|')
+
+const STEP_OF_ROLE: Partial<Record<Role, TaskStep>> = { orchestrator: 'planung', executor: 'ausfuehrung', analyzer: 'pruefung', critic: 'kritik' }
+
+/** Skills des Teams, die in Aufgabe oder Auftrag mit /slug oder mit Namen genannt sind. */
+export function namedSkills(texts: string[], skills: { slug: string; name: string }[]): string[] {
+  const hay = texts.join('\n').toLowerCase()
+  return skills.filter((s) => hay.includes(`/${s.slug}`) || (s.name.length >= 4 && hay.includes(s.name.toLowerCase()))).map((s) => s.slug)
+}
 
 /**
- * Ablauf einer Aufgabe: Plan (Fable) → Ausführung (Sonnet/Opus) → Prüfung (Haiku) → Freigabe.
- * Scheitert die Prüfung, wird höchstens zweimal nachgebessert. Danach, bei zweimal gleichem
- * Mangel oder bei knappem Budget geht die Aufgabe über den Master an Thomas.
+ * Ablauf einer Aufgabe: Plan (Fable) → Ausführung (Sonnet/Opus) → Prüfung (Haiku) und Kritik → Freigabe.
+ * Scheitert die Prüfung oder hat die Kritik einen schweren Einwand, wird höchstens zweimal
+ * nachgebessert. Danach, bei zweimal gleichem Mangel oder bei knappem Budget geht die Aufgabe über
+ * den Master an Thomas.
  */
 export class Pipeline {
   private tasks = new Map<string, Task>()
   private current = new Map<TeamId, string>()
   private lastContext = new Map<TeamId, string>()
   private defects = new Map<string, string[]>()
+  private stage = new Map<string, TaskStep>()
+  private web = new Set<string>()
+  private outcomes = new Set<string>()
+  /** Status vor einer Pause, um danach dort weiterzumachen. */
+  private beforePause = new Map<string, Task['status']>()
 
   constructor(private readonly d: PipelineDeps) {}
 
@@ -109,15 +161,37 @@ export class Pipeline {
     return (id && this.tasks.get(id)) || null
   }
 
+  byId(id: string): Task | null {
+    return this.tasks.get(id) ?? null
+  }
+
+  /** Nach einem Neustart: gespeicherte Aufgaben übernehmen, die jüngste je Team ist die aktuelle. */
+  restore(list: Task[]): void {
+    for (const t of [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
+      this.tasks.set(t.id, { ...t })
+      this.current.set(t.team, t.id)
+      // Aufgaben, die vor dem Neustart schon beendet waren, haben ihren Ausgang schon gemeldet.
+      if (t.status === 'verworfen' || t.status === 'freigegeben' || t.interrupted) this.outcomes.add(t.id)
+    }
+  }
+
   private update(task: Task, patch: Partial<Task>): void {
     Object.assign(task, patch)
     this.d.onTask({ ...task })
   }
 
   private async step(task: Task, req: StepRequest): Promise<StepResult> {
+    const s = STEP_OF_ROLE[req.role]
+    if (s) this.stage.set(task.id, s)
     const r = await this.d.run(task.team, req)
     task.tokens += r.tokens
+    task.costUsd = (task.costUsd ?? 0) + (r.costUsd ?? 0)
+    if (r.webContent) this.web.add(task.id)
     return r
+  }
+
+  private budgetUsd(task: Task): number {
+    return task.budgetUsd ?? BUDGET_USD[task.plan?.komplexitaet ?? 'M']
   }
 
   /**
@@ -125,49 +199,58 @@ export class Pipeline {
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
   async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string }, choice: { modell?: Plan['modell'] } = {}): Promise<void> {
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, createdAt: new Date().toISOString() }
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString() }
+    const previous = this.task(team)
     this.tasks.set(task.id, task)
     this.current.set(team, task.id)
+    if (previous?.queued?.length) task.queued = previous.queued
     this.d.onTask({ ...task })
     try {
-      const m = this.d.models()
-      const pick = (plan: Plan): Plan => (choice.modell ? { ...plan, modell: choice.modell } : plan)
-      const chosen = choice.modell ? ', von dir gewählt' : ''
       if (preset) {
-        const plan = pick(preset.plan)
+        const m = this.d.models()
+        const plan = choice.modell ? { ...preset.plan, modell: choice.modell } : preset.plan
         const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
-        this.update(task, { plan, model, budget: BUDGET[preset.plan.komplexitaet], workflowId: preset.workflowId })
-        this.d.say(team, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}${chosen}).`)
+        this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: BUDGET_USD[plan.komplexitaet], workflowId: preset.workflowId })
+        this.d.say(team, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}${choice.modell ? ', von dir gewählt' : ''}).`)
         await this.loop(task)
         return
       }
-      const planned = await this.step(task, {
-        role: 'orchestrator',
-        model: m.orchestrator,
-        system: this.d.orchestratorSystem(team),
-        prompt: orchestratorPrompt(text, this.d.memoryIndex(team), this.lastContext.get(team) ?? '', this.d.today?.() ?? ''),
-        tools: false,
-        stream: false
-      })
-      const parsed = parsePlan(planned.text, text)
-      const plan = parsed.rueckfrage ? parsed : pick(parsed)
-      if (plan.rueckfrage) {
-        this.lastContext.set(team, `Thomas: ${text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
-        this.update(task, { plan, status: 'wartet' })
-        this.d.say(team, 'assistant', 'Fable', plan.rueckfrage)
-        this.d.attention({ team, taskId: task.id, kind: 'rueckfrage', title: 'Rückfrage von Fable', detail: plan.rueckfrage, actions: [{ id: 'ok', label: 'Gelesen', primary: true }] })
-        return
-      }
-      const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
-      this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet] })
-      this.d.say(team, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${chosen}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}`)
-      await this.loop(task)
+      await this.plan(task, choice)
     } catch (err) {
       this.fail(task, err)
     }
   }
 
-  /** Ausführen und prüfen, bis freigegeben oder eine Abbruchgrenze greift. */
+  private async plan(task: Task, choice: { modell?: Plan['modell'] } = {}): Promise<void> {
+    const team = task.team
+    const m = this.d.models()
+    this.update(task, { status: 'planung', failedStep: undefined })
+    const planned = await this.step(task, {
+      role: 'orchestrator',
+      model: m.orchestrator,
+      system: this.d.orchestratorSystem(team),
+      prompt: orchestratorPrompt(task.text, this.d.memoryIndex(team), this.lastContext.get(team) ?? '', this.d.today?.() ?? ''),
+      tools: false,
+      stream: false
+    })
+    const parsed = parsePlan(planned.text, task.text)
+    const plan = parsed.rueckfrage || !choice.modell ? parsed : { ...parsed, modell: choice.modell }
+    if (plan.rueckfrage) {
+      this.lastContext.set(team, `Thomas: ${task.text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
+      this.update(task, { plan, status: 'wartet' })
+      this.d.say(team, 'assistant', 'Fable', plan.rueckfrage)
+      this.d.attention({ team, taskId: task.id, kind: 'rueckfrage', title: 'Rückfrage von Fable', detail: plan.rueckfrage, actions: [{ id: 'ok', label: 'Gelesen', primary: true }] })
+      return
+    }
+    const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
+    this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: BUDGET_USD[plan.komplexitaet] })
+    const c = criticsFor(plan, team)
+    const critics = c.combined ? '' : `\nKritik: ${c.angles.map((a) => `„${a}“`).join(', ')}.`
+    this.d.say(team, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${choice.modell ? ', von dir gewählt' : ''}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}${critics}`)
+    await this.loop(task)
+  }
+
+  /** Ausführen, prüfen und kritisieren, bis freigegeben oder eine Abbruchgrenze greift. */
   private async loop(task: Task): Promise<void> {
     const plan = task.plan!
     if (task.attempts === 0 && !task.workspace && this.d.prepare) {
@@ -178,67 +261,148 @@ export class Pipeline {
       }
     }
     for (;;) {
-      this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1 })
+      this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1, failedStep: undefined })
+      const left = this.budgetUsd(task) - (task.costUsd ?? 0)
       const exec = await this.step(task, {
         role: 'executor',
         model: task.model!,
         system: this.d.executorSystem(task.team),
         prompt: executorPrompt(plan, task.verdict?.verletzt, task.workspace),
         tools: true,
-        resume: this.d.getSession(task.team),
-        stream: true
+        // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
+        resume: task.attempts > 1 ? task.sessionId : undefined,
+        stream: true,
+        maxBudgetUsd: Math.max(MIN_RUN_USD, left)
       })
-      this.d.setSession(task.team, exec.sessionId)
-      this.update(task, { result: exec.text, status: 'pruefung' })
+      this.update(task, { result: exec.text || task.result, sessionId: exec.sessionId ?? task.sessionId, status: 'pruefung' })
+      if (exec.stopped === 'budget') return this.budgetPause(task, ['Die Kostengrenze wurde während der Ausführung erreicht, das Ergebnis ist eventuell unvollständig.'])
 
-      // Bei Projekt-Aufgaben sieht der Analyzer, was sich im Code wirklich geändert hat.
+      // Bei Projekt-Aufgaben sehen Prüfung und Kritik, was sich im Code wirklich geändert hat.
       const changes = task.workspace && this.d.review ? await this.d.review(task).catch((e: unknown) => `Änderungen konnten nicht gelesen werden: ${e instanceof Error ? e.message : String(e)}`) : ''
-      const checked = await this.step(task, { role: 'analyzer', model: this.d.models().analyzer, system: ANALYZER_SYSTEM, prompt: analyzerPrompt(plan, exec.text, changes), tools: false, stream: false })
-      const verdict = parseVerdict(checked.text)
-      const fp = fingerprint(verdict)
-      const repeated = !verdict.pass && fp === task.lastFingerprint
-      this.update(task, { verdict, lastFingerprint: fp })
+      const artifacts = this.d.artifacts?.(task) ?? ''
+      const { verdict, critiques } = await this.check(task, plan, exec.text, changes, artifacts)
+      const fromCritic = defectsFrom(critiques)
+      const defects = [...verdict.verletzt, ...fromCritic]
+      const ok = verdict.pass && fromCritic.length === 0
+      const fp = fingerprint(defects)
+      const repeated = !ok && fp === task.lastFingerprint
+      this.update(task, { verdict: { ...verdict, pass: ok, verletzt: defects }, lastFingerprint: fp, critiques })
 
-      if (verdict.pass) return this.approve(task, false)
-      if (repeated) return this.escalate(task, 'Derselbe Mangel trat zweimal auf.')
-      if (task.attempts >= MAX_ATTEMPTS) return this.escalate(task, 'Zwei Nachbesserungen haben nicht gereicht.')
-      if (task.tokens >= task.budget * 0.8) {
-        this.update(task, { status: 'wartet' })
-        this.d.attention({
-          team: task.team,
-          taskId: task.id,
-          kind: 'budget',
-          title: 'Budget fast aufgebraucht',
-          detail: `„${task.text.slice(0, 120)}“ hat ${task.tokens.toLocaleString('de-DE')} von ${task.budget.toLocaleString('de-DE')} Token verbraucht und die Prüfung noch nicht bestanden.\nOffen: ${verdict.verletzt.join(' ')}`,
-          actions: [
-            { id: 'continue', label: 'Budget verdoppeln und weiter', primary: true },
-            { id: 'approve', label: 'Ergebnis so übernehmen' },
-            { id: 'discard', label: 'Verwerfen' }
-          ]
-        })
-        return
-      }
-      this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...verdict.verletzt])
-      this.d.say(task.team, 'note', 'Haiku', `Nachbesserung nötig:\n${verdict.verletzt.map((v) => `• ${v}`).join('\n')}`)
+      if (ok) return this.approve(task, false)
+      const reasonOf = verdict.pass ? 'Der Kritiker hat einen schweren Einwand.' : ''
+      if (repeated) return this.escalate(task, `Derselbe Mangel trat zweimal auf.${reasonOf ? ` ${reasonOf}` : ''}`)
+      if (task.attempts >= MAX_ATTEMPTS) return this.escalate(task, `Zwei Nachbesserungen haben nicht gereicht.${reasonOf ? ` ${reasonOf}` : ''}`)
+      if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) return this.budgetPause(task, defects)
+      this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...defects])
+      this.d.say(task.team, 'note', verdict.pass ? 'Kritik' : 'Haiku', `Nachbesserung nötig:\n${defects.map((v) => `• ${v}`).join('\n')}`)
     }
   }
 
-  private async approve(task: Task, manual: boolean): Promise<void> {
-    this.update(task, { status: 'freigegeben' })
-    this.d.say(task.team, 'assistant', '', task.result ?? '')
-    this.d.say(task.team, 'note', manual ? 'Master' : 'Haiku', manual ? 'Von dir freigegeben.' : `Geprüft und freigegeben${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.`)
-    this.lastContext.set(task.team, `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
-    try {
-      const r = await this.step(task, { role: 'consolidator', model: this.d.models().analyzer, system: CONSOLIDATOR_SYSTEM, prompt: consolidatorPrompt(task.text, task.result ?? '', this.d.noteIds(), { ...this.d.learnContext(task.team), defects: this.defects.get(task.id) ?? [] }), tools: false, stream: false })
-      const j = extractJson<Record<string, unknown>>(r.text)
-      if (j && typeof j.titel === 'string' && typeof j.zusammenfassung === 'string') {
-        const noteId = this.d.saveSessionNote(task.team, task, { titel: j.titel, zusammenfassung: j.zusammenfassung, fakten: strings(j.fakten).slice(0, 5), links: strings(j.links) })
-        this.d.learn(task.team, task, j, noteId)
+  /**
+   * Prüfung und Kritik. Stufe S: ein gemeinsamer Aufruf. M und L: Prüfung, nach bestandener
+   * Prüfung ein bis drei Kritiker. Unlesbare Kritik hält nichts auf, sie steht als Vermerk im Chat.
+   */
+  private async check(task: Task, plan: Plan, result: string, changes: string, artifacts: string): Promise<{ verdict: Verdict; critiques: Critique[] }> {
+    const m = this.d.models()
+    const { combined, angles } = criticsFor(plan, task.team)
+    const critiques: Critique[] = []
+    const unreadable: string[] = []
+    let verdict: Verdict
+    if (combined) {
+      const r = await this.step(task, { role: 'analyzer', model: m.analyzer, system: CHECK_AND_CRITIC_SYSTEM, prompt: checkAndCriticPrompt({ plan, result, changes, artifacts, blickwinkel: angles[0] }), tools: false, stream: false })
+      const both = parseCheckAndCritique(r.text, angles[0], parseVerdict)
+      verdict = both.verdict
+      if (both.critique) critiques.push(both.critique)
+      else unreadable.push(angles[0])
+    } else {
+      const r = await this.step(task, { role: 'analyzer', model: m.analyzer, system: ANALYZER_SYSTEM, prompt: analyzerPrompt(plan, result, changes, artifacts), tools: false, stream: false })
+      verdict = parseVerdict(r.text)
+      if (verdict.pass) {
+        for (const angle of angles) {
+          const c = await this.step(task, { role: 'critic', model: m.critic ?? m.executorDefault, system: CRITIC_SYSTEM, prompt: criticPrompt({ plan, result, changes, artifacts, blickwinkel: angle }), tools: false, stream: false })
+          const parsed = parseCritique(c.text, angle)
+          if (parsed) critiques.push(parsed)
+          else unreadable.push(angle)
+        }
       }
-    } catch {
-      // Die Gedächtnis-Pflege ist ein Zusatz. Ein Fehler hier ändert nichts an der freigegebenen Aufgabe.
     }
+    const several = angles.length > 1
+    for (const c of critiques) if (c.punkte.length) this.d.say(task.team, 'note', 'Kritik', critiqueNote(c, several))
+    if (unreadable.length && (verdict.pass || !combined)) this.d.say(task.team, 'note', 'Kritik', `Die Antwort des Kritikers${several ? ` (${unreadable.join(', ')})` : ''} war nicht lesbar. Die Aufgabe läuft ohne diese Kritik weiter.`)
+    return { verdict, critiques }
+  }
+
+  private budgetPause(task: Task, open: string[]): void {
+    this.update(task, { status: 'wartet' })
+    const usd = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD' })
+    this.d.attention({
+      team: task.team,
+      taskId: task.id,
+      kind: 'budget',
+      title: 'Budget fast aufgebraucht',
+      detail: `„${task.text.slice(0, 120)}“ hat etwa ${usd.format(task.costUsd ?? 0)} von ${usd.format(this.budgetUsd(task))} verbraucht und die Prüfung noch nicht bestanden.\nOffen: ${open.join(' ')}`,
+      actions: [
+        { id: 'continue', label: 'Budget verdoppeln und weiter', primary: true },
+        { id: 'approve', label: 'Ergebnis so übernehmen' },
+        { id: 'discard', label: 'Verwerfen' }
+      ]
+    })
+  }
+
+  private consolidateNeeded(task: Task): boolean {
+    return task.attempts > 1 || (task.plan?.komplexitaet ?? 'M') !== 'S' || !!task.workspace || (task.critiques ?? []).some((c) => c.punkte.length > 0)
+  }
+
+  private async approve(task: Task, manual: boolean): Promise<void> {
+    this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined })
+    this.d.say(task.team, 'assistant', '', task.result ?? '')
+    this.d.say(task.team, 'note', manual ? 'Master' : 'Haiku', manual ? 'Von dir freigegeben.' : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
+    if (task.workspace) {
+      this.d.attention({
+        team: task.team,
+        taskId: task.id,
+        kind: 'ergebnis',
+        title: manual ? 'Änderungen übernehmen' : 'Ergebnis prüfen',
+        detail: `„${task.text.slice(0, 120)}“\n${manual ? 'Von dir freigegeben' : 'Die Prüfung ist bestanden'}. Projekt ${task.workspace.project}, Branch ${task.workspace.branch}. ${manual ? 'Push und Pull Request löst du hier aus.' : 'Sieh dir die Änderungen an und gib sie frei.'}`,
+        actions: [
+          { id: 'open', label: 'Änderungen ansehen' },
+          { id: 'approve-pr', label: 'Freigeben und Pull Request erstellen', primary: true },
+          { id: 'approve-push', label: 'Freigeben und pushen' },
+          { id: 'discard', label: 'Verwerfen' }
+        ]
+      })
+    }
+    if (task.team === 'baxos' && task.workspace) this.d.say(task.team, 'note', 'Master', BAXOS_DONE_NOTE)
+    this.lastContext.set(task.team, `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
+    if (this.consolidateNeeded(task)) {
+      try {
+        const r = await this.step(task, {
+          role: 'consolidator',
+          model: this.d.models().analyzer,
+          system: CONSOLIDATOR_SYSTEM,
+          prompt: consolidatorPrompt(task.text, task.result ?? '', this.d.noteIds(), { ...this.d.learnContext(task.team), defects: this.defects.get(task.id) ?? [], critique: critiqueForLearning(task.critiques ?? []) }),
+          tools: false,
+          stream: false
+        })
+        const j = extractJson<Record<string, unknown>>(r.text)
+        if (j && typeof j.titel === 'string' && typeof j.zusammenfassung === 'string') {
+          const noteId = this.d.saveSessionNote(task.team, task, { titel: j.titel, zusammenfassung: j.zusammenfassung, fakten: strings(j.fakten).slice(0, 5), links: strings(j.links) })
+          this.d.learn(task.team, task, j, noteId)
+        }
+      } catch {
+        // Die Gedächtnis-Pflege ist ein Zusatz. Ein Fehler hier ändert nichts an der freigegebenen Aufgabe.
+      }
+    }
+    this.finish(task, !manual)
     this.d.onTask({ ...task })
+  }
+
+  /** Meldet den Ausgang genau einmal je Aufgabe. */
+  private finish(task: Task, passed: boolean): void {
+    if (this.outcomes.has(task.id)) return
+    this.outcomes.add(task.id)
+    const skills = this.d.skillsOf ? namedSkills([task.text, task.plan?.auftrag ?? ''], this.d.skillsOf(task.team)) : []
+    this.d.outcome?.({ team: task.team, taskId: task.id, skills, workflowId: task.workflowId, passed, attempts: task.attempts, webContent: this.web.has(task.id) })
   }
 
   private escalate(task: Task, reason: string): void {
@@ -261,28 +425,107 @@ export class Pipeline {
   private fail(task: Task, err: unknown): void {
     const message = err instanceof Error ? err.message : String(err)
     const cancelled = message === 'Abgebrochen.'
-    this.update(task, { status: cancelled ? 'verworfen' : 'fehler' })
+    this.beforePause.delete(task.id)
+    this.update(task, { status: cancelled ? 'verworfen' : 'fehler', failedStep: cancelled ? undefined : (this.stage.get(task.id) ?? 'planung'), paused: undefined })
     this.d.say(task.team, cancelled ? 'note' : 'error', cancelled ? 'Master' : '', message)
-    if (!cancelled) this.d.attention({ team: task.team, taskId: task.id, kind: 'fehler', title: 'Aufgabe mit Fehler beendet', detail: `„${task.text.slice(0, 120)}“\n${message}`, actions: [{ id: 'ok', label: 'Gelesen', primary: true }] })
+    if (cancelled) return this.finish(task, false)
+    this.d.attention({
+      team: task.team,
+      taskId: task.id,
+      kind: 'fehler',
+      title: 'Aufgabe mit Fehler beendet',
+      detail: `„${task.text.slice(0, 120)}“\n${message}`,
+      actions: [
+        { id: 'retry', label: 'Erneut versuchen', primary: true },
+        { id: 'discard', label: 'Verwerfen' }
+      ]
+    })
+  }
+
+  /** Die Aufgabe wartet auf eine Antwort von Thomas (Freigabe im Master): sichtbar pausiert. */
+  pause(team: TeamId, reason: string): void {
+    const task = this.task(team)
+    if (!task || task.paused || !['planung', 'ausfuehrung', 'pruefung', 'nachbessern'].includes(task.status)) return
+    this.beforePause.set(task.id, task.status)
+    this.update(task, { status: 'wartet', paused: { reason, since: new Date().toISOString() } })
+  }
+
+  /** Antwort ist da, die Aufgabe läuft weiter. */
+  unpause(team: TeamId): void {
+    const task = this.task(team)
+    if (!task?.paused) return
+    const status = this.beforePause.get(task.id) ?? 'ausfuehrung'
+    this.beforePause.delete(task.id)
+    this.update(task, { status, paused: undefined })
+  }
+
+  /** Warteschlange des Teams am aktuellen Eintrag zeigen. */
+  setQueued(team: TeamId, queued: Task['queued']): void {
+    const task = this.task(team)
+    const next = queued?.length ? queued : undefined
+    if (!task || JSON.stringify(task.queued ?? null) === JSON.stringify(next ?? null)) return
+    this.update(task, { queued: next })
+  }
+
+  /** Push- und PR-Stand einer Projekt-Aufgabe merken. Ein Push ist eine Freigabe durch Thomas. */
+  ship(taskId: string, patch: Partial<NonNullable<Task['shipped']>>): void {
+    const task = this.tasks.get(taskId)
+    if (!task) return
+    const shipped = { pushed: false, ...task.shipped, ...patch }
+    this.update(task, { shipped, ...(patch.pushed ? { approval: 'nutzer' as const } : {}) })
+  }
+
+  /** Thomas gibt ein geprüftes Ergebnis selbst frei (Master „Ergebnis prüfen“). */
+  confirm(taskId: string): boolean {
+    const task = this.tasks.get(taskId)
+    if (!task || task.status !== 'freigegeben') return false
+    if (task.approval !== 'nutzer') {
+      this.update(task, { approval: 'nutzer' })
+      this.d.say(task.team, 'note', 'Master', 'Von dir freigegeben.')
+    }
+    return true
+  }
+
+  /** Verwirft eine Aufgabe ohne Modellaufruf. */
+  discard(taskId: string, note = 'Aufgabe verworfen.'): void {
+    const task = this.tasks.get(taskId)
+    if (!task || task.status === 'verworfen') return
+    const interrupted = !!task.interrupted
+    this.update(task, { status: 'verworfen', paused: undefined })
+    this.d.say(task.team, 'note', 'Master', note)
+    if (interrupted) this.outcomes.add(task.id)
+    this.finish(task, false)
   }
 
   /** Entscheidung von Thomas aus dem Master. */
   async resolve(taskId: string, action: string): Promise<void> {
     const task = this.tasks.get(taskId)
-    if (!task || (task.status !== 'eskaliert' && task.status !== 'wartet') || !task.plan || task.plan.rueckfrage) return
+    if (!task || task.paused) return
+    const retry = task.status === 'fehler' && action === 'retry' && !task.interrupted
+    const decide = (task.status === 'eskaliert' || task.status === 'wartet') && !!task.plan && !task.plan.rueckfrage && ['approve', 'continue', 'retry-strong'].includes(action)
+    // Was weiterläuft, ist wieder die aktuelle Aufgabe des Teams (Arbeitsordner, Freigaben).
+    if (retry || decide) this.current.set(task.team, task.id)
+    if (action === 'discard' && task.status !== 'verworfen' && !['planung', 'ausfuehrung', 'pruefung', 'nachbessern'].includes(task.status)) return this.discard(taskId)
     try {
+      if (retry) {
+        // Erneut versuchen: ohne Plan neu planen, sonst ab der Ausführung, mit frischer Mängelzählung.
+        this.d.say(task.team, 'note', 'Master', 'Neuer Versuch.')
+        if (!task.plan || task.plan.rueckfrage) return await this.plan(task)
+        Object.assign(task, { attempts: Math.min(task.attempts, MAX_ATTEMPTS - 1), lastFingerprint: undefined })
+        if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) task.budgetUsd = this.budgetUsd(task) * 2
+        return await this.loop(task)
+      }
+      if (!decide) return
       if (action === 'approve') await this.approve(task, true)
-      else if (action === 'discard') {
-        this.update(task, { status: 'verworfen' })
-        this.d.say(task.team, 'note', 'Master', 'Aufgabe verworfen.')
-      } else if (action === 'continue') {
+      else if (action === 'continue') {
+        task.budgetUsd = this.budgetUsd(task) * 2
         task.budget *= 2
         this.d.say(task.team, 'note', 'Master', 'Budget verdoppelt, es geht weiter.')
         await this.loop(task)
       } else if (action === 'retry-strong') {
         // Ein zusätzlicher Versuch mit dem starken Modell und frischer Mängelzählung.
         Object.assign(task, { model: this.d.models().executorHeavy, attempts: MAX_ATTEMPTS - 1, lastFingerprint: undefined })
-        if (task.tokens >= task.budget * 0.8) task.budget *= 2
+        if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) task.budgetUsd = this.budgetUsd(task) * 2
         this.d.say(task.team, 'note', 'Master', `Neuer Versuch mit ${task.model}.`)
         await this.loop(task)
       }

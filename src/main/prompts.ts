@@ -1,3 +1,4 @@
+import { BAXOS_EXECUTOR_RULES, BAXOS_PLAN_RULE } from './baxosTeam'
 import { MAX_SEND_CARDS, type Account, type Plan, type SendOptions, type Task, type TeamDef } from '../shared/types'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
@@ -8,7 +9,7 @@ export function orchestratorSystem(team: TeamDef): string {
     `Du bist Fable, der Orchestrator des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt des Teams: ${team.focus}.`,
     'Du führst nichts selbst aus. Du planst die Aufgabe für einen ausführenden Agenten und legst fest, woran ein Analyzer das Ergebnis prüft.',
     'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
-    '{"rueckfrage": string | null, "komplexitaet": "S" | "M" | "L", "modell": "standard" | "stark", "kriterien": string[], "auftrag": string}',
+    '{"rueckfrage": string | null, "komplexitaet": "S" | "M" | "L", "modell": "standard" | "stark", "kriterien": string[], "auftrag": string, "kritiker": {"blickwinkel": string}[] | null}',
     'Regeln:',
     '- rueckfrage nur, wenn die Aufgabe ohne Antwort nicht sinnvoll bearbeitet werden kann. Dann eine einzige kurze Frage, die anderen Felder bleiben leer.',
     '- kriterien: 2 bis 5 Akzeptanzkriterien, jedes einzeln am Ergebnis prüfbar, ohne Zugriff auf weitere Quellen.',
@@ -16,8 +17,12 @@ export function orchestratorSystem(team: TeamDef): string {
     '- komplexitaet: S = kurze Antwort, M = normale Aufgabe, L = umfangreiche Aufgabe.',
     '- auftrag: präziser Arbeitsauftrag in höchstens 120 Wörtern, mit allem, was der Agent wissen muss. Nenne passende Notiz-IDs aus dem Gedächtnis-Index.',
     '- Nennt Thomas einen Skill des Teams mit /name (zum Beispiel /fehler-untersuchen), ist dieser Skill für diese Aufgabe verbindlich. Nenne ihn im auftrag ausdrücklich mit Namen, damit der Agent ihn zuerst liest und befolgt.',
-    '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.'
-  ].join('\n')
+    '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.',
+    '- kritiker: nur bei komplexitaet "L", zwei bis drei verschiedene Blickwinkel, aus denen Kritiker das Ergebnis streng prüfen (zum Beispiel „Sicherheit“, „Nutzen für Thomas“). Sonst null.',
+    team.id === 'baxos' ? BAXOS_PLAN_RULE : ''
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 export function orchestratorPrompt(task: string, index: string, lastContext: string, today = ''): string {
@@ -78,6 +83,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
         ? `- Termine liest du mit calendar_list (Datum JJJJ-MM-TT).${extras.calendar.write ? ' Anlegen, Ändern und Löschen gehen mit calendar_create, calendar_update und calendar_delete. Jede Änderung legt Thomas im Master zur Freigabe vor, ausgeführt wird erst danach. Nenne in der Antwort, was zur Freigabe liegt.' : ' Schreiben ist nicht verbunden: schlag Änderungen vor und sag, dass Thomas dafür unter Verbindungen Google Kalender anmelden muss.'}`
         : '- Kein Kalender verbunden. Sag Thomas, dass er unter Verbindungen Google Kalender einrichten muss.'
       : '',
+    team.id === 'baxos' ? BAXOS_EXECUTOR_RULES : '',
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.'
   ]
@@ -103,8 +109,8 @@ export const ANALYZER_SYSTEM = [
   '- Bewerte nichts, was nicht in den Kriterien steht.'
 ].join('\n')
 
-export function analyzerPrompt(plan: Plan, result: string, changes = ''): string {
-  return `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}\n\nErgebnis:\n${result.slice(0, 12000)}${changes ? `\n\n${changes.slice(0, 30000)}` : ''}`
+export function analyzerPrompt(plan: Plan, result: string, changes = '', artifacts = ''): string {
+  return `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}\n\nErgebnis:\n${result.slice(0, 12000)}${artifacts ? `\n\n${artifacts.slice(0, 20000)}` : ''}${changes ? `\n\n${changes.slice(0, 30000)}` : ''}`
 }
 
 export const CONSOLIDATOR_SYSTEM = [
@@ -117,15 +123,16 @@ export const CONSOLIDATOR_SYSTEM = [
   '- fakten: höchstens 5 Aussagen, die auch in einem Monat noch nützlich sind. Keine Vermutungen. Leer, wenn es keine gibt.',
   '- links: nur Notiz-IDs aus der Liste, die inhaltlich zur Aufgabe gehören.',
   '- skill: nur wenn die Aufgabe ein wiederholbares Vorgehen gezeigt hat, das in den vorhandenen Skills des Teams fehlt. anleitung als nummerierte Schritte, höchstens 150 Wörter. Sonst null.',
-  '- skillUpdate: nur wenn ein vorhandener Skill des Teams zur Aufgabe gehört und die Mängel aus der Prüfung zeigen, was ihm fehlt. anleitung ist der vollständige neue Text des Skills. Sonst null.',
+  '- skillUpdate: nur wenn ein vorhandener Skill des Teams zur Aufgabe gehört und die Mängel aus der Prüfung oder die Punkte der Kritiker zeigen, was ihm fehlt. anleitung ist der vollständige neue Text des Skills. Sonst null.',
   '- fuerTeams: andere Teams, denen der neue oder geänderte Skill oder diese Notiz bei ihrer Arbeit klar helfen würde, mit einem Satz Begründung. Im Zweifel leer.'
 ].join('\n')
 
-export function consolidatorPrompt(task: string, result: string, ids: string[], ctx: { skills: string; defects: string[]; otherTeams: string }): string {
+export function consolidatorPrompt(task: string, result: string, ids: string[], ctx: { skills: string; defects: string[]; otherTeams: string; critique?: string[] }): string {
   return [
     `Aufgabe:\n${task.slice(0, 1500)}`,
     `Ergebnis:\n${result.slice(0, 5000)}`,
     ctx.defects.length ? `Mängel aus der Prüfung, die nachgebessert wurden:\n${ctx.defects.map((d) => `- ${d}`).join('\n')}` : '',
+    ctx.critique?.length ? `Punkte der Kritiker zum Ergebnis (zeigen, was ein Skill künftig besser machen sollte):\n${ctx.critique.map((d) => `- ${d}`).join('\n')}` : '',
     `Vorhandene Skills des Teams:\n${ctx.skills || '(keine)'}`,
     `Andere Teams:\n${ctx.otherTeams}`,
     `Vorhandene Notiz-IDs:\n${ids.join(', ') || '(keine)'}`

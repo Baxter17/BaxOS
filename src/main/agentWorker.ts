@@ -1,6 +1,6 @@
 import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
-import type { RunRequest, WorkerEvent, WorkerRequest } from '../shared/types'
+import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
 import { agentEnv, toolVerdict, type Roots } from './policy'
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
@@ -66,6 +66,8 @@ async function run(req: RunRequest): Promise<void> {
   const { runId } = req
   abort = new AbortController()
   let text = ''
+  /** Werkzeuge, die der Lauf benutzt hat (für „Webinhalte gelesen“). */
+  const used = new Set<string>()
   const byServer = Object.fromEntries(Object.entries(req.autoAllow ?? {}).map(([k, v]) => [k, new RegExp(v, 'i')]))
   const chromeAllow = req.chromeAllow ? new RegExp(req.chromeAllow, 'i') : null
   // Ohne Angaben darf ein Lauf nur in seinem Arbeitsordner und im Vault lesen.
@@ -82,6 +84,8 @@ async function run(req: RunRequest): Promise<void> {
       permissionMode: 'default',
       settingSources: [],
       maxTurns: req.maxTurns,
+      // Kostengrenze je Lauf: das SDK bricht mit error_max_budget_usd ab, bevor das Budget der Aufgabe überläuft.
+      ...(req.maxBudgetUsd && req.maxBudgetUsd > 0 ? { maxBudgetUsd: req.maxBudgetUsd } : {}),
       includePartialMessages: req.stream,
       abortController: abort,
       resume: req.sessionId,
@@ -136,14 +140,30 @@ async function run(req: RunRequest): Promise<void> {
         return ok ? allowed : denied('Von Thomas abgelehnt.')
       }
     }
+    const usageOf = (m: { modelUsage?: Record<string, { inputTokens: number; outputTokens: number; cacheReadInputTokens: number; cacheCreationInputTokens: number; costUSD: number }> }): Omit<UsageEntry, 'at' | 'team' | 'role'>[] =>
+      Object.entries(m.modelUsage ?? {}).map(([model, u]) => ({
+        model,
+        inputTokens: u.inputTokens,
+        outputTokens: u.outputTokens,
+        cacheReadTokens: u.cacheReadInputTokens,
+        cacheWriteTokens: u.cacheCreationInputTokens,
+        costUsd: u.costUSD
+      }))
     for await (const msg of query({ prompt: req.prompt, options })) {
-      if (msg.type === 'stream_event') {
+      if (msg.type === 'assistant') {
+        for (const b of msg.message.content) if (b.type === 'tool_use') used.add(b.name)
+      } else if (msg.type === 'stream_event') {
         const ev = msg.event
         if (msg.parent_tool_use_id === null && ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
           text += ev.delta.text
           port.postMessage({ type: 'delta', runId, text: ev.delta.text })
         }
       } else if (msg.type === 'result') {
+        if (msg.subtype === 'error_max_budget_usd') {
+          // Kein Fehler: die Aufgabe pausiert und Thomas entscheidet über mehr Budget.
+          port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'budget' })
+          return
+        }
         if (msg.subtype !== 'success') {
           port.postMessage({ type: 'error', runId, message: `Lauf abgebrochen (${msg.subtype}). ${msg.errors.join(' ')}`.trim() })
           return
@@ -153,15 +173,7 @@ async function run(req: RunRequest): Promise<void> {
           port.postMessage({ type: 'error', runId, message: `${msg.result}${hint}` })
           return
         }
-        const usage = Object.entries(msg.modelUsage).map(([model, u]) => ({
-          model,
-          inputTokens: u.inputTokens,
-          outputTokens: u.outputTokens,
-          cacheReadTokens: u.cacheReadInputTokens,
-          cacheWriteTokens: u.cacheCreationInputTokens,
-          costUsd: u.costUSD
-        }))
-        port.postMessage({ type: 'done', runId, text: msg.result || text, sessionId: msg.session_id, usage })
+        port.postMessage({ type: 'done', runId, text: msg.result || text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used] })
         return
       }
     }

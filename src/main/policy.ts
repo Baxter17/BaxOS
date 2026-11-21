@@ -657,3 +657,77 @@ export function toolVerdict(tool: string, input: Record<string, unknown>, roots:
   }
   return pathVerdict(tool, input, roots)
 }
+
+// ── „Für dieses Projekt immer erlauben“ ─────────────────────────────────────
+
+/*
+ * Dauerhafte Erlaubnis je Projekt für Test-, Analyse- und Installationsbefehle. Sie gilt nur für
+ * den exakten Befehlstext und nur für Fälle, die bashVerdict heute nachfragt. Gesperrtes bleibt
+ * gesperrt, denn gesperrte Befehle erreichen den Master gar nicht. Zusätzlich hier ausgeschlossen:
+ * Verkettung, Umleitung, Ersetzung, Variablen, Hintergrund, Pfade außerhalb des Projekts und
+ * Ziele im Netz außer der Standard-Paketquelle.
+ */
+
+/** Unterbefehle je Werkzeug, die als Test, Analyse oder Installation gelten. */
+const PERSISTABLE: Record<string, Set<string>> = {
+  npm: new Set(['test', 't', 'run', 'run-script', 'ci', 'install', 'i', 'audit', 'outdated', 'ls']),
+  pnpm: new Set(['test', 't', 'run', 'install', 'i', 'audit', 'outdated', 'ls', 'lint', 'typecheck']),
+  yarn: new Set(['test', 'run', 'install', 'audit', 'outdated', 'lint', 'typecheck']),
+  flutter: new Set(['test', 'analyze', 'pub']),
+  dart: new Set(['test', 'analyze', 'pub', 'format']),
+  cargo: new Set(['test', 'check', 'clippy', 'build', 'fmt']),
+  go: new Set(['test', 'vet', 'build']),
+  pytest: new Set(['*']),
+  mvn: new Set(['test', 'verify']),
+  gradle: new Set(['test', 'check', 'build']),
+  './gradlew': new Set(['test', 'check', 'build'])
+}
+/** Installationsbefehle dürfen keine Pakete nennen, nur die Abhängigkeiten aus dem Projekt holen. */
+const INSTALL = new Set(['install', 'i', 'ci'])
+/** Optionen, die Ziel, Quelle oder Ausführung umlenken. */
+const BAD_OPTION = /^--?(registry|prefix|global|g|userconfig|globalconfig|script-shell|node-options|cache|workspace-root|location|config|dir|cwd|C|exec|upgrade|unsafe-perm|foreground-scripts|ignore-scripts=false|package|p)(=|$)/i
+
+/**
+ * Darf dieser Befehl im Master „Für dieses Projekt immer erlauben“ anbieten? Leerer Grund = ja.
+ * Prüft nur die Form des Befehls. Ob er heute nachgefragt wird, entscheidet bashVerdict.
+ */
+export function persistableReason(command: string, roots: Roots): string {
+  const text = command.trim()
+  if (!text || text.length > 300) return 'Der Befehl ist leer oder zu lang.'
+  const lexed = lex(text)
+  if (lexed.asks.length || lexed.redirects.length) return 'Umleitung, Ersetzung, Variablen oder Hintergrund.'
+  if (lexed.segments.length !== 1) return 'Mehrere Befehle sind verkettet.'
+  const words = lexed.segments[0]
+  if (ASSIGN.test(words[0])) return 'Umgebungsvariablen vor dem Befehl.'
+  const [cmd, ...args] = words
+  const subs = PERSISTABLE[cmd]
+  if (!subs) return `${cmd} ist kein Test-, Analyse- oder Installationsbefehl.`
+  const positional = args.filter((a) => !a.startsWith('-'))
+  const sub = positional[0] ?? ''
+  if (!subs.has('*') && !subs.has(sub)) return `${cmd} ${sub} ist kein Test-, Analyse- oder Installationsbefehl.`
+  if ((cmd === 'flutter' || cmd === 'dart') && sub === 'pub' && positional[1] !== 'get') return 'Bei pub nur „pub get“.'
+  if (INSTALL.has(sub) && positional.length > 1) return 'Installieren nur ohne Paketnamen, also aus der Projektdatei.'
+  for (const a of args) {
+    if (BAD_OPTION.test(a)) return `Die Option ${a} lenkt Ziel oder Ausführung um.`
+    const v = a.includes('=') ? a.slice(a.indexOf('=') + 1) : a
+    if (/:\/\/|^git\+|^file:|^github:|^git@|^npm:|^link:|^workspace:/i.test(v)) return 'Ziel im Netz oder außerhalb des Projekts.'
+    if (/@[\w.-]*$/.test(v) && INSTALL.has(sub)) return 'Installieren nur ohne Paketnamen.'
+    if (v.startsWith('/') || v.startsWith('~') || v.split(/[\\/]/).includes('..')) {
+      const p = canonical(v, roots.cwd, roots.home)
+      if (!within(p, roots.write.length ? roots.write : [roots.cwd])) return `${v} liegt außerhalb des Projekts.`
+    }
+    if (isSensitive(v)) return `${v} ist eine geschützte Datei.`
+  }
+  return ''
+}
+
+/**
+ * true, wenn ein nachgefragter Befehl dauerhaft erlaubt ist: exakt gleicher Text in der Liste des
+ * Projekts, der Befehl ist weiterhin dauerhaft erlaubbar und bashVerdict sperrt ihn nicht.
+ */
+export function projectAllows(command: string, allowed: string[] | undefined, roots: Roots): boolean {
+  const text = command.trim()
+  if (!allowed?.includes(text)) return false
+  if (persistableReason(text, roots)) return false
+  return bashVerdict(text, roots).verdict === 'ask'
+}

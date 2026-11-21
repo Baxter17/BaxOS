@@ -2,54 +2,11 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { AttentionItem, Task, TeamId } from '../src/shared/types'
 import { Attention } from '../src/main/attention'
-import { BUDGET, extractJson, parsePlan, parseVerdict, Pipeline, type PipelineDeps, type SessionNote, type StepRequest } from '../src/main/pipeline'
+import { BUDGET_USD, extractJson, parsePlan, parseVerdict } from '../src/main/pipeline'
+import { fail, NOTE, PASS, PLAN, setup, team } from './pipelineSetup'
 import { connectorsFor, DEFAULT_SETTINGS, type Settings } from '../src/main/settings'
 
-const PLAN = JSON.stringify({ rueckfrage: null, komplexitaet: 'S', modell: 'standard', kriterien: ['Nennt drei Hooks', 'Jeder Hook unter 12 Wörtern'], auftrag: 'Schreibe drei Hooks.' })
-const PASS = '{"pass": true, "verletzt": [], "hinweise": ""}'
-const fail = (...v: string[]): string => JSON.stringify({ pass: false, verletzt: v, hinweise: '' })
-const NOTE = '{"titel": "Drei Hooks", "zusammenfassung": "Hooks erstellt.", "fakten": ["Hooks sind kurz"], "links": ["baxos"]}'
-
-/** Pipeline mit vorgegebenen Modellantworten je Rolle, in Reihenfolge. */
-function setup(script: Partial<Record<StepRequest['role'], (string | Error)[]>>, tokensPerStep = 1000, extra: Partial<PipelineDeps> = {}) {
-  const calls: StepRequest[] = []
-  const said: string[] = []
-  const items: Omit<AttentionItem, 'id' | 'at'>[] = []
-  const notes: SessionNote[] = []
-  const states: string[] = []
-  const learned: { j: Record<string, unknown>; noteId: string | null }[] = []
-  let session: string | undefined
-  const p = new Pipeline({
-    run: async (_team, req) => {
-      calls.push(req)
-      const next = script[req.role]?.shift()
-      if (next === undefined) throw new Error(`Keine Antwort für ${req.role} vorgesehen`)
-      if (next instanceof Error) throw next
-      return { text: next, sessionId: 'sess-1', tokens: tokensPerStep }
-    },
-    models: () => ({ orchestrator: 'fable', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku' }),
-    orchestratorSystem: () => 'ORCH',
-    executorSystem: () => 'EXEC',
-    memoryIndex: () => '- baxos (entity): BaxOS',
-    noteIds: () => ['baxos'],
-    say: (_t, role, who, text) => said.push(`${role}:${who}:${text}`),
-    onTask: (t: Task) => states.push(t.status),
-    attention: (i) => items.push(i),
-    saveSessionNote: (_t, _task, n) => {
-      notes.push(n)
-      return 'sitzung-1'
-    },
-    learnContext: () => ({ skills: '- Ad-Hook: kurze Hooks', otherTeams: 'content: Artikel' }),
-    learn: (_t, _task, j, noteId) => learned.push({ j, noteId }),
-    getSession: () => session,
-    setSession: (_t, id) => (session = id),
-    ...extra
-  })
-  return { p, calls, said, items, notes, states, learned, session: () => session }
-}
-const team: TeamId = 'marketing'
 
 describe('Antworten lesen', () => {
   it('holt JSON aus Text und Codeblock', () => {
@@ -67,15 +24,21 @@ describe('Antworten lesen', () => {
 })
 
 describe('Pipeline', () => {
-  it('Plan → Ausführung → Prüfung → Freigabe, mit Sitzungsnotiz', async () => {
+  it('Plan → Ausführung → Prüfung mit Kritik → Freigabe, kleine Aufgabe ohne Konsolidierer', async () => {
     const s = setup({ orchestrator: [PLAN], executor: ['Hook 1, 2, 3'], analyzer: [PASS], consolidator: [NOTE] })
     await s.p.start(team, 'Drei Hooks bitte')
-    expect(s.calls.map((c) => `${c.role}/${c.model}`)).toEqual(['orchestrator/fable', 'executor/sonnet', 'analyzer/haiku', 'consolidator/haiku'])
-    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 1, tokens: 4000, budget: BUDGET.S, result: 'Hook 1, 2, 3' })
+    expect(s.calls.map((c) => `${c.role}/${c.model}`)).toEqual(['orchestrator/fable', 'executor/sonnet', 'analyzer/haiku'])
+    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', approval: 'pruefung', attempts: 1, tokens: 3000, budgetUsd: BUDGET_USD.S, result: 'Hook 1, 2, 3', sessionId: 'sess-1' })
     expect(s.said).toContain('assistant::Hook 1, 2, 3')
-    expect(s.notes).toEqual([{ titel: 'Drei Hooks', zusammenfassung: 'Hooks erstellt.', fakten: ['Hooks sind kurz'], links: ['baxos'] }])
+    expect(s.notes).toEqual([])
     expect(s.items).toEqual([])
-    expect(s.session()).toBe('sess-1')
+  })
+
+  it('schreibt die Sitzungsnotiz, wenn nachgebessert wurde', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('Hook 2 zu lang'), PASS], consolidator: [NOTE] })
+    await s.p.start(team, 'Drei Hooks bitte')
+    expect(s.calls.map((c) => c.role)).toEqual(['orchestrator', 'executor', 'analyzer', 'executor', 'analyzer', 'consolidator'])
+    expect(s.notes).toEqual([{ titel: 'Drei Hooks', zusammenfassung: 'Hooks erstellt.', fakten: ['Hooks sind kurz'], links: ['baxos'] }])
   })
 
   it('gibt dem Analyzer nur Kriterien und Ergebnis, dem Ausführer bei Nachbesserung nur die Mängel', async () => {
@@ -86,7 +49,8 @@ describe('Pipeline', () => {
     expect(analyzer.prompt).toContain('v1')
     expect(analyzer.prompt).not.toContain('Vorgeschichte')
     expect(analyzer.tools).toBe(false)
-    const second = s.calls.filter((c) => c.role === 'executor')[1]
+    const [first, second] = s.calls.filter((c) => c.role === 'executor')
+    expect(first.resume).toBeUndefined()
     expect(second.prompt).toContain('Hook 2 zu lang')
     expect(second.resume).toBe('sess-1')
     expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 2, result: 'v2' })
@@ -108,14 +72,15 @@ describe('Pipeline', () => {
     expect(s.p.task(team)).toMatchObject({ status: 'eskaliert', attempts: 2 })
   })
 
-  it('pausiert bei 80 Prozent Budget und läuft nach Freigabe weiter', async () => {
-    const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('a'), PASS], consolidator: [NOTE] }, 20_000)
+  it('pausiert bei 80 Prozent der Kosten und läuft nach Freigabe weiter', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('a'), PASS], consolidator: [NOTE] }, 10, {}, 0.15)
     await s.p.start(team, 'x')
     const task = s.p.task(team)!
-    expect(task).toMatchObject({ status: 'wartet', attempts: 1, tokens: 60_000 })
+    expect(task).toMatchObject({ status: 'wartet', attempts: 1 })
+    expect(task.costUsd).toBeCloseTo(0.45)
     expect(s.items[0].kind).toBe('budget')
     await s.p.resolve(task.id, 'continue')
-    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 2, budget: BUDGET.S * 2 })
+    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 2, budgetUsd: BUDGET_USD.S * 2 })
   })
 
   it('Master: nochmal mit Opus, übernehmen, verwerfen', async () => {
@@ -186,8 +151,8 @@ describe('Lernen und Workflows', () => {
   it('startet einen Workflow ohne Planungsschritt', async () => {
     const s = setup({ executor: ['v1'], analyzer: [PASS], consolidator: [NOTE] })
     await s.p.start('content', 'Thema Nebenkosten', { workflowId: 'w1', name: 'Hooks', plan: { komplexitaet: 'S', modell: 'stark', kriterien: ['Drei Hooks'], auftrag: 'Vorlage\n\nEingabe: Thema Nebenkosten' } })
-    expect(s.calls.map((c) => `${c.role}/${c.model}`)).toEqual(['executor/opus', 'analyzer/haiku', 'consolidator/haiku'])
-    expect(s.p.task('content')).toMatchObject({ status: 'freigegeben', workflowId: 'w1', budget: BUDGET.S })
+    expect(s.calls.map((c) => `${c.role}/${c.model}`)).toEqual(['executor/opus', 'analyzer/haiku'])
+    expect(s.p.task('content')).toMatchObject({ status: 'freigegeben', workflowId: 'w1', budgetUsd: BUDGET_USD.S })
   })
 })
 
