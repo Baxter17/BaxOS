@@ -33,6 +33,11 @@ const api: BaxApi = {
   connectors: () => ipcRenderer.invoke('connectors:list'),
   updateConnector: (id, patch) => ipcRenderer.invoke('connectors:update', id, patch),
   setSecret: (name, value) => ipcRenderer.invoke('secrets:set', name, value),
+  onMenu: (cb) => {
+    const fn = (_e: IpcRendererEvent, command: string): void => cb(command)
+    ipcRenderer.on('menu:command', fn)
+    return () => ipcRenderer.removeListener('menu:command', fn)
+  },
   chatMarks: () => ipcRenderer.invoke('marks:list'),
   markChat: (url, title, color) => ipcRenderer.invoke('marks:set', url, title, color),
   unmarkChat: (id) => ipcRenderer.invoke('marks:remove', id),

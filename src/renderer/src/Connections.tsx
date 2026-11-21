@@ -38,7 +38,7 @@ function Secret({ name, label, set, onChange }: { name: string; label: string; s
   const [msg, setMsg] = useState('')
   const store = (v: string): void =>
     void window.bax.setSecret(name, v).then((err) => {
-      setMsg(err || (v ? 'Gespeichert.' : 'Entfernt.'))
+      setMsg(err || (v ? 'Gespeichert' : 'Entfernt'))
       if (!err) setValue('')
       onChange()
     })

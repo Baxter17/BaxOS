@@ -57,7 +57,7 @@ export function Memory(): React.JSX.Element {
           </section>
         )}
         <section className="panel note-list" aria-label="Notizen" hidden={view !== 'liste'}>
-          <input aria-label="Notizen durchsuchen" placeholder="Suchen …" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <input aria-label="Notizen durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="note-items">
             {notes.map((n) => (
               <button key={n.id} className="note-item" aria-current={n.id === id} onClick={() => setId(n.id)}>

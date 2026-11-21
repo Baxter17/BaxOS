@@ -278,6 +278,8 @@ export interface BaxApi {
   images(): Promise<ImageJob[]>
   imageStatus(): Promise<ImageStatus>
   setImageSettings(patch: { provider?: ImageProviderId; dailyLimit?: number; agentsMayGenerate?: boolean }): Promise<void>
+  /** Befehle aus der Menüleiste: Bereichsname, Team-ID oder „sidebar“. */
+  onMenu(cb: (command: string) => void): () => void
   chatMarks(): Promise<ChatMark[]>
   markChat(url: string, title: string, color: MarkColor): Promise<ChatMark | null>
   unmarkChat(id: string): Promise<void>

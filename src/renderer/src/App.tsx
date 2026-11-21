@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Bell, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, Plug, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type TeamId, type UsageSummary } from '../../shared/types'
 import { Board } from './Board'
 import { Chat } from './Chat'
@@ -22,6 +23,18 @@ export function App(): React.JSX.Element {
   const [claudeUsed, setClaudeUsed] = useState(false)
   const [newArtifact, setNewArtifact] = useState(false)
   const [proposals, setProposals] = useState(0)
+  const [navHidden, setNavHidden] = useState(false)
+
+  // Befehle aus der Menüleiste: jeder Bereich ist per Tastenkürzel erreichbar.
+  useEffect(
+    () =>
+      window.bax.onMenu((cmd) => {
+        if (cmd === 'sidebar') setNavHidden((h) => !h)
+        else if (TEAMS.some((t) => t.id === cmd)) setScreen({ kind: 'chat', team: cmd as TeamId })
+        else setScreen({ kind: cmd } as Screen)
+      }),
+    []
+  )
 
   const refreshUsage = useCallback(() => void window.bax.usageToday().then(setUsage), [])
   const refreshOpen = useCallback(() => void window.bax.attention().then((items) => setOpen(items.filter((i) => !i.resolved).length)), [])
@@ -58,8 +71,11 @@ export function App(): React.JSX.Element {
   }, [screen])
 
   const markBusy = useCallback((team: TeamId) => setBusy((b) => ({ ...b, [team]: true })), [])
-  const item = (kind: 'master' | 'memory' | 'connections' | 'board' | 'claude' | 'skills' | 'motion' | 'images', label: string, count?: number): React.JSX.Element => (
+  const item = (kind: Exclude<Screen['kind'], 'chat'>, label: string, Icon: LucideIcon, count?: number): React.JSX.Element => (
     <button className="nav-item" aria-current={screen.kind === kind ? 'page' : undefined} onClick={() => setScreen({ kind })}>
+      <span className="nav-icon" aria-hidden="true">
+        <Icon size={16} strokeWidth={1.5} />
+      </span>
       <span className="grow">{label}</span>
       {!!count && <span className="count" aria-label={`${count} offen`}>{count}</span>}
     </button>
@@ -67,35 +83,35 @@ export function App(): React.JSX.Element {
 
   return (
     <div className="app">
-      <nav className={window.bax.platform === 'darwin' ? 'nav mac' : 'nav'} aria-label="Hauptnavigation">
+      <nav className={window.bax.platform === 'darwin' ? 'nav mac' : 'nav'} aria-label="Hauptnavigation" hidden={navHidden}>
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">B</span>
           BaxOS
         </div>
         <div className="nav-group">
-          {item('master', 'Master', open)}
-          {item('claude', 'Claude-App')}
+          {item('master', 'Master', Bell, open)}
+          {item('claude', 'Claude-App', MessageSquare)}
         </div>
         <div className="nav-group">
           <div className="nav-label">Teams</div>
           {TEAMS.map((t) => (
             <button key={t.id} className="nav-item" aria-current={screen.kind === 'chat' && screen.team === t.id ? 'page' : undefined} onClick={() => setScreen({ kind: 'chat', team: t.id })}>
-              <span className="badge" aria-hidden="true" style={{ background: `var(${t.colorVar})` }}>
-                {t.name[0]}
+              <span className="nav-icon" aria-hidden="true">
+                <span className="dot" style={{ background: `var(${t.colorVar})` }} />
               </span>
               <span className="grow">{t.name}</span>
-              {busy[t.id] && <span className="dot" role="status" aria-label="arbeitet" />}
+              {busy[t.id] && <span className="count" role="status">arbeitet</span>}
             </button>
           ))}
         </div>
         <div className="nav-group">
           <div className="nav-label">Werkzeuge</div>
-          {item('board', 'Referenz-Board', newArtifact && screen.kind !== 'board' ? 1 : 0)}
-          {item('images', 'Bilder')}
-          {item('motion', 'Motion')}
-          {item('memory', 'Gedächtnis')}
-          {item('skills', 'Skills und Lernen', proposals)}
-          {item('connections', 'Verbindungen')}
+          {item('board', 'Referenz-Board', LayoutGrid, newArtifact && screen.kind !== 'board' ? 1 : 0)}
+          {item('images', 'Bilder', ImageIcon)}
+          {item('motion', 'Motion', Workflow)}
+          {item('memory', 'Gedächtnis', Network)}
+          {item('skills', 'Skills und Lernen', GraduationCap, proposals)}
+          {item('connections', 'Verbindungen', Plug)}
         </div>
         <div className="usage">
           <span>Token heute</span>

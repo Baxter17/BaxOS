@@ -115,8 +115,8 @@ export function Board(): React.JSX.Element {
               void addDraft()
             }}
           >
-            <input aria-label="Board durchsuchen" placeholder="Suchen …" value={query} onChange={(e) => setQuery(e.target.value)} />
-            <input className="grow" aria-label="Link oder Text hinzufügen" placeholder="Link oder Text einfügen, Bilder hierher ziehen …" value={draft} onChange={(e) => setDraft(e.target.value)} />
+            <input aria-label="Board durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <input className="grow" aria-label="Link oder Text hinzufügen" placeholder="Link oder Text einfügen, Bilder hierher ziehen" value={draft} onChange={(e) => setDraft(e.target.value)} />
             <button className="btn primary" type="submit" disabled={!draft.trim()}>
               Hinzufügen
             </button>

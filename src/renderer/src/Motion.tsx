@@ -151,7 +151,7 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
           </button>
         ))}
         <span className="grow" />
-        <button className="btn" onClick={() => void save().then(() => setMsg('Gespeichert.'))}>
+        <button className="btn" onClick={() => void save().then(() => setMsg('Gespeichert'))}>
           Speichern
         </button>
         <select aria-label="Team für die Ausführung" value={team} onChange={(e) => setTeam(e.target.value as TeamId)}>

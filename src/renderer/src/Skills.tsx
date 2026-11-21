@@ -180,7 +180,7 @@ function Learn(): React.JSX.Element {
           Datei wählen
         </button>
       </div>
-      <textarea aria-label="Transkript" rows={5} placeholder="Transkript hier einfügen …" value={text} onChange={(e) => setText(e.target.value)} />
+      <textarea aria-label="Transkript" rows={5} placeholder="Transkript hier einfügen" value={text} onChange={(e) => setText(e.target.value)} />
       <div className="card-actions">
         <button
           className="btn primary"

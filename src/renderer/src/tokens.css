@@ -1,40 +1,61 @@
-/* Design-Tokens von BaxOS. Farben und Abstände nur über diese Variablen verwenden. */
+/*
+ * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
+ * Richtung: ein Leitstand bei Nacht. Night Violet ist der Raum, Dragonfruit die eine Signallampe.
+ * Kontrast auf --surface: Text 16,1:1, Text weich 12,3:1, Text gedämpft 7,1:1, Akzent 5,6:1.
+ */
 :root {
-  /* Palette: Night Violet #1E1033 als Grundton, Dragonfruit #FF4696 als Akzent. */
+  color-scheme: dark;
+
+  /* Eine Neutralskala, zu Night Violet #1E1033 getönt */
   --bg: #150b26;
   --bg-nav: #1a0e2e;
   --surface: #1e1033;
   --surface-raised: #2a1a45;
   --surface-active: #38245c;
-  --border: #33214f;
-  --border-strong: #4a3370;
+  /* Haarlinien: Textfarbe mit geringer Deckkraft */
+  --border: rgba(246, 241, 251, 0.08);
+  --border-strong: rgba(246, 241, 251, 0.16);
+
+  /* Drei Textrollen */
   --text: #f6f1fb;
   --text-soft: #dcd2ea;
   --text-muted: #ab9dc4;
+
+  /* Ein Akzent: Hauptaktion, Fokus, Schalter an, die eine Zahl, die zählt */
   --accent: #ff4696;
   --accent-hover: #ff6aab;
-  --accent-soft: rgba(255, 70, 150, 0.14);
   --on-accent: #1e1033;
   --on-light: #1e1033;
   --focus: #ff4696;
+
+  /* Bedeutungsfarben, nur als Statuslampe oder Text */
   --ok: #8fe0b0;
   --warn: #f2d27a;
   --error: #ff9a9a;
+  --role: #ffb38a;
   --team-coding: #9cc2ff;
   --team-design: #cdb6ff;
   --team-marketing: #f2d27a;
   --team-content: #8fe0b0;
-  --radius-s: 8px;
-  --radius-m: 10px;
-  --radius-l: 16px;
+
+  /* 4-Pixel-Raster */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
   --space-5: 20px;
-  --space-6: 28px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radien: Bedienelemente, Karten, Flächen. Innen = außen minus Abstand. */
+  --radius-s: 4px;
+  --radius-m: 8px;
+  --radius-l: 12px;
+  --radius-xl: 16px;
+
+  --control: 32px;
   --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
-}
-:root {
-  --role: #ffb38a;
+  --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+  --fast: 120ms;
 }

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, net, safeStorage, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -339,6 +339,39 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
 function release(team: TeamId): void {
   busy.delete(team)
   emit({ team, type: 'idle' })
+}
+
+/** Menüleiste: jeder Bereich hat einen Menüpunkt und ein Tastenkürzel, Einstellungen liegen im App-Menü. */
+function buildMenu(): void {
+  const go = (label: string, command: string, accelerator?: string): MenuItemConstructorOptions => ({ label, accelerator, click: () => win?.webContents.send('menu:command', command) })
+  const mac = process.platform === 'darwin'
+  const settings = go('Einstellungen …', 'connections', 'CmdOrCtrl+,')
+  const template: MenuItemConstructorOptions[] = [
+    ...(mac ? [{ label: 'BaxOS', submenu: [{ role: 'about' }, { type: 'separator' }, settings, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] } as MenuItemConstructorOptions] : []),
+    { label: 'Datei', submenu: [...(mac ? [] : [settings, { type: 'separator' } as MenuItemConstructorOptions]), mac ? { role: 'close' } : { role: 'quit' }] },
+    { label: 'Bearbeiten', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
+    {
+      label: 'Darstellung',
+      submenu: [go('Seitenleiste ein- oder ausblenden', 'sidebar', 'CmdOrCtrl+B'), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }]
+    },
+    {
+      label: 'Gehe zu',
+      submenu: [
+        go('Master', 'master', 'CmdOrCtrl+0'),
+        ...TEAMS.map((t, i) => go(`${t.name}-Team`, t.id, `CmdOrCtrl+${i + 1}`)),
+        { type: 'separator' },
+        go('Claude-App', 'claude', 'CmdOrCtrl+5'),
+        go('Referenz-Board', 'board', 'CmdOrCtrl+6'),
+        go('Bilder', 'images', 'CmdOrCtrl+7'),
+        go('Motion', 'motion', 'CmdOrCtrl+8'),
+        go('Gedächtnis', 'memory', 'CmdOrCtrl+9'),
+        go('Skills und Lernen', 'skills'),
+        go('Verbindungen', 'connections')
+      ]
+    },
+    { label: 'Fenster', submenu: [{ role: 'minimize' }, { role: 'zoom' }] }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
 
 function createWindow(): void {
@@ -692,6 +725,7 @@ void app.whenReady().then(() => {
   })
   ipcMain.handle('settings:open', () => shell.openPath(SETTINGS_FILE))
 
+  buildMenu()
   createWindow()
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

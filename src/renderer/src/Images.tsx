@@ -38,10 +38,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
 
   return (
     <div className={jobs.length ? 'studio' : 'studio empty'}>
-      <div className="studio-brand">
-        <span className="brand-mark" aria-hidden="true">B</span>
-        <h1 style={{ fontSize: 'inherit' }}>Bilder</h1>
-      </div>
+      <h1 className="studio-brand">Bilder</h1>
       <form
         className="composer-xl"
         onSubmit={(e) => {
@@ -51,7 +48,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
       >
         <textarea
           aria-label="Bildbeschreibung"
-          placeholder="Beschreibe, was entstehen soll …"
+          placeholder="Beschreibe, was entstehen soll"
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
           onKeyDown={(e) => {
@@ -78,7 +75,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
         )}
         <div className="composer-row">
           <select className="opt" aria-label="Referenz aus dem Board hinzufügen" value="" disabled={refs.length >= 4 || cards.length === 0} onChange={(e) => e.target.value && setRefs((r) => (r.includes(e.target.value) ? r : [...r, e.target.value]))}>
-            <option value="">{cards.length ? '+ Referenz' : '+ Referenz (Board leer)'}</option>
+            <option value="">{cards.length ? 'Referenz' : 'Referenz (Board leer)'}</option>
             {cards.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.title}
@@ -146,7 +143,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
                 {j.status === 'laeuft' &&
                   Array.from({ length: j.count }, (_, i) => (
                     <div key={i} className="shot wait" style={{ aspectRatio: aspect(j.ratio) }} role="status">
-                      wird erzeugt …
+                      wird erzeugt
                     </div>
                   ))}
               </div>

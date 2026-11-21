@@ -59,6 +59,14 @@ Der Bereich „Bilder“ erzeugt bis zu vier Bilder pro Auftrag, wahlweise mit R
 - **ChatGPT-Abo:** läuft über die offizielle Codex-CLI von OpenAI. Codex installieren und einmal `codex login` mit dem ChatGPT-Konto ausführen. Keine Kosten pro Bild, es gilt das Bildkontingent des Abos.
 - **OpenAI-API:** eigener API-Schlüssel, Abrechnung pro Bild. Das Modell steht in `settings.json` unter `images.openaiModel`.
 
+## Gestaltung
+
+Richtung: ein Leitstand bei Nacht. Night Violet (#1E1033) ist der Raum, Dragonfruit (#FF4696) die eine Signallampe. Der Akzent steht nur für die Hauptaktion, den Fokus, eingeschaltete Schalter und offene Punkte im Master. Auswahl ist eine Flächenstufe mit Haarlinie, Status eine kleine Lampe vor ruhigem Text. Abstände liegen auf einem 4-Pixel-Raster, Bedienelemente sind 32 Pixel hoch, Symbole kommen aus einem Satz (Lucide, 16 Pixel, Strich 1,5). Alle Werte stehen in `src/renderer/src/tokens.css`.
+
+Jeder Bereich ist über die Menüleiste und per Tastenkürzel erreichbar (Strg/Cmd+0 bis 9, Seitenleiste mit Strg/Cmd+B, Einstellungen mit Strg/Cmd+Komma).
+
+Der Gestaltungsdurchgang folgt den Regeln von [unslop](https://github.com/heydamir/unslop) von Damir Sokolovsky (CC BY 4.0) und dem [Apple Design Skill](https://github.com/dickwu/apple-design-skill).
+
 ## Daten
 
 Alles liegt lokal unter `~/BaxOS/`:

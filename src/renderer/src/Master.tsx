@@ -30,9 +30,7 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
         {open.map((i) => (
           <article key={i.id} className="panel card">
             <div className="card-head">
-              <span className="badge" aria-hidden="true" style={{ background: `var(${team(i.team).colorVar})` }}>
-                {team(i.team).name[0]}
-              </span>
+              <span className="dot" aria-hidden="true" style={{ background: `var(${team(i.team).colorVar})` }} />
               <h2 className="grow">{i.title}</h2>
               <span className="chip">{KIND[i.kind]}</span>
             </div>

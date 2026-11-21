@@ -127,7 +127,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
           Ansicht zum Board
         </button>
         <span className="muted grow" role="status">
-          {hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Dieser Chat ist nicht markiert.') : 'Öffne einen Chat, um ihn zu markieren.')}
+          {hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Dieser Chat ist nicht markiert') : 'Öffne einen Chat, um ihn zu markieren.')}
         </span>
       </div>
       <div className="claude-body">

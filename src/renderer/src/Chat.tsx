@@ -87,7 +87,7 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
               )
             )}
             {live && <Message who={`${team.name}-Team`} text={live} color={color} />}
-            {busy && !live && task && <div className="note-line">{LABEL[task.status]} …</div>}
+            {busy && !live && task && <div className="note-line">{LABEL[task.status]}</div>}
             <div ref={end} />
           </div>
           <form
@@ -99,7 +99,7 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
           >
             <textarea
               aria-label={`Aufgabe an das ${team.name}-Team`}
-              placeholder="Aufgabe an das Team …"
+              placeholder="Aufgabe an das Team"
               rows={1}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -194,11 +194,11 @@ function Message({ who, text, color, error, onKeep }: { who: string; text: strin
   const [kept, setKept] = useState(false)
   return (
     <div className={error ? 'msg error' : 'msg'}>
-      <span className="badge" aria-hidden="true" style={{ background: error ? 'var(--error)' : color, flex: 'none' }}>
-        {who[0]}
-      </span>
       <div className="msg-body">
-        <span className="msg-who">{who}</span>
+        <span className="msg-who">
+          <span className="dot" aria-hidden="true" style={{ background: error ? 'var(--error)' : color }} />
+          {who}
+        </span>
         <div className="msg-text">{text}</div>
         {onKeep && (
           <button
