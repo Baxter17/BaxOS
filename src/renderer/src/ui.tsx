@@ -63,13 +63,13 @@ export const teamColor = (id: TeamId): string => `var(${team(id)!.colorVar})`
 
 export const fmt = new Intl.NumberFormat('de-DE')
 
-export const STEPS = ['Plan mit Kriterien', 'Ausführung', 'Prüfung durch Analyzer', 'Freigabe']
+export const STEPS = ['Plan', 'Ausführung', 'Prüfung', 'Freigabe']
 export const STEP_OF: Record<TaskStatus, number> = { planung: 0, ausfuehrung: 1, nachbessern: 1, pruefung: 2, freigegeben: 4, wartet: 2, eskaliert: 2, verworfen: -1, fehler: -1 }
 export const STATUS_LABEL: Record<TaskStatus, string> = {
-  planung: 'Fable plant',
+  planung: 'wird geplant',
   ausfuehrung: 'in Arbeit',
   nachbessern: 'Nachbesserung',
-  pruefung: 'Haiku prüft',
+  pruefung: 'wird geprüft',
   freigegeben: 'freigegeben',
   wartet: 'wartet auf dich',
   eskaliert: 'wartet auf dich',

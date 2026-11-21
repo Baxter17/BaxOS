@@ -24,6 +24,8 @@ import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipe
 import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
 import { accountInfos, accountsFor, allowedSecrets, browserImageBlocker, connectorInfos, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
+import { importLoginPath } from './health'
+import { registerUi } from './uiIpc'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -757,7 +759,10 @@ function createWindow(): void {
 
 const isTeam = (v: unknown): v is TeamId => TEAMS.some((t) => t.id === v)
 
-void app.whenReady().then(() => {
+// Suchpfad der Anmelde-Shell übernehmen, bevor irgendein Programm gestartet wird (Start aus dem Finder).
+const loginPath = importLoginPath()
+
+void Promise.all([app.whenReady(), loginPath]).then(() => {
   for (const d of [ROOT, CHAT_DIR, WORK_DIR]) mkdirSync(d, { recursive: true })
   ensureVault(
     VAULT_DIR,
@@ -1367,6 +1372,7 @@ void app.whenReady().then(() => {
     win?.webContents.send('images:changed')
   })
 
+  registerUi({ root: ROOT, window: () => win, openaiKey: () => secrets.get('OPENAI_API_KEY'), fetch: (u, init) => net.fetch(u, init), path: loginPath })
   buildMenu()
   createWindow()
   app.on('activate', () => {

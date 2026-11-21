@@ -14,6 +14,7 @@ import { Palette, type PaletteTarget } from './Palette'
 import { SkillsScreen } from './Skills'
 import { Termine } from './Termine'
 import { AREA_LABEL, fmt, Menu, type Area } from './ui'
+import './ui-v11.css'
 
 type Screen = { kind: 'chat'; team: TeamId } | { kind: Area }
 
@@ -31,6 +32,11 @@ export function App(): React.JSX.Element {
   const [newArtifact, setNewArtifact] = useState(false)
   const [proposals, setProposals] = useState(0)
   const [navHidden, setNavHidden] = useState(false)
+  const [connFocus, setConnFocus] = useState<{ id: string; at: number } | undefined>(undefined)
+  const openConnections = useCallback((focus?: string) => {
+    setConnFocus(focus ? { id: focus, at: Date.now() } : undefined)
+    setScreen({ kind: 'connections' })
+  }, [])
 
   // Befehle aus der Menüleiste: jeder Bereich ist per Tastenkürzel erreichbar.
   useEffect(
@@ -180,17 +186,17 @@ export function App(): React.JSX.Element {
       </nav>
       <main className="main">
         {TEAMS.map((t) => (
-          <Chat key={t.id} team={t} hidden={!(screen.kind === 'chat' && screen.team === t.id)} busy={!!busy[t.id]} onSend={markBusy} onOpenConnections={() => setScreen({ kind: 'connections' })} />
+          <Chat key={t.id} team={t} hidden={!(screen.kind === 'chat' && screen.team === t.id)} busy={!!busy[t.id]} onSend={markBusy} onOpenConnections={openConnections} />
         ))}
-        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openTeam} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onSent={markBusy} />}
+        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openTeam} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
         {screen.kind === 'termine' && <Termine onOpenConnections={() => setScreen({ kind: 'connections' })} />}
         {screen.kind === 'memory' && <Memory />}
         {screen.kind === 'master' && <Master onOpenTeam={openTeam} />}
-        {screen.kind === 'connections' && <Connections />}
+        {screen.kind === 'connections' && <Connections focus={connFocus} />}
         {screen.kind === 'board' && <Board focus={boardFocus} />}
-        {screen.kind === 'images' && <Images onOpenConnections={() => setScreen({ kind: 'connections' })} />}
+        {screen.kind === 'images' && <Images onOpenConnections={() => openConnections('bilder')} onOpenCard={openCard} onOpenTeam={openTeam} onSent={markBusy} />}
         {screen.kind === 'skills' && <SkillsScreen onOpenTeam={openTeam} />}
-        {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} />}
+        {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} onOpenConnections={() => openConnections('motion')} />}
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}
       </main>
       {palette && <Palette busy={busy} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
@@ -221,7 +227,7 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
           className="identity-menu"
           items={[
             { id: 'connections', label: 'Verbindungen', icon: Plug },
-            { id: 'vault', label: 'Vault-Ordner öffnen', icon: FolderOpen },
+            { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: FolderOpen },
             { id: 'settings', label: 'Einstellungsdatei öffnen', icon: FileCog },
             { id: 'hide', label: 'Seitenleiste ausblenden', icon: PanelLeftClose, hint: `${mod}B` }
           ]}

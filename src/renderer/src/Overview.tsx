@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUp } from 'lucide-react'
-import { TEAMS, type Card, type Task, type TeamId, type UsageSummary } from '../../shared/types'
+import { ArrowUp, Check, ChevronDown, X } from 'lucide-react'
+import { TEAMS, type AttentionItem, type Card, type Task, type TeamId, type UsageSummary } from '../../shared/types'
+import type { CheckState } from '../../shared/uiTypes'
+import { failedStep, isLoginError } from './labels'
 import { AttentionCard, useAttention } from './Master'
+import { useMic } from './Mic'
 import { dayLabel, useAgenda } from './Termine'
-import { AutoTextarea, CARD_KIND, fmt, PageHeader, plain, STATUS_LABEL, STEP_OF, STEPS, teamColor, teamName, useMedia } from './ui'
+import { AutoTextarea, CARD_KIND, fmt, Menu, PageHeader, plain, STATUS_LABEL, STEP_OF, STEPS, teamColor, teamName, useMedia } from './ui'
 
 interface Props {
   busy: Record<string, boolean>
@@ -13,6 +16,7 @@ interface Props {
   onOpenMaster: () => void
   onOpenBoard: () => void
   onOpenTermine: () => void
+  onOpenConnections: (focus?: string) => void
   onSent: (team: TeamId) => void
 }
 
@@ -22,7 +26,7 @@ const short = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit
 const WAITING = new Set(['wartet', 'eskaliert'])
 
 /** Startbildschirm: was dich braucht, was die Teams tun, was entstanden ist. */
-export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, onOpenBoard, onOpenTermine, onSent }: Props): React.JSX.Element {
+export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, onOpenBoard, onOpenTermine, onOpenConnections, onSent }: Props): React.JSX.Element {
   const { items } = useAttention()
   const [tasks, setTasks] = useState<Partial<Record<TeamId, Task | null>>>({})
   const [recent, setRecent] = useState<Card[] | null>(null)
@@ -48,11 +52,14 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
   const now = new Date()
   // In niedrigen Fenstern zeigt der Block weniger Punkte, damit die Teams im Blick bleiben.
   const max = useMedia('(max-height: 700px)') ? 2 : 3
+  const quick = useRef<HTMLTextAreaElement>(null)
+  const [start, setStart] = useState(false)
 
   return (
     <>
       <PageHeader crumb="Übersicht" title={day.format(now)} />
-      <div className="overview">
+      <div className={start ? 'overview with-start' : 'overview'}>
+        <StartList tasks={tasks} onOpenConnections={onOpenConnections} onFocusQuick={() => quick.current?.focus()} onShown={setStart} />
         <section className="panel ov-needs" aria-labelledby="ov-needs">
           <div className="ov-head">
             <h2 id="ov-needs" className="grow">
@@ -70,9 +77,9 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
           )}
           {items && open.length === 0 && <p className="muted">Nichts offen. Hier erscheint, was eine Entscheidung, Freigabe oder Antwort von dir braucht.</p>}
           <div className="ov-attention">
-            {open.slice(0, max).map((i) => (
-              <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} compact />
-            ))}
+            {open.slice(0, max).map((i) =>
+              loginProblem(i) ? <LoginAttention key={i.id} item={i} onOpenTeam={onOpenTeam} onOpenConnections={() => onOpenConnections('claude')} /> : <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} compact />
+            )}
           </div>
           {open.length > max && (
             <button className="keep" onClick={onOpenMaster}>
@@ -82,7 +89,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
         </section>
 
         <div className="ov-side">
-          <QuickTask busy={busy} onSent={onSent} />
+          <QuickTask busy={busy} onSent={onSent} area={quick} onOpenConnections={() => onOpenConnections('diktat')} />
           <TodayEvents onOpen={onOpenTermine} />
           <section className="panel ov-usage" aria-labelledby="ov-usage">
             <h2 id="ov-usage">Token heute</h2>
@@ -153,10 +160,11 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
               const working = !!busy[t.id]
               const waiting = task && WAITING.has(task.status)
               const failed = task?.status === 'fehler'
+              const broke = task ? failedStep(task) : null
               const step = task ? STEP_OF[task.status] : -1
               const state = working ? (task ? STATUS_LABEL[task.status] : 'arbeitet') : waiting ? 'wartet auf dich' : failed ? 'Fehler' : 'frei'
               const lamp = working ? 'var(--accent)' : waiting ? 'var(--warn)' : failed ? 'var(--error)' : 'var(--text-muted)'
-              const where = task && step >= 0 && step < STEPS.length ? `Schritt ${step + 1} von ${STEPS.length}, ${STEPS[step]}` : task?.status === 'freigegeben' ? 'abgeschlossen' : ''
+              const where = broke !== null ? `gescheitert bei ${STEPS[broke]}` : task && step >= 0 && step < STEPS.length ? `Schritt ${step + 1} von ${STEPS.length}, ${STEPS[step]}` : task?.status === 'freigegeben' ? 'abgeschlossen' : ''
               return (
                 <li key={t.id}>
                   <button className="ov-team" onClick={() => onOpenTeam(t.id)} aria-label={`${t.name}: ${state}${task ? `, ${task.text}` : ''}`}>
@@ -184,11 +192,13 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
   )
 }
 
-function QuickTask({ busy, onSent }: { busy: Record<string, boolean>; onSent: (team: TeamId) => void }): React.JSX.Element {
+function QuickTask({ busy, onSent, area, onOpenConnections }: { busy: Record<string, boolean>; onSent: (team: TeamId) => void; area: React.RefObject<HTMLTextAreaElement | null>; onOpenConnections: () => void }): React.JSX.Element {
   const [team, setTeam] = useState<TeamId>('coding')
   const [text, setText] = useState('')
   const [sent, setSent] = useState('')
-  const area = useRef<HTMLTextAreaElement>(null)
+  const [pick, setPick] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const mic = useMic({ target: area, value: text, setValue: (v) => (setText(v), setSent('')), onOpenConnections })
   const submit = (): void => {
     const t = text.trim()
     if (!t || busy[team]) return
@@ -207,13 +217,6 @@ function QuickTask({ busy, onSent }: { busy: Record<string, boolean>; onSent: (t
         submit()
       }}
     >
-      <div className="segment" role="group" aria-label="Team">
-        {TEAMS.map((t) => (
-          <button key={t.id} type="button" aria-pressed={team === t.id} onClick={() => setTeam(t.id)} title={busy[t.id] ? `${t.name} arbeitet gerade` : undefined}>
-            {t.name}
-          </button>
-        ))}
-      </div>
       <AutoTextarea
         ref={area}
         className="composer-plain"
@@ -227,11 +230,36 @@ function QuickTask({ busy, onSent }: { busy: Record<string, boolean>; onSent: (t
         }}
         onEnter={submit}
       />
+      {mic.status}
       <div className="composer-bar">
-        <span className="muted grow" role="status">
-          {busy[team] ? `${teamName(team)} arbeitet gerade. Du kannst schreiben und später senden.` : sent || 'Enter sendet, Umschalt+Enter macht eine neue Zeile'}
+        <div className="chip-wrap">
+          <button ref={trigger} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={pick} aria-label={`Team ${teamName(team)}, ändern`} onClick={() => setPick((x) => !x)}>
+            <span className="dot" aria-hidden="true" style={{ background: teamColor(team) }} />
+            {teamName(team)}
+            <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+          {pick && (
+            <Menu
+              label="Team"
+              className="up"
+              items={TEAMS.map((t) => ({ id: t.id, label: t.name, checked: t.id === team, hint: busy[t.id] ? 'arbeitet' : undefined, lead: <span className="dot" aria-hidden="true" style={{ background: teamColor(t.id) }} /> }))}
+              onClose={(restore) => {
+                setPick(false)
+                if (restore) trigger.current?.focus()
+              }}
+              onSelect={(id) => {
+                setTeam(id as TeamId)
+                setPick(false)
+                area.current?.focus()
+              }}
+            />
+          )}
+        </div>
+        <span className="muted grow ov-quick-hint" role="status">
+          {busy[team] ? `${teamName(team)} arbeitet gerade. Du kannst schreiben und später senden.` : sent || 'Enter sendet'}
         </span>
-        <button className="send" type="submit" aria-label="Senden" title="Senden (Enter)" disabled={!text.trim() || !!busy[team]}>
+        {mic.button}
+        <button className="send" type="submit" aria-label="Senden" title="Senden (Enter)" disabled={!text.trim() || !!busy[team] || mic.recording}>
           <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
         </button>
       </div>
@@ -284,6 +312,120 @@ function TodayEvents({ onOpen }: { onOpen: () => void }): React.JSX.Element {
             )}
           </div>
         ))}
+    </section>
+  )
+}
+
+/** Anmeldefehler aus dem Master: ohne Abschneiden, mit Sprung zur Anleitung. */
+const loginProblem = (i: AttentionItem): boolean => i.kind === 'fehler' && isLoginError(i.detail.split('\n').slice(1).join('\n'))
+
+function LoginAttention({ item, onOpenTeam, onOpenConnections }: { item: AttentionItem; onOpenTeam: (team: TeamId) => void; onOpenConnections: () => void }): React.JSX.Element {
+  const task = /^„(.*)“$/m.exec(item.detail)?.[1]
+  return (
+    <article className="attention compact" aria-label="Fehler: Claude ist nicht angemeldet">
+      <div className="card-head">
+        <span className="dot" aria-hidden="true" style={{ background: 'var(--error)' }} />
+        <h2 className="grow">Claude ist nicht angemeldet</h2>
+        <span className="chip state-fehler">Fehler</span>
+      </div>
+      <p className="card-text">
+        {task ? `Die Aufgabe „${task}“ ist nicht gestartet, weil ` : 'Eine Aufgabe ist nicht gestartet, weil '}
+        Claude auf diesem Rechner nicht angemeldet ist. Unter Verbindungen steht, wie du dich in zwei Schritten anmeldest. Danach versuchst du es im Chat ohne Neustart noch einmal.
+      </p>
+      <div className="card-actions">
+        <button className="btn" onClick={onOpenConnections}>
+          Zu Verbindungen
+        </button>
+        <button className="btn ghost" onClick={() => onOpenTeam(item.team)}>
+          <span className="dot" aria-hidden="true" style={{ background: teamColor(item.team) }} />
+          Zum {teamName(item.team)}-Chat
+        </button>
+        <button className="btn ghost" onClick={() => void window.bax.resolveAttention(item.id, 'ok')}>
+          Gelesen
+        </button>
+      </div>
+    </article>
+  )
+}
+
+const START_KEY = 'bax.startliste.v1'
+
+/** Startliste für den ersten Abend: Claude anmelden, Projekt verbinden, erste Aufgabe. Verschwindet, wenn alles erledigt ist. */
+function StartList({ tasks, onOpenConnections, onFocusQuick, onShown }: { tasks: Partial<Record<TeamId, Task | null>>; onOpenConnections: (focus?: string) => void; onFocusQuick: () => void; onShown: (shown: boolean) => void }): React.JSX.Element | null {
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(START_KEY) === 'weg')
+  const [claude, setClaude] = useState<CheckState | null>(null)
+  const [project, setProject] = useState<boolean | null>(null)
+  const [asked, setAsked] = useState<boolean | null>(null)
+  useEffect(() => {
+    if (dismissed) return
+    void window.bax.health().then((h) => setClaude(h.items.find((i) => i.id === 'claude')?.state ?? 'unbekannt'), () => setClaude('unbekannt'))
+    void window.bax.projects().then((p) => setProject(p.length > 0))
+    void Promise.all(TEAMS.map((t) => window.bax.history(t.id))).then((all) => setAsked(all.some((m) => m.some((x) => x.role === 'user'))))
+  }, [dismissed])
+  const anyTask = Object.values(tasks).some(Boolean)
+  const steps = [
+    {
+      id: 'claude',
+      title: 'Claude anmelden',
+      done: claude === 'ok',
+      text: claude === 'ok' ? 'Angemeldet.' : claude === 'fehlt' ? 'Noch nicht angemeldet. Ohne Anmeldung kann kein Team arbeiten.' : claude === 'unbekannt' ? 'Status unbekannt, wird beim ersten Auftrag geprüft.' : 'Wird geprüft',
+      action: 'Anleitung öffnen',
+      run: () => onOpenConnections('claude')
+    },
+    { id: 'project', title: 'Projekt verbinden', done: project === true, text: project ? 'Ein Projekt ist verbunden.' : 'Verbinde ein GitHub-Repo oder einen Ordner, damit das Coding-Team in deinem Code arbeitet.', action: 'Projekt verbinden', run: () => onOpenConnections('github') },
+    { id: 'task', title: 'Erste Aufgabe geben', done: asked === true || anyTask, text: asked || anyTask ? 'Erledigt.' : 'Schreib oder diktier rechts im Schnellfeld, was ein Team tun soll.', action: 'Aufgabe schreiben', run: onFocusQuick }
+  ]
+  const loaded = claude !== null && project !== null && asked !== null
+  const all = loaded && steps.every((x) => x.done)
+  const shown = !dismissed && loaded && !all
+  useEffect(() => onShown(shown), [shown, onShown])
+  if (!shown) return null
+  const current = steps.findIndex((x) => !x.done)
+  const done = steps.filter((x) => x.done).length
+  return (
+    <section className="panel ov-start" aria-labelledby="ov-start">
+      <div className="ov-head">
+        <h2 id="ov-start" className="grow">
+          Erste Schritte
+        </h2>
+        <span className="muted">
+          <span className="mono">{done}</span> von <span className="mono">3</span> erledigt
+        </span>
+        <button
+          type="button"
+          className="icon-btn"
+          aria-label="Erste Schritte ausblenden"
+          title="Ausblenden"
+          onClick={() => {
+            localStorage.setItem(START_KEY, 'weg')
+            setDismissed(true)
+          }}
+        >
+          <X size={16} strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      </div>
+      <ol className="start-steps">
+        {steps.map((x, i) => (
+          <li key={x.id} className={x.done ? 'done' : i === current ? 'now' : ''} aria-current={i === current ? 'step' : undefined}>
+            <span className="start-num" aria-hidden="true">
+              {x.done ? <Check size={14} strokeWidth={2} /> : <span className="mono">{i + 1}</span>}
+            </span>
+            <span className="grow start-body">
+              <span className="start-title">
+                {x.title}
+                <span className="sr-only">{x.done ? ', erledigt' : ', offen'}</span>
+              </span>
+              <span className="muted">{x.text}</span>
+            </span>
+            {!x.done && (
+              <button className={i === current ? 'btn primary' : 'btn'} onClick={x.run}>
+                {x.action}
+              </button>
+            )}
+            {x.done && <span className="chip ok">erledigt</span>}
+          </li>
+        ))}
+      </ol>
     </section>
   )
 }

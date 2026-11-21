@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { addEdge, Background, Controls, Handle, Position, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { Plus } from 'lucide-react'
-import { TEAMS, type Card, type MotionBoard, type MotionNode, type TeamId } from '../../shared/types'
-import { PageHeader } from './ui'
+import { TEAMS, type Card, type ConnectorInfo, type MotionBoard, type MotionNode, type TeamId } from '../../shared/types'
+import { Menu, PageHeader, teamName } from './ui'
 
 type Data = MotionNode['data'] & { kind: MotionNode['type']; cards: Card[]; set: (patch: MotionNode['data']) => void }
 const LABEL: Record<MotionNode['type'], string> = { referenz: 'Referenz', prompt: 'Prompt', generierung: 'Generierung', ergebnis: 'Ergebnis' }
@@ -60,7 +60,10 @@ const starter = (): MotionBoard => ({
   ]
 })
 
-export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): React.JSX.Element {
+export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: TeamId) => void; onOpenConnections: () => void }): React.JSX.Element {
+  const [service, setService] = useState<ConnectorInfo | null | undefined>(undefined)
+  const [adding, setAdding] = useState(false)
+  const addBtn = useRef<HTMLButtonElement>(null)
   const [boards, setBoards] = useState<MotionBoard[]>([])
   const [id, setId] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -84,6 +87,15 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
     },
     [setNodes, setEdges, toFlow]
   )
+
+  useEffect(() => void window.bax.connectors().then((c) => setService(c.find((x) => x.id === 'motion') ?? null)), [])
+  // Der Dienst muss an, eingerichtet und für das gewählte Team freigegeben sein.
+  const serviceReady = !!service && service.enabled && service.ready && (service.teams === 'alle' || service.teams.includes(team))
+  const serviceText = !service
+    ? ''
+    : !service.enabled || !service.ready
+      ? 'Für das Motion-Board ist noch kein Dienst für Bild- und Videogenerierung eingerichtet. Ausführen geht, sobald er unter Verbindungen an ist.'
+      : `Der Dienst für Bild- und Videogenerierung ist für das ${teamName(team)}-Team nicht freigegeben. Wähle ein anderes Team oder gib ihn unter Verbindungen frei.`
 
   useEffect(() => {
     void Promise.all([window.bax.motion(), window.bax.cards('', '')]).then(([bs, cs]) => {
@@ -121,14 +133,16 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
 
   return (
     <>
-      <PageHeader crumb="Werkzeuge / Motion" title="Motion">
-        <select aria-label="Board" value={id ?? ''} onChange={(e) => void save().then(() => show(boards.find((b) => b.id === e.target.value)!, cards))}>
+      <PageHeader crumb="Werkzeuge / Motion" title="Motion" />
+      <div className="motion-bar">
+        <select aria-label="Board wählen" value={id ?? ''} onChange={(e) => void save().then(() => show(boards.find((b) => b.id === e.target.value)!, cards))}>
           {boards.map((b) => (
             <option key={b.id} value={b.id}>
               {b.name}
             </option>
           ))}
         </select>
+        <input className="motion-name" aria-label="Name des Boards" value={name} onChange={(e) => setName(e.target.value)} />
         <button
           className="btn"
           onClick={() =>
@@ -141,17 +155,29 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
         >
           Neues Board
         </button>
-      </PageHeader>
-      <div className="motion-bar">
-        <input aria-label="Name des Boards" value={name} onChange={(e) => setName(e.target.value)} />
-        {(['referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => (
-          <button key={t} className="btn with-icon" onClick={() => add(t)} title={`Knoten „${LABEL[t]}“ hinzufügen`}>
+        <div className="chip-wrap">
+          <button ref={addBtn} className="btn with-icon" aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding((a) => !a)}>
             <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-            {LABEL[t]}
+            Baustein
           </button>
-        ))}
+          {adding && (
+            <Menu
+              label="Baustein hinzufügen"
+              className="down"
+              items={(['referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => ({ id: t, label: LABEL[t] }))}
+              onClose={(restore) => {
+                setAdding(false)
+                if (restore) addBtn.current?.focus()
+              }}
+              onSelect={(t) => {
+                add(t as MotionNode['type'])
+                setAdding(false)
+              }}
+            />
+          )}
+        </div>
         <span className="grow" />
-        <button className="btn" onClick={() => void save().then(() => setMsg({ text: 'Gespeichert' }))}>
+        <button className="btn ghost" onClick={() => void save().then(() => setMsg({ text: 'Gespeichert' }))}>
           Speichern
         </button>
         <select aria-label="Team für die Ausführung" value={team} onChange={(e) => setTeam(e.target.value as TeamId)}>
@@ -163,7 +189,8 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
         </select>
         <button
           className="btn primary"
-          disabled={running}
+          disabled={running || !serviceReady}
+          title={serviceReady ? undefined : 'Erst den Dienst unter Verbindungen einrichten'}
           onClick={() => {
             setRunning(true)
             void save()
@@ -174,13 +201,22 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
           {running ? 'Startet' : 'Ausführen'}
         </button>
       </div>
+      {service !== undefined && !serviceReady && (
+        <p className="notice motion-note" role="note">
+          <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
+          <span className="grow">{serviceText}</span>
+          <button className="btn" onClick={onOpenConnections}>
+            Zu Verbindungen
+          </button>
+        </p>
+      )}
       {msg && (
         <div className={msg.error ? 'error-text' : 'muted'} role={msg.error ? 'alert' : 'status'}>
           {msg.text}
         </div>
       )}
       <div className="panel motion-canvas">
-        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} className="dark" fitView proOptions={{ hideAttribution: true }} deleteKeyCode={['Backspace', 'Delete']}>
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} className="dark" fitView fitViewOptions={{ padding: 0.12, minZoom: 0.8, maxZoom: 1 }} minZoom={0.4} proOptions={{ hideAttribution: true }} deleteKeyCode={['Backspace', 'Delete']}>
           <Background gap={24} />
           <Controls showInteractive={false} />
         </ReactFlow>

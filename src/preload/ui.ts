@@ -1,0 +1,11 @@
+import { ipcRenderer } from 'electron'
+import type { UiApi } from '../shared/uiTypes'
+
+/** Selbsttest und Diktat. */
+export const uiApi: UiApi = {
+  health: () => ipcRenderer.invoke('health:check'),
+  voiceStatus: () => ipcRenderer.invoke('voice:status'),
+  setVoice: (patch) => ipcRenderer.invoke('voice:settings', patch),
+  transcribe: (wav) => ipcRenderer.invoke('voice:transcribe', wav),
+  micAccess: () => ipcRenderer.invoke('voice:access')
+}

@@ -21,7 +21,13 @@
       "package.json"
     ],
     "mac": {
-      "target": "dmg"
+      "target": "dmg",
+      "hardenedRuntime": true,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
+      "extendInfo": {
+        "NSMicrophoneUsageDescription": "BaxOS nutzt das Mikrofon nur, wenn du im Eingabefeld auf das Mikrofon klickst, um Aufgaben zu diktieren."
+      }
     },
     "win": {
       "target": "nsis"

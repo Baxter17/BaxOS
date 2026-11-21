@@ -129,23 +129,27 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
           Markierte Chats <span className="mono">{marks.length}</span>
         </button>
       </PageHeader>
-      <div className="claude-bar">
+      <div className="claude-bar" aria-disabled={page !== 'bereit'}>
         <div className="swatches" role="group" aria-label="Diesen Chat farbig markieren">
-          {COLORS.map((c) => (
-            <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`${MARK_COLORS[c].label}${current?.color === c ? ', Markierung entfernen' : ''}`} title={chatId ? `${current?.color === c ? 'Markierung entfernen' : `${MARK_COLORS[c].label} markieren`}` : 'Öffne zuerst einen Chat'} aria-pressed={current?.color === c} disabled={!chatId} onClick={() => mark(c)} />
-          ))}
+          {COLORS.map((c) => {
+            const name = MARK_COLORS[c].label
+            const on = current?.color === c
+            // Farbe nie allein: Name als Tooltip und für Vorleser, gewählte Farbe zusätzlich mit Ring und Text daneben.
+            const tip = page !== 'bereit' ? `${name}: geht, sobald claude.ai geladen ist` : !chatId ? `${name}: öffne zuerst einen Chat` : on ? `${name}: Markierung entfernen` : `Mit ${name} markieren`
+            return <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={on ? `${name}, gewählt, Markierung entfernen` : `Mit ${name} markieren`} title={tip} aria-pressed={on} disabled={!chatId || page !== 'bereit'} onClick={() => mark(c)} />
+          })}
         </div>
-        <button className="btn" disabled={!chatId} onClick={() => void refChat()}>
+        <button className="btn" disabled={!chatId || page !== 'bereit'} onClick={() => void refChat()}>
           Chat als Referenz
         </button>
-        <button className="btn" disabled={!chatId} onClick={() => void refSelection()}>
+        <button className="btn" disabled={!chatId || page !== 'bereit'} onClick={() => void refSelection()}>
           Auswahl als Referenz
         </button>
-        <button className="btn" onClick={() => void capture()}>
+        <button className="btn" disabled={page !== 'bereit'} onClick={() => void capture()}>
           Ansicht zum Board
         </button>
         <span className="muted grow" role="status">
-          {hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Dieser Chat ist nicht markiert') : 'Öffne einen Chat, um ihn zu markieren.')}
+          {page !== 'bereit' ? 'Die Leiste ist aktiv, sobald claude.ai geladen ist.' : hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Dieser Chat ist nicht markiert') : 'Öffne einen Chat, um ihn zu markieren.')}
         </span>
       </div>
       <div className="claude-body">
@@ -180,15 +184,16 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
                 Alle
               </button>
               {COLORS.map((c) => (
-                <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`Nur ${MARK_COLORS[c].label}`} title={`Nur ${MARK_COLORS[c].label}`} aria-pressed={filter === c} onClick={() => setFilter(filter === c ? null : c)} />
+                <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`Nur ${MARK_COLORS[c].label} zeigen`} title={`Nur ${MARK_COLORS[c].label} zeigen`} aria-pressed={filter === c} onClick={() => setFilter(filter === c ? null : c)} />
               ))}
             </div>
             {shown.length === 0 && <p className="muted">{marks.length ? 'Keine Chats in dieser Farbe.' : 'Noch keine markierten Chats. Öffne einen Chat und wähle oben eine Farbe.'}</p>}
             {shown.map((m) => (
               <div key={m.id} className="mark-row">
                 <button className="mark-open" aria-current={m.id === chatId} onClick={() => open(m)}>
-                  <span className="mark-dot" style={{ background: MARK_COLORS[m.color].hex }} aria-hidden="true" />
+                  <span className="mark-dot" style={{ background: MARK_COLORS[m.color].hex }} aria-hidden="true" title={MARK_COLORS[m.color].label} />
                   <span className="mark-title">{m.title}</span>
+                  <span className="sr-only">, {MARK_COLORS[m.color].label}</span>
                 </button>
                 <IconButton icon={X} className="tab-close" label={`Markierung von ${m.title} entfernen`} onClick={() => void window.bax.unmarkChat(m.id).then(load)} />
               </div>

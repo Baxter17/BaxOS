@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUp, X } from 'lucide-react'
-import { AutoTextarea, IconButton, teamName } from './ui'
-import { CATEGORIES, IMAGE_PROVIDERS, RATIOS, type Card, type Category, type ImageJob, type ImageStatus, type Ratio } from '../../shared/types'
+import { ArrowUp, LayoutGrid, Send, Sparkles, X } from 'lucide-react'
+import { AutoTextarea, IconButton, teamColor, teamName } from './ui'
+import { CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type Card, type Category, type ImageJob, type ImageStatus, type Ratio, type TeamId } from '../../shared/types'
 
 const RATIO_LIST = Object.keys(RATIOS) as Ratio[]
 const aspect = (r: Ratio): string => r.replace(':', ' / ')
 const who = (s: string): string => (s === 'du' ? 'von dir' : `vom ${teamName(s)}-Team`)
 
-export function Images({ onOpenConnections }: { onOpenConnections: () => void }): React.JSX.Element {
+interface Props {
+  onOpenConnections: () => void
+  onOpenCard: (id: string) => void
+  onOpenTeam: (team: TeamId) => void
+  onSent: (team: TeamId) => void
+}
+
+export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Props): React.JSX.Element {
+  const [big, setBig] = useState<{ job: ImageJob; card: { id: string; asset: string } } | null>(null)
   const [jobs, setJobs] = useState<ImageJob[]>([])
   const [status, setStatus] = useState<ImageStatus | null>(null)
   const [cards, setCards] = useState<Card[]>([])
@@ -159,10 +167,10 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
                 </p>
               )}
               <div className="shots">
-                {j.cards.map((c) => (
-                  <a key={c.id} className="shot" style={{ aspectRatio: aspect(j.ratio) }} href={`bax-asset://a/${c.asset}`} target="_blank" rel="noreferrer">
+                {j.cards.map((c, i) => (
+                  <button key={c.id} type="button" className="shot" style={{ aspectRatio: aspect(j.ratio) }} aria-label={`Bild ${i + 1} groß ansehen`} onClick={() => setBig({ job: j, card: c })}>
                     <img src={`bax-asset://a/${c.asset}`} alt={j.prompt.slice(0, 80)} loading="lazy" />
-                  </a>
+                  </button>
                 ))}
                 {j.status === 'laeuft' &&
                   Array.from({ length: j.count }, (_, i) => (
@@ -176,6 +184,91 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
           ))}
         </div>
       )}
+      {big && (
+        <Lightbox
+          job={big.job}
+          card={big.card}
+          onClose={() => setBig(null)}
+          onOpenCard={() => onOpenCard(big.card.id)}
+          onVariant={() => {
+            setPrompt(big.job.prompt)
+            setRatio(big.job.ratio)
+            setRefs((r) => (r.includes(big.card.id) ? r : [...r, big.card.id].slice(-4)))
+            setBig(null)
+            setInfo('Das Bild ist als Referenz angehängt. Ändere die Beschreibung und erzeuge die Variante.')
+            requestAnimationFrame(() => input.current?.focus())
+          }}
+          onGive={async (team, text) => {
+            onSent(team)
+            await window.bax.send(team, text, { cards: [big.card.id] })
+            onOpenTeam(team)
+          }}
+        />
+      )}
+    </div>
+  )
+}
+
+/** Große Ansicht eines Ergebnisses mit den nächsten Schritten. */
+function Lightbox({ job, card, onClose, onOpenCard, onVariant, onGive }: { job: ImageJob; card: { id: string; asset: string }; onClose: () => void; onOpenCard: () => void; onVariant: () => void; onGive: (team: TeamId, text: string) => Promise<void> }): React.JSX.Element {
+  const [give, setGive] = useState(false)
+  const [team, setTeam] = useState<TeamId>(TEAMS.find((t) => t.id === 'design')?.id ?? TEAMS[0].id)
+  const [text, setText] = useState('')
+  const close = useRef<HTMLButtonElement>(null)
+  useEffect(() => close.current?.focus(), [])
+  return (
+    <div className="diff-backdrop" onClick={onClose}>
+      <div className="panel lightbox" role="dialog" aria-modal="true" aria-label="Bild groß" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+        <div className="diff-head">
+          <h2 title={job.prompt}>{job.prompt}</h2>
+          <span className="muted">
+            {job.ratio} · {IMAGE_PROVIDERS[job.provider] ?? job.provider}
+          </span>
+          <button ref={close} type="button" className="icon-btn" aria-label="Schließen" title="Schließen (Esc)" onClick={onClose}>
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="lightbox-img">
+          <img src={`bax-asset://a/${card.asset}`} alt={job.prompt.slice(0, 120)} />
+        </div>
+        <div className="lightbox-actions">
+          <button className="btn with-icon" onClick={onOpenCard}>
+            <LayoutGrid size={16} strokeWidth={1.5} aria-hidden="true" />
+            Im Board öffnen
+          </button>
+          <button className="btn with-icon" onClick={onVariant}>
+            <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />
+            Variante erzeugen
+          </button>
+          <button className="btn with-icon" aria-expanded={give} onClick={() => setGive((g) => !g)}>
+            <Send size={16} strokeWidth={1.5} aria-hidden="true" />
+            An Team geben
+          </button>
+        </div>
+        {give && (
+          <form
+            className="lightbox-give"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const t = text.trim()
+              void onGive(team, t ? `${t}\n\nDas Bild hängt als Karte an. Ursprüngliche Beschreibung: ${job.prompt}` : `Arbeite mit diesem Bild weiter. Es hängt als Karte an. Ursprüngliche Beschreibung: ${job.prompt}`)
+            }}
+          >
+            <select aria-label="Team" value={team} onChange={(e) => setTeam(e.target.value as TeamId)}>
+              {TEAMS.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+            <span className="dot" aria-hidden="true" style={{ background: teamColor(team) }} />
+            <input className="grow" autoFocus aria-label="Was soll das Team damit tun" placeholder="Was soll das Team damit tun" value={text} onChange={(e) => setText(e.target.value)} />
+            <button className="btn primary" type="submit">
+              Senden
+            </button>
+          </form>
+        )}
+      </div>
     </div>
   )
 }

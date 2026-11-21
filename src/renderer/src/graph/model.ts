@@ -22,6 +22,8 @@ export interface GraphSettings {
   hiddenTeams: string[]
   hiddenTypes: string[]
   panelOpen: boolean
+  /** Legende aufgeklappt. */
+  legendOpen: boolean
 }
 
 export const DEFAULTS: GraphSettings = {
@@ -39,7 +41,8 @@ export const DEFAULTS: GraphSettings = {
   linkDistance: 0.4,
   hiddenTeams: [],
   hiddenTypes: [],
-  panelOpen: false
+  panelOpen: false,
+  legendOpen: true
 }
 
 const KEY = 'bax.graph.v1'
@@ -72,7 +75,7 @@ const TYPE_ORDER = ['entity', 'fact', 'decision', 'learning', 'session', 'skill'
 
 export const TEAM_LABEL: Record<string, string> = { coding: 'Coding', design: 'Design', marketing: 'Marketing', content: 'Content', assistenz: 'Assistenz', shared: 'Gemeinsam', core: 'Kern' }
 export const TYPE_LABEL: Record<string, string> = {
-  entity: 'Entität',
+  entity: 'Begriff',
   fact: 'Fakt',
   decision: 'Entscheidung',
   learning: 'Gelerntes',
@@ -82,7 +85,7 @@ export const TYPE_LABEL: Record<string, string> = {
   source: 'Quelle'
 }
 const TYPE_PLURAL: Record<string, string> = {
-  entity: 'Entitäten',
+  entity: 'Begriffe',
   fact: 'Fakten',
   decision: 'Entscheidungen',
   learning: 'Gelerntes',
@@ -189,3 +192,24 @@ export function regionCenters(sizes: { key: string; count: number }[], spacing: 
 
 const fmt = new Intl.NumberFormat('de-DE')
 export const num = (n: number): string => fmt.format(n)
+
+/** Archivierte Notizen (Frontmatter „archiv: true“ oder Archivordner). Standardmäßig ausgeblendet. */
+export function isArchived(n: { id: string; type?: string; tags?: string[] }): boolean {
+  const x = n as { archiv?: unknown; archived?: unknown; path?: unknown }
+  if (x.archiv === true || x.archiv === 'true' || x.archived === true) return true
+  if (typeof x.path === 'string' && /(^|[\\/])archiv(e)?[\\/]/i.test(x.path)) return true
+  return n.type === 'archiv' || !!n.tags?.includes('archiv')
+}
+
+/** Datum einer Notiz (Frontmatter „updated“), sonst ''. */
+export function noteDate(n: object): string {
+  const u = (n as { updated?: unknown }).updated
+  if (typeof u !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(u)) return ''
+  const [y, m, d] = u.slice(0, 10).split('-')
+  return `${d}.${m}.${y}`
+}
+
+/** Filter nach Team, Art und Archiv. */
+export function filterNotes<T extends { id: string; team: string; type: string; tags?: string[] }>(list: T[], f: { team: string; type: string; archive: boolean }): T[] {
+  return list.filter((n) => (!f.team || n.team === f.team) && (!f.type || n.type === f.type) && (f.archive || !isArchived(n)))
+}

@@ -1,4 +1,5 @@
 import type { ChatMark, MarkColor } from './chatmarks'
+import type { UiApi } from './uiTypes'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz'
 
@@ -394,7 +395,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi {
+export interface BaxApi extends UiApi {
   platform: string
   history(team: TeamId): Promise<ChatMessage[]>
   send(team: TeamId, text: string, options?: SendOptions): Promise<void>
