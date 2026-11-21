@@ -15,14 +15,14 @@ describe('Ablauf der Aufgabe', () => {
     expect(view(t({ status: 'freigegeben', approval: 'nutzer' }))).toBe('Plan:done | Ausführung:done | Prüfung:done | Freigegeben:done')
   })
   it('laufend, pausiert, durch Neustart beendet, gescheitert', () => {
-    expect(view(t({ status: 'ausfuehrung' }))).toBe('Plan:done | Ausführung:now | Prüfung:open | Prüfung bestanden:open')
+    expect(view(t({ status: 'ausfuehrung' }))).toBe('Plan:done | Ausführung:now | Prüfung:open | Abschluss:open')
     expect(view(t({ status: 'ausfuehrung', paused: { reason: 'Freigabe für einen Befehl', since: '' } }))).toContain('Ausführung:wait(wartet auf dich: Freigabe für einen Befehl)')
-    expect(view(t({ status: 'wartet', paused: { reason: 'Wartet auf deine Freigabe im Master.', since: '' } }))).toBe('Plan:done | Ausführung:wait(Wartet auf deine Freigabe im Master.) | Prüfung:open | Prüfung bestanden:open')
+    expect(view(t({ status: 'wartet', paused: { reason: 'Wartet auf deine Freigabe im Master.', since: '' } }))).toBe('Plan:done | Ausführung:wait(Wartet auf deine Freigabe im Master.) | Prüfung:open | Abschluss:open')
     expect(view(t({ status: 'wartet', result: 'r', verdict: { pass: false, verletzt: [], hinweise: '' }, paused: { reason: 'Budget', since: '' } }))).toContain('Prüfung:wait(wartet auf dich: Budget)')
     expect(view(t({ status: 'ausfuehrung', interrupted: true }))).toContain('Ausführung:stopped(durch Neustart beendet)')
     expect(view(t({ status: 'fehler', failedStep: 'kritik' }))).toContain('Prüfung:failed(gescheitert in der Kritik)')
     expect(view(t({ status: 'wartet' }))).toContain('Prüfung:wait(wartet auf dich)')
-    expect(view(t({ status: 'verworfen' }))).toBe('Plan:open | Ausführung:open | Prüfung:open | Prüfung bestanden:open')
+    expect(view(t({ status: 'verworfen' }))).toBe('Plan:open | Ausführung:open | Prüfung:open | Abschluss:open')
   })
   it('Kritik steckt in Schritt 3, ohne die vier Schritte zu sprengen', () => {
     const s = taskSteps(t({ status: 'pruefung', critiques: [{ blickwinkel: 'Nutzer', urteil: 'ok', punkte: [] }] }))

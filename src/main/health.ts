@@ -39,7 +39,7 @@ export const PATH_MARK = '__BAXOS_PFAD__'
 /** Übliche Orte, falls die Shell nichts liefert. */
 export function commonDirs(home: string, platform: NodeJS.Platform): string[] {
   if (platform === 'win32') return []
-  return [...(platform === 'darwin' ? ['/opt/homebrew/bin', '/opt/homebrew/sbin'] : []), '/usr/local/bin', join(home, '.local/bin')]
+  return [...(platform === 'darwin' ? ['/opt/homebrew/bin', '/opt/homebrew/sbin'] : []), '/usr/local/bin', posix.join(home, '.local/bin')]
 }
 
 /** Feste Argumente, die den Suchpfad zwischen Markern ausgeben. fish kennt $PATH nur als Liste. */

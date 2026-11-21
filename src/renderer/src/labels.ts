@@ -97,7 +97,7 @@ export const hasCritics = (t: Task): boolean => !!(t.critiques?.length || t.plan
  * die Aufgabe steht, statt einen falschen Schritt hervorzuheben.
  */
 export function taskSteps(t: Task): StepView[] {
-  const labels = ['Plan', 'Ausführung', hasCritics(t) ? 'Prüfung und Kritik' : 'Prüfung', t.approval === 'nutzer' ? 'Freigegeben' : 'Prüfung bestanden']
+  const labels = ['Plan', 'Ausführung', hasCritics(t) ? 'Prüfung und Kritik' : 'Prüfung', t.approval === 'nutzer' ? 'Freigegeben' : t.status === 'freigegeben' ? 'Prüfung bestanden' : 'Abschluss']
   const failed = failedStep(t)
   if (t.status === 'freigegeben') {
     // Eine Freigabe durch Thomas gibt es nur bei Projekt-Aufgaben (Master „Ergebnis prüfen“), sonst endet der Ablauf mit der Prüfung.

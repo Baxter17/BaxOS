@@ -15,7 +15,8 @@ describe('Suchpfad aus der Anmelde-Shell', () => {
   it('feste Argumentliste, kein Text aus Eingaben', () => {
     expect(shellCommand('/bin/zsh')).toEqual({ cmd: '/bin/zsh', args: ['-ilc', `printf '%s' "${PATH_MARK}\${PATH}${PATH_MARK}"`] })
   })
-  it('liefert mit einer echten Shell den Pfad zwischen den Markern', async () => {
+  // Unter Windows gibt es keine Anmelde-Shell, dort wird der Suchpfad nicht übernommen.
+  it.skipIf(process.platform === 'win32')('liefert mit einer echten Shell den Pfad zwischen den Markern', async () => {
     const { execRunner } = await import('../src/main/health')
     const { cmd, args } = shellCommand('/bin/sh')
     const r = await execRunner(cmd, args.map((a) => (a === '-ilc' ? '-c' : a)), { timeout: 4000, env: { PATH: '/usr/bin:/bin' } })
