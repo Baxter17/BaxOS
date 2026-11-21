@@ -22,7 +22,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
     <>
       <header className="header">
         <div className="grow">
-          <div className="crumb">Wissen / Skills und Lernen</div>
+          <div className="crumb">Werkzeuge / Skills und Lernen</div>
           <h1 className="title">Skills und Lernen</h1>
         </div>
       </header>

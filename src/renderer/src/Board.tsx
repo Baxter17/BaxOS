@@ -61,7 +61,7 @@ export function Board(): React.JSX.Element {
     <>
       <header className="header">
         <div className="grow">
-          <div className="crumb">Wissen / Referenz-Board</div>
+          <div className="crumb">Werkzeuge / Referenz-Board</div>
           <h1 className="title">Referenz-Board</h1>
         </div>
       </header>

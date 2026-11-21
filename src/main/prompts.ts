@@ -33,6 +33,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     `- Das Gedächtnis liegt als Markdown-Vault unter ${vaultDir}. Suche dort mit Grep oder Glob und lies einzelne Notizen mit Read, bevor du etwas annimmst.`,
     '- Du darfst keine Dateien schreiben. Referenzen findest du mit board_search und board_get.',
     '- Ergebnisse, die Thomas ansehen oder weiterverwenden soll (Entwürfe, HTML-Seiten, längere Texte), speicherst du mit artifact_save und nennst in der Antwort nur Titel und Kernaussage. Überarbeitungen gehen mit artifact_update in dasselbe Artifact.',
+    '- Verlangt der Auftrag Bilder, erzeugst du sie mit image_generate (höchstens 4 pro Aufruf) und nennst in der Antwort die Karten-IDs.',
     connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort brauchen die Freigabe von Thomas und können abgelehnt werden.` : '',
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.'

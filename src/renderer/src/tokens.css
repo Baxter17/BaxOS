@@ -1,24 +1,29 @@
 /* Design-Tokens von BaxOS. Farben und Abstände nur über diese Variablen verwenden. */
 :root {
-  --bg: #0e0f11;
-  --bg-nav: #131417;
-  --surface: #16181b;
-  --surface-raised: #1d2024;
-  --surface-active: #24282d;
-  --border: #25282d;
-  --border-strong: #2a2e33;
-  --text: #ecedee;
-  --text-soft: #d5d8dc;
-  --text-muted: #9ba1a8;
-  --on-light: #0e0f11;
-  --focus: #a8c7fa;
-  --ok: #9adbb0;
-  --warn: #ebd58a;
-  --error: #f0a0a0;
-  --team-coding: #a8c7fa;
-  --team-design: #c9b8f5;
-  --team-marketing: #ebd58a;
-  --team-content: #9adbb0;
+  /* Palette: Night Violet #1E1033 als Grundton, Dragonfruit #FF4696 als Akzent. */
+  --bg: #150b26;
+  --bg-nav: #1a0e2e;
+  --surface: #1e1033;
+  --surface-raised: #2a1a45;
+  --surface-active: #38245c;
+  --border: #33214f;
+  --border-strong: #4a3370;
+  --text: #f6f1fb;
+  --text-soft: #dcd2ea;
+  --text-muted: #ab9dc4;
+  --accent: #ff4696;
+  --accent-hover: #ff6aab;
+  --accent-soft: rgba(255, 70, 150, 0.14);
+  --on-accent: #1e1033;
+  --on-light: #1e1033;
+  --focus: #ff4696;
+  --ok: #8fe0b0;
+  --warn: #f2d27a;
+  --error: #ff9a9a;
+  --team-coding: #9cc2ff;
+  --team-design: #cdb6ff;
+  --team-marketing: #f2d27a;
+  --team-content: #8fe0b0;
   --radius-s: 8px;
   --radius-m: 10px;
   --radius-l: 16px;
@@ -31,5 +36,5 @@
   --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
 :root {
-  --role: #f2c6a0;
+  --role: #ffb38a;
 }

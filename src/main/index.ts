@@ -1,20 +1,22 @@
-import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
-import { execFile } from 'node:child_process'
+import { app, BrowserWindow, dialog, ipcMain, net, safeStorage, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
+import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { TEAMS, type AgentEvent, type Card, type ChatMessage, type RunRequest, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { CATEGORIES, RATIOS, TEAMS, type AgentEvent, type Card, type Ratio, type ChatMessage, type RunRequest, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
+import { codexProvider, Images, openaiProvider } from './images'
 import { Ledger } from './ledger'
+import { Secrets } from './secrets'
 import { Library, motionBrief } from './library'
 import { Skills, slugify } from './skills'
 import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
 import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem } from './prompts'
-import { connectorInfos, connectorsFor, loadSettings } from './settings'
+import { allowedSecrets, connectorInfos, connectorsFor, loadSettings, saveSettings } from './settings'
 import { ensureVault, Vault } from './vault'
 
 const ROOT = join(homedir(), 'BaxOS')
@@ -48,6 +50,24 @@ let pipeline: Pipeline
 let board: Board
 let skills: Skills
 let library: Library
+let secrets: Secrets
+let images: Images
+let codexInstalled: boolean | null = null
+
+/** Umgebung für Verbindungen: gespeicherte Zugangsdaten gehen vor Umgebungsvariablen. */
+const env = (): NodeJS.ProcessEnv => ({ ...process.env, ...secrets.all() })
+
+function hasCodex(): boolean {
+  if (codexInstalled === null) {
+    try {
+      execFileSync(process.platform === 'win32' ? 'where' : 'which', ['codex'], { stdio: 'ignore' })
+      codexInstalled = true
+    } catch {
+      codexInstalled = false
+    }
+  }
+  return codexInstalled
+}
 const chats = new Map<TeamId, ChatState>()
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
@@ -111,8 +131,14 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
   if (ev.type === 'delta') {
     if (run.stream && team !== 'system') emit({ team, type: 'delta', text: ev.text })
   } else if (ev.type === 'rpc') {
-    const r = team === 'system' ? { text: 'Nicht verfügbar.' } : board.tool(ev.method, ev.params, team)
-    workers.get(team)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result: r.text } satisfies WorkerRequest)
+    const reply = (result: string): void => void workers.get(team)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
+    if (team === 'system') return reply('Nicht verfügbar.')
+    if (ev.method === 'image_generate') {
+      void agentImages(team, ev.params).then(reply)
+      return
+    }
+    const r = board.tool(ev.method, ev.params, team)
+    reply(r.text)
     if (r.changed) boardChanged(r.changed.kind === 'artifact' ? r.changed.id : undefined)
   } else if (ev.type === 'permission') {
     if (team === 'system') return
@@ -149,12 +175,35 @@ function runStep(team: WorkerKey, step: StepRequest): Promise<StepResult> {
     mkdirSync(cwd, { recursive: true })
     const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream }
     if (step.tools && team !== 'system') {
-      const c = connectorsFor(loadSettings(SETTINGS_FILE), team, process.env)
+      const c = connectorsFor(loadSettings(SETTINGS_FILE), team, env())
       Object.assign(req, { tools: ['Read', 'Glob', 'Grep'], maxTurns: 25, mcpServers: c.mcpServers, extraArgs: c.extraArgs, autoAllow: c.autoAllow || undefined, boardTools: true, extraDirs: [board.assets] })
     }
     runs.set(team, { runId, role: step.role, stream: step.stream, resolve, reject })
     worker(team).postMessage(req)
   })
+}
+
+/** Bildgenerierung im Auftrag eines Teams. Die Antwort geht als kurzer Text an den Agenten zurück. */
+async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<string> {
+  if (!loadSettings(SETTINGS_FILE).images.agentsMayGenerate) return 'Bildgenerierung durch Teams ist in den Einstellungen abgeschaltet.'
+  try {
+    const job = await images.generate(
+      {
+        prompt: typeof p.prompt === 'string' ? p.prompt : '',
+        ratio: (typeof p.format === 'string' && p.format in RATIOS ? p.format : '1:1') as Ratio,
+        count: typeof p.anzahl === 'number' ? p.anzahl : 1,
+        refCards: Array.isArray(p.referenzKarten) ? p.referenzKarten.filter((x): x is string => typeof x === 'string').slice(0, 4) : [],
+        category: isCategory(p.kategorie) ? p.kategorie : 'Content',
+        team
+      },
+      team
+    )
+    boardChanged()
+    if (job.status === 'fehler') return `Fehlgeschlagen: ${job.error}`
+    return `${job.cards.length} Bild(er) erzeugt und im Board abgelegt. Karten: ${job.cards.map((c) => c.id).join(', ')}.${job.error ? ` ${job.error}` : ''}`
+  } catch (err) {
+    return `Nicht gestartet: ${err instanceof Error ? err.message : String(err)}`
+  }
 }
 
 function boardChanged(openedCardId?: string): void {
@@ -338,6 +387,25 @@ void app.whenReady().then(() => {
   ledger = new Ledger(join(ROOT, 'usage.jsonl'))
   board = new Board(ROOT)
   skills = new Skills(VAULT_DIR)
+  secrets = new Secrets(join(ROOT, 'secrets.json'), {
+    available: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (t) => safeStorage.encryptString(t),
+    decrypt: (b) => safeStorage.decryptString(b)
+  })
+  images = new Images(
+    join(ROOT, 'images.json'),
+    board,
+    () => {
+      const cfg = loadSettings(SETTINGS_FILE).images
+      if (cfg.provider === 'openai') {
+        const key = secrets.get('OPENAI_API_KEY')
+        return key ? { id: 'openai', run: openaiProvider(key, cfg.openaiModel, (url, init) => net.fetch(String(url), init as RequestInit)) } : 'Für OpenAI fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
+      }
+      return { id: 'chatgpt', run: codexProvider() }
+    },
+    () => loadSettings(SETTINGS_FILE).images.dailyLimit,
+    () => win?.webContents.send('images:changed')
+  )
   library = new Library(join(ROOT, 'library.json'))
   protocol.handle('bax-asset', (request) => {
     const name = basename(new URL(request.url).pathname)
@@ -365,7 +433,7 @@ void app.whenReady().then(() => {
     models: () => loadSettings(SETTINGS_FILE).models,
     orchestratorSystem: (team) => orchestratorSystem(teamDef(team)),
     executorSystem: (team) => {
-      const c = connectorsFor(loadSettings(SETTINGS_FILE), team, process.env)
+      const c = connectorsFor(loadSettings(SETTINGS_FILE), team, env())
       return executorSystem(teamDef(team), VAULT_DIR, c.labels, skills.indexText(team))
     },
     memoryIndex: (team) => vault.indexText(team),
@@ -553,7 +621,7 @@ void app.whenReady().then(() => {
   ipcMain.handle('motion:run', (_e, id: unknown, team: unknown) => {
     const b = library.motion().find((x) => x.id === id)
     if (!b || !isTeam(team)) return 'Board nicht gefunden.'
-    const c = connectorsFor(loadSettings(SETTINGS_FILE), team, process.env)
+    const c = connectorsFor(loadSettings(SETTINGS_FILE), team, env())
     if (!c.labels.includes('Bild- und Videogenerierung')) return `Für das ${teamDef(team).name}-Team ist keine Bild- und Videogenerierung verbunden. Richte sie unter Verbindungen ein.`
     if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
     const brief = motionBrief(b, (cid) => board.card(cid)?.title ?? null)
@@ -561,7 +629,47 @@ void app.whenReady().then(() => {
     void send(team, brief.text)
     return ''
   })
-  ipcMain.handle('connectors:list', () => connectorInfos(loadSettings(SETTINGS_FILE)))
+  ipcMain.handle('connectors:list', () => connectorInfos(loadSettings(SETTINGS_FILE), (n) => secrets.has(n) || !!process.env[n]))
+  ipcMain.handle('connectors:update', (_e, id: unknown, patch: unknown) => {
+    const st = loadSettings(SETTINGS_FILE)
+    const c = typeof id === 'string' ? st.connectors[id] : undefined
+    const p = patch as { enabled?: unknown; teams?: unknown } | null
+    if (!c || !p) return
+    if (typeof p.enabled === 'boolean') c.enabled = p.enabled
+    if (p.teams === 'alle') c.teams = 'alle'
+    else if (Array.isArray(p.teams)) c.teams = p.teams.filter(isTeam)
+    saveSettings(SETTINGS_FILE, st)
+  })
+  ipcMain.handle('secrets:set', (_e, name: unknown, value: unknown) => {
+    if (typeof name !== 'string' || typeof value !== 'string' || !allowedSecrets(loadSettings(SETTINGS_FILE)).has(name)) return 'Unbekannte Zugangsdaten.'
+    return secrets.set(name, value)
+  })
+  ipcMain.handle('images:list', () => images.jobs())
+  ipcMain.handle('images:status', () => {
+    const cfg = loadSettings(SETTINGS_FILE).images
+    return { provider: cfg.provider, codexInstalled: hasCodex(), openaiKey: secrets.has('OPENAI_API_KEY'), openaiModel: cfg.openaiModel, usedToday: images.usedToday(), dailyLimit: cfg.dailyLimit, agentsMayGenerate: cfg.agentsMayGenerate, secureStorage: secrets.available() }
+  })
+  ipcMain.handle('images:settings', (_e, patch: unknown) => {
+    const p = patch as { provider?: unknown; dailyLimit?: unknown; agentsMayGenerate?: unknown } | null
+    if (!p) return
+    const st = loadSettings(SETTINGS_FILE)
+    if (p.provider === 'chatgpt' || p.provider === 'openai') st.images.provider = p.provider
+    if (typeof p.dailyLimit === 'number' && Number.isFinite(p.dailyLimit)) st.images.dailyLimit = Math.min(500, Math.max(1, Math.round(p.dailyLimit)))
+    if (typeof p.agentsMayGenerate === 'boolean') st.images.agentsMayGenerate = p.agentsMayGenerate
+    saveSettings(SETTINGS_FILE, st)
+    win?.webContents.send('images:changed')
+  })
+  ipcMain.handle('images:generate', (_e, req: unknown) => {
+    const r = req as { prompt?: unknown; ratio?: unknown; count?: unknown; refCards?: unknown; category?: unknown } | null
+    if (!r || typeof r.prompt !== 'string' || !r.prompt.trim()) return 'Bitte beschreibe, was entstehen soll.'
+    if (loadSettings(SETTINGS_FILE).images.provider === 'openai' && !secrets.has('OPENAI_API_KEY')) return 'Für OpenAI fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
+    if (images.usedToday() + (typeof r.count === 'number' ? r.count : 1) > loadSettings(SETTINGS_FILE).images.dailyLimit) return 'Das Tageslimit ist erreicht. Du kannst es unter Verbindungen ändern.'
+    void images
+      .generate({ prompt: r.prompt, ratio: (typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1') as Ratio, count: typeof r.count === 'number' ? r.count : 1, refCards: Array.isArray(r.refCards) ? r.refCards.filter((x): x is string => typeof x === 'string').slice(0, 4) : [], category: CATEGORIES.find((c) => c === r.category) ?? 'Content' }, 'du')
+      .then(() => boardChanged())
+      .catch(() => {})
+    return ''
+  })
   ipcMain.handle('settings:open', () => shell.openPath(SETTINGS_FILE))
 
   createWindow()

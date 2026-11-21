@@ -35,7 +35,7 @@ export function Memory(): React.JSX.Element {
     <>
       <header className="header">
         <div className="grow">
-          <div className="crumb">Wissen / Gedächtnis</div>
+          <div className="crumb">Werkzeuge / Gedächtnis</div>
           <h1 className="title">Gedächtnis</h1>
         </div>
         <div className="segment" role="group" aria-label="Ansicht">

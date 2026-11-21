@@ -27,7 +27,7 @@ npm run dist       # Installer für das eigene System
 - Token-Budget je Aufgabe (S, M, L). Bei 80 Prozent ohne bestandene Prüfung pausiert die Aufgabe.
 - Master: sammelt Rückfragen, gescheiterte Prüfungen, Budget-Pausen, Fehler und Freigaben für schreibende Aktionen. Meldet sich per Systembenachrichtigung, wenn BaxOS nicht im Vordergrund ist.
 - Gedächtnis als Markdown-Vault mit `[[Links]]`, Suche, Netz-Ansicht und Live-Aktualisierung. Nach jeder freigegebenen Aufgabe schreibt Haiku eine Sitzungsnotiz.
-- Verbindungen (Meta Ads, Lexware Office, Chrome-Erweiterung) als abschaltbare Einträge in `settings.json`. Lesende Werkzeuge laufen direkt, alles andere braucht eine Freigabe im Master.
+- Verbindungen (Meta Ads, Lexware Office, Motion-Dienst, Chrome-Erweiterung) in der App verwaltbar. Lesende Werkzeuge laufen direkt, alles andere braucht eine Freigabe im Master.
 - Referenz-Board: Karten für Bilder, Links, Texte und Artifacts. Erfassen per Ziehen, Einfügen, Eingabefeld oder „Zum Board“ im Chat. Haiku ordnet Text- und Link-Karten ein, Unsicheres landet unter „Zu prüfen“.
 - Artifacts: Agents speichern Ergebnisse mit eigenen Werkzeugen (`artifact_save`, `artifact_update`). Jedes Artifact öffnet einen Tab im Board und ist zugleich eine Karte, jede Änderung ist eine neue Version. HTML wird ohne Skripte angezeigt.
 - Board-Werkzeuge für Agents: `board_search`, `board_get`, `board_add`.
@@ -45,14 +45,19 @@ Noch nicht enthalten: Schreibrechte der Agents auf Projektordner, Einordnung von
 
 ## Verbindungen einrichten
 
-Alle Verbindungen sind ab Werk aus. In `~/BaxOS/settings.json` unter `connectors` den Eintrag auf `"enabled": true` setzen.
+Alles läuft in der App unter „Verbindungen“: Verbindung anschalten, Zugangsdaten eintragen, Teams wählen. Zugangsdaten werden mit dem Schlüsselbund des Systems verschlüsselt (`secrets.json`) und nie wieder angezeigt. Alle Verbindungen sind ab Werk aus.
 
-- **Meta Ads:** Zugangstoken als Umgebungsvariable `META_ADS_TOKEN`. Voreingestellt ist Metas eigener MCP-Server.
-- **Lexware Office:** API-Token als `LEXWARE_API_TOKEN`. Lexware hat keinen eigenen MCP-Server, voreingestellt ist das inoffizielle Paket `@lazyants/lexware-mcp-server`. Vor dem Aktivieren prüfen oder durch einen anderen Server ersetzen.
+- **Meta Ads:** Zugangstoken eintragen. Voreingestellt ist Metas eigener MCP-Server.
+- **Lexware Office:** API-Schlüssel eintragen. Lexware hat keinen eigenen MCP-Server, voreingestellt ist das inoffizielle Paket `@lazyants/lexware-mcp-server`. Vor dem Aktivieren prüfen oder in `settings.json` durch einen anderen Server ersetzen.
+- **Bild- und Videogenerierung (Motion):** Adresse und Token des MCP-Servers deines Dienstes, zum Beispiel Higgsfield.
 - **Chrome-Erweiterung:** Claude-Erweiterung in Chrome installieren und anmelden.
-- **Bild- und Videogenerierung:** Adresse und Token des MCP-Servers deines Generierungsdienstes als `MOTION_MCP_URL` und `MOTION_MCP_TOKEN`.
 
-Tokens stehen nie in der Einstellungsdatei, nur der Name der Umgebungsvariable.
+## Bilder
+
+Der Bereich „Bilder“ erzeugt bis zu vier Bilder pro Auftrag, wahlweise mit Referenzbildern aus dem Board. Ergebnisse landen als Karten im Referenz-Board. Teams können über das Werkzeug `image_generate` selbst Bilder erzeugen (abschaltbar), es gilt ein Tageslimit.
+
+- **ChatGPT-Abo:** läuft über die offizielle Codex-CLI von OpenAI. Codex installieren und einmal `codex login` mit dem ChatGPT-Konto ausführen. Keine Kosten pro Bild, es gilt das Bildkontingent des Abos.
+- **OpenAI-API:** eigener API-Schlüssel, Abrechnung pro Bild. Das Modell steht in `settings.json` unter `images.openaiModel`.
 
 ## Daten
 
@@ -64,6 +69,8 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `attention.json` Einträge des Masters
 - `board.json` und `assets/` Referenz-Board, Bilder und Artifact-Versionen
 - `library.json` Workflows, Vorschläge und Motion-Boards
+- `images.json` Verlauf der Bildaufträge
+- `secrets.json` verschlüsselte Zugangsdaten
 - `settings.json` Modelle pro Rolle und Verbindungen
 
 ## Aufbau
@@ -74,6 +81,7 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `src/main/attention.ts` Master
 - `src/main/board.ts` Referenz-Board und Artifacts
 - `src/main/skills.ts`, `library.ts` Skills, Workflows, Vorschläge, Motion
+- `src/main/images.ts`, `secrets.ts` Bildgenerierung und Zugangsdaten
 - `src/main/settings.ts` Modelle und Verbindungen
 - `src/main/vault.ts`, `ledger.ts`, `prompts.ts` Gedächtnis, Verbrauch, Prompts
 - `src/preload/index.ts` typisierte Brücke zum Fenster

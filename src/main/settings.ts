@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import type { ConnectorInfo, TeamId } from '../shared/types'
+import type { ConnectorInfo, ImageProviderId, TeamId } from '../shared/types'
 
 export interface ConnectorConfig {
   label: string
@@ -18,12 +18,14 @@ export interface ConnectorConfig {
 export interface Settings {
   models: { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string }
   connectors: Record<string, ConnectorConfig>
+  images: { provider: ImageProviderId; openaiModel: string; dailyLimit: number; agentsMayGenerate: boolean }
 }
 
 const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|insights?)([_A-Z-]|$)|_(get|list|search|read|insights)($|_)'
 
 export const DEFAULT_SETTINGS: Settings = {
   models: { orchestrator: 'claude-fable-5-2', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku' },
+  images: { provider: 'chatgpt', openaiModel: 'gpt-image-2', dailyLimit: 40, agentsMayGenerate: true },
   connectors: {
     'meta-ads': {
       label: 'Meta Ads',
@@ -32,7 +34,7 @@ export const DEFAULT_SETTINGS: Settings = {
       kind: 'mcp',
       mcp: { type: 'http', url: 'https://mcp.facebook.com/ads', headers: { Authorization: 'Bearer $META_ADS_TOKEN' } },
       autoAllow: READ_ONLY,
-      hint: 'Offizieller Ads-MCP-Server von Meta. Zugangstoken als Umgebungsvariable META_ADS_TOKEN setzen, dann enabled auf true.'
+      hint: 'Offizieller Ads-MCP-Server von Meta. Trage dein Zugangstoken ein und schalte die Verbindung an.'
     },
     lexware: {
       label: 'Lexware Office',
@@ -41,7 +43,7 @@ export const DEFAULT_SETTINGS: Settings = {
       kind: 'mcp',
       mcp: { command: 'npx', args: ['-y', '@lazyants/lexware-mcp-server'], env: { LEXWARE_API_TOKEN: '$LEXWARE_API_TOKEN' } },
       autoAllow: READ_ONLY,
-      hint: 'Lexware hat keinen eigenen MCP-Server. Voreingestellt ist ein inoffizielles Community-Paket, bitte vor dem Aktivieren prüfen. API-Token als Umgebungsvariable LEXWARE_API_TOKEN setzen.'
+      hint: 'Lexware hat keinen eigenen MCP-Server. Voreingestellt ist ein inoffizielles Community-Paket, bitte vor dem Aktivieren prüfen. Den API-Schlüssel erstellst du in Lexware Office unter den öffentlichen Schnittstellen.'
     },
     motion: {
       label: 'Bild- und Videogenerierung',
@@ -50,7 +52,7 @@ export const DEFAULT_SETTINGS: Settings = {
       kind: 'mcp',
       mcp: { type: 'http', url: '$MOTION_MCP_URL', headers: { Authorization: 'Bearer $MOTION_MCP_TOKEN' } },
       autoAllow: READ_ONLY,
-      hint: 'MCP-Server eines Generierungsdienstes für das Motion-Board. Adresse und Token als Umgebungsvariablen MOTION_MCP_URL und MOTION_MCP_TOKEN setzen. Jede Generierung fragt vorher im Master nach.'
+      hint: 'MCP-Server eines Generierungsdienstes für das Motion-Board. Zum Beispiel Higgsfield. Trage Adresse und Token des Dienstes ein. Jede Generierung fragt vorher im Master nach.'
     },
     chrome: {
       label: 'Chrome-Erweiterung',
@@ -58,7 +60,7 @@ export const DEFAULT_SETTINGS: Settings = {
       teams: 'alle',
       kind: 'chrome',
       autoAllow: '^(tabs_context|read_page|get_page_text|find|read_console_messages|read_network_requests)',
-      hint: 'Nutzt die Claude-Erweiterung in deinem Chrome. Erweiterung installieren und in Chrome anmelden, dann enabled auf true.'
+      hint: 'Nutzt die Claude-Erweiterung in deinem Chrome. Erweiterung installieren und in Chrome anmelden, dann die Verbindung anschalten.'
     }
   }
 }
@@ -72,8 +74,9 @@ export function loadSettings(file: string): Settings {
       return DEFAULT_SETTINGS
     }
   }
-  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, connectors: { ...DEFAULT_SETTINGS.connectors } }
-  for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c }
+  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors } }
+  // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
+  for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.
   const text = JSON.stringify(merged, null, 2)
   if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text, 'utf8')
@@ -124,6 +127,25 @@ export function connectorsFor(settings: Settings, team: TeamId, env: NodeJS.Proc
   return out
 }
 
-export function connectorInfos(settings: Settings): ConnectorInfo[] {
-  return Object.entries(settings.connectors).map(([id, c]) => ({ id, label: c.label, enabled: c.enabled, teams: c.teams === 'alle' ? 'alle Teams' : c.teams.join(', '), hint: c.hint }))
+export function saveSettings(file: string, settings: Settings): void {
+  writeFileSync(file, JSON.stringify(settings, null, 2), 'utf8')
+}
+
+const SECRET_LABELS: Record<string, string> = { META_ADS_TOKEN: 'Zugangstoken', LEXWARE_API_TOKEN: 'API-Schlüssel', MOTION_MCP_URL: 'Server-Adresse', MOTION_MCP_TOKEN: 'Token', OPENAI_API_KEY: 'API-Schlüssel' }
+
+/** Namen der Zugangsdaten, die eine Verbindung braucht ($NAME in ihrer Konfiguration). */
+export function secretNames(c: ConnectorConfig): string[] {
+  return [...new Set([...JSON.stringify(c.mcp ?? {}).matchAll(/\$([A-Z0-9_]+)/g)].map((m) => m[1]))]
+}
+
+export function connectorInfos(settings: Settings, has: (name: string) => boolean): ConnectorInfo[] {
+  return Object.entries(settings.connectors).map(([id, c]) => {
+    const secrets = secretNames(c).map((name) => ({ name, label: SECRET_LABELS[name] ?? name, set: has(name) }))
+    return { id, label: c.label, enabled: c.enabled, teams: c.teams, hint: c.hint, secrets, ready: secrets.every((x) => x.set) }
+  })
+}
+
+/** Alle Namen, die über die Oberfläche gesetzt werden dürfen. */
+export function allowedSecrets(settings: Settings): Set<string> {
+  return new Set(['OPENAI_API_KEY', ...Object.values(settings.connectors).flatMap(secretNames)])
 }

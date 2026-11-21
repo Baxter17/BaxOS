@@ -88,7 +88,7 @@ export interface Card {
   note: string
   category: Category
   tags: string[]
-  source: 'drop' | 'paste' | 'url' | 'chat' | 'agent' | 'claude'
+  source: 'drop' | 'paste' | 'url' | 'chat' | 'agent' | 'claude' | 'generiert'
   team?: TeamId
   url?: string
   text?: string
@@ -174,8 +174,41 @@ export interface ConnectorInfo {
   id: string
   label: string
   enabled: boolean
-  teams: string
+  teams: TeamId[] | 'alle'
   hint: string
+  /** Zugangsdaten, die diese Verbindung braucht. Werte verlassen den Main-Prozess nie. */
+  secrets: { name: string; label: string; set: boolean }[]
+  ready: boolean
+}
+
+export const RATIOS = { '9:16': '864x1536', '1:1': '1024x1024', '16:9': '1536x864', '4:5': '1024x1280', '3:2': '1536x1024' } as const
+export type Ratio = keyof typeof RATIOS
+export type ImageProviderId = 'chatgpt' | 'openai'
+
+export interface ImageJob {
+  id: string
+  prompt: string
+  ratio: Ratio
+  count: number
+  provider: ImageProviderId
+  /** „du“ oder die ID des Teams, das die Bilder angefordert hat. */
+  source: string
+  status: 'laeuft' | 'fertig' | 'fehler'
+  error?: string
+  cards: { id: string; asset: string }[]
+  at: string
+}
+
+export interface ImageStatus {
+  provider: ImageProviderId
+  codexInstalled: boolean
+  openaiKey: boolean
+  openaiModel: string
+  usedToday: number
+  dailyLimit: number
+  agentsMayGenerate: boolean
+  /** false = Zugangsdaten können auf diesem Rechner nicht verschlüsselt gespeichert werden. */
+  secureStorage: boolean
 }
 
 export interface UsageEntry {
@@ -238,6 +271,13 @@ export interface BaxApi {
   resolveAttention(id: string, action: string): Promise<void>
   graph(): Promise<GraphData>
   connectors(): Promise<ConnectorInfo[]>
+  updateConnector(id: string, patch: { enabled?: boolean; teams?: TeamId[] | 'alle' }): Promise<void>
+  setSecret(name: string, value: string): Promise<string>
+  images(): Promise<ImageJob[]>
+  imageStatus(): Promise<ImageStatus>
+  setImageSettings(patch: { provider?: ImageProviderId; dailyLimit?: number; agentsMayGenerate?: boolean }): Promise<void>
+  generateImages(req: { prompt: string; ratio: Ratio; count: number; refCards: string[]; category: Category }): Promise<string>
+  onImagesChanged(cb: () => void): () => void
   openSettings(): Promise<void>
   cards(query: string, category: string): Promise<Card[]>
   addText(title: string, text: string, source: Card['source'], team?: TeamId): Promise<Card>

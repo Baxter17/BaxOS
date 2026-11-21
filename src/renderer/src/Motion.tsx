@@ -120,7 +120,7 @@ export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
     <>
       <header className="header">
         <div className="grow">
-          <div className="crumb">Wissen / Motion</div>
+          <div className="crumb">Werkzeuge / Motion</div>
           <h1 className="title">Motion</h1>
         </div>
         <select aria-label="Board" value={id ?? ''} onChange={(e) => void save().then(() => show(boards.find((b) => b.id === e.target.value)!, cards))}>

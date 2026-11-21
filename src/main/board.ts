@@ -95,14 +95,14 @@ export class Board {
   }
 
   /** Nimmt gängige Bildformate an. Dasselbe Bild ergibt keine zweite Karte. */
-  addImage(name: string, data: Buffer, source: Card['source']): Card | null {
+  addImage(name: string, data: Buffer, source: Card['source'], opts: { title?: string; note?: string; category?: Category; tags?: string[]; team?: TeamId } = {}): Card | null {
     const ext = (name.split('.').pop() ?? '').toLowerCase()
     if (!IMAGE_EXT.has(ext) || data.length === 0) return null
     const asset = this.putAsset(data, ext)
     const existing = this.store.cards.find((c) => !c.archived && c.asset === asset)
     if (existing) return existing
-    const title = name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim().slice(0, 120) || 'Bild'
-    return this.add({ kind: 'image', title, note: '', asset, category: 'Sonstiges', tags: [], source, review: true })
+    const title = opts.title?.trim().slice(0, 120) || name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim().slice(0, 120) || 'Bild'
+    return this.add({ kind: 'image', title, note: (opts.note ?? '').slice(0, 2000), asset, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category })
   }
 
   update(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags' | 'review'>>): Card | null {

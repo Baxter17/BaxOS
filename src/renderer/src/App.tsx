@@ -5,11 +5,12 @@ import { Chat } from './Chat'
 import { ClaudeTab } from './ClaudeTab'
 import { Connections } from './Connections'
 import { Master } from './Master'
+import { Images } from './Images'
 import { Memory } from './Memory'
 import { Motion } from './Motion'
 import { SkillsScreen } from './Skills'
 
-type Screen = { kind: 'chat'; team: TeamId } | { kind: 'memory' } | { kind: 'master' } | { kind: 'connections' } | { kind: 'board' } | { kind: 'claude' } | { kind: 'skills' } | { kind: 'motion' }
+type Screen = { kind: 'chat'; team: TeamId } | { kind: 'memory' } | { kind: 'master' } | { kind: 'connections' } | { kind: 'board' } | { kind: 'claude' } | { kind: 'skills' } | { kind: 'motion' } | { kind: 'images' }
 
 const fmt = new Intl.NumberFormat('de-DE')
 
@@ -57,7 +58,7 @@ export function App(): React.JSX.Element {
   }, [screen])
 
   const markBusy = useCallback((team: TeamId) => setBusy((b) => ({ ...b, [team]: true })), [])
-  const item = (kind: 'master' | 'memory' | 'connections' | 'board' | 'claude' | 'skills' | 'motion', label: string, count?: number): React.JSX.Element => (
+  const item = (kind: 'master' | 'memory' | 'connections' | 'board' | 'claude' | 'skills' | 'motion' | 'images', label: string, count?: number): React.JSX.Element => (
     <button className="nav-item" aria-current={screen.kind === kind ? 'page' : undefined} onClick={() => setScreen({ kind })}>
       <span className="grow">{label}</span>
       {!!count && <span className="count" aria-label={`${count} offen`}>{count}</span>}
@@ -88,8 +89,9 @@ export function App(): React.JSX.Element {
           ))}
         </div>
         <div className="nav-group">
-          <div className="nav-label">Wissen</div>
+          <div className="nav-label">Werkzeuge</div>
           {item('board', 'Referenz-Board', newArtifact && screen.kind !== 'board' ? 1 : 0)}
+          {item('images', 'Bilder')}
           {item('motion', 'Motion')}
           {item('memory', 'Gedächtnis')}
           {item('skills', 'Skills und Lernen', proposals)}
@@ -109,6 +111,7 @@ export function App(): React.JSX.Element {
         {screen.kind === 'master' && <Master onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
         {screen.kind === 'connections' && <Connections />}
         {screen.kind === 'board' && <Board />}
+        {screen.kind === 'images' && <Images onOpenConnections={() => setScreen({ kind: 'connections' })} />}
         {screen.kind === 'skills' && <SkillsScreen onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
         {screen.kind === 'motion' && <Motion onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}

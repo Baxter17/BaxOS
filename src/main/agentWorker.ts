@@ -29,6 +29,7 @@ function boardServer(runId: string): Options['mcpServers'] {
         tool('board_get', 'Liest eine Karte vollständig. Bei Bildern kommt der Dateipfad zurück, den du mit Read ansehen kannst.', { id: z.string() }, call('board_get')),
         tool('board_add', 'Legt eine Referenz im Board ab (Text oder Link).', { titel: z.string(), art: z.enum(['text', 'url']), inhalt: z.string().describe('Text oder URL'), kategorie, tags: z.array(z.string()).max(6).optional() }, call('board_add')),
         tool('artifact_save', 'Speichert ein Arbeitsergebnis als Artifact (HTML-Seite, Markdown oder Text). Es erscheint als Tab und als Karte im Board.', { titel: z.string(), art: z.enum(['html', 'markdown', 'text']), inhalt: z.string(), kategorie }, call('artifact_save')),
+        tool('image_generate', 'Erzeugt 1 bis 4 Bilder über den Bilddienst von Thomas und legt sie im Referenz-Board ab. Dauert etwa eine Minute pro Bild. Nur nutzen, wenn der Auftrag Bilder verlangt.', { prompt: z.string().describe('Genaue Bildbeschreibung: Motiv, Stil, Licht, Text im Bild'), format: z.enum(['9:16', '1:1', '16:9', '4:5', '3:2']), anzahl: z.number().int().min(1).max(4), kategorie, referenzKarten: z.array(z.string()).max(4).optional().describe('IDs von Bild-Karten aus dem Board als Vorlage') }, call('image_generate')),
         tool('artifact_update', 'Speichert eine neue Version eines vorhandenen Artifacts. Frühere Versionen bleiben erhalten.', { id: z.string(), inhalt: z.string() }, call('artifact_update'))
       ]
     })

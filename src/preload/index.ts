@@ -31,6 +31,17 @@ const api: BaxApi = {
   resolveAttention: (id, action) => ipcRenderer.invoke('attention:resolve', id, action),
   graph: () => ipcRenderer.invoke('vault:graph'),
   connectors: () => ipcRenderer.invoke('connectors:list'),
+  updateConnector: (id, patch) => ipcRenderer.invoke('connectors:update', id, patch),
+  setSecret: (name, value) => ipcRenderer.invoke('secrets:set', name, value),
+  images: () => ipcRenderer.invoke('images:list'),
+  imageStatus: () => ipcRenderer.invoke('images:status'),
+  setImageSettings: (patch) => ipcRenderer.invoke('images:settings', patch),
+  generateImages: (req) => ipcRenderer.invoke('images:generate', req),
+  onImagesChanged: (cb) => {
+    const fn = (): void => cb()
+    ipcRenderer.on('images:changed', fn)
+    return () => ipcRenderer.removeListener('images:changed', fn)
+  },
   openSettings: () => ipcRenderer.invoke('settings:open'),
   cards: (query, category) => ipcRenderer.invoke('board:cards', query, category),
   addText: (title, text, source, team) => ipcRenderer.invoke('board:addText', title, text, source, team),
