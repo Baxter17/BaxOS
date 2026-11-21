@@ -1,0 +1,65 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { AttentionItem } from '../shared/types'
+
+/** Der Master: sammelt alles, was eine Entscheidung von Thomas braucht. Arbeitet ohne Modell, kostet keine Token. */
+export class Attention {
+  private items: AttentionItem[] = []
+
+  constructor(
+    private readonly file: string,
+    private readonly onChange: (open: number, added?: AttentionItem) => void
+  ) {
+    if (existsSync(file)) {
+      try {
+        this.items = JSON.parse(readFileSync(file, 'utf8')) as AttentionItem[]
+      } catch {
+        this.items = []
+      }
+    }
+  }
+
+  private save(added?: AttentionItem): void {
+    // Offene Einträge bleiben alle erhalten, von den erledigten nur die letzten 30.
+    const open = this.items.filter((i) => !i.resolved)
+    const done = this.items.filter((i) => i.resolved).slice(-30)
+    this.items = [...done, ...open]
+    writeFileSync(this.file, JSON.stringify(this.items, null, 2), 'utf8')
+    this.onChange(open.length, added)
+  }
+
+  list(): AttentionItem[] {
+    return [...this.items].reverse()
+  }
+
+  openCount(): number {
+    return this.items.filter((i) => !i.resolved).length
+  }
+
+  add(item: Omit<AttentionItem, 'id' | 'at'>): AttentionItem {
+    const full: AttentionItem = { ...item, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, at: new Date().toISOString() }
+    this.items.push(full)
+    this.save(full)
+    return full
+  }
+
+  /** Markiert einen Eintrag als erledigt und gibt ihn zurück, falls er noch offen war. */
+  resolve(id: string, action: string): AttentionItem | null {
+    const item = this.items.find((i) => i.id === id)
+    if (!item || item.resolved || !item.actions.some((a) => a.id === action)) return null
+    item.resolved = action
+    this.save()
+    return item
+  }
+
+  /** Erledigt offene Einträge, die zu einem Filter passen, z. B. Rückfragen nach einer neuen Nachricht. */
+  resolveWhere(match: (i: AttentionItem) => boolean, action: string): void {
+    let changed = false
+    for (const i of this.items) {
+      if (!i.resolved && match(i)) {
+        i.resolved = action
+        changed = true
+      }
+    }
+    if (changed) this.save()
+  }
+}

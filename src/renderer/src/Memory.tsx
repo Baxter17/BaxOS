@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { Note, NoteMeta } from '../../shared/types'
+import { Graph } from './Graph'
 
 export function Memory(): React.JSX.Element {
   const [query, setQuery] = useState('')
   const [notes, setNotes] = useState<NoteMeta[]>([])
   const [id, setId] = useState<string | null>(null)
   const [note, setNote] = useState<Note | null>(null)
+  const [view, setView] = useState<'netz' | 'liste'>('netz')
+  const [version, setVersion] = useState(0)
 
   const load = useCallback(() => {
     void window.bax.notes(query).then(setNotes)
@@ -13,7 +16,10 @@ export function Memory(): React.JSX.Element {
 
   useEffect(() => {
     load()
-    return window.bax.onVaultChanged(load)
+    return window.bax.onVaultChanged(() => {
+      load()
+      setVersion((v) => v + 1)
+    })
   }, [load])
 
   useEffect(() => {
@@ -32,12 +38,25 @@ export function Memory(): React.JSX.Element {
           <div className="crumb">Wissen / Gedächtnis</div>
           <h1 className="title">Gedächtnis</h1>
         </div>
+        <div className="segment" role="group" aria-label="Ansicht">
+          <button aria-pressed={view === 'netz'} onClick={() => setView('netz')}>
+            Netz
+          </button>
+          <button aria-pressed={view === 'liste'} onClick={() => setView('liste')}>
+            Liste
+          </button>
+        </div>
         <button className="btn" onClick={() => void window.bax.openVault()}>
           Vault-Ordner öffnen
         </button>
       </header>
       <div className="memory">
-        <section className="panel note-list" aria-label="Notizen">
+        {view === 'netz' && (
+          <section className="panel graph-wrap" aria-label="Netz">
+            <Graph selected={id} onPick={setId} version={version} />
+          </section>
+        )}
+        <section className="panel note-list" aria-label="Notizen" hidden={view !== 'liste'}>
           <input aria-label="Notizen durchsuchen" placeholder="Suchen …" value={query} onChange={(e) => setQuery(e.target.value)} />
           <div className="note-items">
             {notes.map((n) => (
@@ -51,8 +70,8 @@ export function Memory(): React.JSX.Element {
             {notes.length === 0 && <p className="muted" style={{ padding: 'var(--space-3)' }}>Keine Notizen gefunden.</p>}
           </div>
         </section>
-        <section className="panel note-view" aria-label="Notiz">
-          {!note && <p className="empty">Wähle links eine Notiz.</p>}
+        <section className={view === 'netz' ? 'panel note-view side' : 'panel note-view'} aria-label="Notiz">
+          {!note && <p className="empty">Wähle eine Notiz.</p>}
           {note && (
             <>
               <span className="chip">

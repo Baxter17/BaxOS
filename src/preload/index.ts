@@ -19,7 +19,19 @@ const api: BaxApi = {
     ipcRenderer.on('vault:changed', fn)
     return () => ipcRenderer.removeListener('vault:changed', fn)
   },
-  openVault: () => ipcRenderer.invoke('vault:open')
+  openVault: () => ipcRenderer.invoke('vault:open'),
+  busy: () => ipcRenderer.invoke('chat:busy'),
+  task: (team) => ipcRenderer.invoke('task:get', team),
+  attention: () => ipcRenderer.invoke('attention:list'),
+  onAttention: (cb) => {
+    const fn = (): void => cb()
+    ipcRenderer.on('attention:changed', fn)
+    return () => ipcRenderer.removeListener('attention:changed', fn)
+  },
+  resolveAttention: (id, action) => ipcRenderer.invoke('attention:resolve', id, action),
+  graph: () => ipcRenderer.invoke('vault:graph'),
+  connectors: () => ipcRenderer.invoke('connectors:list'),
+  openSettings: () => ipcRenderer.invoke('settings:open')
 }
 
 contextBridge.exposeInMainWorld('bax', api)

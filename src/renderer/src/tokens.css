@@ -30,3 +30,6 @@
   --space-6: 28px;
   --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
 }
+:root {
+  --role: #f2c6a0;
+}

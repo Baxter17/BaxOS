@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from 'node:fs'
 import { join, relative, basename, sep } from 'node:path'
-import type { Note, NoteMeta } from '../shared/types'
+import type { GraphData, Note, NoteMeta } from '../shared/types'
 
 interface ParsedNote extends NoteMeta {
   body: string
@@ -105,6 +105,46 @@ export class Vault {
     if (!n) return null
     const backlinks = [...this.notes.values()].filter((o) => o.links.includes(id)).map((o) => o.id)
     return { ...n, backlinks }
+  }
+
+  ids(): string[] {
+    return [...this.notes.keys()]
+  }
+
+  /** Netz aller Notizen. Kanten nur zu vorhandenen Notizen, jede Verbindung einmal. */
+  graph(): GraphData {
+    const seen = new Set<string>()
+    const edges: [string, string][] = []
+    const degree = new Map<string, number>()
+    for (const n of this.notes.values()) {
+      for (const l of n.links) {
+        if (l === n.id || !this.notes.has(l)) continue
+        const key = [n.id, l].sort().join('\u0000')
+        if (seen.has(key)) continue
+        seen.add(key)
+        edges.push([n.id, l])
+        degree.set(n.id, (degree.get(n.id) ?? 0) + 1)
+        degree.set(l, (degree.get(l) ?? 0) + 1)
+      }
+    }
+    const nodes = [...this.notes.values()].map((n) => ({ id: n.id, title: n.title, team: n.team, type: n.type, degree: degree.get(n.id) ?? 0 }))
+    return { nodes, edges }
+  }
+
+  /** Schreibt eine Notiz in den Vault und gibt ihre ID zurück. Vorhandene Dateien werden nie überschrieben. */
+  write(folder: string, slug: string, content: string): string {
+    const base = slug
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 60) || 'notiz'
+    let id = base
+    for (let i = 2; this.notes.has(id) || existsSync(join(this.dir, folder, `${id}.md`)); i++) id = `${base}-${i}`
+    mkdirSync(join(this.dir, folder), { recursive: true })
+    writeFileSync(join(this.dir, folder, `${id}.md`), content, 'utf8')
+    this.reload()
+    return id
   }
 
   /** Kompakter Index für den System-Prompt: nur Titel und Kurztext, begrenzt auf maxChars. */

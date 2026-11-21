@@ -14,14 +14,29 @@ npm run typecheck
 npm run dist       # Installer für macOS (dmg) bzw. Windows (nsis), jeweils auf dem Zielsystem bauen
 ```
 
-## Stand: Phase 1
+## Stand: Phase 2
 
 - Vier Team-Chats (Coding, Design, Marketing, Content), je ein eigener Agent-Prozess mit dem Claude Agent SDK.
-- Ausführung mit Sonnet, nur Leserechte (Read, Glob, Grep). Der Chat wird pro Team fortgesetzt und gespeichert.
-- Gedächtnis als Markdown-Vault mit `[[Links]]`, Suche, Rückverweisen und Live-Aktualisierung bei Dateiänderungen.
-- Verbrauchs-Protokoll pro Lauf, Team und Modell.
+- Ablauf jeder Aufgabe: Fable plant und legt Akzeptanzkriterien fest, Sonnet oder Opus führt aus, Haiku prüft nur Ergebnis plus Kriterien. Höchstens zwei Nachbesserungen.
+- Token-Budget je Aufgabe (S, M, L). Bei 80 Prozent ohne bestandene Prüfung pausiert die Aufgabe.
+- Master: sammelt Rückfragen, gescheiterte Prüfungen, Budget-Pausen, Fehler und Freigaben für schreibende Aktionen. Meldet sich per Systembenachrichtigung, wenn BaxOS nicht im Vordergrund ist.
+- Gedächtnis als Markdown-Vault mit `[[Links]]`, Suche, Netz-Ansicht und Live-Aktualisierung. Nach jeder freigegebenen Aufgabe schreibt Haiku eine Sitzungsnotiz.
+- Verbindungen (Meta Ads, Lexware Office, Chrome-Erweiterung) als abschaltbare Einträge in `settings.json`. Lesende Werkzeuge laufen direkt, alles andere braucht eine Freigabe im Master.
+- Verbrauchs-Protokoll pro Lauf, Team, Rolle und Modell.
 
-Noch nicht enthalten: Fable-Plan, Opus-Verteilung, Haiku-Analyzer, Graph-Ansicht, Referenz-Board, Skills, Vorschläge, Motion-Canvas (Phasen 2 bis 5).
+Agents haben weiterhin nur Leserechte auf dem Rechner (Read, Glob, Grep).
+
+Noch nicht enthalten: Referenz-Board mit Artifact-Tabs, Skills mit Versionen, übertragbare Workflows, Vorschläge zwischen Teams, Lernen aus Videos, Motion-Canvas.
+
+## Verbindungen einrichten
+
+Alle Verbindungen sind ab Werk aus. In `~/BaxOS/settings.json` unter `connectors` den Eintrag auf `"enabled": true` setzen.
+
+- **Meta Ads:** Zugangstoken als Umgebungsvariable `META_ADS_TOKEN`. Voreingestellt ist Metas eigener MCP-Server.
+- **Lexware Office:** API-Token als `LEXWARE_API_TOKEN`. Lexware hat keinen eigenen MCP-Server, voreingestellt ist das inoffizielle Paket `@lazyants/lexware-mcp-server`. Vor dem Aktivieren prüfen oder durch einen anderen Server ersetzen.
+- **Chrome-Erweiterung:** Claude-Erweiterung in Chrome installieren und anmelden.
+
+Tokens stehen nie in der Einstellungsdatei, nur der Name der Umgebungsvariable.
 
 ## Daten
 
@@ -30,12 +45,16 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `vault/` Markdown-Notizen (`core/`, `shared/`, `teams/<team>/`), direkt in Obsidian nutzbar
 - `chats/` Verlauf pro Team
 - `usage.jsonl` Verbrauchs-Protokoll
-- `settings.json` Modelle pro Rolle
+- `attention.json` Einträge des Masters
+- `settings.json` Modelle pro Rolle und Verbindungen
 
 ## Aufbau
 
 - `src/main/index.ts` Fenster, IPC, Team-Prozesse
 - `src/main/agentWorker.ts` Agent SDK im eigenen Prozess
-- `src/main/vault.ts`, `ledger.ts`, `prompts.ts` Gedächtnis, Verbrauch, Team-Prompts
+- `src/main/pipeline.ts` Ablauf Plan, Ausführung, Prüfung, Freigabe
+- `src/main/attention.ts` Master
+- `src/main/settings.ts` Modelle und Verbindungen
+- `src/main/vault.ts`, `ledger.ts`, `prompts.ts` Gedächtnis, Verbrauch, Prompts
 - `src/preload/index.ts` typisierte Brücke zum Fenster
 - `src/renderer/src/` Oberfläche, Farben nur aus `tokens.css`

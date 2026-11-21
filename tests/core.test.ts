@@ -57,3 +57,26 @@ describe('Ledger', () => {
     expect(s.byTeam).toEqual({ coding: { tokens: 220, runs: 1 }, design: { tokens: 3, runs: 1 } })
   })
 })
+
+describe('Vault: Netz und Schreiben', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'baxos-graph-'))
+  ensureVault(dir, ['coding'])
+  const v = new Vault(dir)
+  v.reload()
+
+  it('liefert jede Verbindung einmal und nur zu vorhandenen Notizen', () => {
+    writeFileSync(join(dir, 'shared/x.md'), '# X\n\n[[baxos]] [[baxos]] [[fehlt]] [[x]]')
+    v.reload()
+    const g = v.graph()
+    expect(g.edges.map((e) => [...e].sort().join('-')).sort()).toEqual(['arbeitsweise-baxos', 'baxos-x'])
+    expect(g.nodes.find((n) => n.id === 'baxos')?.degree).toBe(2)
+  })
+  it('schreibt Notizen mit sauberer ID und überschreibt nie', () => {
+    const a = v.write('teams/coding', 'Sitzung 2026-11-21 Mahnstufen & Größe', '# A\n\n[[baxos]]')
+    const b = v.write('teams/coding', 'Sitzung 2026-11-21 Mahnstufen & Größe', '# B')
+    expect(a).toBe('sitzung-2026-11-21-mahnstufen-gro-e')
+    expect(b).toBe(`${a}-2`)
+    expect(v.read(a)?.title).toBe('A')
+    expect(v.read('baxos')?.backlinks).toContain(a)
+  })
+})
