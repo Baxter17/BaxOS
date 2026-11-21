@@ -1,0 +1,32 @@
+/* Design-Tokens von BaxOS. Farben und Abstände nur über diese Variablen verwenden. */
+:root {
+  --bg: #0e0f11;
+  --bg-nav: #131417;
+  --surface: #16181b;
+  --surface-raised: #1d2024;
+  --surface-active: #24282d;
+  --border: #25282d;
+  --border-strong: #2a2e33;
+  --text: #ecedee;
+  --text-soft: #d5d8dc;
+  --text-muted: #9ba1a8;
+  --on-light: #0e0f11;
+  --focus: #a8c7fa;
+  --ok: #9adbb0;
+  --warn: #ebd58a;
+  --error: #f0a0a0;
+  --team-coding: #a8c7fa;
+  --team-design: #c9b8f5;
+  --team-marketing: #ebd58a;
+  --team-content: #9adbb0;
+  --radius-s: 8px;
+  --radius-m: 10px;
+  --radius-l: 16px;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 28px;
+  --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
