@@ -180,6 +180,57 @@ describe('Projekte mit echtem Git', () => {
   })
 })
 
+describe('Arbeitskopien', () => {
+  it('arbeitet in einer eigenen Arbeitskopie, Branch und Dateien des Hauptordners bleiben unverändert', async () => {
+    const { bare, base } = origin()
+    const projects = new Projects({ run: redirected(bare), root: join(base, 'projects') })
+    const p = await projects.connectRepo('baxter17/app', TOKEN)
+    // Der Nutzer arbeitet im Hauptordner auf einem eigenen Branch mit offener Änderung.
+    git(p.path, 'switch', '-c', 'mein-feature')
+    writeFileSync(join(p.path, 'README.md'), '# App\nmeine Arbeit\n')
+    const before = { branch: (await projects.status(p.path)).branch, readme: readFileSync(join(p.path, 'README.md'), 'utf8'), head: git(p.path, 'rev-parse', 'HEAD') }
+    const wtRoot = join(base, 'worktrees')
+    const w = await projects.ensureWorktree(p.path, 'task-1700000000-abcde', wtRoot)
+    expect(w).toMatchObject({ path: join(wtRoot, 'app', '000abcde'), branch: 'baxos/000abcde', created: true })
+    expect(w.note).toContain('nicht committete Änderung')
+    expect(readFileSync(join(w.path, 'README.md'), 'utf8')).toBe('# App\n')
+    writeFileSync(join(w.path, 'login.dart'), 'class Login {}\n')
+    git(w.path, 'add', 'login.dart')
+    git(w.path, 'commit', '-m', 'Login')
+    // Hauptordner: gleicher Branch, gleiche Datei, gleicher Commit.
+    expect((await projects.status(p.path)).branch).toBe(before.branch)
+    expect(readFileSync(join(p.path, 'README.md'), 'utf8')).toBe(before.readme)
+    expect(git(p.path, 'rev-parse', 'HEAD')).toBe(before.head)
+    expect(existsSync(join(p.path, 'login.dart'))).toBe(false)
+    // Änderungen und Push beziehen sich auf die Arbeitskopie.
+    const c = await projects.changes(w.path, 'main')
+    expect(c.branch).toBe('baxos/000abcde')
+    expect(c.files).toEqual([{ path: 'login.dart', added: 1, removed: 0 }])
+    expect((await projects.listWorktrees(p.path)).map((x) => x.branch)).toContain('baxos/000abcde')
+    const again = await projects.ensureWorktree(p.path, 'task-1700000000-abcde', wtRoot)
+    expect(again.created).toBe(false)
+    // Nicht gepusht: Entfernen nur mit Bestätigung.
+    expect(await projects.unpushed(w.path, 'main')).toBe(1)
+    await expect(projects.removeWorktree(p.path, w.path, 'main')).rejects.toThrow('1 nicht gepushte Commit')
+    expect(await projects.push(w.path, TOKEN, 'main')).toBe('baxos/000abcde')
+    expect(await projects.unpushed(w.path, 'main')).toBe(0)
+    await projects.removeWorktree(p.path, w.path, 'main')
+    expect(existsSync(w.path)).toBe(false)
+    expect(git(p.path, 'branch', '--list', 'baxos/*')).toContain('baxos/000abcde')
+    await expect(projects.removeWorktree(p.path, p.path, 'main', true)).rejects.toThrow('keine Arbeitskopie')
+  })
+  it('entfernt eine Arbeitskopie mit offenen Änderungen nur ausdrücklich bestätigt', async () => {
+    const { bare, base } = origin()
+    const projects = new Projects({ run: redirected(bare), root: join(base, 'projects') })
+    const p = await projects.connectRepo('baxter17/app', TOKEN)
+    const w = await projects.ensureWorktree(p.path, 't-zz', join(base, 'wt'))
+    writeFileSync(join(w.path, 'offen.txt'), 'x')
+    await expect(projects.removeWorktree(p.path, w.path, 'main')).rejects.toThrow('nicht committete Änderungen')
+    await projects.removeWorktree(p.path, w.path, 'main', true)
+    expect(existsSync(w.path)).toBe(false)
+  })
+})
+
 describe('Pull Request', () => {
   it('schickt Kopf, Basis und Titel an die GitHub-API und gibt die Adresse zurück', async () => {
     const calls: { url: string; init: { method: string; headers: Record<string, string>; body?: string } }[] = []

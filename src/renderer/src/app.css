@@ -225,6 +225,44 @@ textarea.tall { min-height: 120px; max-height: 360px; }
 .row-item h3 { font-size: 13px; font-weight: 500; min-width: 0; overflow-wrap: anywhere; }
 .path { font-family: var(--mono); font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
 
+/* Anleitung zum Aufklappen */
+.guide { border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.guide summary { cursor: pointer; color: var(--text-soft); font-weight: 500; border-radius: var(--radius-s); width: fit-content; }
+.guide summary:hover { color: var(--text); }
+.guide summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.guide ol { margin: var(--space-3) 0 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); color: var(--text-soft); max-width: 760px; }
+.guide li { display: flex; flex-direction: column; gap: 2px; }
+.guide strong { color: var(--text); font-weight: 500; }
+
+/* Termine */
+.agenda { max-width: 840px; display: flex; flex-direction: column; gap: var(--space-4); }
+.days { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-4); }
+.day { display: flex; flex-direction: column; gap: var(--space-2); }
+.day-head { font-size: 13px; font-weight: 500; color: var(--text-soft); display: flex; align-items: center; gap: var(--space-2); }
+.day[aria-current='date'] .day-head { color: var(--text); }
+.day-free { padding-left: var(--space-3); font-size: 12px; }
+.events { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius-l); background: var(--surface); }
+.event { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; padding: var(--space-2) var(--space-3); }
+.event + .event { border-top: 1px solid var(--border); }
+.event-time { width: 104px; flex: none; color: var(--text-soft); font-size: 12px; }
+.event-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.event-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event-loc { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.event-actions { display: flex; align-items: center; gap: var(--space-1); flex: none; }
+.event-form input.date { flex: none; width: 160px; min-width: 0; font-family: var(--mono); }
+.event-form input.time { flex: none; width: 112px; min-width: 0; font-family: var(--mono); }
+.event-form .inline-label { width: auto; margin-left: var(--space-3); }
+.ov-day { display: flex; flex-direction: column; gap: var(--space-1); }
+.ov-day-head { font-size: 12px; font-weight: 500; color: var(--text-soft); display: flex; align-items: center; gap: var(--space-2); }
+.ov-event-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.ov-event-list li { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: var(--space-2); font-size: 12px; }
+
+/* Fehler untersuchen */
+.debug-form { width: min(720px, 100%); max-height: 100%; overflow-y: auto; padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); }
+.debug-form label { display: flex; flex-direction: column; gap: var(--space-1); color: var(--text-soft); font-size: 12px; }
+.debug-form textarea { width: 100%; resize: vertical; min-height: 64px; font-size: 13px; color: var(--text); }
+.debug-form textarea.mono { font-family: var(--mono); font-size: 12px; min-height: 140px; }
+
 /* Änderungen einer Projekt-Aufgabe */
 .changes { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border); }
 .changes h3 { font-size: 13px; font-weight: 500; }
@@ -244,6 +282,12 @@ textarea.tall { min-height: 120px; max-height: 360px; }
 .diff .del { color: var(--error); }
 .diff .file { color: var(--text); font-weight: 500; padding-top: var(--space-3); }
 .diff .hunk { color: var(--text-muted); }
+.diff-link { all: unset; cursor: pointer; white-space: pre; border-radius: var(--radius-s); }
+.diff-link:hover { text-decoration: underline; color: var(--text); }
+.diff-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.diff-head.flush { padding: 0 0 var(--space-2); }
+.confirm { display: flex; flex-direction: column; gap: var(--space-2); }
+.composer .btn.with-icon { flex: none; }
 
 /* Claude-Tab */
 .claude { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-4); }
@@ -373,7 +417,7 @@ select.opt { appearance: none; max-width: 200px; text-overflow: ellipsis; }
 .attention.compact .clamp { -webkit-line-clamp: 2; }
 .attention .card-actions { align-items: center; }
 .ov-quick textarea { width: 100%; min-height: 56px; max-height: 200px; resize: none; overflow-y: auto; }
-.ov-quick .segment { align-self: flex-start; max-width: 100%; overflow-x: auto; }
+.ov-quick .segment { align-self: flex-start; max-width: 100%; flex-wrap: wrap; }
 .ov-number { font-size: 24px; line-height: 1.2; color: var(--text); }
 .ov-byteam { margin: var(--space-1) 0 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .ov-byteam div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: 12px; }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
+import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import { PageHeader } from './ui'
 
 export function Connections(): React.JSX.Element {
@@ -33,6 +33,7 @@ export function Connections(): React.JSX.Element {
           </p>
         )}
         {list && <GitHub tokenSet={githubToken} onChange={load} />}
+        <GoogleCalendar />
         {accounts && <Accounts accounts={accounts} onChange={load} />}
         {img && <ImageSettings img={img} onChange={load} />}
         {list?.map((c) => (
@@ -65,7 +66,7 @@ function Secret({ name, label, set, onChange }: { name: string; label: string; s
       }}
     >
       <label htmlFor={id}>{label}</label>
-      <input id={id} type={/URL/.test(name) ? 'text' : 'password'} autoComplete="off" spellCheck={false} placeholder={set ? 'gespeichert, neuer Wert ersetzt ihn' : 'noch nicht gesetzt'} value={value} onChange={(e) => setValue(e.target.value)} />
+      <input id={id} type={/(MCP_URL|CLIENT_ID)$/.test(name) ? 'text' : 'password'} autoComplete="off" spellCheck={false} placeholder={set ? 'gespeichert, neuer Wert ersetzt ihn' : 'noch nicht gesetzt'} value={value} onChange={(e) => setValue(e.target.value)} />
       <button className="btn" type="submit" disabled={!value.trim()}>
         Speichern
       </button>
@@ -136,8 +137,10 @@ function GitHub({ tokenSet, onChange }: { tokenSet: boolean; onChange: () => voi
   const [repo, setRepo] = useState('')
   const [working, setWorking] = useState('')
   const [error, setError] = useState('')
+  const [editor, setEditor] = useState(true)
   const load = useCallback(() => void window.bax.projects().then(setProjects), [])
   useEffect(load, [load])
+  useEffect(() => void window.bax.editorStatus().then((s) => setEditor(s.found)), [])
   const run = (label: string, job: () => Promise<string>): void => {
     setWorking(label)
     setError('')
@@ -200,11 +203,12 @@ function GitHub({ tokenSet, onChange }: { tokenSet: boolean; onChange: () => voi
           {error}
         </p>
       )}
+      {!editor && <p className="muted">VS Code wurde auf diesem Rechner nicht gefunden. Installiere es oder richte den Befehl „code“ ein, dann erscheinen hier Knöpfe zum Öffnen.</p>}
       {!tokenSet && <p className="muted">Ohne Token klappen nur öffentliche Repos und lokale Ordner mit eigener Anmeldung. Pull Requests brauchen das Token.</p>}
       {projects && projects.length > 0 && (
         <ul className="rows" aria-label="Verbundene Projekte">
           {projects.map((p) => (
-            <ProjectRow key={p.id} p={p} onChange={load} />
+            <ProjectRow key={p.id} p={p} onChange={load} editor={editor} />
           ))}
         </ul>
       )}
@@ -212,7 +216,9 @@ function GitHub({ tokenSet, onChange }: { tokenSet: boolean; onChange: () => voi
   )
 }
 
-function ProjectRow({ p, onChange }: { p: ProjectInfo; onChange: () => void }): React.JSX.Element {
+function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => void; editor: boolean }): React.JSX.Element {
+  const [msg, setMsg] = useState('')
+  const mode = p.mode ?? 'worktree'
   const state = !p.exists ? 'Ordner fehlt' : p.error ? 'nicht lesbar' : p.clean ? 'sauber' : `${p.dirty} ${p.dirty === 1 ? 'Änderung' : 'Änderungen'} offen`
   const chip = !p.exists || p.error ? 'chip state-fehler' : p.clean ? 'chip ok' : 'chip state-wartet'
   return (
@@ -223,6 +229,11 @@ function ProjectRow({ p, onChange }: { p: ProjectInfo; onChange: () => void }): 
           {p.repo && <span className="muted"> · {p.repo}</span>}
         </h3>
         <span className={chip}>{state}</span>
+        {editor && p.exists && (
+          <button className="btn ghost" onClick={() => void window.bax.openProjectInEditor(p.id).then(setMsg)}>
+            In VS Code öffnen
+          </button>
+        )}
         <button className="btn ghost" onClick={() => void window.bax.removeProject(p.id).then(onChange)} title="Trennt das Projekt von BaxOS. Auf der Platte bleibt alles">
           Trennen
         </button>
@@ -233,10 +244,116 @@ function ProjectRow({ p, onChange }: { p: ProjectInfo; onChange: () => void }): 
         {p.defaultBranch && p.branch !== p.defaultBranch && ` · Standard ${p.defaultBranch}`}
       </div>
       {p.error && <p className="error-text">{p.error}</p>}
+      {msg && (
+        <p className="error-text" role="alert">
+          {msg}
+        </p>
+      )}
+      <div className="secret">
+        <span className="field-label">Arbeitsweise</span>
+        <div className="segment" role="group" aria-label={`Arbeitsweise für ${p.name}`}>
+          <button aria-pressed={mode === 'worktree'} onClick={() => void window.bax.updateProject(p.id, { mode: 'worktree' }).then(onChange)}>
+            Eigene Arbeitskopie
+          </button>
+          <button aria-pressed={mode === 'direkt'} onClick={() => void window.bax.updateProject(p.id, { mode: 'direkt' }).then(onChange)}>
+            Im Projektordner
+          </button>
+        </div>
+      </div>
+      <p className="muted">
+        {mode === 'worktree'
+          ? 'Jede Aufgabe bekommt eine eigene Arbeitskopie unter ~/BaxOS/worktrees. Dein Ordner, dein Branch und deine offenen Änderungen bleiben unberührt, du kannst parallel in VS Code debuggen.'
+          : 'Das Team arbeitet direkt in deinem Ordner auf einem eigenen Branch. Das geht nur, wenn dort nichts offen ist, und wechselt deinen Branch.'}
+      </p>
       <TeamPills label={`Teams für ${p.name}`} teams={p.teams} onToggle={(id) => void window.bax.updateProject(p.id, { teams: toggled(p.teams, id) }).then(onChange)} />
       {p.shadowed.length > 0 && <p className="muted">Für {p.shadowed.map((t) => TEAMS.find((x) => x.id === t)?.name).join(' und ')} gilt ein anderes Projekt weiter oben. Je Team arbeitet nur das erste.</p>}
       {p.teams.length === 0 && <p className="muted">Kein Team zugeordnet. Das Projekt ruht.</p>}
     </li>
+  )
+}
+
+const GUIDE: [string, string][] = [
+  ['iCal-Adresse zum Lesen', 'Öffne calendar.google.com am Computer, Zahnrad → Einstellungen. Links unter „Meine Kalender“ deinen Kalender wählen. Unter „Kalender integrieren“ steht „Privatadresse im iCal-Format“. Kopiere sie und trag sie hier ein. Sie ist geheim: wer sie kennt, sieht deine Termine.'],
+  ['Projekt anlegen', 'Öffne console.cloud.google.com und lege ein neues Projekt an, zum Beispiel „BaxOS“.'],
+  ['Calendar API aktivieren', 'Im Projekt unter „APIs und Dienste“ → „Bibliothek“ nach „Google Calendar API“ suchen und aktivieren.'],
+  ['Zustimmungsbildschirm', 'Unter „APIs und Dienste“ → „OAuth-Zustimmungsbildschirm“ den Typ „Extern“ wählen, einen Namen eintragen und deine eigene Google-Adresse unter „Testnutzer“ hinzufügen. Veröffentlichen musst du nichts.'],
+  ['Anmeldedaten anlegen', 'Unter „Anmeldedaten“ → „Anmeldedaten erstellen“ → „OAuth-Client-ID“ den Typ „Desktop-App“ wählen. Client-ID und Client-Secret hier eintragen.'],
+  ['Verbinden', '„Mit Google verbinden“ öffnet die Anmeldung im Browser. Google warnt, dass die App nicht geprüft ist: das ist dein eigener Client, über „Weiter“ geht es weiter. BaxOS bekommt nur Zugriff auf Termine.']
+]
+
+function GoogleCalendar(): React.JSX.Element {
+  const [st, setSt] = useState<CalendarStatus | null>(null)
+  const [working, setWorking] = useState(false)
+  const [error, setError] = useState('')
+  const load = useCallback(() => void window.bax.calendarStatus().then(setSt), [])
+  useEffect(() => {
+    load()
+    return window.bax.onCalendarChanged(load)
+  }, [load])
+  if (!st) return <></>
+  const state = st.google ? 'lesen und schreiben' : st.ics ? 'nur lesen' : 'nicht verbunden'
+  const connect = (): void => {
+    setWorking(true)
+    setError('')
+    void window.bax
+      .calendarConnect()
+      .then(setError, () => setError('Die Anmeldung hat nicht geklappt. Versuch es noch einmal.'))
+      .finally(() => {
+        setWorking(false)
+        load()
+      })
+  }
+  return (
+    <article className="panel card" aria-labelledby="gcal-title">
+      <div className="conn-head">
+        <h2 className="grow" id="gcal-title">
+          Google Kalender
+        </h2>
+        <span className={st.google ? 'chip ok' : st.ics ? 'chip state-wartet' : 'chip'}>{state}</span>
+      </div>
+      <p className="card-text">Damit siehst du deine Termine in BaxOS, und das Assistenz-Team pflegt sie für dich. Jede Änderung durch ein Team legt BaxOS dir vorher im Master vor. Zeitzone: {st.tz}.</p>
+      <Secret name="GCAL_ICS_URL" label="iCal-Adresse" set={st.ics} onChange={load} />
+      <Secret name="GOOGLE_CLIENT_ID" label="Client-ID" set={st.client} onChange={load} />
+      <Secret name="GOOGLE_CLIENT_SECRET" label="Client-Secret" set={st.client} onChange={load} />
+      <div className="secret">
+        <span className="field-label">Anmeldung</span>
+        {st.google ? (
+          <>
+            <span className="chip ok">mit Google verbunden</span>
+            <button className="btn" onClick={() => void window.bax.calendarDisconnect().then(load)}>
+              Trennen
+            </button>
+          </>
+        ) : (
+          <button className="btn" disabled={!st.client || working} onClick={connect} title={st.client ? undefined : 'Erst Client-ID und Client-Secret eintragen'}>
+            Mit Google verbinden
+          </button>
+        )}
+      </div>
+      {working && (
+        <p className="muted notice" role="status">
+          <span className="dot live" aria-hidden="true" />
+          Warte auf die Anmeldung im Browser, höchstens 5 Minuten
+        </p>
+      )}
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      {!st.client && !st.google && <p className="muted">Zum Schreiben brauchst du einen eigenen OAuth-Client. Die Anleitung unten zeigt, wie das geht.</p>}
+      <details className="guide">
+        <summary>Schritt für Schritt einrichten</summary>
+        <ol>
+          {GUIDE.map(([t, d]) => (
+            <li key={t}>
+              <strong>{t}</strong>
+              <span>{d}</span>
+            </li>
+          ))}
+        </ol>
+      </details>
+    </article>
   )
 }
 

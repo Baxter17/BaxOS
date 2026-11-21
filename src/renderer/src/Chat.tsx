@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { PanelRight, X } from 'lucide-react'
+import { Bug, PanelRight, X } from 'lucide-react'
 import type { ChatMessage, Task, TaskChanges, TeamDef, TeamId } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { AutoTextarea, fmt, IconButton, PageHeader, STATUS_LABEL, STEP_OF, STEPS, useMedia } from './ui'
@@ -19,6 +19,8 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
   // In schmalen Fenstern bekommt der Chat den Platz, der Ablauf ist einen Klick entfernt.
   const narrow = useMedia('(max-width: 1099px)')
   const [choice, setChoice] = useState<boolean | null>(null)
+  const [project, setProject] = useState<{ name: string; mode: string } | null>(null)
+  const [debug, setDebug] = useState(false)
   const panel = choice ?? !narrow
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -36,6 +38,11 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
       } else setLive('')
     })
   }, [team.id])
+
+  // Ob das Team ein Projekt hat, entscheidet über „Fehler untersuchen“.
+  useEffect(() => {
+    if (!hidden) void window.bax.teamProject(team.id).then(setProject)
+  }, [hidden, team.id])
 
   useEffect(() => {
     if (!hidden) end.current?.scrollIntoView({ block: 'end' })
@@ -117,6 +124,12 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
             }}
           >
             <AutoTextarea ref={input} aria-label={`Aufgabe an das ${team.name}-Team`} placeholder={busy ? 'Das Team arbeitet, du kannst schon weiterschreiben' : 'Aufgabe an das Team'} rows={1} value={draft} onChange={(e) => setDraft(e.target.value)} onEnter={submit} />
+            {project && (
+              <button className="btn with-icon" type="button" disabled={busy} onClick={() => setDebug(true)} title={`Fehler in ${project.name} untersuchen lassen`}>
+                <Bug size={16} strokeWidth={1.5} aria-hidden="true" />
+                Fehler untersuchen
+              </button>
+            )}
             <button className="btn primary" type="submit" disabled={busy || !draft.trim()} title="Enter sendet, Umschalt+Enter macht eine neue Zeile">
               Senden
             </button>
@@ -124,6 +137,20 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
         </section>
         {task && panel && <TaskPanel task={task} />}
       </div>
+      {debug && project && (
+        <DebugForm
+          project={project.name}
+          onClose={() => setDebug(false)}
+          onSubmit={async (r) => {
+            const err = await window.bax.startDebug(team.id, r)
+            if (!err) {
+              onSend(team.id)
+              setDebug(false)
+            }
+            return err
+          }}
+        />
+      )}
     </>
   )
 }
@@ -210,8 +237,13 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
 }
 
 /** Was die Aufgabe im Projekt geändert hat. Push und Pull Request löst nur Thomas aus. */
+const RUNNING = new Set(['planung', 'ausfuehrung', 'pruefung', 'nachbessern'])
+
 function Changes({ task }: { task: Task }): React.JSX.Element {
   const [c, setC] = useState<TaskChanges | null>(null)
+  const [editor, setEditor] = useState(false)
+  const [removing, setRemoving] = useState(false)
+  useEffect(() => void window.bax.editorStatus().then((s) => setEditor(s.found)), [])
   const [open, setOpen] = useState(false)
   const [working, setWorking] = useState('')
   const [error, setError] = useState('')
@@ -265,10 +297,17 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
         </p>
       )}
       {c.uncommitted > 0 && <p className="muted">{c.uncommitted} {c.uncommitted === 1 ? 'Änderung ist' : 'Änderungen sind'} nicht committet und gehen beim Push nicht mit.</p>}
+      {c.worktree && !c.removed && c.path && <p className="muted">Eigene Arbeitskopie, dein Projektordner bleibt unberührt.</p>}
+      {c.removed && <p className="muted">Arbeitskopie entfernt. Der Branch {c.branch} bleibt im Repo.</p>}
       <div className="change-actions">
         {c.diff && (
           <button className="btn" onClick={() => setOpen(true)}>
             Diff ansehen
+          </button>
+        )}
+        {editor && c.path && !c.removed && (
+          <button className="btn" onClick={() => act('VS Code wird geöffnet', () => window.bax.openTaskInEditor(task.team))}>
+            {c.worktree ? 'Arbeitskopie in VS Code öffnen' : 'In VS Code öffnen'}
           </button>
         )}
         {c.approved && !c.pushed && c.files.length > 0 && (
@@ -283,6 +322,34 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
         )}
       </div>
       {!c.approved && c.files.length > 0 && <p className="muted">Pushen kannst du nach der Freigabe.</p>}
+      {c.worktree && !c.removed && c.path && !RUNNING.has(task.status) && (c.pushed || task.status !== 'freigegeben' || c.files.length === 0) && !removing && (
+        <button className="btn ghost self-start" onClick={() => setRemoving(true)}>
+          Arbeitskopie entfernen
+        </button>
+      )}
+      {removing && (
+        <div className="confirm" role="group" aria-label="Arbeitskopie entfernen">
+          <p className={(c.unpushed ?? 0) > 0 || c.uncommitted > 0 ? 'error-text' : 'muted'}>
+            {(c.unpushed ?? 0) > 0 || c.uncommitted > 0
+              ? `In der Arbeitskopie ${[(c.unpushed ?? 0) > 0 ? `liegen ${c.unpushed} nicht gepushte Commits` : '', c.uncommitted > 0 ? `gibt es ${c.uncommitted} nicht committete Änderungen` : ''].filter(Boolean).join(' und ')}. Die Commits bleiben im Branch, offene Änderungen gehen verloren.`
+              : 'Die Arbeitskopie wird gelöscht, der Branch bleibt im Repo.'}
+          </p>
+          <div className="change-actions">
+            <button
+              className="btn danger"
+              onClick={() => {
+                setRemoving(false)
+                act('Arbeitskopie wird entfernt', () => window.bax.removeWorktree(task.team, (c.unpushed ?? 0) > 0 || c.uncommitted > 0))
+              }}
+            >
+              {(c.unpushed ?? 0) > 0 || c.uncommitted > 0 ? 'Trotzdem entfernen' : 'Entfernen'}
+            </button>
+            <button className="btn ghost" onClick={() => setRemoving(false)}>
+              Abbrechen
+            </button>
+          </div>
+        </div>
+      )}
       {c.pushed && !c.prUrl && <p className="muted">Branch {c.branch} ist auf GitHub.</p>}
       {c.pushed && !c.repo && <p className="muted">Das Projekt liegt nicht auf GitHub, einen Pull Request gibt es deshalb nicht.</p>}
       {c.pushed && c.repo && !c.tokenSet && !c.prUrl && <p className="muted">Für den Pull Request fehlt das GitHub-Token unter Verbindungen.</p>}
@@ -297,13 +364,13 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
           {error}
         </p>
       )}
-      {open && <DiffView title={`${c.project} · ${c.branch}`} diff={c.diff} truncated={c.truncated} onClose={() => setOpen(false)} />}
+      {open && <DiffView title={`${c.project} · ${c.branch}`} diff={c.diff} truncated={c.truncated} onClose={() => setOpen(false)} onOpenFile={editor && c.path && !c.removed ? (file, line) => void window.bax.openTaskInEditor(task.team, file, line).then((err) => err && setError(err)) : undefined} />}
     </section>
   )
 }
 
 /** Diff in Mono, Zeilen mit + und − nur über die Textfarbe gekennzeichnet, dazu das Zeichen selbst. */
-function DiffView({ title, diff, truncated, onClose }: { title: string; diff: string; truncated: boolean; onClose: () => void }): React.JSX.Element {
+function DiffView({ title, diff, truncated, onClose, onOpenFile }: { title: string; diff: string; truncated: boolean; onClose: () => void; onOpenFile?: (file: string, line: number) => void }): React.JSX.Element {
   const close = useRef<HTMLButtonElement>(null)
   useEffect(() => close.current?.focus(), [])
   const lines = diff.split('\n')
@@ -319,11 +386,25 @@ function DiffView({ title, diff, truncated, onClose }: { title: string; diff: st
           </button>
         </div>
         <div className="diff" tabIndex={0} role="document">
-          {lines.map((l, i) => (
-            <div key={i} className={cls(l)}>
-              {l}
-            </div>
-          ))}
+          {lines.map((l, i) => {
+            // Dateikopf und Abschnittskopf öffnen die Datei in VS Code, an der Zeile des Abschnitts.
+            const file = /^diff --git a\/(.+) b\/(.+)$/.exec(l)?.[2]
+            const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(l)
+            const current = hunk ? [...lines.slice(0, i)].reverse().map((x) => /^diff --git a\/(.+) b\/(.+)$/.exec(x)?.[2]).find(Boolean) : undefined
+            if (onOpenFile && (file || (hunk && current)))
+              return (
+                <div key={i} className={cls(l)}>
+                  <button type="button" className="diff-link" onClick={() => onOpenFile(file ?? current!, hunk ? Number(hunk[1]) : 1)} title="In VS Code öffnen">
+                    {l}
+                  </button>
+                </div>
+              )
+            return (
+              <div key={i} className={cls(l)}>
+                {l}
+              </div>
+            )
+          })}
         </div>
       </div>
     </div>
@@ -353,6 +434,68 @@ function Message({ who, text, color, error, rich, onKeep }: { who: string; text:
           {kept === 'ok' ? 'Im Board abgelegt' : kept === 'fehler' ? 'Ablegen fehlgeschlagen, noch einmal' : 'Zum Board'}
         </button>
       )}
+    </div>
+  )
+}
+
+/** Formular „Fehler untersuchen“: daraus wird eine Aufgabe mit festem Plan. */
+function DebugForm({ project, onClose, onSubmit }: { project: string; onClose: () => void; onSubmit: (r: { fehler: string; schritte: string; erwartet: string }) => Promise<string> }): React.JSX.Element {
+  const [fehler, setFehler] = useState('')
+  const [schritte, setSchritte] = useState('')
+  const [erwartet, setErwartet] = useState('')
+  const [error, setError] = useState('')
+  const [sending, setSending] = useState(false)
+  return (
+    <div className="diff-backdrop" onClick={onClose}>
+      <form
+        className="panel debug-form"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="debug-title"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.key === 'Escape' && onClose()}
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (!fehler.trim() || sending) return
+          setSending(true)
+          void onSubmit({ fehler, schritte, erwartet })
+            .then(setError, () => setError('Die Aufgabe ließ sich nicht starten.'))
+            .finally(() => setSending(false))
+        }}
+      >
+        <div className="diff-head flush">
+          <h2 id="debug-title">Fehler untersuchen in {project}</h2>
+          <button type="button" className="icon-btn" aria-label="Schließen" title="Schließen (Esc)" onClick={onClose}>
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </div>
+        <p className="muted">Das Coding-Team sucht die Ursache, schreibt einen Test, der den Fehler nachstellt, behebt ihn und lässt Tests und Analyse laufen. Es arbeitet in einer eigenen Arbeitskopie, du kannst parallel debuggen.</p>
+        <label>
+          Fehlermeldung oder Stacktrace
+          <textarea className="mono" autoFocus value={fehler} onChange={(e) => setFehler(e.target.value)} placeholder="Einfügen, was die Konsole oder VS Code zeigt" />
+        </label>
+        <label>
+          Schritte zum Nachstellen
+          <textarea value={schritte} onChange={(e) => setSchritte(e.target.value)} placeholder="Zum Beispiel: Login öffnen, leeres Passwort, Absenden" />
+        </label>
+        <label>
+          Erwartetes Verhalten
+          <textarea value={erwartet} onChange={(e) => setErwartet(e.target.value)} placeholder="Was stattdessen passieren soll" />
+        </label>
+        {error && (
+          <p className="error-text" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="change-actions">
+          <button className="btn primary" type="submit" disabled={!fehler.trim() || sending}>
+            Untersuchung starten
+          </button>
+          <button className="btn ghost" type="button" onClick={onClose}>
+            Abbrechen
+          </button>
+        </div>
+      </form>
     </div>
   )
 }

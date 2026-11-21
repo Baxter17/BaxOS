@@ -43,7 +43,7 @@ describe('Verbindungen verwalten', () => {
     expect(by.motion.secrets.map((x) => x.name)).toEqual(['MOTION_MCP_URL', 'MOTION_MCP_TOKEN'])
     expect(by.chrome).toMatchObject({ ready: true, secrets: [] })
     expect(JSON.stringify(infos)).not.toContain('Bearer')
-    expect([...allowedSecrets(DEFAULT_SETTINGS)].sort()).toEqual(['GEMINI_API_KEY', 'GITHUB_TOKEN', 'LEXWARE_API_TOKEN', 'META_ADS_TOKEN', 'MOTION_MCP_TOKEN', 'MOTION_MCP_URL', 'OPENAI_API_KEY'])
+    expect([...allowedSecrets(DEFAULT_SETTINGS)].sort()).toEqual(['GCAL_ICS_URL', 'GEMINI_API_KEY', 'GITHUB_TOKEN', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'LEXWARE_API_TOKEN', 'META_ADS_TOKEN', 'MOTION_MCP_TOKEN', 'MOTION_MCP_URL', 'OPENAI_API_KEY'])
   })
   it('behält Schalter und Teams über das Speichern und nutzt gespeicherte Zugangsdaten vor der Umgebung', () => {
     const file = join(tmp(), 'settings.json')

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bell, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, Plug, Search, Workflow, type LucideIcon } from 'lucide-react'
+import { Bell, CalendarDays, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, Plug, Search, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type TeamId, type UsageSummary } from '../../shared/types'
 import { Board } from './Board'
 import { Chat } from './Chat'
@@ -12,6 +12,7 @@ import { Motion } from './Motion'
 import { Overview } from './Overview'
 import { Palette, type PaletteTarget } from './Palette'
 import { SkillsScreen } from './Skills'
+import { Termine } from './Termine'
 import { AREA_LABEL, fmt, type Area } from './ui'
 
 type Screen = { kind: 'chat'; team: TeamId } | { kind: Area }
@@ -132,6 +133,7 @@ export function App(): React.JSX.Element {
           {item('overview', 'Übersicht', Gauge)}
           {item('master', 'Master', Bell, open)}
           {item('claude', 'Claude-App', MessageSquare)}
+          {item('termine', 'Termine', CalendarDays)}
         </div>
         <div className="nav-group">
           <div className="nav-label">Teams</div>
@@ -169,7 +171,8 @@ export function App(): React.JSX.Element {
         {TEAMS.map((t) => (
           <Chat key={t.id} team={t} hidden={!(screen.kind === 'chat' && screen.team === t.id)} busy={!!busy[t.id]} onSend={markBusy} />
         ))}
-        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openTeam} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onSent={markBusy} />}
+        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openTeam} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onSent={markBusy} />}
+        {screen.kind === 'termine' && <Termine onOpenConnections={() => setScreen({ kind: 'connections' })} />}
         {screen.kind === 'memory' && <Memory />}
         {screen.kind === 'master' && <Master onOpenTeam={openTeam} />}
         {screen.kind === 'connections' && <Connections />}

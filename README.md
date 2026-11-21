@@ -22,7 +22,7 @@ npm run dist       # Installer für das eigene System
 
 ## Stand
 
-- Vier Team-Chats (Coding, Design, Marketing, Content), je ein eigener Agent-Prozess mit dem Claude Agent SDK.
+- Fünf Team-Chats (Coding, Design, Marketing, Content, Assistenz), je ein eigener Agent-Prozess mit dem Claude Agent SDK. Assistenz übernimmt Termine, Planung, Organisation und Recherche in normaler Sprache und kennt heutiges Datum, Wochentag und Zeitzone.
 - Ablauf jeder Aufgabe: Fable plant und legt Akzeptanzkriterien fest, Sonnet oder Opus führt aus, Haiku prüft nur Ergebnis plus Kriterien. Höchstens zwei Nachbesserungen.
 - Token-Budget je Aufgabe (S, M, L). Bei 80 Prozent ohne bestandene Prüfung pausiert die Aufgabe.
 - Master: sammelt Rückfragen, gescheiterte Prüfungen, Budget-Pausen, Fehler und Freigaben für schreibende Aktionen. Meldet sich per Systembenachrichtigung, wenn BaxOS nicht im Vordergrund ist.
@@ -45,6 +45,11 @@ npm run dist       # Installer für das eigene System
 - Konten (Instagram, TikTok, YouTube, ChatGPT, Gemini): die Teams bedienen sie über die Chrome-Erweiterung im angemeldeten Browser, ohne Passwörter in BaxOS. Vor Veröffentlichen, Senden, Löschen oder Kaufen fragen sie mit `ask_approval`. Jede Browser-Aktion außerhalb der Lese-Liste braucht deine Freigabe (einmal oder für die Aufgabe).
 - `image_import` holt Bilder aus ChatGPT oder Gemini ins Board: nur https, keine Adressen im eigenen Netz, keine Weiterleitungen, nur PNG, JPEG, WebP und GIF bis 25 MB.
 
+- Google Kalender: Bereich „Termine“ mit den nächsten 14 Tagen, Anlegen, Ändern und Löschen direkt durch dich. In der Übersicht heute und morgen. Lesen über die geheime iCal-Adresse (Zwischenspeicher fünf Minuten, ohne Netz bleibt der letzte Stand) oder über die Anmeldung bei Google, Schreiben nur über die Anmeldung. Teams lesen mit `calendar_list`, jede Änderung durch `calendar_create`, `calendar_update` oder `calendar_delete` liegt dir im Master mit allen Angaben zur Freigabe vor und wird erst danach vom Main-Prozess ausgeführt.
+- Eigene Arbeitskopie je Aufgabe (Standard): das Coding-Team arbeitet in `~/BaxOS/worktrees/<projekt>/<id>` auf `baxos/<id>`, dein Projektordner, dein Branch und deine offenen Änderungen bleiben unberührt. So debuggst du parallel in VS Code. Umschaltbar auf „Im Projektordner“. Arbeitskopie entfernen fragt nach und verweigert bei nicht gepushten Commits ohne ausdrückliche Bestätigung, der Branch bleibt.
+- Visual Studio Code: Projekt, Arbeitskopie oder Datei aus dem Diff an der passenden Zeile öffnen.
+- „Fehler untersuchen“ im Chat eines Teams mit Projekt: Fehlermeldung, Schritte, erwartetes Verhalten. Daraus wird eine Aufgabe mit festem Plan (Ursache, nachstellender Test, Behebung, Tests und Analyse, Commit) und dem mitgelieferten Skill `fehler-untersuchen`.
+
 Noch nicht enthalten: Einordnung von Bildern nach Inhalt, Kostenvorschau im Motion-Board vor dem Start, Videos direkt ins Board laden (sie landen als Link).
 
 ## Verbindungen einrichten
@@ -57,6 +62,7 @@ Alles läuft in der App unter „Verbindungen“: Verbindung anschalten, Zugangs
 - **Chrome-Erweiterung:** Claude-Erweiterung in Chrome installieren und anmelden. Nur die Lese-Werkzeuge laufen ohne Rückfrage.
 - **GitHub:** Fine-grained Token mit Zugriff auf das Repo anlegen (Contents lesen und schreiben, Pull Requests schreiben) und eintragen. Dann „Repo verbinden“ mit `owner/name` (Klon nach `~/BaxOS/projects/<name>`) oder „Lokalen Ordner verbinden“. Teams je Projekt wählen. „Trennen“ löscht nichts auf der Platte. Das Token geht nur an Git-Prozesse von BaxOS, als Kopfzeile über die Umgebung, nie in `.git/config` oder eine URL.
 - **GitHub (Issues und Pull Requests):** optional, zusätzlich zum Klon. MCP-Server von GitHub mit demselben Token, ab Werk aus. Die Adresse ist nicht gegen den echten Dienst geprüft.
+- **Google Kalender:** Zum Lesen die „Privatadresse im iCal-Format“ aus den Einstellungen deines Kalenders eintragen. Zum Schreiben einen eigenen OAuth-Client anlegen: Projekt in der Google Cloud Console, Google Calendar API aktivieren, Zustimmungsbildschirm „Extern“ mit dir selbst als Testnutzer, Anmeldedaten vom Typ „Desktop-App“. Client-ID und Client-Secret eintragen, dann „Mit Google verbinden“: die Anmeldung läuft im Systembrowser mit PKCE über einen Rückruf auf 127.0.0.1. Das Refresh-Token liegt verschlüsselt in `secrets.json`, nie im Fenster oder bei den Agents. Die Anleitung steht auch in der App.
 - **Konten:** je Konto anschalten, Profilname oder Adresse eintragen, Teams wählen. Wirkt nur, wenn die Chrome-Erweiterung an ist. Melde dich in Chrome selbst bei den Diensten an.
 
 ## Bilder
@@ -72,7 +78,7 @@ Der Bereich „Bilder“ erzeugt bis zu vier Bilder pro Auftrag, wahlweise mit R
 
 Richtung: ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Pink (#FF4696) die eine Signallampe. Der Akzent steht nur für die Hauptaktion, den Fokus, eingeschaltete Schalter und offene Punkte im Master. Auswahl ist eine Flächenstufe mit Haarlinie, Status eine kleine Lampe vor ruhigem Text. Abstände liegen auf einem 4-Pixel-Raster, Bedienelemente sind 32 Pixel hoch, Symbole kommen aus einem Satz (Lucide, 16 Pixel, Strich 1,5). Alle Werte stehen in `src/renderer/src/tokens.css`, die Regeln in `docs/DESIGN.md`.
 
-Jeder Bereich ist über die Menüleiste und per Tastenkürzel erreichbar (Strg/Cmd+0 bis 9, Seitenleiste mit Strg/Cmd+B, Einstellungen mit Strg/Cmd+Komma).
+Jeder Bereich ist über die Menüleiste und per Tastenkürzel erreichbar: Master Strg/Cmd+0, Teams 1 bis 5, Claude-App 6, Board 7, Bilder 8, Motion 9, Gedächtnis Strg/Cmd+Umschalt+G, Termine Strg/Cmd+Umschalt+T, Seitenleiste Strg/Cmd+B, Einstellungen Strg/Cmd+Komma.
 
 Der Gestaltungsdurchgang folgt den Regeln von [unslop](https://github.com/heydamir/unslop) von Damir Sokolovsky (CC BY 4.0) und dem [Apple Design Skill](https://github.com/dickwu/apple-design-skill).
 
@@ -89,6 +95,8 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `images.json` Verlauf der Bildaufträge
 - `secrets.json` verschlüsselte Zugangsdaten
 - `projects/` Klone verbundener GitHub-Repos
+- `worktrees/` Arbeitskopien der Aufgaben
+- `calendar-cache.json` letzter Stand des iCal-Kalenders
 - `settings.json` Modelle pro Rolle und Verbindungen
 
 ## Aufbau
@@ -102,7 +110,10 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `src/main/images.ts`, `secrets.ts` Bildgenerierung (Codex, OpenAI, Gemini) und Zugangsdaten
 - `src/main/projects.ts` Git und GitHub: Klonen, Arbeits-Branch, Änderungen, Push, Pull Request
 - `src/main/policy.ts` Rechte der Agent-Läufe: Pfade, Shell-Befehle, Umgebung, Aufgaben-Freigaben
-- `src/main/imports.ts` Prüfung und Laden von Bildadressen für `image_import`
+- `src/main/imports.ts` Prüfung und Laden von Adressen von außen (`image_import`, iCal)
+- `src/main/calendar.ts` iCal-Parser mit Wiederholungen und Zeitzonen, Google-Anmeldung (PKCE), Kalender-API
+- `src/main/editor.ts` VS Code finden und öffnen
+- `src/shared/agenda.ts` Termine nach Tagen
 - `src/main/settings.ts` Modelle, Verbindungen, Projekte und Konten
 - `src/main/vault.ts`, `ledger.ts`, `prompts.ts` Gedächtnis, Verbrauch, Prompts
 - `src/preload/index.ts` typisierte Brücke zum Fenster

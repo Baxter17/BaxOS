@@ -6,11 +6,13 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type RunRequest, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type RunRequest, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
 import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
+import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
+import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage } from './imports'
 import { agentEnv, TaskGrants } from './policy'
 import { gitRunner, projectFor, Projects, pullRequest } from './projects'
@@ -29,8 +31,42 @@ const CHAT_DIR = join(ROOT, 'chats')
 const WORK_DIR = join(ROOT, 'workspaces')
 const SETTINGS_FILE = join(ROOT, 'settings.json')
 const PROJECTS_DIR = join(ROOT, 'projects')
+const WORKTREES_DIR = join(ROOT, 'worktrees')
+const CAL_CACHE = join(ROOT, 'calendar-cache.json')
+/** Zone des Rechners. Termine ohne Zone und alle Eingaben gelten hier. */
+const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'
 
 type WorkerKey = TeamId | 'system'
+
+/** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
+const DEBUG_SKILL = [
+  '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
+  '2. Den Code an dieser Stelle und seine Aufrufer lesen, bevor du etwas änderst. Mit Grep nach verwandten Stellen suchen.',
+  '3. Eine Vermutung zur Ursache in einem Satz aufschreiben.',
+  '4. Einen Test schreiben, der den Fehler nachstellt, und ihn laufen lassen: er muss vor der Behebung scheitern.',
+  '5. Die kleinste Änderung machen, die die Ursache behebt, nicht nur das Symptom.',
+  '6. Den Test erneut laufen lassen, dann alle Tests und die Analyse (npm test und npm run typecheck oder flutter test und flutter analyze).',
+  '7. Committen mit deutscher Nachricht: „Behebt …: Ursache …“.',
+  '8. In der Antwort: Ursache in einem Satz, geänderte Dateien, Name des neuen Tests, Ergebnis von Tests und Analyse.'
+].join('\n')
+
+/** Fester Plan für „Fehler untersuchen“. */
+function debugPlan(project: string, fehler: string, schritte: string, erwartet: string): Plan {
+  return {
+    komplexitaet: 'L',
+    modell: 'stark',
+    kriterien: ['Die Ursache ist in einem Satz benannt.', 'Ein Test, der den Fehler nachstellt, liegt bei und ist grün.', 'Die Analyse läuft ohne neue Fehler.', 'Die Änderung ist committet.'],
+    auftrag: [
+      `Untersuche einen Fehler im Projekt ${project} und behebe ihn. Halte dich an den Skill „Fehler untersuchen“ deines Teams.`,
+      `Fehlermeldung oder Beschreibung:\n${fehler}`,
+      schritte ? `Schritte zum Nachstellen:\n${schritte}` : '',
+      erwartet ? `Erwartetes Verhalten:\n${erwartet}` : '',
+      'Vorgehen: Ursache finden, einen Test schreiben, der den Fehler nachstellt, beheben, dann Analyse und alle Tests laufen lassen und committen. Thomas debuggt eventuell parallel in seinem eigenen Ordner, du arbeitest nur in deiner Arbeitskopie.'
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+  }
+}
 
 // Bilder aus dem Asset-Ordner laufen über ein eigenes Schema, damit das Fenster keinen Dateizugriff braucht.
 protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true } }])
@@ -60,6 +96,10 @@ let library: Library
 let secrets: Secrets
 let images: Images
 let codexInstalled: boolean | null = null
+let google: GoogleCalendar
+let icsCache: IcsCache
+/** Laufende Google-Anmeldung, damit ein zweiter Klick sie nicht doppelt startet. */
+let connecting: Promise<string> | null = null
 
 /** Umgebung für Verbindungen: gespeicherte Zugangsdaten gehen vor Umgebungsvariablen. */
 const env = (): NodeJS.ProcessEnv => ({ ...process.env, ...secrets.all() })
@@ -84,9 +124,9 @@ const permissions = new Map<string, { team: TeamId; permId: string; key: string;
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
-const approvals = new Map<string, (answer: string) => void>()
+const approvals = new Map<string, (approved: boolean) => void>()
 /** Push- und Pull-Request-Stand je Aufgabe. */
-const shipped = new Map<string, { pushed: boolean; prUrl?: string }>()
+const shipped = new Map<string, { pushed: boolean; prUrl?: string; removed?: boolean }>()
 const projects = new Projects({ run: gitRunner(), root: PROJECTS_DIR })
 
 const teamDef = (team: TeamId): TeamDef => TEAMS.find((t) => t.id === team)!
@@ -156,6 +196,10 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       askApproval(team, ev.params, reply)
       return
     }
+    if (ev.method.startsWith('calendar_')) {
+      void calendarTool(team, ev.method, ev.params).then(reply)
+      return
+    }
     if (ev.method === 'image_import') {
       void importImage(team, ev.params).then(reply)
       return
@@ -213,7 +257,10 @@ function activeProject(team: TeamId, st: Settings = loadSettings(SETTINGS_FILE))
   return p && existsSync(p.path) ? p : null
 }
 
-const executorCwd = (team: TeamId): string => activeProject(team)?.path ?? join(WORK_DIR, team)
+/** Ordner, in dem eine Projekt-Aufgabe arbeitet: die Arbeitskopie oder der Projektordner. */
+const workPath = (task: Task | null, p: { path: string } | null): string | null => (p ? (task?.workspace?.path ?? p.path) : null)
+
+const executorCwd = (team: TeamId): string => workPath(pipeline.task(team), activeProject(team)) ?? join(WORK_DIR, team)
 
 /** Führt einen Schritt der Aufgabe im Agent-Prozess des Teams aus. */
 function runStep(team: WorkerKey, step: StepRequest): Promise<StepResult> {
@@ -226,11 +273,14 @@ function runStep(team: WorkerKey, step: StepRequest): Promise<StepResult> {
       const st = loadSettings(SETTINGS_FILE)
       const c = connectorsFor(st, team, env())
       // Mit Projekt arbeitet der Ausführer im Klon und darf dort schreiben, sonst nur lesen.
+      // Bei einer Arbeitskopie gelten Rechte und Arbeitsordner nur dort, der Ordner des Nutzers bleibt tabu.
       const project = step.role === 'executor' ? activeProject(team, st) : null
+      const dir = workPath(pipeline.task(team), project)
+      if (dir && !existsSync(dir)) return reject(new Error(`Die Arbeitskopie ${dir} fehlt. Starte die Aufgabe neu.`))
       Object.assign(req, {
-        cwd: project?.path ?? work,
-        tools: project ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep'],
-        roots: { read: [...(project ? [project.path] : []), VAULT_DIR, board.assets, work], write: project ? [project.path] : [] },
+        cwd: dir ?? work,
+        tools: dir ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep'],
+        roots: { read: [...(dir ? [dir] : []), VAULT_DIR, board.assets, work], write: dir ? [dir] : [] },
         maxTurns: project ? 60 : 25,
         mcpServers: c.mcpServers,
         extraArgs: c.extraArgs,
@@ -293,7 +343,152 @@ function browserImageTask(provider: 'chatgpt-browser' | 'gemini-browser', r: { p
 }
 
 /** Werkzeug ask_approval: ein Master-Eintrag, die Antwort geht an den wartenden Agenten. */
+/** Gespeicherte Zugangsdaten vor Umgebungsvariablen, wie bei den Verbindungen. */
+const secretOr = (name: string): string | undefined => secrets.get(name) ?? process.env[name]
+
+const LONG_DAY = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ })
+/** „Samstag, 21. November 2026 (Europe/Berlin, JJJJ-MM-TT 2026-11-21)“ für Planung und Assistenz. */
+function todayText(): string {
+  const now = Date.now()
+  return `${LONG_DAY.format(now)}, Datum ${new Intl.DateTimeFormat('en-CA', { timeZone: TZ }).format(now)}, Zeitzone ${TZ}`
+}
+
+function calendarChanged(): void {
+  win?.webContents.send('calendar:changed')
+}
+
+/** Termine im Zeitraum: über Google, wenn angemeldet, sonst über die iCal-Adresse. */
+async function calendarView(fromMs: number, toMs: number, force = false): Promise<CalendarView> {
+  if (google.connected()) {
+    try {
+      return { events: await google.list(fromMs, toMs), source: 'google', editable: true }
+    } catch (err) {
+      return { events: [], source: 'google', editable: true, error: err instanceof Error ? err.message : String(err) }
+    }
+  }
+  const url = secretOr('GCAL_ICS_URL')
+  if (!url) return { events: [], source: 'none', editable: false }
+  try {
+    const r = await icsCache.text(url, force)
+    return { events: parseIcs(r.text, { fromMs, toMs, tz: TZ }), source: 'ics', editable: false, at: new Date(r.at).toISOString(), error: r.stale ? `Letzter Stand, neu laden ging nicht: ${r.stale}` : undefined }
+  } catch (err) {
+    return { events: [], source: 'ics', editable: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+const CAL_MISSING = 'Schreiben braucht die Anmeldung mit Google unter Verbindungen, Abschnitt Google Kalender. Mit der iCal-Adresse kann BaxOS nur lesen.'
+
+/** Eingabe eines Agenten in eine Termin-Eingabe. Fehlende Felder kommen aus `base`. */
+function agentInput(p: Record<string, unknown>, base?: EventInput): EventInput {
+  const str = (k: string): string | undefined => (typeof p[k] === 'string' ? (p[k] as string).trim() : undefined)
+  const allDay = typeof p.ganztaegig === 'boolean' ? p.ganztaegig : (base?.allDay ?? !str('start'))
+  return {
+    title: str('titel') ?? base?.title ?? '',
+    date: str('datum') ?? base?.date ?? '',
+    endDate: str('bisDatum') ?? (str('datum') ? undefined : base?.endDate),
+    start: allDay ? undefined : (str('start') ?? base?.start),
+    end: allDay ? undefined : (str('ende') ?? (str('start') ? undefined : base?.end)),
+    allDay,
+    location: str('ort') ?? base?.location,
+    description: str('beschreibung') ?? base?.description
+  }
+}
+
+/**
+ * Kalender-Werkzeuge der Teams. Lesen läuft direkt. Anlegen, Ändern und Löschen legt immer einen
+ * Master-Eintrag mit allen Angaben an, ausgeführt wird erst nach der Freigabe, vom Main-Prozess.
+ */
+async function calendarTool(team: TeamId, method: string, p: Record<string, unknown>): Promise<string> {
+  try {
+    if (method === 'calendar_list') {
+      const day = (v: unknown, fallback: number): number => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(`${v}T00:00:00Z`) : fallback)
+      const from = day(p.von, Date.now() - 3_600_000)
+      const to = Math.max(from + 86_400_000, day(p.bis, from + 7 * 86_400_000) + 86_400_000)
+      if (to - from > 370 * 86_400_000) return 'Der Zeitraum ist zu lang, höchstens ein Jahr.'
+      const v = await calendarView(from - 14 * 3_600_000, to + 14 * 3_600_000)
+      if (v.source === 'none') return 'Kein Kalender verbunden. Thomas muss unter Verbindungen Google Kalender einrichten.'
+      if (v.error && !v.events.length) return `Kalender nicht lesbar: ${v.error}`
+      const list = v.events.map((e) => {
+        const i = toInput(e, TZ)
+        return `- ${e.title} | ${i.date}${i.endDate ? ` bis ${i.endDate}` : ''} | ${e.allDay ? 'ganztägig' : `${i.start}–${i.end}`}${e.location ? ` | ${e.location}` : ''} | id ${e.editable ? e.id : '(nur lesbar)'}`
+      })
+      return `${list.length ? list.join('\n') : 'Keine Termine im Zeitraum.'}\nQuelle: ${v.source === 'google' ? 'Google (änderbar)' : 'iCal (nur lesen)'}. Zeitzone ${TZ}.`
+    }
+    if (!google.connected()) return CAL_MISSING
+    const name = teamDef(team).name
+    let title = ''
+    let detail = ''
+    let run: () => Promise<string>
+    if (method === 'calendar_create') {
+      const input = agentInput(p)
+      const err = checkInput(input)
+      if (err) return `Nicht angelegt: ${err}`
+      title = `Termin anlegen: ${input.title}`
+      detail = `Das ${name}-Team möchte diesen Termin in Google Kalender anlegen:\n${describeEvent(input)}`
+      run = async () => {
+        const e = await google.create(input)
+        return `Angelegt: ${e.title} (id ${e.id})`
+      }
+    } else if (method === 'calendar_update' || method === 'calendar_delete') {
+      const id = typeof p.id === 'string' ? p.id : ''
+      if (!id) return 'Die id des Termins fehlt. Hol sie mit calendar_list.'
+      const before = toInput(await google.get(id), TZ)
+      if (method === 'calendar_update') {
+        const input = agentInput(p, before)
+        const err = checkInput(input)
+        if (err) return `Nicht geändert: ${err}`
+        title = `Termin ändern: ${before.title}`
+        detail = `Das ${name}-Team möchte diesen Termin in Google Kalender ändern.\n\nBisher:\n${describeEvent(before)}\n\nNeu:\n${describeEvent(input)}`
+        run = async () => `Geändert: ${(await google.update(id, input)).title}`
+      } else {
+        title = `Termin löschen: ${before.title}`
+        detail = `Das ${name}-Team möchte diesen Termin aus Google Kalender löschen:\n${describeEvent(before)}`
+        run = async () => {
+          await google.remove(id)
+          return `Gelöscht: ${before.title}`
+        }
+      }
+    } else return 'Unbekanntes Kalender-Werkzeug.'
+    // Immer einzeln freigeben, keine Freigabe für die ganze Aufgabe.
+    const approved = await new Promise<boolean>((resolve) => {
+      const item = attention.add({ team, taskId: pipeline.task(team)?.id, kind: 'freigabe', title, detail, actions: [{ id: 'approve', label: 'Freigeben', primary: true }, { id: 'deny', label: 'Ablehnen' }] })
+      approvals.set(item.id, resolve)
+    })
+    if (!approved) return 'Von Thomas abgelehnt, nichts geändert.'
+    const result = await run()
+    calendarChanged()
+    return result
+  } catch (err) {
+    return `Kalender-Fehler: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
+/** Anmeldung bei Google: PKCE, lokaler Rückruf, Systembrowser. Das Refresh-Token bleibt im Main-Prozess. */
+async function connectGoogle(): Promise<string> {
+  const clientId = secretOr('GOOGLE_CLIENT_ID')
+  const clientSecret = secretOr('GOOGLE_CLIENT_SECRET')
+  if (!clientId || !clientSecret) return 'Trag zuerst Client-ID und Client-Secret deines OAuth-Clients ein.'
+  if (!secrets.available()) return 'Auf diesem Rechner ist keine sichere Ablage verfügbar. Die Anmeldung kann nicht gespeichert werden.'
+  const p = pkce()
+  const lb = await loopback(p.state)
+  try {
+    await shell.openExternal(authUrl(clientId, lb.redirectUri, p.challenge, p.state))
+    const code = await lb.code
+    const t = await exchangeCode((u, init) => net.fetch(u, init), { code, verifier: p.verifier, redirectUri: lb.redirectUri, clientId, clientSecret })
+    if (!t.refreshToken) return 'Google hat keine dauerhafte Anmeldung geliefert. Entferne BaxOS unter myaccount.google.com/permissions und verbinde neu.'
+    const err = secrets.set('GOOGLE_REFRESH_TOKEN', t.refreshToken)
+    if (err) return err
+    google.forget()
+    calendarChanged()
+    return ''
+  } catch (err) {
+    lb.close()
+    return err instanceof Error ? err.message : String(err)
+  }
+}
+
 function askApproval(team: TeamId, p: Record<string, unknown>, reply: (r: string) => void): void {
+  const send = (ok: boolean): void => reply(ok ? 'Freigegeben' : 'Abgelehnt, nicht ausführen')
   const aktion = (typeof p.aktion === 'string' ? p.aktion : 'Aktion').trim().slice(0, 200) || 'Aktion'
   const inhalt = (typeof p.inhalt === 'string' ? p.inhalt : '').slice(0, 8000)
   const item = attention.add({
@@ -307,7 +502,7 @@ function askApproval(team: TeamId, p: Record<string, unknown>, reply: (r: string
       { id: 'deny', label: 'Ablehnen' }
     ]
   })
-  approvals.set(item.id, reply)
+  approvals.set(item.id, send)
 }
 
 /** Werkzeug image_import: Bild von einer https-Adresse laden und als Karte ablegen. */
@@ -509,11 +704,12 @@ function buildMenu(): void {
         go('Master', 'master', 'CmdOrCtrl+0'),
         ...TEAMS.map((t, i) => go(`${t.name}-Team`, t.id, `CmdOrCtrl+${i + 1}`)),
         { type: 'separator' },
-        go('Claude-App', 'claude', 'CmdOrCtrl+5'),
-        go('Referenz-Board', 'board', 'CmdOrCtrl+6'),
-        go('Bilder', 'images', 'CmdOrCtrl+7'),
-        go('Motion', 'motion', 'CmdOrCtrl+8'),
-        go('Gedächtnis', 'memory', 'CmdOrCtrl+9'),
+        go('Claude-App', 'claude', 'CmdOrCtrl+6'),
+        go('Referenz-Board', 'board', 'CmdOrCtrl+7'),
+        go('Bilder', 'images', 'CmdOrCtrl+8'),
+        go('Motion', 'motion', 'CmdOrCtrl+9'),
+        go('Gedächtnis', 'memory', 'CmdOrCtrl+Shift+G'),
+        go('Termine', 'termine', 'CmdOrCtrl+Shift+T'),
         go('Skills und Lernen', 'skills', 'CmdOrCtrl+Shift+L'),
         go('Verbindungen', 'connections')
       ]
@@ -595,6 +791,19 @@ void app.whenReady().then(() => {
     () => win?.webContents.send('images:changed')
   )
   library = new Library(join(ROOT, 'library.json'))
+  google = new GoogleCalendar({ fetch: (u, init) => net.fetch(u, init), clientId: () => secretOr('GOOGLE_CLIENT_ID'), clientSecret: () => secretOr('GOOGLE_CLIENT_SECRET'), refreshToken: () => secrets.get('GOOGLE_REFRESH_TOKEN'), tz: TZ })
+  icsCache = new IcsCache((url) => fetchIcs(url), {
+    read: () => {
+      try {
+        return JSON.parse(readFileSync(CAL_CACHE, 'utf8')) as { key: string; at: number; text: string }
+      } catch {
+        return null
+      }
+    },
+    write: (v) => writeFileSync(CAL_CACHE, JSON.stringify(v), 'utf8')
+  })
+  // Mitgelieferter Skill für „Fehler untersuchen“, nur wenn das Coding-Team ihn noch nicht hat.
+  if (!skills.list('coding').some((x) => x.slug === 'fehler-untersuchen')) skills.create('coding', 'Fehler untersuchen', 'Fehler im Projekt systematisch finden, mit Test nachstellen und beheben', DEBUG_SKILL)
   protocol.handle('bax-asset', (request) => {
     const name = basename(new URL(request.url).pathname)
     if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
@@ -625,20 +834,28 @@ void app.whenReady().then(() => {
       const c = connectorsFor(st, team, env())
       const p = activeProject(team, st)
       const project = p ? { name: p.name, repo: p.repo, path: p.path, flutter: existsSync(join(p.path, 'pubspec.yaml')) } : undefined
-      return executorSystem(teamDef(team), VAULT_DIR, c.labels, skills.indexText(team), { project, accounts: accountsFor(st, team) })
+      const cal = { read: google.connected() || !!secretOr('GCAL_ICS_URL'), write: google.connected() }
+      return executorSystem(teamDef(team), VAULT_DIR, c.labels, skills.indexText(team), { project, accounts: accountsFor(st, team), today: team === 'assistenz' ? todayText() : undefined, calendar: team === 'assistenz' ? cal : undefined })
     },
     // Vor der ersten Ausführung: Arbeits-Branch im Projekt des Teams anlegen.
+    // Vor der ersten Ausführung: eigene Arbeitskopie (Standard) oder Arbeits-Branch im Projektordner.
     prepare: async (task) => {
       const p = projectFor(loadSettings(SETTINGS_FILE).projects, task.team)
       if (!p) return undefined
       if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
+      if ((p.mode ?? 'worktree') === 'worktree') {
+        const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR)
+        return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: w.note || undefined }
+      }
       const b = await projects.startBranch(p.path, task.id, p.defaultBranch)
-      return { projectId: p.id, project: p.name, branch: b.branch, note: b.note || undefined }
+      return { projectId: p.id, project: p.name, branch: b.branch, path: p.path, note: b.note || undefined }
     },
+    today: () => todayText(),
     review: async (task) => {
       const p = projectOf(task)
-      if (!p) return ''
-      const c = await projects.changes(p.path, p.defaultBranch, 20_000)
+      const dir = workPath(task, p)
+      if (!p || !dir) return ''
+      const c = await projects.changes(dir, p.defaultBranch, 20_000)
       const list = c.files.map((f) => `${f.path} ${f.untracked ? '(neu, nicht committet)' : f.binary ? '(binär)' : `+${f.added} -${f.removed}`}`).join('\n')
       return [`Geänderte Dateien im Projekt ${p.name} (Branch ${c.branch}):\n${list || '(keine)'}`, c.uncommitted ? `Nicht committete Änderungen: ${c.uncommitted}` : '', c.diff ? `Diff (gekürzt):\n${c.diff}${c.truncated ? '\n[gekürzt]' : ''}` : ''].filter(Boolean).join('\n\n')
     },
@@ -716,7 +933,7 @@ void app.whenReady().then(() => {
     if (item.kind === 'freigabe') {
       const answer = approvals.get(item.id)
       approvals.delete(item.id)
-      answer?.(action === 'approve' ? 'Freigegeben' : 'Abgelehnt, nicht ausführen')
+      answer?.(action === 'approve')
       const p = permissions.get(item.id)
       permissions.delete(item.id)
       if (p) {
@@ -963,9 +1180,10 @@ void app.whenReady().then(() => {
   ipcMain.handle('projects:update', (_e, id: unknown, patch: unknown) => {
     const st = loadSettings(SETTINGS_FILE)
     const p = st.projects.find((x) => x.id === id)
-    const teams = (patch as { teams?: unknown } | null)?.teams
-    if (!p || !Array.isArray(teams)) return
-    p.teams = teams.filter(isTeam)
+    const o = patch as { teams?: unknown; mode?: unknown } | null
+    if (!p || !o) return
+    if (Array.isArray(o.teams)) p.teams = o.teams.filter(isTeam)
+    if (o.mode === 'worktree' || o.mode === 'direkt') p.mode = o.mode
     saveSettings(SETTINGS_FILE, st)
   })
   ipcMain.handle('projects:remove', (_e, id: unknown) => {
@@ -980,10 +1198,11 @@ void app.whenReady().then(() => {
     const p = projectOf(task)
     const s0 = shipped.get(task.id) ?? { pushed: false }
     const base: TaskChanges = { project: task.workspace.project, branch: task.workspace.branch, base: p?.defaultBranch ?? '', note: task.workspace.note, files: [], diff: '', truncated: false, uncommitted: 0, approved: task.status === 'freigegeben', pushed: s0.pushed, prUrl: s0.prUrl, tokenSet: !!githubToken(), repo: p?.repo }
-    if (!p || !existsSync(p.path)) return { ...base, error: 'Das Projekt ist nicht mehr verbunden oder der Ordner fehlt.' }
+    const dir = workPath(task, p)
+    if (!p || !dir || !existsSync(dir)) return { ...base, error: task.workspace.worktree && shipped.get(task.id)?.removed ? '' : 'Das Projekt ist nicht mehr verbunden oder der Ordner fehlt.', removed: !!shipped.get(task.id)?.removed }
     try {
-      const c = await projects.changes(p.path, p.defaultBranch)
-      return { ...base, branch: c.branch, files: c.files, diff: c.diff, truncated: c.truncated, uncommitted: c.uncommitted }
+      const c = await projects.changes(dir, p.defaultBranch)
+      return { ...base, branch: c.branch, files: c.files, diff: c.diff, truncated: c.truncated, uncommitted: c.uncommitted, path: dir, worktree: !!task.workspace.worktree, unpushed: await projects.unpushed(dir, p.defaultBranch) }
     } catch (err) {
       return { ...base, error: err instanceof Error ? err.message : String(err) }
     }
@@ -997,9 +1216,10 @@ void app.whenReady().then(() => {
     if (task.status !== 'freigegeben') return 'Gepusht wird erst nach der Freigabe der Aufgabe.'
     if (busy.has(team)) return 'Das Team arbeitet noch.'
     try {
-      const st = await projects.status(p.path)
+      const dir = workPath(task, p)!
+      const st = await projects.status(dir)
       if (st.branch !== task.workspace.branch) return `Im Projekt ist ${st.branch} ausgecheckt, nicht der Arbeits-Branch ${task.workspace.branch}.`
-      await projects.push(p.path, githubToken(), p.defaultBranch)
+      await projects.push(dir, githubToken(), p.defaultBranch)
       shipped.set(task.id, { ...shipped.get(task.id), pushed: true })
       return ''
     } catch (err) {
@@ -1030,6 +1250,105 @@ void app.whenReady().then(() => {
     } catch (err) {
       return err instanceof Error ? err.message : String(err)
     }
+  })
+  // Kalender: direkte Aktionen des Nutzers, ohne Master.
+  ipcMain.handle('calendar:status', (): CalendarStatus => ({ ics: !!secretOr('GCAL_ICS_URL'), client: !!(secretOr('GOOGLE_CLIENT_ID') && secretOr('GOOGLE_CLIENT_SECRET')), google: google.connected(), tz: TZ, secureStorage: secrets.available() }))
+  ipcMain.handle('calendar:list', (_e, from: unknown, to: unknown, force: unknown) => {
+    const f = typeof from === 'number' ? from : Date.now()
+    const t = typeof to === 'number' && to > f && to - f < 400 * 86_400_000 ? to : f + 14 * 86_400_000
+    return calendarView(f, t, force === true)
+  })
+  const userWrite = async (job: () => Promise<unknown>): Promise<string> => {
+    if (!google.connected()) return CAL_MISSING
+    try {
+      await job()
+      calendarChanged()
+      return ''
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+  }
+  const asInput = (v: unknown): EventInput | null => {
+    const o = v as Partial<EventInput> | null
+    if (!o || typeof o.title !== 'string' || typeof o.date !== 'string') return null
+    const s = (x: unknown): string | undefined => (typeof x === 'string' && x.trim() ? x.trim() : undefined)
+    return { title: o.title, date: o.date, endDate: s(o.endDate), start: s(o.start), end: s(o.end), allDay: o.allDay === true, location: s(o.location), description: s(o.description) }
+  }
+  ipcMain.handle('calendar:create', (_e, input: unknown) => {
+    const i = asInput(input)
+    return i ? userWrite(() => google.create(i)) : 'Ungültige Eingabe.'
+  })
+  ipcMain.handle('calendar:update', (_e, id: unknown, input: unknown) => {
+    const i = asInput(input)
+    return i && typeof id === 'string' ? userWrite(() => google.update(id, i)) : 'Ungültige Eingabe.'
+  })
+  ipcMain.handle('calendar:delete', (_e, id: unknown) => (typeof id === 'string' ? userWrite(() => google.remove(id)) : 'Ungültige Eingabe.'))
+  ipcMain.handle('calendar:connect', () => {
+    connecting ??= connectGoogle().finally(() => (connecting = null))
+    return connecting
+  })
+  ipcMain.handle('calendar:disconnect', () => {
+    const token = secrets.get('GOOGLE_REFRESH_TOKEN')
+    // Bei Google widerrufen, so gut es geht. Lokal ist die Anmeldung danach in jedem Fall weg.
+    if (token) void net.fetch(`https://oauth2.googleapis.com/revoke?token=${encodeURIComponent(token)}`, { method: 'POST' }).catch(() => {})
+    secrets.set('GOOGLE_REFRESH_TOKEN', '')
+    google.forget()
+    calendarChanged()
+  })
+
+  // VS Code: Projekt, Arbeitskopie oder Datei öffnen. Nur vorhandene, von BaxOS bekannte Ordner.
+  ipcMain.handle('editor:status', () => ({ found: !!findCode() }))
+  const openIn = async (c: () => ReturnType<typeof openFolderCommand>): Promise<string> => {
+    try {
+      await startDetached(c())
+      return ''
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+  }
+  ipcMain.handle('editor:openProject', (_e, id: unknown) => {
+    const bin = findCode()
+    const p = loadSettings(SETTINGS_FILE).projects.find((x) => x.id === id)
+    if (!bin) return 'VS Code wurde auf diesem Rechner nicht gefunden.'
+    return p ? openIn(() => openFolderCommand(bin, p.path)) : 'Projekt nicht gefunden.'
+  })
+  ipcMain.handle('editor:openTask', (_e, team: unknown, file: unknown, line: unknown) => {
+    const bin = findCode()
+    if (!bin) return 'VS Code wurde auf diesem Rechner nicht gefunden.'
+    const task = isTeam(team) ? pipeline.task(team) : null
+    const dir = workPath(task, projectOf(task))
+    if (!dir) return 'Zu dieser Aufgabe gehört kein Projekt.'
+    return openIn(() => (typeof file === 'string' && file ? openFileCommand(bin, dir, file, typeof line === 'number' ? line : 1) : openFolderCommand(bin, dir)))
+  })
+  ipcMain.handle('task:removeWorktree', async (_e, team: unknown, confirmed: unknown) => {
+    const task = isTeam(team) ? pipeline.task(team) : null
+    const p = projectOf(task)
+    if (!task?.workspace?.worktree || !p || !task.workspace.path) return 'Zu dieser Aufgabe gehört keine Arbeitskopie.'
+    if (isTeam(team) && busy.has(team)) return 'Das Team arbeitet noch in der Arbeitskopie.'
+    try {
+      await projects.removeWorktree(p.path, task.workspace.path, p.defaultBranch, confirmed === true)
+      shipped.set(task.id, { ...(shipped.get(task.id) ?? { pushed: false }), removed: true })
+      return ''
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+  })
+  ipcMain.handle('projects:teamProject', (_e, team: unknown) => {
+    const p = isTeam(team) ? activeProject(team) : null
+    return p ? { name: p.name, mode: p.mode ?? 'worktree' } : null
+  })
+  // „Fehler untersuchen“: fester Plan ohne Planungsschritt, wie bei Workflows.
+  ipcMain.handle('debug:start', (_e, team: unknown, report: unknown) => {
+    const r = report as { fehler?: unknown; schritte?: unknown; erwartet?: unknown } | null
+    if (!isTeam(team)) return 'Unbekanntes Team.'
+    const p = activeProject(team)
+    if (!p) return 'Für dieses Team ist kein Projekt verbunden.'
+    if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
+    const fehler = typeof r?.fehler === 'string' ? r.fehler.trim().slice(0, 12000) : ''
+    if (!fehler) return 'Beschreib den Fehler oder füg die Fehlermeldung ein.'
+    const plan = debugPlan(p.name, fehler, typeof r?.schritte === 'string' ? r.schritte.trim().slice(0, 4000) : '', typeof r?.erwartet === 'string' ? r.erwartet.trim().slice(0, 2000) : '')
+    void send(team, `Fehler untersuchen: ${fehler.split('\n')[0].slice(0, 160)}`, { plan, workflowId: 'fehler-untersuchen', name: 'Fehler untersuchen' })
+    return ''
   })
   ipcMain.handle('accounts:list', () => accountInfos(loadSettings(SETTINGS_FILE)))
   ipcMain.handle('accounts:update', (_e, id: unknown, patch: unknown) => {

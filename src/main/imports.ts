@@ -134,36 +134,34 @@ export function sniffImage(b: Uint8Array): string | null {
   return null
 }
 
-type FetchLike = (url: string, init: { redirect: 'manual'; signal: AbortSignal; headers: Record<string, string> }) => Promise<Response>
-type Resolver = (host: string) => Promise<string[]>
+export type FetchLike = (url: string, init: { redirect: 'manual'; signal: AbortSignal; headers: Record<string, string> }) => Promise<Response>
+export type Resolver = (host: string) => Promise<string[]>
 
 const dnsResolve: Resolver = async (host) => (await lookup(host, { all: true, verbatim: true })).map((a) => a.address)
 
 /**
- * Lädt ein Bild nach den Regeln oben. Der Hostname wird vorher aufgelöst und jede Adresse geprüft.
- * Ein Rest bleibt: zwischen Prüfung und Abruf könnte der DNS-Eintrag wechseln.
+ * Lädt eine Adresse von außen nach den Regeln von checkImportUrl: Host vorher aufgelöst und jede
+ * Adresse geprüft, keine Weiterleitungen, Größe beim Lesen gezählt, Zeitlimit. Ein Rest bleibt:
+ * zwischen Prüfung und Abruf könnte der DNS-Eintrag wechseln.
  */
-export async function fetchImage(raw: string, fetchFn: FetchLike = fetch as unknown as FetchLike, resolve: Resolver = dnsResolve, timeoutMs = IMPORT_TIMEOUT_MS): Promise<{ data: Buffer; ext: string }> {
+export async function safeFetch(raw: string, o: { maxBytes: number; timeoutMs: number; accept: string; fetchFn?: FetchLike; resolve?: Resolver; tooBig: string; slow?: string }): Promise<{ data: Buffer; type: string }> {
   const checked = checkImportUrl(raw)
   if ('error' in checked) throw new Error(checked.error)
   const host = checked.url.hostname.replace(/^\[|\]$/g, '')
   if (!isIP(host)) {
-    const addrs = await resolve(host).catch(() => [])
+    const addrs = await (o.resolve ?? dnsResolve)(host).catch(() => [] as string[])
     if (!addrs.length) throw new Error('Der Host ließ sich nicht auflösen.')
     if (addrs.some(blockedAddress)) throw new Error('Der Host zeigt ins eigene Netz.')
   }
   const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  const timer = setTimeout(() => ctrl.abort(), o.timeoutMs)
   try {
-    const res = await fetchFn(checked.url.href, { redirect: 'manual', signal: ctrl.signal, headers: { Accept: 'image/png,image/jpeg,image/webp,image/gif' } })
-    if (res.status >= 300 && res.status < 400) throw new Error('Die Adresse leitet weiter. Weiterleitungen folgt BaxOS nicht, nimm die direkte Bildadresse.')
-    if (res.type === 'opaqueredirect') throw new Error('Die Adresse leitet weiter. Weiterleitungen folgt BaxOS nicht, nimm die direkte Bildadresse.')
-    if (!res.ok) throw new Error(`Der Server antwortet mit ${res.status}. Ist die Bildadresse nur angemeldet erreichbar, lade das Bild herunter und zieh es ins Board.`)
+    const res = await (o.fetchFn ?? (fetch as unknown as FetchLike))(checked.url.href, { redirect: 'manual', signal: ctrl.signal, headers: { Accept: o.accept } })
+    if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') throw new Error('Die Adresse leitet weiter. Weiterleitungen folgt BaxOS nicht, nimm die direkte Adresse.')
+    if (!res.ok) throw new Error(`Der Server antwortet mit ${res.status}.`)
     const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-    const ext = IMPORT_TYPES[type]
-    if (!ext) throw new Error(`Kein unterstütztes Bild (${type || 'ohne Typ'}). Erlaubt sind PNG, JPEG, WebP und GIF.`)
     const len = Number(res.headers.get('content-length') ?? '0')
-    if (len > IMPORT_MAX_BYTES) throw new Error('Das Bild ist größer als 25 MB.')
+    if (len > o.maxBytes) throw new Error(o.tooBig)
     if (!res.body) throw new Error('Der Server hat keine Daten geliefert.')
     const chunks: Uint8Array[] = []
     let size = 0
@@ -172,20 +170,32 @@ export async function fetchImage(raw: string, fetchFn: FetchLike = fetch as unkn
       const { done, value } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > IMPORT_MAX_BYTES) {
+      if (size > o.maxBytes) {
         await reader.cancel().catch(() => {})
-        throw new Error('Das Bild ist größer als 25 MB.')
+        throw new Error(o.tooBig)
       }
       chunks.push(value)
     }
-    const data = Buffer.concat(chunks)
+    return { data: Buffer.concat(chunks), type }
+  } catch (err) {
+    if (ctrl.signal.aborted) throw new Error(o.slow ?? `Das Laden hat länger als ${Math.round(o.timeoutMs / 1000)} Sekunden gedauert.`)
+    throw err
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Lädt ein Bild für image_import: nur PNG, JPEG, WebP, GIF bis 25 MB, Format am Inhalt geprüft. */
+export async function fetchImage(raw: string, fetchFn?: FetchLike, resolve?: Resolver, timeoutMs = IMPORT_TIMEOUT_MS): Promise<{ data: Buffer; ext: string }> {
+  try {
+    const { data, type } = await safeFetch(raw, { maxBytes: IMPORT_MAX_BYTES, timeoutMs, accept: 'image/png,image/jpeg,image/webp,image/gif', fetchFn, resolve, tooBig: 'Das Bild ist größer als 25 MB.', slow: 'Das Laden hat länger als 30 Sekunden gedauert.' })
+    if (!IMPORT_TYPES[type]) throw new Error(`Kein unterstütztes Bild (${type || 'ohne Typ'}). Erlaubt sind PNG, JPEG, WebP und GIF.`)
     const real = sniffImage(data)
     if (!real) throw new Error('Die Datei ist kein lesbares Bild.')
     return { data, ext: real }
   } catch (err) {
-    if (ctrl.signal.aborted) throw new Error('Das Laden hat länger als 30 Sekunden gedauert.')
+    const m = err instanceof Error ? err.message : String(err)
+    if (/^Der Server antwortet mit (401|403)/.test(m)) throw new Error(`${m} Ist die Bildadresse nur angemeldet erreichbar, lade das Bild herunter und zieh es ins Board.`)
     throw err
-  } finally {
-    clearTimeout(timer)
   }
 }

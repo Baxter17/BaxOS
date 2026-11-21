@@ -44,6 +44,8 @@ export interface PipelineDeps {
   setSession(team: TeamId, id: string | undefined): void
   /** Vor der ersten Ausführung: Projekt der Aufgabe vorbereiten (Arbeits-Branch). Ohne Projekt undefined. */
   prepare?(task: Task): Promise<Task['workspace'] | undefined>
+  /** Heutiges Datum mit Wochentag und Zeitzone für die Planung. */
+  today?(): string
   /** Bei Projekt-Aufgaben: Dateiliste und gekürzter Diff für den Analyzer. */
   review?(task: Task): Promise<string>
 }
@@ -137,7 +139,7 @@ export class Pipeline {
         role: 'orchestrator',
         model: m.orchestrator,
         system: this.d.orchestratorSystem(team),
-        prompt: orchestratorPrompt(text, this.d.memoryIndex(team), this.lastContext.get(team) ?? ''),
+        prompt: orchestratorPrompt(text, this.d.memoryIndex(team), this.lastContext.get(team) ?? '', this.d.today?.() ?? ''),
         tools: false,
         stream: false
       })

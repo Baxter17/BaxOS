@@ -18,8 +18,8 @@ export function orchestratorSystem(team: TeamDef): string {
   ].join('\n')
 }
 
-export function orchestratorPrompt(task: string, index: string, lastContext: string): string {
-  return [`Aufgabe von Thomas:\n${task}`, lastContext && `Vorheriger Stand in diesem Chat:\n${lastContext}`, `Gedächtnis-Index (Notiz-ID, Typ, Kurztext):\n${index || '(noch leer)'}`]
+export function orchestratorPrompt(task: string, index: string, lastContext: string, today = ''): string {
+  return [`Aufgabe von Thomas:\n${task}`, today && `Heute: ${today}`, lastContext && `Vorheriger Stand in diesem Chat:\n${lastContext}`, `Gedächtnis-Index (Notiz-ID, Typ, Kurztext):\n${index || '(noch leer)'}`]
     .filter(Boolean)
     .join('\n\n')
 }
@@ -29,6 +29,10 @@ export interface ExecutorExtras {
   project?: { name: string; repo?: string; path: string; flutter?: boolean }
   /** Konten, die das Team über Chrome bedienen darf. */
   accounts?: (Account & { id: string })[]
+  /** Heute mit Wochentag und Zeitzone, z. B. „Samstag, 21. November 2026 (Europe/Berlin)“. */
+  today?: string
+  /** Kalender: was verbunden ist. */
+  calendar?: { read: boolean; write: boolean }
 }
 
 export function executorSystem(team: TeamDef, vaultDir: string, connectors: string[], skills = '', extras: ExecutorExtras = {}): string {
@@ -43,7 +47,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     p
       ? [
           `- Du arbeitest im Projekt ${p.name}${p.repo ? ` (GitHub ${p.repo})` : ''} unter ${p.path}. Das ist dein Arbeitsordner. Dateien änderst du mit Edit und Write, nur in diesem Ordner.`,
-          '- Du arbeitest auf dem Arbeits-Branch, den dir der Auftrag nennt. Wechsle ihn nicht.',
+          '- Du arbeitest auf dem Arbeits-Branch in dem Ordner, den dir der Auftrag nennt. Wechsle den Branch nicht. Ist es eine eigene Arbeitskopie, fehlen dort eventuell Abhängigkeiten (node_modules, .dart_tool): hol sie mit npm install oder flutter pub get, das wird nachgefragt.',
           '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie, das löst Thomas selbst aus.',
           '- Lass Tests und Analyse laufen, bevor du fertig meldest (zum Beispiel npm test oder flutter analyze und flutter test). Solche Befehle fragt BaxOS bei Thomas nach, warte die Antwort ab.',
           '- Befehle mit Umleitungen, $( ), Variablen oder mehreren Programmen werden nachgefragt. Nutze einfache Einzelbefehle.',
@@ -66,6 +70,12 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
           '- Bilder, die du in ChatGPT oder Gemini erzeugst, holst du mit image_import ins Board (Bildadresse aus der Seite). Videos legst du als Link mit board_add ab.'
         ].join('\n')
       : '',
+    extras.today ? `- Heute ist ${extras.today}. Rechne relative Angaben wie „morgen“ oder „nächste Woche“ von diesem Tag aus.` : '',
+    extras.calendar
+      ? extras.calendar.read
+        ? `- Termine liest du mit calendar_list (Datum JJJJ-MM-TT).${extras.calendar.write ? ' Anlegen, Ändern und Löschen gehen mit calendar_create, calendar_update und calendar_delete. Jede Änderung legt Thomas im Master zur Freigabe vor, ausgeführt wird erst danach. Nenne in der Antwort, was zur Freigabe liegt.' : ' Schreiben ist nicht verbunden: schlag Änderungen vor und sag, dass Thomas dafür unter Verbindungen Google Kalender anmelden muss.'}`
+        : '- Kein Kalender verbunden. Sag Thomas, dass er unter Verbindungen Google Kalender einrichten muss.'
+      : '',
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.'
   ]
@@ -75,7 +85,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
 
 export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace']): string {
   const parts = [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
-  if (workspace) parts.push(`Projekt: ${workspace.project}\nArbeits-Branch: ${workspace.branch}${workspace.note ? `\nHinweis: ${workspace.note}` : ''}`)
+  if (workspace) parts.push(`Projekt: ${workspace.project}\nArbeits-Branch: ${workspace.branch}${workspace.path ? `\nOrdner: ${workspace.path}${workspace.worktree ? ' (eigene Arbeitskopie, der Ordner von Thomas bleibt unberührt)' : ''}` : ''}${workspace.note ? `\nHinweis: ${workspace.note}` : ''}`)
   if (defects?.length) parts.push(`Dein letztes Ergebnis wurde abgelehnt. Behebe genau diese Mängel und liefere das vollständige Ergebnis neu:\n${defects.map((d) => `- ${d}`).join('\n')}`)
   return parts.join('\n\n')
 }

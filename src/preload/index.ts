@@ -98,7 +98,25 @@ const api: BaxApi = {
   pushTask: (team) => ipcRenderer.invoke('task:push', team),
   pullRequest: (team) => ipcRenderer.invoke('task:pullRequest', team),
   accounts: () => ipcRenderer.invoke('accounts:list'),
-  updateAccount: (id, patch) => ipcRenderer.invoke('accounts:update', id, patch)
+  updateAccount: (id, patch) => ipcRenderer.invoke('accounts:update', id, patch),
+  calendarStatus: () => ipcRenderer.invoke('calendar:status'),
+  calendarList: (from, to, force) => ipcRenderer.invoke('calendar:list', from, to, force),
+  calendarCreate: (input) => ipcRenderer.invoke('calendar:create', input),
+  calendarUpdate: (id, input) => ipcRenderer.invoke('calendar:update', id, input),
+  calendarDelete: (id) => ipcRenderer.invoke('calendar:delete', id),
+  calendarConnect: () => ipcRenderer.invoke('calendar:connect'),
+  calendarDisconnect: () => ipcRenderer.invoke('calendar:disconnect'),
+  onCalendarChanged: (cb) => {
+    const fn = (): void => cb()
+    ipcRenderer.on('calendar:changed', fn)
+    return () => ipcRenderer.removeListener('calendar:changed', fn)
+  },
+  editorStatus: () => ipcRenderer.invoke('editor:status'),
+  openProjectInEditor: (id) => ipcRenderer.invoke('editor:openProject', id),
+  openTaskInEditor: (team, file, line) => ipcRenderer.invoke('editor:openTask', team, file, line),
+  removeWorktree: (team, confirmed) => ipcRenderer.invoke('task:removeWorktree', team, confirmed),
+  teamProject: (team) => ipcRenderer.invoke('projects:teamProject', team),
+  startDebug: (team, report) => ipcRenderer.invoke('debug:start', team, report)
 }
 
 contextBridge.exposeInMainWorld('bax', api)

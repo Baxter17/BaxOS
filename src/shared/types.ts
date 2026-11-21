@@ -1,6 +1,6 @@
 import type { ChatMark, MarkColor } from './chatmarks'
 
-export type TeamId = 'coding' | 'design' | 'marketing' | 'content'
+export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz'
 
 export interface TeamDef {
   id: TeamId
@@ -13,7 +13,8 @@ export const TEAMS: TeamDef[] = [
   { id: 'coding', name: 'Coding', colorVar: '--team-coding', focus: 'Softwareentwicklung, Code-Review, Architektur' },
   { id: 'design', name: 'Design', colorVar: '--team-design', focus: 'UI-Design, Design-Tokens, Layouts' },
   { id: 'marketing', name: 'Marketing', colorVar: '--team-marketing', focus: 'Kampagnen, Anzeigen, Positionierung' },
-  { id: 'content', name: 'Content', colorVar: '--team-content', focus: 'Artikel, Social-Media-Texte, Redaktionsplan' }
+  { id: 'content', name: 'Content', colorVar: '--team-content', focus: 'Artikel, Social-Media-Texte, Redaktionsplan' },
+  { id: 'assistenz', name: 'Assistenz', colorVar: '--team-assistenz', focus: 'Termine, Planung, Organisation, Recherche' }
 ]
 
 export interface ChatMessage {
@@ -60,7 +61,7 @@ export interface Task {
   createdAt: string
   workflowId?: string
   /** Bei Aufgaben in einem verbundenen Projekt: Projekt und Arbeits-Branch. */
-  workspace?: { projectId: string; project: string; branch: string; note?: string }
+  workspace?: { projectId: string; project: string; branch: string; note?: string; path?: string; worktree?: boolean }
 }
 
 export type AttentionKind = 'rueckfrage' | 'eskalation' | 'budget' | 'freigabe' | 'fehler'
@@ -193,6 +194,8 @@ export interface Project {
   path: string
   teams: TeamId[]
   defaultBranch: string
+  /** worktree = eigene Arbeitskopie je Aufgabe (Standard), direkt = im Projektordner auf einem Branch. */
+  mode?: 'worktree' | 'direkt'
 }
 
 export interface ProjectInfo extends Project {
@@ -221,6 +224,13 @@ export interface TaskChanges {
   prUrl?: string
   tokenSet: boolean
   error?: string
+  /** Ordner der Aufgabe (Arbeitskopie oder Projekt). */
+  path?: string
+  worktree?: boolean
+  /** Commits, die noch auf keinem Server liegen. */
+  unpushed?: number
+  /** Arbeitskopie wurde entfernt. */
+  removed?: boolean
 }
 
 export const ACCOUNT_IDS = ['instagram', 'tiktok', 'youtube', 'chatgpt', 'gemini'] as const
@@ -238,6 +248,55 @@ export interface AccountInfo extends Account {
   id: AccountId
   /** false = Chrome-Verbindung aus, das Konto wirkt nicht. */
   chrome: boolean
+}
+
+/**
+ * Termin aus Google Kalender. Zeitpunkte als ISO in UTC, Ganztägiges als Datum JJJJ-MM-TT
+ * (Ende ausschließlich, wie bei Google und iCal).
+ */
+export interface CalEvent {
+  id: string
+  title: string
+  start: string
+  end: string
+  allDay: boolean
+  location?: string
+  description?: string
+  source: 'google' | 'ics'
+  editable: boolean
+}
+
+/** Eingabe zum Anlegen oder Ändern, in Ortszeit. */
+export interface EventInput {
+  title: string
+  date: string
+  /** Letzter Tag bei mehrtägigen Terminen, sonst leer. */
+  endDate?: string
+  start?: string
+  end?: string
+  allDay: boolean
+  location?: string
+  description?: string
+}
+
+export interface CalendarStatus {
+  /** iCal-Adresse hinterlegt. */
+  ics: boolean
+  /** Client-ID und Client-Secret hinterlegt. */
+  client: boolean
+  /** Mit Google angemeldet (Refresh-Token vorhanden): lesen und schreiben. */
+  google: boolean
+  tz: string
+  secureStorage: boolean
+}
+
+export interface CalendarView {
+  events: CalEvent[]
+  source: 'google' | 'ics' | 'none'
+  editable: boolean
+  error?: string
+  /** Stand des Zwischenspeichers bei iCal (ISO). */
+  at?: string
 }
 
 export const RATIOS = { '9:16': '864x1536', '1:1': '1024x1024', '16:9': '1536x864', '4:5': '1024x1280', '3:2': '1536x1024' } as const
@@ -378,13 +437,28 @@ export interface BaxApi {
   /** Gibt eine Fehlermeldung zurück oder ''. */
   connectRepo(repo: string): Promise<string>
   connectFolder(): Promise<string>
-  updateProject(id: string, patch: { teams: TeamId[] }): Promise<void>
+  updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'worktree' | 'direkt' }): Promise<void>
   removeProject(id: string): Promise<void>
   taskChanges(team: TeamId): Promise<TaskChanges | null>
   pushTask(team: TeamId): Promise<string>
   pullRequest(team: TeamId): Promise<string>
   accounts(): Promise<AccountInfo[]>
   updateAccount(id: AccountId, patch: { enabled?: boolean; handle?: string; teams?: TeamId[] }): Promise<void>
+  calendarStatus(): Promise<CalendarStatus>
+  calendarList(fromMs: number, toMs: number, force?: boolean): Promise<CalendarView>
+  /** Gibt eine Fehlermeldung zurück oder ''. */
+  calendarCreate(input: EventInput): Promise<string>
+  calendarUpdate(id: string, input: EventInput): Promise<string>
+  calendarDelete(id: string): Promise<string>
+  calendarConnect(): Promise<string>
+  calendarDisconnect(): Promise<void>
+  onCalendarChanged(cb: () => void): () => void
+  editorStatus(): Promise<{ found: boolean }>
+  openProjectInEditor(id: string): Promise<string>
+  openTaskInEditor(team: TeamId, file?: string, line?: number): Promise<string>
+  removeWorktree(team: TeamId, confirmed: boolean): Promise<string>
+  teamProject(team: TeamId): Promise<{ name: string; mode: 'worktree' | 'direkt' } | null>
+  startDebug(team: TeamId, report: { fehler: string; schritte: string; erwartet: string }): Promise<string>
 }
 
 /** Nachrichten zwischen Main-Prozess und Agent-Worker. */

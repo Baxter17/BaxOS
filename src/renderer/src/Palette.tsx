@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Bell, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeft, Play, Plug, Search, Send, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeft, Play, Plug, Search, Send, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, teamColor, teamName, type Area } from './ui'
 
@@ -25,7 +25,7 @@ interface Item {
 
 type Mode = { kind: 'root' } | { kind: 'task'; team: TeamId } | { kind: 'flow'; flow: Workflow }
 
-const AREA_ICON: Record<Area, LucideIcon> = { overview: Gauge, master: Bell, claude: MessageSquare, board: LayoutGrid, images: ImageIcon, motion: WorkflowIcon, memory: Network, skills: GraduationCap, connections: Plug }
+const AREA_ICON: Record<Area, LucideIcon> = { overview: Gauge, master: Bell, claude: MessageSquare, termine: CalendarDays, board: LayoutGrid, images: ImageIcon, motion: WorkflowIcon, memory: Network, skills: GraduationCap, connections: Plug }
 const norm = (s: string): string => s.toLocaleLowerCase('de-DE').normalize('NFD').replace(/[̀-ͯ]/g, '')
 
 /** Befehlspalette (Strg/Cmd+K): Bereiche ansteuern, Aufgaben schicken, Workflows starten, Notizen und Karten finden. */

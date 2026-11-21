@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Project, TeamId } from '../shared/types'
 import { isSensitive } from './policy'
@@ -196,6 +196,63 @@ export class Projects {
     return { branch, created: true, note: '' }
   }
 
+  /**
+   * Getrennte Arbeitskopie für eine Aufgabe (git worktree). Der Ordner des Nutzers bleibt, wie er
+   * ist: kein Branch-Wechsel, keine Datei angefasst. Die Kopie startet vom letzten Commit des
+   * Hauptordners. Eine vorhandene Kopie derselben Aufgabe wird wiederverwendet.
+   */
+  async ensureWorktree(projectPath: string, taskId: string, root: string): Promise<{ path: string; branch: string; created: boolean; note: string }> {
+    const short = taskId.replace(/[^A-Za-z0-9]/g, '').slice(-8) || id()
+    const branch = `baxos/${short}`
+    const name = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? 'projekt'
+    const path = join(root, name, short)
+    const known = (await this.listWorktrees(projectPath)).find((w) => samePath(w.path, path))
+    if (known) return { path, branch: known.branch || branch, created: false, note: '' }
+    if (existsSync(path)) throw new Error(`Der Ordner ${path} existiert schon, ist aber keine Arbeitskopie dieses Projekts. Entferne ihn oder benenne ihn um.`)
+    mkdirSync(join(root, name), { recursive: true })
+    const st = await this.status(projectPath)
+    const exists = (await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], projectPath)).code === 0
+    await this.must(exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, 'HEAD'], projectPath)
+    const note = st.clean ? '' : st.dirty === 1 ? 'Deine nicht committete Änderung im Projektordner ist in der Arbeitskopie nicht enthalten.' : `Deine ${st.dirty} nicht committeten Änderungen im Projektordner sind in der Arbeitskopie nicht enthalten.`
+    return { path, branch, created: true, note }
+  }
+
+  async listWorktrees(projectPath: string): Promise<{ path: string; branch: string; head: string }[]> {
+    const r = await this.git(['worktree', 'list', '--porcelain'], projectPath)
+    if (r.code !== 0) return []
+    return r.stdout
+      .split('\n\n')
+      .map((block) => {
+        const get = (k: string): string => block.split('\n').find((l) => l.startsWith(`${k} `))?.slice(k.length + 1) ?? ''
+        return { path: get('worktree'), branch: get('branch').replace(/^refs\/heads\//, ''), head: get('HEAD') }
+      })
+      .filter((w) => w.path)
+  }
+
+  /** Commits der Arbeitskopie, die noch auf keinem Server liegen. */
+  async unpushed(path: string, defaultBranch: string): Promise<number> {
+    const up = await this.git(['rev-list', '--count', '@{upstream}..HEAD'], path)
+    if (up.code === 0) return Number(up.stdout.trim()) || 0
+    const base = await this.git(['rev-list', '--count', `${defaultBranch}..HEAD`], path)
+    return base.code === 0 ? Number(base.stdout.trim()) || 0 : 0
+  }
+
+  /**
+   * Entfernt eine Arbeitskopie. Nicht gepushte Commits oder offene Änderungen verhindern das,
+   * außer es ist ausdrücklich bestätigt. Der Branch bleibt im Repo, es geht kein Commit verloren.
+   */
+  async removeWorktree(projectPath: string, path: string, defaultBranch: string, confirmed = false): Promise<void> {
+    const known = (await this.listWorktrees(projectPath)).find((w) => samePath(w.path, path))
+    if (!known || samePath(known.path, projectPath)) throw new Error('Das ist keine Arbeitskopie dieses Projekts.')
+    if (!confirmed && existsSync(path)) {
+      const n = await this.unpushed(path, defaultBranch)
+      const st = await this.status(path)
+      if (n > 0 || !st.clean) throw new Error(`In der Arbeitskopie gibt es ${n ? `${n} nicht gepushte Commit${n === 1 ? '' : 's'}` : ''}${n && !st.clean ? ' und ' : ''}${st.clean ? '' : 'nicht committete Änderungen'}. Bestätige das Entfernen ausdrücklich.`)
+    }
+    await this.must(['worktree', 'remove', ...(confirmed ? ['--force'] : []), path], projectPath)
+    await this.git(['worktree', 'prune'], projectPath)
+  }
+
   /** Geänderte Dateien und Diff gegenüber dem Abzweig vom Standard-Branch. Schlüsseldateien bleiben draußen. */
   async changes(path: string, base: string, limit = DIFF_LIMIT): Promise<Changes> {
     const st = await this.status(path)
@@ -244,6 +301,17 @@ export class Projects {
     }
     return st.branch
   }
+}
+
+function samePath(a: string, b: string): boolean {
+  const real = (p: string): string => {
+    try {
+      return realpathSync.native(p)
+    } catch {
+      return resolve(p)
+    }
+  }
+  return real(a) === real(b)
 }
 
 type FetchFn = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>

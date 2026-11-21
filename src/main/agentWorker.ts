@@ -35,6 +35,16 @@ function boardServer(runId: string): Options['mcpServers'] {
         // Dies ist eine Regel für den Agenten, keine Schranke: ein Agent, der sie übergeht, wird hier
         // nicht aufgehalten. Die harte Schranke für Browser-Aktionen ist die Chrome-Freigabe in canUseTool.
         tool('ask_approval', 'Fragt Thomas vor dem Veröffentlichen, Senden, Löschen oder Kaufen um Freigabe und wartet auf seine Antwort. Führe die Aktion nur aus, wenn „Freigegeben“ zurückkommt.', { aktion: z.string().max(200).describe('Was genau passieren soll, z. B. „Reel auf Instagram veröffentlichen“'), inhalt: z.string().max(8000).describe('Der vollständige Inhalt im Klartext: Text, Ziel, Konto, Betrag') }, call('ask_approval')),
+        tool('calendar_list', 'Liest Termine aus dem Google Kalender von Thomas. Liefert Titel, Datum, Uhrzeit, Ort und die id zum Ändern.', { von: z.string().describe('Erster Tag JJJJ-MM-TT'), bis: z.string().describe('Letzter Tag JJJJ-MM-TT') }, call('calendar_list')),
+        ...(() => {
+          // Schreibende Kalender-Werkzeuge: der Main-Prozess legt jede Änderung im Master vor und führt sie erst nach der Freigabe aus.
+          const termin = { titel: z.string().max(300), datum: z.string().describe('JJJJ-MM-TT'), bisDatum: z.string().optional().describe('Letzter Tag bei mehrtägigen Terminen'), start: z.string().optional().describe('HH:MM, leer bei ganztägig'), ende: z.string().optional().describe('HH:MM'), ganztaegig: z.boolean().optional(), ort: z.string().max(300).optional(), beschreibung: z.string().max(4000).optional() }
+          return [
+            tool('calendar_create', 'Legt einen Termin an. Thomas gibt ihn im Master frei, erst dann wird er angelegt. Wartet auf die Antwort.', termin, call('calendar_create')),
+            tool('calendar_update', 'Ändert einen Termin (id aus calendar_list). Nur geänderte Felder angeben. Thomas gibt die Änderung im Master frei.', { id: z.string(), ...termin, titel: termin.titel.optional(), datum: termin.datum.optional() }, call('calendar_update')),
+            tool('calendar_delete', 'Löscht einen Termin (id aus calendar_list). Thomas gibt das Löschen im Master frei.', { id: z.string() }, call('calendar_delete'))
+          ]
+        })(),
         tool('image_import', 'Holt ein Bild von einer https-Adresse ins Referenz-Board, z. B. ein in ChatGPT oder Gemini erzeugtes Bild. Nur PNG, JPEG, WebP oder GIF bis 25 MB.', { url: z.string().url(), titel: z.string().max(120), kategorie }, call('image_import'))
       ]
     })

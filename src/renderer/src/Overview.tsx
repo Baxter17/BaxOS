@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { TEAMS, type Card, type Task, type TeamId, type UsageSummary } from '../../shared/types'
 import { AttentionCard, useAttention } from './Master'
+import { dayLabel, useAgenda } from './Termine'
 import { AutoTextarea, CARD_KIND, fmt, PageHeader, plain, STATUS_LABEL, STEP_OF, STEPS, teamColor, teamName, useMedia } from './ui'
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
   onOpenCard: (id: string) => void
   onOpenMaster: () => void
   onOpenBoard: () => void
+  onOpenTermine: () => void
   onSent: (team: TeamId) => void
 }
 
@@ -19,7 +21,7 @@ const short = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit
 const WAITING = new Set(['wartet', 'eskaliert'])
 
 /** Startbildschirm: was dich braucht, was die Teams tun, was entstanden ist. */
-export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, onOpenBoard, onSent }: Props): React.JSX.Element {
+export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, onOpenBoard, onOpenTermine, onSent }: Props): React.JSX.Element {
   const { items } = useAttention()
   const [tasks, setTasks] = useState<Partial<Record<TeamId, Task | null>>>({})
   const [recent, setRecent] = useState<Card[] | null>(null)
@@ -80,6 +82,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
 
         <div className="ov-side">
           <QuickTask busy={busy} onSent={onSent} />
+          <TodayEvents onOpen={onOpenTermine} />
           <section className="panel ov-usage" aria-labelledby="ov-usage">
             <h2 id="ov-usage">Token heute</h2>
             <div className="ov-number mono">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</div>
@@ -232,5 +235,54 @@ function QuickTask({ busy, onSent }: { busy: Record<string, boolean>; onSent: (t
         </button>
       </div>
     </form>
+  )
+}
+
+/** Termine von heute und morgen. Ohne Kalender ein Satz, wie man ihn verbindet. */
+function TodayEvents({ onOpen }: { onOpen: () => void }): React.JSX.Element {
+  const { view, days, today } = useAgenda(2)
+  return (
+    <section className="panel ov-events" aria-labelledby="ov-events">
+      <div className="ov-head">
+        <h2 id="ov-events" className="grow">
+          Termine
+        </h2>
+        <button className="btn ghost" onClick={onOpen}>
+          Zu den Terminen
+        </button>
+      </div>
+      {!view && (
+        <p className="muted" role="status">
+          Lädt
+        </p>
+      )}
+      {view?.source === 'none' && <p className="muted">Noch kein Kalender verbunden. Unter Verbindungen richtest du Google Kalender ein.</p>}
+      {view?.error && <p className="error-text">{view.error}</p>}
+      {view &&
+        view.source !== 'none' &&
+        days.map((d) => (
+          <div key={d.date} className="ov-day">
+            <h3 className="ov-day-head">
+              {d.date === today && <span className="dot" aria-hidden="true" style={{ background: 'var(--accent)' }} />}
+              {dayLabel(d.date, today).split(' · ')[0]}
+            </h3>
+            {d.items.length === 0 ? (
+              <p className="muted">Keine Termine</p>
+            ) : (
+              <ul className="ov-event-list">
+                {d.items.slice(0, 4).map((it) => (
+                  <li key={`${it.event.id}-${it.time}`}>
+                    <span className="mono muted">{it.time}</span>
+                    <span className="ellipsis" title={it.event.title}>
+                      {it.event.title}
+                    </span>
+                  </li>
+                ))}
+                {d.items.length > 4 && <li className="muted">{d.items.length - 4} weitere</li>}
+              </ul>
+            )}
+          </div>
+        ))}
+    </section>
   )
 }

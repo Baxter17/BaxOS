@@ -301,3 +301,19 @@ describe('Ausführer-Prompt', () => {
     expect(marketing).toContain('nie Passwörter')
   })
 })
+
+describe('Assistenz-Team', () => {
+  it('kennt heutiges Datum, Zeitzone und die Kalender-Regeln', async () => {
+    const { executorSystem, orchestratorPrompt } = await import('../src/main/prompts')
+    const { TEAMS } = await import('../src/shared/types')
+    const a = TEAMS.find((t) => t.id === 'assistenz')!
+    expect(a.focus).toContain('Termine')
+    const sys = executorSystem(a, '/v', [], '', { today: 'Samstag, 21. November 2026, Zeitzone Europe/Berlin', calendar: { read: true, write: true } })
+    expect(sys).toContain('Heute ist Samstag, 21. November 2026')
+    expect(sys).toContain('calendar_create')
+    expect(sys).toContain('im Master zur Freigabe')
+    expect(executorSystem(a, '/v', [], '', { calendar: { read: true, write: false } })).toContain('Schreiben ist nicht verbunden')
+    expect(executorSystem(a, '/v', [], '', { calendar: { read: false, write: false } })).toContain('Kein Kalender verbunden')
+    expect(orchestratorPrompt('Verschieb den Zahnarzt', '', '', 'Samstag')).toContain('Heute: Samstag')
+  })
+})
