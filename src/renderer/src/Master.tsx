@@ -40,7 +40,8 @@ export function AttentionCard({ item, onOpenTeam, compact }: { item: AttentionIt
         <h2 className="grow">{item.title}</h2>
         <span className={item.kind === 'fehler' ? 'chip state-fehler' : 'chip'}>{KIND[item.kind]}</span>
       </div>
-      <p className="card-text clamp">{item.detail}</p>
+      {/* Freigaben zeigen den vollen Text: freigegeben wird nur, was du gesehen hast. */}
+      <p className={item.kind === 'freigabe' ? 'card-text full-detail' : 'card-text clamp'}>{item.detail}</p>
       <div className="card-actions">
         {item.actions.map((a) => (
           <button key={a.id} className={a.primary && a.id !== 'ok' ? 'btn primary' : 'btn'} disabled={!!pending} onClick={() => act(a.id)}>

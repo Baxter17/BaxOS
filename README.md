@@ -40,10 +40,12 @@ npm run dist       # Installer für das eigene System
 - Lernen aus Videos und Texten: Transkript einfügen oder Datei wählen. Daraus entsteht eine Gedächtnis-Notiz und bei einem beschriebenen Vorgehen ein Skill-Vorschlag. Video- und Audiodateien brauchen das Programm `whisper` auf dem Rechner.
 - Motion: Knoten-Canvas aus Referenz, Prompt, Generierung und Ergebnis. „Ausführen“ übergibt das Board an ein Team, das den verbundenen Generierungsdienst nutzt. Jede Generierung braucht deine Freigabe im Master.
 - Verbrauchs-Protokoll pro Lauf, Team, Rolle und Modell.
+- GitHub-Projekte: Repo klonen oder lokalen Klon verbinden, je Team gilt das erste zugeordnete Projekt. Vor der ersten Ausführung legt BaxOS einen Arbeits-Branch `baxos/<id>` an (nur bei sauberem Arbeitsverzeichnis). Der Ausführer arbeitet im Klon mit Read, Glob, Grep, Edit, Write und Bash und committet dort. Der Analyzer sieht Dateiliste und gekürzten Diff. Im Aufgaben-Panel stehen die Änderungen mit Diff-Ansicht, nach der Freigabe „Zu GitHub pushen“ und „Pull Request erstellen“. Push und Pull Request löst nur du aus.
+- Rechte der Agents (`src/main/policy.ts`): Lesen nur im Projekt, Vault, Asset-Ordner und Team-Arbeitsordner, Schreiben nur im Projekt und nie in `.git/`. `.env`, Schlüssel und Ordner wie `.ssh/` sind überall gesperrt. Shell-Befehle laufen ohne Rückfrage nur, wenn sie rein lesend oder lokal sind (`git status`, `git commit`, `ls`, `grep` …). Alles, was Code ausführt oder ins Netz geht, fragt im Master nach: einmal, für genau diesen Befehl bis zum Ende der Aufgabe, oder ablehnen. Zerstörerisches wie `rm -rf ~`, `sudo` oder `git push --force` ist gesperrt. Agent-Prozesse bekommen keine Zugangsdaten in ihre Umgebung, Git-Hooks sind für sie abgeschaltet.
+- Konten (Instagram, TikTok, YouTube, ChatGPT, Gemini): die Teams bedienen sie über die Chrome-Erweiterung im angemeldeten Browser, ohne Passwörter in BaxOS. Vor Veröffentlichen, Senden, Löschen oder Kaufen fragen sie mit `ask_approval`. Jede Browser-Aktion außerhalb der Lese-Liste braucht deine Freigabe (einmal oder für die Aufgabe).
+- `image_import` holt Bilder aus ChatGPT oder Gemini ins Board: nur https, keine Adressen im eigenen Netz, keine Weiterleitungen, nur PNG, JPEG, WebP und GIF bis 25 MB.
 
-Agents haben weiterhin nur Leserechte auf dem Rechner (Read, Glob, Grep).
-
-Noch nicht enthalten: Schreibrechte der Agents auf Projektordner, Einordnung von Bildern nach Inhalt, Kostenvorschau im Motion-Board vor dem Start.
+Noch nicht enthalten: Einordnung von Bildern nach Inhalt, Kostenvorschau im Motion-Board vor dem Start, Videos direkt ins Board laden (sie landen als Link).
 
 ## Verbindungen einrichten
 
@@ -52,7 +54,10 @@ Alles läuft in der App unter „Verbindungen“: Verbindung anschalten, Zugangs
 - **Meta Ads:** Zugangstoken eintragen. Voreingestellt ist Metas eigener MCP-Server.
 - **Lexware Office:** API-Schlüssel eintragen. Lexware hat keinen eigenen MCP-Server, voreingestellt ist das inoffizielle Paket `@lazyants/lexware-mcp-server`. Vor dem Aktivieren prüfen oder in `settings.json` durch einen anderen Server ersetzen.
 - **Bild- und Videogenerierung (Motion):** Adresse und Token des MCP-Servers deines Dienstes, zum Beispiel Higgsfield.
-- **Chrome-Erweiterung:** Claude-Erweiterung in Chrome installieren und anmelden.
+- **Chrome-Erweiterung:** Claude-Erweiterung in Chrome installieren und anmelden. Nur die Lese-Werkzeuge laufen ohne Rückfrage.
+- **GitHub:** Fine-grained Token mit Zugriff auf das Repo anlegen (Contents lesen und schreiben, Pull Requests schreiben) und eintragen. Dann „Repo verbinden“ mit `owner/name` (Klon nach `~/BaxOS/projects/<name>`) oder „Lokalen Ordner verbinden“. Teams je Projekt wählen. „Trennen“ löscht nichts auf der Platte. Das Token geht nur an Git-Prozesse von BaxOS, als Kopfzeile über die Umgebung, nie in `.git/config` oder eine URL.
+- **GitHub (Issues und Pull Requests):** optional, zusätzlich zum Klon. MCP-Server von GitHub mit demselben Token, ab Werk aus. Die Adresse ist nicht gegen den echten Dienst geprüft.
+- **Konten:** je Konto anschalten, Profilname oder Adresse eintragen, Teams wählen. Wirkt nur, wenn die Chrome-Erweiterung an ist. Melde dich in Chrome selbst bei den Diensten an.
 
 ## Bilder
 
@@ -60,6 +65,8 @@ Der Bereich „Bilder“ erzeugt bis zu vier Bilder pro Auftrag, wahlweise mit R
 
 - **ChatGPT-Abo:** läuft über die offizielle Codex-CLI von OpenAI. Codex installieren und einmal `codex login` mit dem ChatGPT-Konto ausführen. Keine Kosten pro Bild, es gilt das Bildkontingent des Abos.
 - **OpenAI-API:** eigener API-Schlüssel, Abrechnung pro Bild. Das Modell steht in `settings.json` unter `images.openaiModel`.
+- **Gemini-API:** eigener API-Schlüssel aus Google AI Studio, ein Bild je Anfrage, mehrere parallel. Modell unter `images.geminiModel` (Standard `gemini-3.1-flash-image`). Das Feld für das Seitenverhältnis ist nicht gegen die echte API geprüft.
+- **ChatGPT im Browser, Gemini im Browser:** erzeugen kein Bild selbst, sondern geben den Auftrag an das Design-Team, das den Dienst über Chrome bedient und die Ergebnisse mit `image_import` ablegt. Wählbar, wenn das Konto und die Chrome-Erweiterung für das Design-Team an sind.
 
 ## Gestaltung
 
@@ -81,6 +88,7 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `library.json` Workflows, Vorschläge und Motion-Boards
 - `images.json` Verlauf der Bildaufträge
 - `secrets.json` verschlüsselte Zugangsdaten
+- `projects/` Klone verbundener GitHub-Repos
 - `settings.json` Modelle pro Rolle und Verbindungen
 
 ## Aufbau
@@ -91,8 +99,11 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `src/main/attention.ts` Master
 - `src/main/board.ts` Referenz-Board und Artifacts
 - `src/main/skills.ts`, `library.ts` Skills, Workflows, Vorschläge, Motion
-- `src/main/images.ts`, `secrets.ts` Bildgenerierung und Zugangsdaten
-- `src/main/settings.ts` Modelle und Verbindungen
+- `src/main/images.ts`, `secrets.ts` Bildgenerierung (Codex, OpenAI, Gemini) und Zugangsdaten
+- `src/main/projects.ts` Git und GitHub: Klonen, Arbeits-Branch, Änderungen, Push, Pull Request
+- `src/main/policy.ts` Rechte der Agent-Läufe: Pfade, Shell-Befehle, Umgebung, Aufgaben-Freigaben
+- `src/main/imports.ts` Prüfung und Laden von Bildadressen für `image_import`
+- `src/main/settings.ts` Modelle, Verbindungen, Projekte und Konten
 - `src/main/vault.ts`, `ledger.ts`, `prompts.ts` Gedächtnis, Verbrauch, Prompts
 - `src/preload/index.ts` typisierte Brücke zum Fenster
 - `src/renderer/src/` Oberfläche, Farben nur aus `tokens.css`

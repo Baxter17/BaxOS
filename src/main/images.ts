@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { RATIOS, type Category, type ImageJob, type ImageProviderId, type Ratio, type TeamId } from '../shared/types'
 import type { Board } from './board'
+import { sniffImage } from './imports'
 
 export interface GenRequest {
   prompt: string
@@ -38,6 +39,33 @@ export function openaiProvider(apiKey: string, model: string, fetchFn: typeof fe
     const out = (json?.data ?? []).flatMap((d) => (d.b64_json ? [Buffer.from(d.b64_json, 'base64')] : []))
     if (!out.length) throw new Error('OpenAI hat kein Bild geliefert.')
     return out
+  }
+}
+
+/**
+ * Gemini-Bild-API mit eigenem Schlüssel. Ein Bild je Anfrage, mehrere laufen parallel,
+ * Teilerfolge bleiben erhalten.
+ */
+export function geminiProvider(apiKey: string, model: string, fetchFn: typeof fetch = fetch): Provider {
+  const one = async (req: GenRequest): Promise<Buffer> => {
+    const parts: Record<string, unknown>[] = [{ text: req.prompt }]
+    for (const r of req.refs) parts.push({ inlineData: { mimeType: MIME[extname(r).toLowerCase()] ?? 'image/png', data: readFileSync(r).toString('base64') } })
+    // imageConfig.aspectRatio ist nicht gegen die echte API geprüft. Lehnt Google das Feld ab,
+    // kommt die Fehlermeldung unten im Klartext beim Nutzer an.
+    const body = { contents: [{ parts }], generationConfig: { responseModalities: ['IMAGE'], imageConfig: { aspectRatio: req.ratio } } }
+    const res = await fetchFn(`https://generativelanguage.googleapis.com/v1/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    type Part = { inlineData?: { data?: string }; inline_data?: { data?: string } }
+    const json = (await res.json().catch(() => null)) as { candidates?: { content?: { parts?: Part[] }; finishReason?: string }[]; error?: { message?: string } } | null
+    if (!res.ok) throw new Error(`Gemini meldet Fehler ${res.status}: ${json?.error?.message ?? 'keine Angabe'}`)
+    const data = (json?.candidates?.[0]?.content?.parts ?? []).map((p) => p.inlineData?.data ?? p.inline_data?.data).find((d): d is string => !!d)
+    if (!data) throw new Error(`Gemini hat kein Bild geliefert${json?.candidates?.[0]?.finishReason ? ` (${json.candidates[0].finishReason})` : ''}.`)
+    return Buffer.from(data, 'base64')
+  }
+  return async (req) => {
+    const results = await Promise.allSettled(Array.from({ length: req.count }, () => one(req)))
+    const ok = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
+    if (!ok.length) throw (results[0] as PromiseRejectedResult).reason
+    return ok
   }
 }
 
@@ -189,7 +217,7 @@ export class Images {
     try {
       const images = await p.run({ prompt, ratio: order.ratio, count, refs })
       for (const [i, data] of images.slice(0, count).entries()) {
-        const card = this.board.addImage(`bild-${job.id}-${i + 1}.png`, data, 'generiert', { title: `${prompt.slice(0, 70)}${images.length > 1 ? ` (${i + 1})` : ''}`, note: prompt, category: order.category, tags: ['generiert', order.ratio], team: order.team })
+        const card = this.board.addImage(`bild-${job.id}-${i + 1}.${sniffImage(data) ?? 'png'}`, data, 'generiert', { title: `${prompt.slice(0, 70)}${images.length > 1 ? ` (${i + 1})` : ''}`, note: prompt, category: order.category, tags: ['generiert', order.ratio], team: order.team })
         if (card?.asset) job.cards.push({ id: card.id, asset: card.asset })
       }
       if (!job.cards.length) throw new Error('Der Dienst hat keine verwertbaren Bilddateien geliefert.')

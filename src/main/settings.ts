@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import type { ConnectorInfo, ImageProviderId, TeamId } from '../shared/types'
+import { ACCOUNT_IDS, type Account, type AccountId, type AccountInfo, type ConnectorInfo, type ImageProviderId, type Project, type TeamId } from '../shared/types'
 
 export interface ConnectorConfig {
   label: string
@@ -18,14 +18,26 @@ export interface ConnectorConfig {
 export interface Settings {
   models: { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string }
   connectors: Record<string, ConnectorConfig>
-  images: { provider: ImageProviderId; openaiModel: string; dailyLimit: number; agentsMayGenerate: boolean }
+  images: { provider: ImageProviderId; openaiModel: string; geminiModel: string; dailyLimit: number; agentsMayGenerate: boolean }
+  /** Verbundene Code-Projekte. Je Team gilt das erste passende. */
+  projects: Project[]
+  /** Konten, die Agents über die Chrome-Erweiterung im angemeldeten Browser bedienen. Ohne Zugangsdaten. */
+  accounts: Record<AccountId, Account>
 }
 
 const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|insights?)([_A-Z-]|$)|_(get|list|search|read|insights)($|_)'
 
 export const DEFAULT_SETTINGS: Settings = {
   models: { orchestrator: 'claude-fable-5-2', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku' },
-  images: { provider: 'chatgpt', openaiModel: 'gpt-image-2', dailyLimit: 40, agentsMayGenerate: true },
+  images: { provider: 'chatgpt', openaiModel: 'gpt-image-2', geminiModel: 'gemini-3.1-flash-image', dailyLimit: 40, agentsMayGenerate: true },
+  projects: [],
+  accounts: {
+    instagram: { label: 'Instagram', handle: '', enabled: false, teams: ['marketing', 'content'] },
+    tiktok: { label: 'TikTok', handle: '', enabled: false, teams: ['marketing', 'content'] },
+    youtube: { label: 'YouTube', handle: '', enabled: false, teams: ['marketing', 'content'] },
+    chatgpt: { label: 'ChatGPT', handle: '', enabled: false, teams: ['design', 'marketing', 'content'] },
+    gemini: { label: 'Gemini', handle: '', enabled: false, teams: ['design', 'marketing', 'content'] }
+  },
   connectors: {
     'meta-ads': {
       label: 'Meta Ads',
@@ -61,6 +73,15 @@ export const DEFAULT_SETTINGS: Settings = {
       kind: 'chrome',
       autoAllow: '^(tabs_context|read_page|get_page_text|find|read_console_messages|read_network_requests)',
       hint: 'Nutzt die Claude-Erweiterung in deinem Chrome. Erweiterung installieren und in Chrome anmelden, dann die Verbindung anschalten.'
+    },
+    github: {
+      label: 'GitHub (Issues und Pull Requests)',
+      enabled: false,
+      teams: ['coding'],
+      kind: 'mcp',
+      mcp: { type: 'http', url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer $GITHUB_TOKEN' } },
+      autoAllow: READ_ONLY,
+      hint: 'Zusätzlich zum Projekt-Klon: Issues, Pull Requests und Reviews über den MCP-Server von GitHub. Nutzt dasselbe Token wie die Projekte. Die Adresse ist nicht gegen den echten Dienst geprüft.'
     }
   }
 }
@@ -74,7 +95,9 @@ export function loadSettings(file: string): Settings {
       return DEFAULT_SETTINGS
     }
   }
-  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors } }
+  const accounts = Object.fromEntries(ACCOUNT_IDS.map((id) => [id, { ...DEFAULT_SETTINGS.accounts[id], ...stored.accounts?.[id], label: DEFAULT_SETTINGS.accounts[id].label }])) as Settings['accounts']
+  const projects = Array.isArray(stored.projects) ? stored.projects.filter((p) => p && typeof p.id === 'string' && typeof p.path === 'string' && Array.isArray(p.teams)) : []
+  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts }
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
   for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.
@@ -100,18 +123,24 @@ export interface ResolvedConnectors {
   mcpServers: Record<string, unknown>
   extraArgs: Record<string, string | null>
   autoAllow: string
+  /** Lese-Liste je MCP-Server. Ein Muster gilt nur für die eigene Verbindung. */
+  autoAllowBy: Record<string, string>
+  /** Lese-Liste der Chrome-Erweiterung, leer wenn sie für das Team aus ist. */
+  chromeAllow: string
   /** Aktivierte Verbindungen, denen eine Umgebungsvariable fehlt. Sie werden übersprungen. */
   skipped: string[]
 }
 
 /** Übersetzt die aktivierten Verbindungen eines Teams in Optionen für den Agent-Lauf. */
 export function connectorsFor(settings: Settings, team: TeamId, env: NodeJS.ProcessEnv): ResolvedConnectors {
-  const out: ResolvedConnectors = { labels: [], mcpServers: {}, extraArgs: {}, autoAllow: '', skipped: [] }
+  const out: ResolvedConnectors = { labels: [], mcpServers: {}, extraArgs: {}, autoAllow: '', autoAllowBy: {}, chromeAllow: '', skipped: [] }
   const patterns: string[] = []
   for (const [id, c] of Object.entries(settings.connectors)) {
     if (!c.enabled || (c.teams !== 'alle' && !c.teams.includes(team))) continue
-    if (c.kind === 'chrome') out.extraArgs.chrome = null
-    else if (c.mcp) {
+    if (c.kind === 'chrome') {
+      out.extraArgs.chrome = null
+      out.chromeAllow = c.autoAllow
+    } else if (c.mcp) {
       const missing: string[] = []
       const mcp = resolveEnv(c.mcp, env, missing) as Record<string, unknown>
       if (missing.length) {
@@ -119,6 +148,7 @@ export function connectorsFor(settings: Settings, team: TeamId, env: NodeJS.Proc
         continue
       }
       out.mcpServers[id] = mcp
+      if (c.autoAllow) out.autoAllowBy[id] = c.autoAllow
     } else continue
     out.labels.push(c.label)
     if (c.autoAllow) patterns.push(`(?:${c.autoAllow})`)
@@ -131,7 +161,7 @@ export function saveSettings(file: string, settings: Settings): void {
   writeFileSync(file, JSON.stringify(settings, null, 2), 'utf8')
 }
 
-const SECRET_LABELS: Record<string, string> = { META_ADS_TOKEN: 'Zugangstoken', LEXWARE_API_TOKEN: 'API-Schlüssel', MOTION_MCP_URL: 'Server-Adresse', MOTION_MCP_TOKEN: 'Token', OPENAI_API_KEY: 'API-Schlüssel' }
+const SECRET_LABELS: Record<string, string> = { META_ADS_TOKEN: 'Zugangstoken', LEXWARE_API_TOKEN: 'API-Schlüssel', MOTION_MCP_URL: 'Server-Adresse', MOTION_MCP_TOKEN: 'Token', OPENAI_API_KEY: 'API-Schlüssel', GEMINI_API_KEY: 'API-Schlüssel', GITHUB_TOKEN: 'Token' }
 
 /** Namen der Zugangsdaten, die eine Verbindung braucht ($NAME in ihrer Konfiguration). */
 export function secretNames(c: ConnectorConfig): string[] {
@@ -147,5 +177,34 @@ export function connectorInfos(settings: Settings, has: (name: string) => boolea
 
 /** Alle Namen, die über die Oberfläche gesetzt werden dürfen. */
 export function allowedSecrets(settings: Settings): Set<string> {
-  return new Set(['OPENAI_API_KEY', ...Object.values(settings.connectors).flatMap(secretNames)])
+  return new Set(['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GITHUB_TOKEN', ...Object.values(settings.connectors).flatMap(secretNames)])
+}
+
+/** true, wenn die Chrome-Erweiterung an ist und das Team sie nutzen darf. */
+export function chromeFor(settings: Settings, team: TeamId): boolean {
+  return Object.values(settings.connectors).some((c) => c.kind === 'chrome' && c.enabled && (c.teams === 'alle' || c.teams.includes(team)))
+}
+
+/** Konten, die für ein Team wirken: eingeschaltet, dem Team zugeordnet und Chrome für das Team an. */
+export function accountsFor(settings: Settings, team: TeamId): (Account & { id: AccountId })[] {
+  if (!chromeFor(settings, team)) return []
+  return ACCOUNT_IDS.filter((id) => settings.accounts[id].enabled && settings.accounts[id].teams.includes(team)).map((id) => ({ id, ...settings.accounts[id] }))
+}
+
+export function accountInfos(settings: Settings): AccountInfo[] {
+  const chromeOn = Object.values(settings.connectors).some((c) => c.kind === 'chrome' && c.enabled)
+  return ACCOUNT_IDS.map((id) => ({ id, ...settings.accounts[id], chrome: chromeOn }))
+}
+
+/**
+ * Warum ein Browser-Anbieter für Bilder gerade nicht wählbar ist, oder '' wenn er es ist.
+ * Die Aufgabe geht ans Design-Team, also müssen Konto und Chrome für Design an sein.
+ */
+export function browserImageBlocker(settings: Settings, which: 'chatgpt' | 'gemini'): string {
+  const a = settings.accounts[which]
+  const missing: string[] = []
+  if (!a.enabled) missing.push(`das Konto ${a.label}`)
+  else if (!a.teams.includes('design')) missing.push(`das Konto ${a.label} für das Design-Team`)
+  if (!chromeFor(settings, 'design')) missing.push('die Chrome-Erweiterung für das Design-Team')
+  return missing.length ? `Dafür fehlt ${missing.join(' und ')}. Das schaltest du unter Verbindungen an.` : ''
 }

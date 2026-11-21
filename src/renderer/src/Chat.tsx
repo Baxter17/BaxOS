@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { PanelRight } from 'lucide-react'
-import type { ChatMessage, Task, TeamDef, TeamId } from '../../shared/types'
+import { PanelRight, X } from 'lucide-react'
+import type { ChatMessage, Task, TaskChanges, TeamDef, TeamId } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { AutoTextarea, fmt, IconButton, PageHeader, STATUS_LABEL, STEP_OF, STEPS, useMedia } from './ui'
 
@@ -185,6 +185,7 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
           <div style={{ width: `${share}%`, background: share >= 80 ? 'var(--warn)' : 'var(--text-muted)' }} />
         </div>
       </div>
+      {task.workspace && <Changes task={task} />}
       {task.status === 'freigegeben' && !task.workflowId && !task.plan?.rueckfrage && (
         <form
           className="save-flow"
@@ -205,6 +206,127 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
         </form>
       )}
     </aside>
+  )
+}
+
+/** Was die Aufgabe im Projekt geändert hat. Push und Pull Request löst nur Thomas aus. */
+function Changes({ task }: { task: Task }): React.JSX.Element {
+  const [c, setC] = useState<TaskChanges | null>(null)
+  const [open, setOpen] = useState(false)
+  const [working, setWorking] = useState('')
+  const [error, setError] = useState('')
+  const load = (): void => void window.bax.taskChanges(task.team).then(setC)
+  // Neu laden, wenn sich Status oder Versuch der Aufgabe ändern (nach jeder Ausführung).
+  useEffect(load, [task.id, task.status, task.attempts, task.team])
+  const act = (label: string, job: () => Promise<string>): void => {
+    setWorking(label)
+    setError('')
+    void job()
+      .then(setError, () => setError('Das hat nicht geklappt. Versuch es noch einmal.'))
+      .finally(() => {
+        setWorking('')
+        load()
+      })
+  }
+  if (!c) return <div className="changes muted">Änderungen werden gelesen</div>
+  const plus = c.files.reduce((n, f) => n + f.added, 0)
+  const minus = c.files.reduce((n, f) => n + f.removed, 0)
+  return (
+    <section className="changes" aria-label="Änderungen im Projekt">
+      <h3>Änderungen</h3>
+      <div className="path">
+        {c.project} · {c.branch}
+      </div>
+      {c.note && <p className="muted">{c.note}</p>}
+      {c.error && (
+        <p className="error-text" role="alert">
+          {c.error}
+        </p>
+      )}
+      {!c.error && c.files.length === 0 && <p className="muted">Noch keine Änderungen gegenüber {c.base}.</p>}
+      {c.files.length > 0 && (
+        <>
+          <div className="muted mono">
+            {c.files.length} {c.files.length === 1 ? 'Datei' : 'Dateien'} · <span className="plus-text">+{plus}</span> <span className="minus-text">−{minus}</span>
+          </div>
+          <ul className="files">
+            {c.files.map((f) => (
+              <li key={f.path} title={f.path}>
+                <span className="fname">{f.path}</span>
+                {f.sensitive ? <span className="minus">geschützt</span> : f.untracked ? <span className="muted">neu</span> : f.binary ? <span className="muted">binär</span> : <><span className="plus">+{f.added}</span><span className="minus">−{f.removed}</span></>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {c.files.some((f) => f.sensitive) && (
+        <p className="error-text" role="alert">
+          Der Branch enthält eine geschützte Datei wie .env. BaxOS pusht ihn so nicht.
+        </p>
+      )}
+      {c.uncommitted > 0 && <p className="muted">{c.uncommitted} {c.uncommitted === 1 ? 'Änderung ist' : 'Änderungen sind'} nicht committet und gehen beim Push nicht mit.</p>}
+      <div className="change-actions">
+        {c.diff && (
+          <button className="btn" onClick={() => setOpen(true)}>
+            Diff ansehen
+          </button>
+        )}
+        {c.approved && !c.pushed && c.files.length > 0 && (
+          <button className="btn primary" disabled={!!working} onClick={() => act('Wird gepusht', () => window.bax.pushTask(task.team))}>
+            Zu GitHub pushen
+          </button>
+        )}
+        {c.pushed && (
+          <button className={c.prUrl ? 'btn' : 'btn primary'} disabled={!!working || !c.repo || (!c.tokenSet && !c.prUrl)} onClick={() => act('Pull Request wird erstellt', () => window.bax.pullRequest(task.team))}>
+            {c.prUrl ? 'Pull Request öffnen' : 'Pull Request erstellen'}
+          </button>
+        )}
+      </div>
+      {!c.approved && c.files.length > 0 && <p className="muted">Pushen kannst du nach der Freigabe.</p>}
+      {c.pushed && !c.prUrl && <p className="muted">Branch {c.branch} ist auf GitHub.</p>}
+      {c.pushed && !c.repo && <p className="muted">Das Projekt liegt nicht auf GitHub, einen Pull Request gibt es deshalb nicht.</p>}
+      {c.pushed && c.repo && !c.tokenSet && !c.prUrl && <p className="muted">Für den Pull Request fehlt das GitHub-Token unter Verbindungen.</p>}
+      {working && (
+        <p className="muted notice" role="status">
+          <span className="dot live" aria-hidden="true" />
+          {working}
+        </p>
+      )}
+      {error && (
+        <p className="error-text" role="alert">
+          {error}
+        </p>
+      )}
+      {open && <DiffView title={`${c.project} · ${c.branch}`} diff={c.diff} truncated={c.truncated} onClose={() => setOpen(false)} />}
+    </section>
+  )
+}
+
+/** Diff in Mono, Zeilen mit + und − nur über die Textfarbe gekennzeichnet, dazu das Zeichen selbst. */
+function DiffView({ title, diff, truncated, onClose }: { title: string; diff: string; truncated: boolean; onClose: () => void }): React.JSX.Element {
+  const close = useRef<HTMLButtonElement>(null)
+  useEffect(() => close.current?.focus(), [])
+  const lines = diff.split('\n')
+  const cls = (l: string): string => (l.startsWith('diff --git') ? 'file' : l.startsWith('+++') || l.startsWith('---') || l.startsWith('index ') ? 'hunk' : l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : '')
+  return (
+    <div className="diff-backdrop" onClick={onClose}>
+      <div className="diff-dialog panel" role="dialog" aria-modal="true" aria-label={`Diff ${title}`} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
+        <div className="diff-head">
+          <h2>{title}</h2>
+          {truncated && <span className="chip state-wartet">gekürzt</span>}
+          <button ref={close} type="button" className="icon-btn" aria-label="Diff schließen" title="Schließen (Esc)" onClick={onClose}>
+            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </div>
+        <div className="diff" tabIndex={0} role="document">
+          {lines.map((l, i) => (
+            <div key={i} className={cls(l)}>
+              {l}
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
   )
 }
 

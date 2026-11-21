@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AttentionItem, Task, TeamId } from '../src/shared/types'
 import { Attention } from '../src/main/attention'
-import { BUDGET, extractJson, parsePlan, parseVerdict, Pipeline, type SessionNote, type StepRequest } from '../src/main/pipeline'
+import { BUDGET, extractJson, parsePlan, parseVerdict, Pipeline, type PipelineDeps, type SessionNote, type StepRequest } from '../src/main/pipeline'
 import { connectorsFor, DEFAULT_SETTINGS, type Settings } from '../src/main/settings'
 
 const PLAN = JSON.stringify({ rueckfrage: null, komplexitaet: 'S', modell: 'standard', kriterien: ['Nennt drei Hooks', 'Jeder Hook unter 12 Wörtern'], auftrag: 'Schreibe drei Hooks.' })
@@ -13,7 +13,7 @@ const fail = (...v: string[]): string => JSON.stringify({ pass: false, verletzt:
 const NOTE = '{"titel": "Drei Hooks", "zusammenfassung": "Hooks erstellt.", "fakten": ["Hooks sind kurz"], "links": ["baxos"]}'
 
 /** Pipeline mit vorgegebenen Modellantworten je Rolle, in Reihenfolge. */
-function setup(script: Partial<Record<StepRequest['role'], (string | Error)[]>>, tokensPerStep = 1000) {
+function setup(script: Partial<Record<StepRequest['role'], (string | Error)[]>>, tokensPerStep = 1000, extra: Partial<PipelineDeps> = {}) {
   const calls: StepRequest[] = []
   const said: string[] = []
   const items: Omit<AttentionItem, 'id' | 'at'>[] = []
@@ -44,7 +44,8 @@ function setup(script: Partial<Record<StepRequest['role'], (string | Error)[]>>,
     learnContext: () => ({ skills: '- Ad-Hook: kurze Hooks', otherTeams: 'content: Artikel' }),
     learn: (_t, _task, j, noteId) => learned.push({ j, noteId }),
     getSession: () => session,
-    setSession: (_t, id) => (session = id)
+    setSession: (_t, id) => (session = id),
+    ...extra
   })
   return { p, calls, said, items, notes, states, learned, session: () => session }
 }
@@ -231,5 +232,72 @@ describe('Master', () => {
     a.resolveWhere((i) => i.kind === 'rueckfrage', 'ok')
     expect(counts).toEqual([1, 2, 1, 0])
     expect(new Attention(file, () => {}).list()).toHaveLength(2)
+  })
+})
+
+describe('Aufgaben in einem Projekt', () => {
+  it('legt vor der ersten Ausführung den Arbeits-Branch an und nennt ihn im Auftrag', async () => {
+    const prepared: string[] = []
+    const s = setup({ orchestrator: [PLAN], executor: ['erste', 'zweite'], analyzer: [fail('Zu lang'), PASS], consolidator: [NOTE] }, 1000, {
+      prepare: async (task) => {
+        prepared.push(task.id)
+        return { projectId: 'p1', project: 'app', branch: 'baxos/abc12' }
+      },
+      review: async () => 'Geänderte Dateien im Projekt app:\nlib/login.dart +12 -3\n\nDiff (gekürzt):\n+class Login {}'
+    })
+    await s.p.start(team, 'Login-Maske bauen')
+    expect(prepared).toHaveLength(1)
+    const execs = s.calls.filter((c) => c.role === 'executor')
+    expect(execs).toHaveLength(2)
+    for (const e of execs) expect(e.prompt).toContain('Arbeits-Branch: baxos/abc12')
+    const checks = s.calls.filter((c) => c.role === 'analyzer')
+    expect(checks[0].prompt).toContain('lib/login.dart +12 -3')
+    expect(checks[0].prompt).toContain('+class Login {}')
+    expect(checks[0].prompt.startsWith('Akzeptanzkriterien:')).toBe(true)
+    expect(s.p.task(team)?.workspace).toEqual({ projectId: 'p1', project: 'app', branch: 'baxos/abc12' })
+    expect(s.said.some((x) => x.includes('baxos/abc12'))).toBe(true)
+  })
+  it('lässt ohne Projekt alles wie bisher', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['ok'], analyzer: [PASS], consolidator: [NOTE] }, 1000, { prepare: async () => undefined, review: async () => 'darf nicht erscheinen' })
+    await s.p.start(team, 'Hooks')
+    expect(s.calls.find((c) => c.role === 'analyzer')!.prompt).not.toContain('darf nicht erscheinen')
+    expect(s.calls.find((c) => c.role === 'executor')!.prompt).not.toContain('Arbeits-Branch')
+    expect(s.p.task(team)?.workspace).toBeUndefined()
+  })
+  it('bricht mit klarer Meldung ab, wenn das Projekt fehlt', async () => {
+    const s = setup({ orchestrator: [PLAN] }, 1000, { prepare: async () => Promise.reject(new Error('Der Projektordner /x fehlt.')) })
+    await s.p.start(team, 'Hooks')
+    expect(s.p.task(team)?.status).toBe('fehler')
+    expect(s.items[0].detail).toContain('Projektordner /x fehlt')
+  })
+  it('lässt den Analyzer prüfen, auch wenn die Änderungen nicht lesbar sind', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['ok'], analyzer: [PASS], consolidator: [NOTE] }, 1000, {
+      prepare: async () => ({ projectId: 'p1', project: 'app', branch: 'baxos/x' }),
+      review: async () => Promise.reject(new Error('git kaputt'))
+    })
+    await s.p.start(team, 'Hooks')
+    expect(s.calls.find((c) => c.role === 'analyzer')!.prompt).toContain('Änderungen konnten nicht gelesen werden: git kaputt')
+    expect(s.p.task(team)?.status).toBe('freigegeben')
+  })
+})
+
+describe('Ausführer-Prompt', () => {
+  it('nennt Projekt, Regeln und aktive Konten, ohne Projekt bleibt es beim Lesen', async () => {
+    const { executorSystem } = await import('../src/main/prompts')
+    const { TEAMS } = await import('../src/shared/types')
+    const coding = TEAMS[0]
+    const withProject = executorSystem(coding, '/v', [], '', { project: { name: 'app', repo: 'baxter17/app', path: '/p/app', flutter: true } })
+    expect(withProject).toContain('Projekt app (GitHub baxter17/app) unter /p/app')
+    expect(withProject).toContain('Pushe nie')
+    expect(withProject).toContain('DesignTokens.dart')
+    expect(withProject).not.toContain('Du darfst keine Dateien schreiben')
+    const plain = executorSystem(coding, '/v', [])
+    expect(plain).toContain('Du darfst keine Dateien schreiben')
+    expect(plain).not.toContain('ask_approval')
+    const marketing = executorSystem(TEAMS[2], '/v', [], '', { accounts: [{ id: 'instagram', label: 'Instagram', handle: '@immomvp', enabled: true, teams: ['marketing'] }] })
+    expect(marketing).toContain('Instagram (@immomvp)')
+    expect(marketing).toContain('ask_approval')
+    expect(marketing).toContain('image_import')
+    expect(marketing).toContain('nie Passwörter')
   })
 })

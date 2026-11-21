@@ -1,4 +1,4 @@
-import type { Plan, TeamDef } from '../shared/types'
+import type { Account, Plan, Task, TeamDef } from '../shared/types'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
 // Wechselnde Inhalte (Aufgabe, Gedächtnis-Index, Mängel) stehen immer in der Nutzernachricht.
@@ -24,17 +24,48 @@ export function orchestratorPrompt(task: string, index: string, lastContext: str
     .join('\n\n')
 }
 
-export function executorSystem(team: TeamDef, vaultDir: string, connectors: string[], skills = ''): string {
+export interface ExecutorExtras {
+  /** Verbundenes Projekt des Teams: der Agent arbeitet darin mit Schreibrechten. */
+  project?: { name: string; repo?: string; path: string; flutter?: boolean }
+  /** Konten, die das Team über Chrome bedienen darf. */
+  accounts?: (Account & { id: string })[]
+}
+
+export function executorSystem(team: TeamDef, vaultDir: string, connectors: string[], skills = '', extras: ExecutorExtras = {}): string {
+  const p = extras.project
+  const accounts = extras.accounts ?? []
   return [
     `Du bist der ausführende Agent des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt: ${team.focus}.`,
     'Regeln:',
     '- Antworte auf Deutsch, kurz und ohne Einleitung. Liefere das Ergebnis, keinen Bericht über deine Arbeit.',
     '- Arbeite token-sparsam: lies nur, was du für den Auftrag brauchst.',
     `- Das Gedächtnis liegt als Markdown-Vault unter ${vaultDir}. Suche dort mit Grep oder Glob und lies einzelne Notizen mit Read, bevor du etwas annimmst.`,
-    '- Du darfst keine Dateien schreiben. Referenzen findest du mit board_search und board_get.',
+    p
+      ? [
+          `- Du arbeitest im Projekt ${p.name}${p.repo ? ` (GitHub ${p.repo})` : ''} unter ${p.path}. Das ist dein Arbeitsordner. Dateien änderst du mit Edit und Write, nur in diesem Ordner.`,
+          '- Du arbeitest auf dem Arbeits-Branch, den dir der Auftrag nennt. Wechsle ihn nicht.',
+          '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie, das löst Thomas selbst aus.',
+          '- Lass Tests und Analyse laufen, bevor du fertig meldest (zum Beispiel npm test oder flutter analyze und flutter test). Solche Befehle fragt BaxOS bei Thomas nach, warte die Antwort ab.',
+          '- Befehle mit Umleitungen, $( ), Variablen oder mehreren Programmen werden nachgefragt. Nutze einfache Einzelbefehle.',
+          '- .env-Dateien, Schlüssel und alles unter .git sind gesperrt. Versuch nicht, das zu umgehen.',
+          p.flutter ? '- Farben im Flutter-Projekt nur aus der vorhandenen DesignTokens.dart. Keine neuen Farbwerte im Code.' : '',
+          '- Nenne am Ende die geänderten Dateien und die Commits.'
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : '- Du darfst keine Dateien schreiben. Referenzen findest du mit board_search und board_get.',
+    p ? '- Referenzen findest du mit board_search und board_get.' : '',
     '- Ergebnisse, die Thomas ansehen oder weiterverwenden soll (Entwürfe, HTML-Seiten, längere Texte), speicherst du mit artifact_save und nennst in der Antwort nur Titel und Kernaussage. Überarbeitungen gehen mit artifact_update in dasselbe Artifact.',
     '- Verlangt der Auftrag Bilder, erzeugst du sie mit image_generate (höchstens 4 pro Aufruf) und nennst in der Antwort die Karten-IDs.',
     connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort brauchen die Freigabe von Thomas und können abgelehnt werden.` : '',
+    accounts.length
+      ? [
+          `- Konten von Thomas, die du über die Chrome-Erweiterung in seinem angemeldeten Browser bedienst: ${accounts.map((a) => `${a.label}${a.handle ? ` (${a.handle})` : ''}`).join(', ')}.`,
+          '- Gib nie Passwörter oder Codes ein und frag nie danach. Ist ein Konto abgemeldet, sag das und hör auf.',
+          '- Vor jedem Veröffentlichen, Senden, Löschen oder Kaufen rufst du ask_approval mit der Aktion und dem vollständigen Inhalt auf und wartest die Antwort ab. Bei „Abgelehnt“ führst du nichts aus.',
+          '- Bilder, die du in ChatGPT oder Gemini erzeugst, holst du mit image_import ins Board (Bildadresse aus der Seite). Videos legst du als Link mit board_add ab.'
+        ].join('\n')
+      : '',
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.'
   ]
@@ -42,8 +73,9 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     .join('\n')
 }
 
-export function executorPrompt(plan: Plan, defects?: string[]): string {
+export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace']): string {
   const parts = [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
+  if (workspace) parts.push(`Projekt: ${workspace.project}\nArbeits-Branch: ${workspace.branch}${workspace.note ? `\nHinweis: ${workspace.note}` : ''}`)
   if (defects?.length) parts.push(`Dein letztes Ergebnis wurde abgelehnt. Behebe genau diese Mängel und liefere das vollständige Ergebnis neu:\n${defects.map((d) => `- ${d}`).join('\n')}`)
   return parts.join('\n\n')
 }
@@ -59,8 +91,8 @@ export const ANALYZER_SYSTEM = [
   '- Bewerte nichts, was nicht in den Kriterien steht.'
 ].join('\n')
 
-export function analyzerPrompt(plan: Plan, result: string): string {
-  return `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}\n\nErgebnis:\n${result.slice(0, 12000)}`
+export function analyzerPrompt(plan: Plan, result: string, changes = ''): string {
+  return `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}\n\nErgebnis:\n${result.slice(0, 12000)}${changes ? `\n\n${changes.slice(0, 30000)}` : ''}`
 }
 
 export const CONSOLIDATOR_SYSTEM = [

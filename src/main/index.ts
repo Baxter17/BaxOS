@@ -6,18 +6,21 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { CATEGORIES, RATIOS, TEAMS, type AgentEvent, type Card, type Ratio, type ChatMessage, type RunRequest, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type RunRequest, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
-import { codexProvider, Images, openaiProvider } from './images'
+import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
+import { fetchImage } from './imports'
+import { agentEnv, TaskGrants } from './policy'
+import { gitRunner, projectFor, Projects, pullRequest } from './projects'
 import { Ledger } from './ledger'
 import { Secrets } from './secrets'
 import { Library, motionBrief } from './library'
 import { Skills, slugify } from './skills'
 import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
 import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem } from './prompts'
-import { allowedSecrets, connectorInfos, connectorsFor, loadSettings, saveSettings } from './settings'
+import { accountInfos, accountsFor, allowedSecrets, browserImageBlocker, connectorInfos, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
 
 const ROOT = join(homedir(), 'BaxOS')
@@ -25,6 +28,7 @@ const VAULT_DIR = join(ROOT, 'vault')
 const CHAT_DIR = join(ROOT, 'chats')
 const WORK_DIR = join(ROOT, 'workspaces')
 const SETTINGS_FILE = join(ROOT, 'settings.json')
+const PROJECTS_DIR = join(ROOT, 'projects')
 
 type WorkerKey = TeamId | 'system'
 
@@ -33,6 +37,8 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { stand
 
 interface ChatState {
   sessionId?: string
+  /** Arbeitsordner, in dem die Sitzung entstand. Claude Code findet Sitzungen nur im selben Ordner wieder. */
+  sessionCwd?: string
   messages: ChatMessage[]
 }
 interface ActiveRun {
@@ -74,7 +80,14 @@ const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
 const busy = new Set<TeamId>()
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
-const permissions = new Map<string, { team: TeamId; permId: string }>()
+const permissions = new Map<string, { team: TeamId; permId: string; key: string; taskId?: string }>()
+/** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
+const grants = new TaskGrants()
+/** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
+const approvals = new Map<string, (answer: string) => void>()
+/** Push- und Pull-Request-Stand je Aufgabe. */
+const shipped = new Map<string, { pushed: boolean; prUrl?: string }>()
+const projects = new Projects({ run: gitRunner(), root: PROJECTS_DIR })
 
 const teamDef = (team: TeamId): TeamDef => TEAMS.find((t) => t.id === team)!
 const chatFile = (team: TeamId): string => join(CHAT_DIR, `${team}.json`)
@@ -114,7 +127,8 @@ function say(team: TeamId, role: ChatMessage['role'], who: string, text: string)
 function worker(team: WorkerKey): UtilityProcess {
   let w = workers.get(team)
   if (w) return w
-  w = utilityProcess.fork(join(import.meta.dirname, 'agentWorker.js'), [], { serviceName: `baxos-${team}` })
+  // Der Agent-Prozess bekommt keine Zugangsdaten: die Umgebung ist bereinigt (policy.ts).
+  w = utilityProcess.fork(join(import.meta.dirname, 'agentWorker.js'), [], { serviceName: `baxos-${team}`, env: agentEnv(process.env) })
   w.on('message', (ev: WorkerEvent) => onWorkerEvent(team, ev))
   w.on('exit', () => {
     workers.delete(team)
@@ -138,22 +152,47 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       void agentImages(team, ev.params).then(reply)
       return
     }
+    if (ev.method === 'ask_approval') {
+      askApproval(team, ev.params, reply)
+      return
+    }
+    if (ev.method === 'image_import') {
+      void importImage(team, ev.params).then(reply)
+      return
+    }
     const r = board.tool(ev.method, ev.params, team)
     reply(r.text)
     if (r.changed) boardChanged(r.changed.kind === 'artifact' ? r.changed.id : undefined)
   } else if (ev.type === 'permission') {
     if (team === 'system') return
+    const taskId = pipeline.task(team)?.id
+    const reply = (allow: boolean): void => void workers.get(team)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow } satisfies WorkerRequest)
+    // Für diese Aufgabe schon erlaubt: gilt nur für genau denselben Befehl bzw. Chrome-Server.
+    if (ev.kind !== 'mcp' && grants.has(team, taskId, ev.key)) return reply(true)
+    const name = teamDef(team).name
+    const bash = ev.kind === 'bash'
+    const chrome = ev.kind === 'chrome'
     const item = attention.add({
       team,
+      taskId,
       kind: 'freigabe',
-      title: 'Freigabe für eine Aktion',
-      detail: `Das ${teamDef(team).name}-Team möchte ${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`,
-      actions: [
-        { id: 'allow', label: 'Erlauben', primary: true },
-        { id: 'deny', label: 'Ablehnen' }
-      ]
+      title: bash ? 'Freigabe für einen Befehl' : chrome ? 'Freigabe im Browser' : 'Freigabe für eine Aktion',
+      detail: bash
+        ? `Das ${name}-Team möchte im Projekt ausführen:\n${ev.input}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}`
+        : `Das ${name}-Team möchte ${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`,
+      actions:
+        bash || chrome
+          ? [
+              { id: 'allow', label: 'Einmal erlauben', primary: true },
+              { id: 'allow-task', label: bash ? 'Für diese Aufgabe erlauben' : 'Browser für diese Aufgabe erlauben' },
+              { id: 'deny', label: 'Ablehnen' }
+            ]
+          : [
+              { id: 'allow', label: 'Erlauben', primary: true },
+              { id: 'deny', label: 'Ablehnen' }
+            ]
     })
-    permissions.set(item.id, { team, permId: ev.permId })
+    permissions.set(item.id, { team, permId: ev.permId, key: ev.kind === 'mcp' ? '' : ev.key, taskId })
   } else if (ev.type === 'done' || ev.type === 'error') {
     runs.delete(team)
     if (ev.type === 'done') {
@@ -168,25 +207,134 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
   }
 }
 
+/** Das aktive Projekt eines Teams, nur wenn sein Ordner noch da ist. */
+function activeProject(team: TeamId, st: Settings = loadSettings(SETTINGS_FILE)): ReturnType<typeof projectFor> {
+  const p = projectFor(st.projects, team)
+  return p && existsSync(p.path) ? p : null
+}
+
+const executorCwd = (team: TeamId): string => activeProject(team)?.path ?? join(WORK_DIR, team)
+
 /** Führt einen Schritt der Aufgabe im Agent-Prozess des Teams aus. */
 function runStep(team: WorkerKey, step: StepRequest): Promise<StepResult> {
   return new Promise((resolve, reject) => {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    const cwd = join(WORK_DIR, team)
-    mkdirSync(cwd, { recursive: true })
-    const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream }
+    const work = join(WORK_DIR, team)
+    mkdirSync(work, { recursive: true })
+    const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream }
     if (step.tools && team !== 'system') {
-      const c = connectorsFor(loadSettings(SETTINGS_FILE), team, env())
-      Object.assign(req, { tools: ['Read', 'Glob', 'Grep'], maxTurns: 25, mcpServers: c.mcpServers, extraArgs: c.extraArgs, autoAllow: c.autoAllow || undefined, boardTools: true, extraDirs: [board.assets] })
+      const st = loadSettings(SETTINGS_FILE)
+      const c = connectorsFor(st, team, env())
+      // Mit Projekt arbeitet der Ausführer im Klon und darf dort schreiben, sonst nur lesen.
+      const project = step.role === 'executor' ? activeProject(team, st) : null
+      Object.assign(req, {
+        cwd: project?.path ?? work,
+        tools: project ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep'],
+        roots: { read: [...(project ? [project.path] : []), VAULT_DIR, board.assets, work], write: project ? [project.path] : [] },
+        maxTurns: project ? 60 : 25,
+        mcpServers: c.mcpServers,
+        extraArgs: c.extraArgs,
+        autoAllow: c.autoAllowBy,
+        chromeAllow: c.chromeAllow || undefined,
+        boardTools: true,
+        extraDirs: [board.assets, work]
+      })
     }
     runs.set(team, { runId, role: step.role, stream: step.stream, resolve, reject })
     worker(team).postMessage(req)
   })
 }
 
+/** Projekt einer laufenden oder fertigen Aufgabe, über die beim Start gemerkte ID. */
+function projectOf(task: Task | null): ReturnType<typeof projectFor> {
+  const id = task?.workspace?.projectId
+  return (id && loadSettings(SETTINGS_FILE).projects.find((p) => p.id === id)) || null
+}
+
+const githubToken = (): string | undefined => secrets.get('GITHUB_TOKEN') ?? process.env.GITHUB_TOKEN
+
+async function projectInfos(): Promise<ProjectInfo[]> {
+  const list = loadSettings(SETTINGS_FILE).projects
+  return Promise.all(
+    list.map(async (p, i) => {
+      const shadowed = p.teams.filter((t) => list.slice(0, i).some((q) => q.teams.includes(t)))
+      if (!existsSync(p.path)) return { ...p, exists: false, branch: '', clean: false, dirty: 0, shadowed, error: 'Der Ordner fehlt.' }
+      try {
+        const st = await projects.status(p.path)
+        return { ...p, exists: true, branch: st.branch, clean: st.clean, dirty: st.dirty, shadowed }
+      } catch (err) {
+        return { ...p, exists: true, branch: '', clean: false, dirty: 0, shadowed, error: err instanceof Error ? err.message : String(err) }
+      }
+    })
+  )
+}
+
+function addProject(p: Awaited<ReturnType<Projects['connectFolder']>>): string {
+  const st = loadSettings(SETTINGS_FILE)
+  if (st.projects.some((x) => x.path === p.path)) return 'Dieses Projekt ist schon verbunden.'
+  // Ein neues Projekt bekommt Coding nur, wenn Coding noch keins hat.
+  p.teams = st.projects.some((x) => x.teams.includes('coding')) ? [] : ['coding']
+  st.projects.push(p)
+  saveSettings(SETTINGS_FILE, st)
+  return ''
+}
+
+/** Bildauftrag für einen Browser-Anbieter: das Design-Team bedient den Dienst über Chrome. */
+function browserImageTask(provider: 'chatgpt-browser' | 'gemini-browser', r: { prompt: string; ratio: string; count: number; refCards: string[]; category: string }): string {
+  const service = provider === 'chatgpt-browser' ? 'ChatGPT (https://chatgpt.com)' : 'Gemini (https://gemini.google.com)'
+  return [
+    `Bildauftrag aus dem Bereich Bilder: Erzeuge ${r.count} ${r.count === 1 ? 'Bild' : 'Bilder'} im Format ${r.ratio} mit ${service} im angemeldeten Browser über die Chrome-Erweiterung.`,
+    `Prompt:\n${r.prompt}`,
+    r.refCards.length ? `Referenzbilder aus dem Board: ${r.refCards.join(', ')}. Sieh sie mit board_get an und beschreibe sie im Prompt mit.` : '',
+    `Lege jedes Ergebnis mit image_import in der Kategorie ${r.category} ab und nenne die Karten-IDs. Kein Text dazu, keine weiteren Aktionen im Konto.`
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** Werkzeug ask_approval: ein Master-Eintrag, die Antwort geht an den wartenden Agenten. */
+function askApproval(team: TeamId, p: Record<string, unknown>, reply: (r: string) => void): void {
+  const aktion = (typeof p.aktion === 'string' ? p.aktion : 'Aktion').trim().slice(0, 200) || 'Aktion'
+  const inhalt = (typeof p.inhalt === 'string' ? p.inhalt : '').slice(0, 8000)
+  const item = attention.add({
+    team,
+    taskId: pipeline.task(team)?.id,
+    kind: 'freigabe',
+    title: `Freigabe: ${aktion}`,
+    detail: `Das ${teamDef(team).name}-Team fragt vor dieser Aktion:\n${inhalt || '(ohne Inhalt)'}`,
+    actions: [
+      { id: 'approve', label: 'Freigeben', primary: true },
+      { id: 'deny', label: 'Ablehnen' }
+    ]
+  })
+  approvals.set(item.id, reply)
+}
+
+/** Werkzeug image_import: Bild von einer https-Adresse laden und als Karte ablegen. */
+async function importImage(team: TeamId, p: Record<string, unknown>): Promise<string> {
+  try {
+    const { data, ext } = await fetchImage(typeof p.url === 'string' ? p.url : '')
+    const title = (typeof p.titel === 'string' && p.titel.trim()) || 'Importiertes Bild'
+    const card = board.addImage(`import.${ext}`, data, 'generiert', { title, note: `Quelle: ${String(p.url).slice(0, 500)}`, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['generiert', 'import'], team })
+    if (!card) return 'Das Bild ließ sich nicht ablegen.'
+    boardChanged()
+    return `Im Board abgelegt. Karte: ${card.id}.`
+  } catch (err) {
+    return `Nicht importiert: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
 /** Bildgenerierung im Auftrag eines Teams. Die Antwort geht als kurzer Text an den Agenten zurück. */
 async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<string> {
-  if (!loadSettings(SETTINGS_FILE).images.agentsMayGenerate) return 'Bildgenerierung durch Teams ist in den Einstellungen abgeschaltet.'
+  const st = loadSettings(SETTINGS_FILE)
+  if (!st.images.agentsMayGenerate) return 'Bildgenerierung durch Teams ist in den Einstellungen abgeschaltet.'
+  if (st.images.provider === 'chatgpt-browser' || st.images.provider === 'gemini-browser') {
+    const label = IMAGE_PROVIDERS[st.images.provider]
+    const id = st.images.provider === 'chatgpt-browser' ? 'chatgpt' : 'gemini'
+    return accountsFor(st, team).some((a) => a.id === id)
+      ? `Eingestellt ist ${label}. Erzeuge die Bilder selbst im Browser über die Chrome-Erweiterung und lege sie mit image_import im Board ab.`
+      : `Eingestellt ist ${label}, das Konto ist für dein Team aber nicht verbunden. Sag Thomas, dass er unter Verbindungen das Konto und Chrome für dein Team anschalten muss.`
+  }
   try {
     const job = await images.generate(
       {
@@ -436,6 +584,11 @@ void app.whenReady().then(() => {
         const key = secrets.get('OPENAI_API_KEY')
         return key ? { id: 'openai', run: openaiProvider(key, cfg.openaiModel, (url, init) => net.fetch(String(url), init as RequestInit)) } : 'Für OpenAI fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
       }
+      if (cfg.provider === 'gemini') {
+        const key = secrets.get('GEMINI_API_KEY')
+        return key ? { id: 'gemini', run: geminiProvider(key, cfg.geminiModel, (url, init) => net.fetch(String(url), init as RequestInit)) } : 'Für Gemini fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
+      }
+      if (cfg.provider !== 'chatgpt') return `${IMAGE_PROVIDERS[cfg.provider]} erzeugt keine Bilder direkt, sondern über das Design-Team.`
       return { id: 'chatgpt', run: codexProvider() }
     },
     () => loadSettings(SETTINGS_FILE).images.dailyLimit,
@@ -468,13 +621,35 @@ void app.whenReady().then(() => {
     models: () => loadSettings(SETTINGS_FILE).models,
     orchestratorSystem: (team) => orchestratorSystem(teamDef(team)),
     executorSystem: (team) => {
-      const c = connectorsFor(loadSettings(SETTINGS_FILE), team, env())
-      return executorSystem(teamDef(team), VAULT_DIR, c.labels, skills.indexText(team))
+      const st = loadSettings(SETTINGS_FILE)
+      const c = connectorsFor(st, team, env())
+      const p = activeProject(team, st)
+      const project = p ? { name: p.name, repo: p.repo, path: p.path, flutter: existsSync(join(p.path, 'pubspec.yaml')) } : undefined
+      return executorSystem(teamDef(team), VAULT_DIR, c.labels, skills.indexText(team), { project, accounts: accountsFor(st, team) })
+    },
+    // Vor der ersten Ausführung: Arbeits-Branch im Projekt des Teams anlegen.
+    prepare: async (task) => {
+      const p = projectFor(loadSettings(SETTINGS_FILE).projects, task.team)
+      if (!p) return undefined
+      if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
+      const b = await projects.startBranch(p.path, task.id, p.defaultBranch)
+      return { projectId: p.id, project: p.name, branch: b.branch, note: b.note || undefined }
+    },
+    review: async (task) => {
+      const p = projectOf(task)
+      if (!p) return ''
+      const c = await projects.changes(p.path, p.defaultBranch, 20_000)
+      const list = c.files.map((f) => `${f.path} ${f.untracked ? '(neu, nicht committet)' : f.binary ? '(binär)' : `+${f.added} -${f.removed}`}`).join('\n')
+      return [`Geänderte Dateien im Projekt ${p.name} (Branch ${c.branch}):\n${list || '(keine)'}`, c.uncommitted ? `Nicht committete Änderungen: ${c.uncommitted}` : '', c.diff ? `Diff (gekürzt):\n${c.diff}${c.truncated ? '\n[gekürzt]' : ''}` : ''].filter(Boolean).join('\n\n')
     },
     memoryIndex: (team) => vault.indexText(team),
     noteIds: () => vault.ids(),
     say,
-    onTask: (task) => emit({ team: task.team, type: 'task', task }),
+    onTask: (task) => {
+      // Mit dem Ende der Aufgabe verfallen ihre Freigaben.
+      if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') grants.end(task.team, task.id)
+      emit({ team: task.team, type: 'task', task })
+    },
     attention: (item) => void attention.add(item),
     saveSessionNote: (team, task, note) => {
       const known = new Set(vault.ids())
@@ -497,9 +672,11 @@ void app.whenReady().then(() => {
       otherTeams: TEAMS.filter((t) => t.id !== team).map((t) => `${t.id}: ${t.focus}`).join('\n')
     }),
     learn: (team, _task, j, noteId) => learn(team, j, noteId),
-    getSession: (team) => chat(team).sessionId,
+    // Wechselt der Arbeitsordner (Projekt verbunden oder getrennt), beginnt eine neue Sitzung.
+    getSession: (team) => (chat(team).sessionCwd === executorCwd(team) || (!chat(team).sessionCwd && !activeProject(team)) ? chat(team).sessionId : undefined),
     setSession: (team, id) => {
       chat(team).sessionId = id
+      chat(team).sessionCwd = executorCwd(team)
       saveChat(team)
     }
   })
@@ -537,9 +714,16 @@ void app.whenReady().then(() => {
     const item = attention.resolve(id, action)
     if (!item) return
     if (item.kind === 'freigabe') {
+      const answer = approvals.get(item.id)
+      approvals.delete(item.id)
+      answer?.(action === 'approve' ? 'Freigegeben' : 'Abgelehnt, nicht ausführen')
       const p = permissions.get(item.id)
       permissions.delete(item.id)
-      if (p) workers.get(p.team)?.postMessage({ type: 'permission-reply', permId: p.permId, allow: action === 'allow' } satisfies WorkerRequest)
+      if (p) {
+        // Die Aufgaben-Freigabe gilt nur, solange dieselbe Aufgabe läuft.
+        if (action === 'allow-task' && p.key && p.taskId && pipeline.task(p.team)?.id === p.taskId) grants.grant(p.team, p.taskId, p.key)
+        workers.get(p.team)?.postMessage({ type: 'permission-reply', permId: p.permId, allow: action === 'allow' || (action === 'allow-task' && !!p.key) } satisfies WorkerRequest)
+      }
     } else if ((item.kind === 'eskalation' || item.kind === 'budget') && item.taskId && !busy.has(item.team)) {
       busy.add(item.team)
       void pipeline.resolve(item.taskId, action).finally(() => release(item.team))
@@ -701,13 +885,30 @@ void app.whenReady().then(() => {
   ipcMain.handle('images:list', () => images.jobs())
   ipcMain.handle('images:status', () => {
     const cfg = loadSettings(SETTINGS_FILE).images
-    return { provider: cfg.provider, codexInstalled: hasCodex(), openaiKey: secrets.has('OPENAI_API_KEY'), openaiModel: cfg.openaiModel, usedToday: images.usedToday(), dailyLimit: cfg.dailyLimit, agentsMayGenerate: cfg.agentsMayGenerate, secureStorage: secrets.available() }
+    const st = loadSettings(SETTINGS_FILE)
+    return {
+      provider: cfg.provider,
+      codexInstalled: hasCodex(),
+      openaiKey: secrets.has('OPENAI_API_KEY'),
+      openaiModel: cfg.openaiModel,
+      geminiKey: secrets.has('GEMINI_API_KEY'),
+      geminiModel: cfg.geminiModel,
+      browser: { 'chatgpt-browser': browserImageBlocker(st, 'chatgpt'), 'gemini-browser': browserImageBlocker(st, 'gemini') },
+      usedToday: images.usedToday(),
+      dailyLimit: cfg.dailyLimit,
+      agentsMayGenerate: cfg.agentsMayGenerate,
+      secureStorage: secrets.available()
+    }
   })
   ipcMain.handle('images:settings', (_e, patch: unknown) => {
     const p = patch as { provider?: unknown; dailyLimit?: unknown; agentsMayGenerate?: unknown } | null
     if (!p) return
     const st = loadSettings(SETTINGS_FILE)
-    if (p.provider === 'chatgpt' || p.provider === 'openai') st.images.provider = p.provider
+    if (typeof p.provider === 'string' && p.provider in IMAGE_PROVIDERS) {
+      const id = p.provider as ImageProviderId
+      // Browser-Anbieter nur, wenn Konto und Chrome für das Design-Team an sind.
+      if (id === 'chatgpt-browser' || id === 'gemini-browser' ? !browserImageBlocker(st, id === 'chatgpt-browser' ? 'chatgpt' : 'gemini') : true) st.images.provider = id
+    }
     if (typeof p.dailyLimit === 'number' && Number.isFinite(p.dailyLimit)) st.images.dailyLimit = Math.min(500, Math.max(1, Math.round(p.dailyLimit)))
     if (typeof p.agentsMayGenerate === 'boolean') st.images.agentsMayGenerate = p.agentsMayGenerate
     saveSettings(SETTINGS_FILE, st)
@@ -716,7 +917,19 @@ void app.whenReady().then(() => {
   ipcMain.handle('images:generate', (_e, req: unknown) => {
     const r = req as { prompt?: unknown; ratio?: unknown; count?: unknown; refCards?: unknown; category?: unknown } | null
     if (!r || typeof r.prompt !== 'string' || !r.prompt.trim()) return 'Bitte beschreibe, was entstehen soll.'
-    if (loadSettings(SETTINGS_FILE).images.provider === 'openai' && !secrets.has('OPENAI_API_KEY')) return 'Für OpenAI fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
+    const st = loadSettings(SETTINGS_FILE)
+    const provider = st.images.provider
+    if (provider === 'openai' && !secrets.has('OPENAI_API_KEY')) return 'Für OpenAI fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
+    if (provider === 'gemini' && !secrets.has('GEMINI_API_KEY')) return 'Für Gemini fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
+    if (provider === 'chatgpt-browser' || provider === 'gemini-browser') {
+      const blocker = browserImageBlocker(st, provider === 'chatgpt-browser' ? 'chatgpt' : 'gemini')
+      if (blocker) return blocker
+      if (busy.has('design')) return 'Das Design-Team arbeitet gerade an einer anderen Aufgabe. Versuch es gleich noch einmal.'
+      const refCards = Array.isArray(r.refCards) ? r.refCards.filter((x): x is string => typeof x === 'string' && !!board.card(x)).slice(0, 4) : []
+      const count = typeof r.count === 'number' ? Math.min(4, Math.max(1, Math.round(r.count))) : 1
+      void send('design', browserImageTask(provider, { prompt: r.prompt.trim().slice(0, 4000), ratio: typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1', count, refCards, category: CATEGORIES.find((c) => c === r.category) ?? 'Content' }))
+      return ''
+    }
     if (images.usedToday() + (typeof r.count === 'number' ? r.count : 1) > loadSettings(SETTINGS_FILE).images.dailyLimit) return 'Das Tageslimit ist erreicht. Du kannst es unter Verbindungen ändern.'
     void images
       .generate({ prompt: r.prompt, ratio: (typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1') as Ratio, count: typeof r.count === 'number' ? r.count : 1, refCards: Array.isArray(r.refCards) ? r.refCards.filter((x): x is string => typeof x === 'string').slice(0, 4) : [], category: CATEGORIES.find((c) => c === r.category) ?? 'Content' }, 'du')
@@ -725,6 +938,112 @@ void app.whenReady().then(() => {
     return ''
   })
   ipcMain.handle('settings:open', () => shell.openPath(SETTINGS_FILE))
+
+  // Projekte: Klonen, lokale Ordner, Teams. Trennen löscht nie etwas auf der Platte.
+  ipcMain.handle('projects:list', () => projectInfos())
+  ipcMain.handle('projects:connectRepo', async (_e, repo: unknown) => {
+    if (typeof repo !== 'string') return 'Gib das Repo als owner/name an.'
+    try {
+      return addProject(await projects.connectRepo(repo, githubToken()))
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+  })
+  ipcMain.handle('projects:connectFolder', async () => {
+    if (!win) return ''
+    const pick = await dialog.showOpenDialog(win, { title: 'Lokalen Klon wählen', properties: ['openDirectory'] })
+    const dir = pick.filePaths[0]
+    if (pick.canceled || !dir) return ''
+    try {
+      return addProject(await projects.connectFolder(dir))
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+  })
+  ipcMain.handle('projects:update', (_e, id: unknown, patch: unknown) => {
+    const st = loadSettings(SETTINGS_FILE)
+    const p = st.projects.find((x) => x.id === id)
+    const teams = (patch as { teams?: unknown } | null)?.teams
+    if (!p || !Array.isArray(teams)) return
+    p.teams = teams.filter(isTeam)
+    saveSettings(SETTINGS_FILE, st)
+  })
+  ipcMain.handle('projects:remove', (_e, id: unknown) => {
+    const st = loadSettings(SETTINGS_FILE)
+    st.projects = st.projects.filter((x) => x.id !== id)
+    saveSettings(SETTINGS_FILE, st)
+  })
+  ipcMain.handle('task:changes', async (_e, team: unknown): Promise<TaskChanges | null> => {
+    if (!isTeam(team)) return null
+    const task = pipeline.task(team)
+    if (!task?.workspace) return null
+    const p = projectOf(task)
+    const s0 = shipped.get(task.id) ?? { pushed: false }
+    const base: TaskChanges = { project: task.workspace.project, branch: task.workspace.branch, base: p?.defaultBranch ?? '', note: task.workspace.note, files: [], diff: '', truncated: false, uncommitted: 0, approved: task.status === 'freigegeben', pushed: s0.pushed, prUrl: s0.prUrl, tokenSet: !!githubToken(), repo: p?.repo }
+    if (!p || !existsSync(p.path)) return { ...base, error: 'Das Projekt ist nicht mehr verbunden oder der Ordner fehlt.' }
+    try {
+      const c = await projects.changes(p.path, p.defaultBranch)
+      return { ...base, branch: c.branch, files: c.files, diff: c.diff, truncated: c.truncated, uncommitted: c.uncommitted }
+    } catch (err) {
+      return { ...base, error: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  // Push und Pull Request löst nur der Nutzer aus, nie ein Agent.
+  ipcMain.handle('task:push', async (_e, team: unknown) => {
+    if (!isTeam(team)) return 'Unbekanntes Team.'
+    const task = pipeline.task(team)
+    const p = projectOf(task)
+    if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
+    if (task.status !== 'freigegeben') return 'Gepusht wird erst nach der Freigabe der Aufgabe.'
+    if (busy.has(team)) return 'Das Team arbeitet noch.'
+    try {
+      const st = await projects.status(p.path)
+      if (st.branch !== task.workspace.branch) return `Im Projekt ist ${st.branch} ausgecheckt, nicht der Arbeits-Branch ${task.workspace.branch}.`
+      await projects.push(p.path, githubToken(), p.defaultBranch)
+      shipped.set(task.id, { ...shipped.get(task.id), pushed: true })
+      return ''
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+  })
+  ipcMain.handle('task:pullRequest', async (_e, team: unknown) => {
+    if (!isTeam(team)) return 'Unbekanntes Team.'
+    const task = pipeline.task(team)
+    const p = projectOf(task)
+    const done = task && shipped.get(task.id)
+    if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
+    if (!done?.pushed) return 'Erst pushen, dann den Pull Request erstellen.'
+    if (!p.repo) return 'Dieses Projekt liegt nicht auf GitHub. Einen Pull Request gibt es nur für GitHub-Repos.'
+    const token = githubToken()
+    if (!token) return 'Für den Pull Request fehlt das GitHub-Token. Trag es unter Verbindungen ein.'
+    if (done.prUrl) {
+      void shell.openExternal(done.prUrl)
+      return ''
+    }
+    try {
+      const title = task.text.split('\n')[0].slice(0, 72)
+      const body = [`Aufgabe an das ${teamDef(team).name}-Team in BaxOS:`, task.text.slice(0, 2000), '', 'Ergebnis:', (task.result ?? '').slice(0, 6000)].join('\n')
+      const url = await pullRequest(p.repo, token, task.workspace.branch, p.defaultBranch, title, body, (u, init) => net.fetch(u, init))
+      shipped.set(task.id, { pushed: true, prUrl: url })
+      if (/^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
+      return ''
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+  })
+  ipcMain.handle('accounts:list', () => accountInfos(loadSettings(SETTINGS_FILE)))
+  ipcMain.handle('accounts:update', (_e, id: unknown, patch: unknown) => {
+    if (!ACCOUNT_IDS.includes(id as AccountId)) return
+    const st = loadSettings(SETTINGS_FILE)
+    const a = st.accounts[id as AccountId]
+    const p = patch as { enabled?: unknown; handle?: unknown; teams?: unknown } | null
+    if (!p) return
+    if (typeof p.enabled === 'boolean') a.enabled = p.enabled
+    if (typeof p.handle === 'string') a.handle = p.handle.trim().slice(0, 120)
+    if (Array.isArray(p.teams)) a.teams = p.teams.filter(isTeam)
+    saveSettings(SETTINGS_FILE, st)
+    win?.webContents.send('images:changed')
+  })
 
   buildMenu()
   createWindow()

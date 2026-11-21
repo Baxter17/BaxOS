@@ -59,6 +59,8 @@ export interface Task {
   budget: number
   createdAt: string
   workflowId?: string
+  /** Bei Aufgaben in einem verbundenen Projekt: Projekt und Arbeits-Branch. */
+  workspace?: { projectId: string; project: string; branch: string; note?: string }
 }
 
 export type AttentionKind = 'rueckfrage' | 'eskalation' | 'budget' | 'freigabe' | 'fehler'
@@ -183,9 +185,65 @@ export interface ConnectorInfo {
   ready: boolean
 }
 
+export interface Project {
+  id: string
+  name: string
+  /** owner/name auf GitHub, fehlt bei lokalen Ordnern ohne GitHub-Remote. */
+  repo?: string
+  path: string
+  teams: TeamId[]
+  defaultBranch: string
+}
+
+export interface ProjectInfo extends Project {
+  exists: boolean
+  branch: string
+  clean: boolean
+  dirty: number
+  error?: string
+  /** Teams, für die ein früheres Projekt gilt und dieses deshalb nicht. */
+  shadowed: TeamId[]
+}
+
+export interface TaskChanges {
+  project: string
+  repo?: string
+  branch: string
+  base: string
+  note?: string
+  files: { path: string; added: number; removed: number; binary?: boolean; untracked?: boolean; sensitive?: boolean }[]
+  diff: string
+  truncated: boolean
+  uncommitted: number
+  /** Push und Pull Request erst nach der Freigabe der Aufgabe. */
+  approved: boolean
+  pushed: boolean
+  prUrl?: string
+  tokenSet: boolean
+  error?: string
+}
+
+export const ACCOUNT_IDS = ['instagram', 'tiktok', 'youtube', 'chatgpt', 'gemini'] as const
+export type AccountId = (typeof ACCOUNT_IDS)[number]
+
+export interface Account {
+  label: string
+  /** Profilname oder Adresse, nur als Hinweis für die Agents. */
+  handle: string
+  enabled: boolean
+  teams: TeamId[]
+}
+
+export interface AccountInfo extends Account {
+  id: AccountId
+  /** false = Chrome-Verbindung aus, das Konto wirkt nicht. */
+  chrome: boolean
+}
+
 export const RATIOS = { '9:16': '864x1536', '1:1': '1024x1024', '16:9': '1536x864', '4:5': '1024x1280', '3:2': '1536x1024' } as const
 export type Ratio = keyof typeof RATIOS
-export type ImageProviderId = 'chatgpt' | 'openai'
+export type ImageProviderId = 'chatgpt' | 'openai' | 'gemini' | 'chatgpt-browser' | 'gemini-browser'
+export const IMAGE_PROVIDERS: Record<ImageProviderId, string> = { chatgpt: 'ChatGPT-Abo', openai: 'OpenAI-API', gemini: 'Gemini-API', 'chatgpt-browser': 'ChatGPT im Browser', 'gemini-browser': 'Gemini im Browser' }
 
 export interface ImageJob {
   id: string
@@ -206,6 +264,10 @@ export interface ImageStatus {
   codexInstalled: boolean
   openaiKey: boolean
   openaiModel: string
+  geminiKey: boolean
+  geminiModel: string
+  /** Browser-Anbieter: leer = wählbar, sonst der Satz, was fehlt. */
+  browser: { 'chatgpt-browser': string; 'gemini-browser': string }
   usedToday: number
   dailyLimit: number
   agentsMayGenerate: boolean
@@ -312,6 +374,17 @@ export interface BaxApi {
   saveMotion(board: MotionBoard): Promise<void>
   removeMotion(id: string): Promise<void>
   runMotion(id: string, team: TeamId): Promise<string>
+  projects(): Promise<ProjectInfo[]>
+  /** Gibt eine Fehlermeldung zurück oder ''. */
+  connectRepo(repo: string): Promise<string>
+  connectFolder(): Promise<string>
+  updateProject(id: string, patch: { teams: TeamId[] }): Promise<void>
+  removeProject(id: string): Promise<void>
+  taskChanges(team: TeamId): Promise<TaskChanges | null>
+  pushTask(team: TeamId): Promise<string>
+  pullRequest(team: TeamId): Promise<string>
+  accounts(): Promise<AccountInfo[]>
+  updateAccount(id: AccountId, patch: { enabled?: boolean; handle?: string; teams?: TeamId[] }): Promise<void>
 }
 
 /** Nachrichten zwischen Main-Prozess und Agent-Worker. */
@@ -330,8 +403,12 @@ export interface RunRequest {
   stream: boolean
   mcpServers?: Record<string, unknown>
   extraArgs?: Record<string, string | null>
-  /** Regex-Quelle: MCP-Werkzeuge mit passendem Namen laufen ohne Rückfrage. */
-  autoAllow?: string
+  /** Regex-Quelle je MCP-Server: Werkzeuge mit passendem Namen laufen ohne Rückfrage. */
+  autoAllow?: Record<string, string>
+  /** Lese-Liste der Chrome-Erweiterung (Regex-Quelle). Alles andere dort braucht eine Freigabe. */
+  chromeAllow?: string
+  /** Rechte für eingebaute Werkzeuge (Read, Glob, Grep, Edit, Write, Bash). */
+  roots?: { read: string[]; write: string[] }
   /** true = der Lauf bekommt die BaxOS-Werkzeuge für Board und Artifacts. */
   boardTools?: boolean
   extraDirs?: string[]
@@ -341,7 +418,7 @@ export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permissio
 
 export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
-  | { type: 'permission'; runId: string; permId: string; tool: string; input: string }
+  | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[] }
   | { type: 'error'; runId: string; message: string }

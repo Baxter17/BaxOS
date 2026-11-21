@@ -1,6 +1,7 @@
 import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { RunRequest, WorkerEvent, WorkerRequest } from '../shared/types'
+import { agentEnv, toolVerdict, type Roots } from './policy'
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
 const port = (process as unknown as { parentPort: { on(e: 'message', cb: (m: { data: WorkerRequest }) => void): void; postMessage(m: WorkerEvent): void } }).parentPort
@@ -30,17 +31,35 @@ function boardServer(runId: string): Options['mcpServers'] {
         tool('board_add', 'Legt eine Referenz im Board ab (Text oder Link).', { titel: z.string(), art: z.enum(['text', 'url']), inhalt: z.string().describe('Text oder URL'), kategorie, tags: z.array(z.string()).max(6).optional() }, call('board_add')),
         tool('artifact_save', 'Speichert ein Arbeitsergebnis als Artifact (HTML-Seite, Markdown oder Text). Es erscheint als Tab und als Karte im Board.', { titel: z.string(), art: z.enum(['html', 'markdown', 'text']), inhalt: z.string(), kategorie }, call('artifact_save')),
         tool('image_generate', 'Erzeugt 1 bis 4 Bilder über den Bilddienst von Thomas und legt sie im Referenz-Board ab. Dauert etwa eine Minute pro Bild. Nur nutzen, wenn der Auftrag Bilder verlangt.', { prompt: z.string().describe('Genaue Bildbeschreibung: Motiv, Stil, Licht, Text im Bild'), format: z.enum(['9:16', '1:1', '16:9', '4:5', '3:2']), anzahl: z.number().int().min(1).max(4), kategorie, referenzKarten: z.array(z.string()).max(4).optional().describe('IDs von Bild-Karten aus dem Board als Vorlage') }, call('image_generate')),
-        tool('artifact_update', 'Speichert eine neue Version eines vorhandenen Artifacts. Frühere Versionen bleiben erhalten.', { id: z.string(), inhalt: z.string() }, call('artifact_update'))
+        tool('artifact_update', 'Speichert eine neue Version eines vorhandenen Artifacts. Frühere Versionen bleiben erhalten.', { id: z.string(), inhalt: z.string() }, call('artifact_update')),
+        // Dies ist eine Regel für den Agenten, keine Schranke: ein Agent, der sie übergeht, wird hier
+        // nicht aufgehalten. Die harte Schranke für Browser-Aktionen ist die Chrome-Freigabe in canUseTool.
+        tool('ask_approval', 'Fragt Thomas vor dem Veröffentlichen, Senden, Löschen oder Kaufen um Freigabe und wartet auf seine Antwort. Führe die Aktion nur aus, wenn „Freigegeben“ zurückkommt.', { aktion: z.string().max(200).describe('Was genau passieren soll, z. B. „Reel auf Instagram veröffentlichen“'), inhalt: z.string().max(8000).describe('Der vollständige Inhalt im Klartext: Text, Ziel, Konto, Betrag') }, call('ask_approval')),
+        tool('image_import', 'Holt ein Bild von einer https-Adresse ins Referenz-Board, z. B. ein in ChatGPT oder Gemini erzeugtes Bild. Nur PNG, JPEG, WebP oder GIF bis 25 MB.', { url: z.string().url(), titel: z.string().max(120), kategorie }, call('image_import'))
       ]
     })
   }
 }
 
+/** Fragt den Main-Prozess. Er führt die Freigaben für die laufende Aufgabe und den Master. */
+function askMain(runId: string, ev: { tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string }): Promise<boolean> {
+  const permId = `${runId}-${pending.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
+  return new Promise<boolean>((resolve) => {
+    pending.set(permId, resolve)
+    port.postMessage({ type: 'permission', runId, permId, ...ev })
+  })
+}
+
+const BUILTIN = new Set(['Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', 'Bash', 'NotebookEdit'])
+
 async function run(req: RunRequest): Promise<void> {
   const { runId } = req
   abort = new AbortController()
   let text = ''
-  const autoAllow = req.autoAllow ? new RegExp(req.autoAllow, 'i') : null
+  const byServer = Object.fromEntries(Object.entries(req.autoAllow ?? {}).map(([k, v]) => [k, new RegExp(v, 'i')]))
+  const chromeAllow = req.chromeAllow ? new RegExp(req.chromeAllow, 'i') : null
+  // Ohne Angaben darf ein Lauf nur in seinem Arbeitsordner und im Vault lesen.
+  const roots: Roots = { cwd: req.cwd, read: req.roots?.read ?? [req.cwd, req.vaultDir], write: req.roots?.write ?? [] }
   try {
     const options: Options = {
       model: req.model,
@@ -48,7 +67,8 @@ async function run(req: RunRequest): Promise<void> {
       cwd: req.cwd,
       additionalDirectories: [req.vaultDir, ...(req.extraDirs ?? [])],
       tools: req.tools,
-      allowedTools: req.boardTools ? [...req.tools, 'mcp__baxos'] : req.tools,
+      // Eingebaute Werkzeuge stehen bewusst nicht hier: jeder Aufruf geht durch policy.ts.
+      allowedTools: req.boardTools ? ['mcp__baxos'] : [],
       permissionMode: 'default',
       settingSources: [],
       maxTurns: req.maxTurns,
@@ -57,18 +77,53 @@ async function run(req: RunRequest): Promise<void> {
       resume: req.sessionId,
       mcpServers: { ...(req.mcpServers as Options['mcpServers']), ...(req.boardTools ? boardServer(runId) : {}) },
       extraArgs: req.extraArgs,
-      // Eingebaute Lesewerkzeuge sind vorab erlaubt. Alles andere landet hier:
-      // lesende Connector-Werkzeuge laufen durch, schreibende brauchen eine Freigabe im Master.
+      // Ersetzt die Umgebung des Claude-Code-Prozesses vollständig: ohne Zugangsdaten anderer Dienste.
+      env: agentEnv(process.env),
+      // Claude Code erlaubt manches Lesen im Arbeitsordner von sich aus, ohne canUseTool zu fragen.
+      // Der Hook läuft vor jeder Rechteprüfung, so greift policy.ts auch dort.
+      hooks: {
+        PreToolUse: [
+          {
+            onFailure: 'block',
+            hooks: [
+              async (input) => {
+                if (input.hook_event_name !== 'PreToolUse' || !BUILTIN.has(input.tool_name)) return {}
+                const d = toolVerdict(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, roots)
+                if (d.verdict === 'allow') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } }
+                if (d.verdict === 'deny') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `BaxOS: ${d.reason}` } }
+                return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: d.reason } }
+              }
+            ]
+          }
+        ]
+      },
+      // Alles, was nicht vorab erlaubt ist, landet hier. Eingebaute Werkzeuge prüft policy.ts erneut,
+      // lesende Connector-Werkzeuge laufen durch, alles andere braucht eine Freigabe im Master.
       canUseTool: async (toolName, input) => {
-        if (toolName.startsWith('mcp__baxos__')) return { behavior: 'allow', updatedInput: input }
-        if (!toolName.startsWith('mcp__')) return { behavior: 'deny', message: 'In BaxOS nicht freigegeben.' }
-        if (autoAllow?.test(toolName.split('__').slice(2).join('__'))) return { behavior: 'allow', updatedInput: input }
-        const permId = `${runId}-${pending.size}-${Date.now()}`
-        const allow = await new Promise<boolean>((resolve) => {
-          pending.set(permId, resolve)
-          port.postMessage({ type: 'permission', runId, permId, tool: toolName, input: JSON.stringify(input).slice(0, 600) })
-        })
-        return allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: 'Von Thomas abgelehnt.' }
+        const allowed = { behavior: 'allow' as const, updatedInput: input }
+        const denied = (message: string): { behavior: 'deny'; message: string } => ({ behavior: 'deny', message })
+        if (toolName.startsWith('mcp__baxos__')) return allowed
+        if (BUILTIN.has(toolName)) {
+          if (!req.tools.includes(toolName)) return denied('In BaxOS nicht freigegeben.')
+          const d = toolVerdict(toolName, input, roots)
+          if (d.verdict === 'allow') return allowed
+          if (d.verdict === 'deny') return denied(`BaxOS: ${d.reason}`)
+          const command = typeof input.command === 'string' ? input.command : JSON.stringify(input)
+          const ok = await askMain(runId, { tool: toolName, input: command.slice(0, 4000), kind: 'bash', key: `bash:${command}${input.run_in_background === true ? ' &' : ''}`, reason: d.reason })
+          return ok ? allowed : denied('Von Thomas abgelehnt.')
+        }
+        if (!toolName.startsWith('mcp__')) return denied('In BaxOS nicht freigegeben.')
+        const [, server = '', ...rest] = toolName.split('__')
+        const name = rest.join('__')
+        // Chrome: nur die Lese-Liste läuft durch. Alles andere kann für die Aufgabe freigegeben werden.
+        if (server.toLowerCase().includes('chrome')) {
+          if (chromeAllow?.test(name)) return allowed
+          const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'chrome', key: `chrome:${server}` })
+          return ok ? allowed : denied('Von Thomas abgelehnt.')
+        }
+        if (byServer[server]?.test(name)) return allowed
+        const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'mcp', key: `mcp:${toolName}` })
+        return ok ? allowed : denied('Von Thomas abgelehnt.')
       }
     }
     for await (const msg of query({ prompt: req.prompt, options })) {

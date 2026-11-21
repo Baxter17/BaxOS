@@ -88,7 +88,17 @@ const api: BaxApi = {
   motion: () => ipcRenderer.invoke('motion:list'),
   saveMotion: (board) => ipcRenderer.invoke('motion:save', board),
   removeMotion: (id) => ipcRenderer.invoke('motion:remove', id),
-  runMotion: (id, team) => ipcRenderer.invoke('motion:run', id, team)
+  runMotion: (id, team) => ipcRenderer.invoke('motion:run', id, team),
+  projects: () => ipcRenderer.invoke('projects:list'),
+  connectRepo: (repo) => ipcRenderer.invoke('projects:connectRepo', repo),
+  connectFolder: () => ipcRenderer.invoke('projects:connectFolder'),
+  updateProject: (id, patch) => ipcRenderer.invoke('projects:update', id, patch),
+  removeProject: (id) => ipcRenderer.invoke('projects:remove', id),
+  taskChanges: (team) => ipcRenderer.invoke('task:changes', team),
+  pushTask: (team) => ipcRenderer.invoke('task:push', team),
+  pullRequest: (team) => ipcRenderer.invoke('task:pullRequest', team),
+  accounts: () => ipcRenderer.invoke('accounts:list'),
+  updateAccount: (id, patch) => ipcRenderer.invoke('accounts:update', id, patch)
 }
 
 contextBridge.exposeInMainWorld('bax', api)

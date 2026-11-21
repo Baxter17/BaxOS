@@ -42,6 +42,10 @@ export interface PipelineDeps {
   learn(team: TeamId, task: Task, result: Record<string, unknown>, noteId: string | null): void
   getSession(team: TeamId): string | undefined
   setSession(team: TeamId, id: string | undefined): void
+  /** Vor der ersten Ausführung: Projekt der Aufgabe vorbereiten (Arbeits-Branch). Ohne Projekt undefined. */
+  prepare?(task: Task): Promise<Task['workspace'] | undefined>
+  /** Bei Projekt-Aufgaben: Dateiliste und gekürzter Diff für den Analyzer. */
+  review?(task: Task): Promise<string>
 }
 
 /** Token-Budget je Komplexitätsstufe (Eingabe plus Ausgabe, ohne Cache-Treffer). */
@@ -157,13 +161,20 @@ export class Pipeline {
   /** Ausführen und prüfen, bis freigegeben oder eine Abbruchgrenze greift. */
   private async loop(task: Task): Promise<void> {
     const plan = task.plan!
+    if (task.attempts === 0 && !task.workspace && this.d.prepare) {
+      const ws = await this.d.prepare(task)
+      if (ws) {
+        this.update(task, { workspace: ws })
+        this.d.say(task.team, 'note', 'Master', ws.note ? ws.note : `Arbeits-Branch ${ws.branch} im Projekt ${ws.project}.`)
+      }
+    }
     for (;;) {
       this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1 })
       const exec = await this.step(task, {
         role: 'executor',
         model: task.model!,
         system: this.d.executorSystem(task.team),
-        prompt: executorPrompt(plan, task.verdict?.verletzt),
+        prompt: executorPrompt(plan, task.verdict?.verletzt, task.workspace),
         tools: true,
         resume: this.d.getSession(task.team),
         stream: true
@@ -171,7 +182,9 @@ export class Pipeline {
       this.d.setSession(task.team, exec.sessionId)
       this.update(task, { result: exec.text, status: 'pruefung' })
 
-      const checked = await this.step(task, { role: 'analyzer', model: this.d.models().analyzer, system: ANALYZER_SYSTEM, prompt: analyzerPrompt(plan, exec.text), tools: false, stream: false })
+      // Bei Projekt-Aufgaben sieht der Analyzer, was sich im Code wirklich geändert hat.
+      const changes = task.workspace && this.d.review ? await this.d.review(task).catch((e: unknown) => `Änderungen konnten nicht gelesen werden: ${e instanceof Error ? e.message : String(e)}`) : ''
+      const checked = await this.step(task, { role: 'analyzer', model: this.d.models().analyzer, system: ANALYZER_SYSTEM, prompt: analyzerPrompt(plan, exec.text, changes), tools: false, stream: false })
       const verdict = parseVerdict(checked.text)
       const fp = fingerprint(verdict)
       const repeated = !verdict.pass && fp === task.lastFingerprint

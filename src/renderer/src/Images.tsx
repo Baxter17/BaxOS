@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUp, X } from 'lucide-react'
 import { AutoTextarea, IconButton, teamName } from './ui'
-import { CATEGORIES, RATIOS, type Card, type Category, type ImageJob, type ImageStatus, type Ratio } from '../../shared/types'
+import { CATEGORIES, IMAGE_PROVIDERS, RATIOS, type Card, type Category, type ImageJob, type ImageStatus, type Ratio } from '../../shared/types'
 
 const RATIO_LIST = Object.keys(RATIOS) as Ratio[]
 const aspect = (r: Ratio): string => r.replace(':', ' / ')
@@ -17,6 +17,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
   const [category, setCategory] = useState<Category>('Content')
   const [refs, setRefs] = useState<string[]>([])
   const [msg, setMsg] = useState('')
+  const [info, setInfo] = useState('')
   const [sending, setSending] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
 
@@ -38,6 +39,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
       .then(
         (err) => {
           setMsg(err)
+          setInfo(!err && browser ? 'An das Design-Team übergeben. Es erzeugt die Bilder im Browser, die Ergebnisse landen im Referenz-Board' : '')
           if (!err) setPrompt('')
         },
         () => setMsg('Der Auftrag konnte nicht gestartet werden. Versuch es noch einmal.')
@@ -47,8 +49,20 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
         input.current?.focus()
       })
   }
-  const provider = status?.provider === 'openai' ? 'OpenAI-API' : 'ChatGPT-Abo'
-  const notReady = status && ((status.provider === 'chatgpt' && !status.codexInstalled) || (status.provider === 'openai' && !status.openaiKey))
+  const provider = IMAGE_PROVIDERS[status?.provider ?? 'chatgpt']
+  const browser = status?.provider === 'chatgpt-browser' || status?.provider === 'gemini-browser'
+  const notReadyText = !status
+    ? ''
+    : status.provider === 'chatgpt' && !status.codexInstalled
+      ? 'Die Codex-CLI wurde auf diesem Rechner nicht gefunden. Sie wird für Bilder über das ChatGPT-Abo gebraucht.'
+      : status.provider === 'openai' && !status.openaiKey
+        ? 'Für OpenAI fehlt der API-Schlüssel. Trag ihn unter Verbindungen ein.'
+        : status.provider === 'gemini' && !status.geminiKey
+          ? 'Für Gemini fehlt der API-Schlüssel. Trag ihn unter Verbindungen ein.'
+          : status.provider === 'chatgpt-browser' || status.provider === 'gemini-browser'
+            ? status.browser[status.provider]
+            : ''
+  const notReady = !!notReadyText
 
   return (
     <div className={jobs.length ? 'studio' : 'studio empty'}>
@@ -111,10 +125,15 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
       </form>
       {(msg || notReady) && (
         <p className="studio-note error-text" role="alert">
-          {msg || (status?.provider === 'chatgpt' ? 'Die Codex-CLI wurde auf diesem Rechner nicht gefunden. Sie wird für Bilder über das ChatGPT-Abo gebraucht.' : 'Für OpenAI fehlt der API-Schlüssel. Trag ihn unter Verbindungen ein.')}{' '}
+          {msg || notReadyText}{' '}
           <button className="keep" onClick={onOpenConnections}>
             Zu den Verbindungen
           </button>
+        </p>
+      )}
+      {info && !msg && (
+        <p className="studio-note muted" role="status">
+          {info}
         </p>
       )}
       {status && (
@@ -131,7 +150,7 @@ export function Images({ onOpenConnections }: { onOpenConnections: () => void })
                   {j.prompt}
                 </span>
                 <span className="muted">
-                  {j.ratio} · {j.provider === 'openai' ? 'OpenAI-API' : 'ChatGPT-Abo'} · {who(j.source)}
+                  {j.ratio} · {IMAGE_PROVIDERS[j.provider] ?? j.provider} · {who(j.source)}
                 </span>
               </div>
               {j.error && (
