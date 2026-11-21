@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { isObject, readJson, writeJson } from './store'
 import { chatIdFromUrl, chatUrl, isMarkColor, type ChatMark } from '../shared/chatmarks'
 import type { MotionBoard, Plan, Suggestion, TeamId, Workflow } from '../shared/types'
+import { fillPlaceholders, placeholdersOf, type Generalized } from '../shared/placeholders'
 
 interface Store {
   workflows: Workflow[]
@@ -12,6 +13,17 @@ interface Store {
 }
 
 export const MAX_SUGGESTIONS_PER_DAY = 5
+
+/** Auftrag an Haiku beim Speichern eines Workflows: einmalige Angaben durch Platzhalter ersetzen. */
+export const GENERALIZE_SYSTEM = [
+  'Du machst aus dem Auftrag einer erledigten Aufgabe eine wiederverwendbare Vorlage für BaxOS.',
+  'Ersetze die einmaligen Angaben (Thema, Name, Datei, Datum, Zahl, Link, Produkt) durch Platzhalter in doppelten geschweiften Klammern.',
+  'Die wichtigste wechselnde Angabe heißt immer {{eingabe}}. Nur wenn nötig, höchstens drei weitere mit kurzen deutschen Namen in Kleinbuchstaben, zum Beispiel {{zielgruppe}} oder {{frist}}.',
+  'Alles andere bleibt Wort für Wort gleich. Erfinde nichts dazu und lass nichts weg.',
+  'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
+  '{"auftrag": string, "kriterien": string[]}',
+  'kriterien: dieselben Kriterien in derselben Reihenfolge, nur mit denselben Platzhaltern.'
+].join('\n')
 export const MUTE_AFTER = 3
 
 /** Workflows, Vorschläge zwischen Teams und Motion-Boards in einer Datei. */
@@ -22,24 +34,38 @@ export class Library {
     private readonly file: string,
     private readonly now: () => Date = () => new Date()
   ) {
-    if (existsSync(file)) {
-      try {
-        this.s = { ...this.s, ...(JSON.parse(readFileSync(file, 'utf8')) as Partial<Store>) }
-      } catch {
-        // beschädigte Datei: leer starten
-      }
-    }
+    // Beschädigte Datei: wird gesichert, leer starten.
+    this.s = { ...this.s, ...readJson<Partial<Store>>(file, {}, { valid: (v): v is Partial<Store> => isObject(v) }) }
   }
 
   private save(): void {
-    writeFileSync(this.file, JSON.stringify(this.s, null, 2), 'utf8')
+    writeJson(this.file, this.s)
   }
   private id(): string {
     return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
   }
 
   workflows(): Workflow[] {
-    return [...this.s.workflows].reverse()
+    return [...this.s.workflows].reverse().map((w) => ({ ...w, platzhalter: placeholdersOf(w) }))
+  }
+
+  /** Ersetzt Auftrag und Kriterien durch die verallgemeinerte Fassung. false, wenn der Workflow fehlt. */
+  generalizeWorkflow(id: string, g: Generalized): boolean {
+    const w = this.s.workflows.find((x) => x.id === id)
+    if (!w) return false
+    w.auftrag = g.auftrag
+    w.kriterien = g.kriterien
+    this.save()
+    return true
+  }
+
+  /** Erfasst, ob eine Aufgabe aus diesem Workflow die Prüfung bestanden hat. */
+  recordWorkflowOutcome(id: string, passed: boolean): void {
+    const w = this.s.workflows.find((x) => x.id === id)
+    if (!w) return
+    const o = w.outcome ?? { runs: 0, passed: 0 }
+    w.outcome = { runs: o.runs + 1, passed: o.passed + (passed ? 1 : 0) }
+    this.save()
   }
 
   /** Speichert den Plan einer Aufgabe als team-neutralen Workflow. */
@@ -50,14 +76,19 @@ export class Library {
     return w
   }
 
-  /** Fertiger Plan für einen Lauf: Vorlage plus neue Eingabe. Spart den Planungsschritt. */
-  planFor(id: string, input: string): { workflow: Workflow; plan: Plan } | null {
+  /**
+   * Fertiger Plan für einen Lauf: Vorlage plus neue Eingabe. Spart den Planungsschritt.
+   * input ist der Text für {{eingabe}} oder ein Wert je Platzhalter. Hat die Vorlage keine Platzhalter, wird die Eingabe angehängt.
+   */
+  planFor(id: string, input: string | Record<string, string>): { workflow: Workflow; plan: Plan } | null {
     const w = this.s.workflows.find((x) => x.id === id)
     if (!w) return null
     w.runs += 1
     this.save()
-    const extra = input.trim() ? `\n\nEingabe für diesen Lauf:\n${input.trim()}` : ''
-    return { workflow: w, plan: { komplexitaet: w.komplexitaet, modell: w.modell, kriterien: w.kriterien, auftrag: `Wende dieses bewährte Vorgehen an:\n${w.auftrag}${extra}` } }
+    const values = typeof input === 'string' ? { eingabe: input } : input
+    const filled = fillPlaceholders(w, values)
+    const rest = filled.unused.length ? `\n\nEingabe für diesen Lauf:\n${filled.unused.join('\n')}` : ''
+    return { workflow: w, plan: { komplexitaet: w.komplexitaet, modell: w.modell, kriterien: filled.kriterien, auftrag: `Wende dieses bewährte Vorgehen an:\n${filled.auftrag}${rest}` } }
   }
 
   removeWorkflow(id: string): void {
@@ -73,13 +104,33 @@ export class Library {
     return `${s.kind}:${s.fromTeam}>${s.toTeam}`
   }
 
+  /**
+   * Skill-Vorschlag für das eigene Team (neuer Skill oder Änderung), entstanden aus einer Aufgabe.
+   * Ohne Tageslimit und ohne Stummschalten. Gibt es zum selben Skill schon einen offenen Vorschlag, wird er durch den neuen ersetzt.
+   */
+  proposeSkill(item: { kind: 'skill-neu' | 'skill-update'; team: TeamId; title: string; why: string; payload: NonNullable<Suggestion['payload']> & { slug: string } }): Suggestion {
+    const ref = `${item.team}/${item.payload.slug}`
+    const at = this.now().toISOString()
+    const open = this.s.suggestions.find((x) => x.status === 'offen' && x.toTeam === item.team && x.fromTeam === item.team && x.ref === ref && (x.kind === 'skill-neu' || x.kind === 'skill-update'))
+    if (open) {
+      Object.assign(open, { kind: item.kind, title: item.title, why: item.why, payload: item.payload, at })
+      this.save()
+      return open
+    }
+    const full: Suggestion = { id: this.id(), kind: item.kind, title: item.title, fromTeam: item.team, toTeam: item.team, why: item.why, ref, payload: item.payload, status: 'offen', at }
+    this.s.suggestions.push(full)
+    this.save()
+    return full
+  }
+
   /** Legt einen Vorschlag an. null, wenn stummgeschaltet, schon vorhanden oder das Tageslimit erreicht ist. */
   suggest(item: Omit<Suggestion, 'id' | 'status' | 'at'>): Suggestion | null {
     if (item.fromTeam === item.toTeam) return null
     if ((this.s.rejections[this.key(item)] ?? 0) >= MUTE_AFTER) return null
     if (this.s.suggestions.some((x) => x.kind === item.kind && x.ref === item.ref && x.toTeam === item.toTeam)) return null
     const day = this.now().toISOString().slice(0, 10)
-    if (this.s.suggestions.filter((x) => x.at.slice(0, 10) === day).length >= MAX_SUGGESTIONS_PER_DAY) return null
+    // Das Tageslimit gilt für Vorschläge zwischen Teams, eigene Skill-Vorschläge zählen nicht mit.
+    if (this.s.suggestions.filter((x) => x.at.slice(0, 10) === day && x.fromTeam !== x.toTeam).length >= MAX_SUGGESTIONS_PER_DAY) return null
     const full: Suggestion = { ...item, id: this.id(), status: 'offen', at: this.now().toISOString() }
     this.s.suggestions.push(full)
     this.save()

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isObject, readJson, writeFileAtomic, writeJson } from './store'
 import { CATEGORIES, type Artifact, type ArtifactKind, type ArtifactView, type Card, type Category, type TeamId } from '../shared/types'
 
 const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
@@ -30,17 +31,12 @@ export class Board {
     this.file = join(root, 'board.json')
     this.assets = join(root, 'assets')
     mkdirSync(this.assets, { recursive: true })
-    if (existsSync(this.file)) {
-      try {
-        this.store = JSON.parse(readFileSync(this.file, 'utf8')) as Store
-      } catch {
-        // beschädigte Datei: leer starten, die Assets bleiben liegen
-      }
-    }
+    // Beschädigte Datei: wird gesichert, leer starten, die Assets bleiben liegen.
+    this.store = readJson<Store>(this.file, this.store, { valid: (v): v is Store => isObject(v) && Array.isArray(v.cards) && Array.isArray(v.artifacts) })
   }
 
   private save(): void {
-    writeFileSync(this.file, JSON.stringify(this.store, null, 2), 'utf8')
+    writeJson(this.file, this.store)
   }
 
   private id(): string {
@@ -50,7 +46,7 @@ export class Board {
   private putAsset(data: Buffer | string, ext: string): string {
     const name = `${createHash('sha256').update(data).digest('hex').slice(0, 16)}.${ext}`
     const p = join(this.assets, name)
-    if (!existsSync(p)) writeFileSync(p, data)
+    if (!existsSync(p)) writeFileAtomic(p, data)
     return name
   }
 

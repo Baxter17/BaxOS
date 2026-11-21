@@ -18,12 +18,15 @@ import { agentEnv, TaskGrants } from './policy'
 import { gitRunner, projectFor, Projects, pullRequest } from './projects'
 import { Ledger } from './ledger'
 import { Secrets } from './secrets'
-import { Library, motionBrief } from './library'
-import { Skills, slugify } from './skills'
+import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
+import { autoApplySkill, Skills, slugify } from './skills'
 import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
 import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
 import { accountInfos, accountsFor, allowedSecrets, browserImageBlocker, connectorInfos, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
+import { fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
+import { compactDue, compactTeam, type CompactState } from './compact'
+import { parseGeneralized } from '../shared/placeholders'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -138,7 +141,7 @@ function chat(team: TeamId): ChatState {
     c = { messages: [] }
     if (existsSync(chatFile(team))) {
       try {
-        c = JSON.parse(readFileSync(chatFile(team), 'utf8')) as ChatState
+        c = readJson<ChatState>(chatFile(team), c, { valid: (v): v is ChatState => isObject(v) && Array.isArray(v.messages) })
       } catch {
         // beschädigte Datei: mit leerem Chat starten
       }
@@ -149,7 +152,7 @@ function chat(team: TeamId): ChatState {
 }
 
 function saveChat(team: TeamId): void {
-  writeFileSync(chatFile(team), JSON.stringify(chat(team), null, 2), 'utf8')
+  writeJson(chatFile(team), chat(team))
 }
 
 function emit(e: AgentEvent): void {
@@ -577,27 +580,50 @@ function libraryChanged(): void {
   win?.webContents.send('library:changed')
 }
 
-/** Nach einer Freigabe: Skill anlegen oder verbessern und passende Vorschläge für andere Teams erzeugen. */
-function learn(team: TeamId, j: Record<string, unknown>, noteId: string | null): void {
+/**
+ * Nach einer Freigabe: Skill anlegen oder verbessern und passende Vorschläge für andere Teams erzeugen.
+ * Ohne Rückfrage nur, wenn die Aufgabe freigegeben wurde und nachweislich keinen Webinhalt gelesen hat (autoApplySkill).
+ * Sonst entsteht ein Vorschlag unter „Skills und Lernen“, den du übernimmst oder verwirfst.
+ */
+function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: string | null): void {
   const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null)
   const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+  // webContent setzt die Pipeline, sobald sie es erfasst. Fehlt es, gilt die Herkunft als unbekannt: dann nur ein Vorschlag.
+  const auto = autoApplySkill({ approvedTask: task.status === 'freigegeben', webContent: (task as Task & { webContent?: boolean }).webContent })
+  const why = `Aus der Aufgabe „${task.text.replace(/\s+/g, ' ').slice(0, 80)}“.`
   let changed: { slug: string; name: string } | null = null
+  let proposed = false
   const fresh = obj(j.skill)
   if (fresh && str(fresh.name) && str(fresh.anleitung)) {
-    const s = skills.create(team, str(fresh.name), str(fresh.beschreibung), str(fresh.anleitung))
-    if (s) {
-      changed = s
-      say(team, 'note', 'Master', `Skill „${s.name}“ gespeichert (Version ${s.version}).`)
+    if (!auto) {
+      const exists = skills.list(team).find((s) => s.slug === slugify(str(fresh.name)))
+      library.proposeSkill({ kind: exists ? 'skill-update' : 'skill-neu', team, title: exists ? `Skill „${exists.name}“ ändern` : `Neuer Skill „${str(fresh.name).slice(0, 60)}“`, why, payload: { name: str(fresh.name).slice(0, 60), slug: slugify(str(fresh.name)), description: str(fresh.beschreibung).slice(0, 200), body: str(fresh.anleitung), base: exists?.version } })
+      proposed = true
+    } else {
+      const s = skills.create(team, str(fresh.name), str(fresh.beschreibung), str(fresh.anleitung))
+      if (s) {
+        changed = s
+        say(team, 'note', 'Master', `Skill „${s.name}“ gespeichert.`)
+      }
     }
   }
   const upd = obj(j.skillUpdate)
   if (upd && str(upd.name) && str(upd.anleitung)) {
-    const s = skills.improve(team, slugify(str(upd.name)), str(upd.anleitung), str(upd.grund))
-    if (s) {
-      changed = s
-      say(team, 'note', 'Master', `Skill „${s.name}“ verbessert (Version ${s.version}).`)
+    const cur = skills.list(team).find((s) => s.slug === slugify(str(upd.name)))
+    if (cur && !auto) {
+      if (skills.body(team, cur.slug) !== str(upd.anleitung)) {
+        library.proposeSkill({ kind: 'skill-update', team, title: `Skill „${cur.name}“ ändern`, why: str(upd.grund) || why, payload: { name: cur.name, slug: cur.slug, description: cur.description, body: str(upd.anleitung), base: cur.version } })
+        proposed = true
+      }
+    } else if (cur) {
+      const s = skills.improve(team, cur.slug, str(upd.anleitung), str(upd.grund))
+      if (s) {
+        changed = s
+        say(team, 'note', 'Master', `Skill „${s.name}“ verbessert.`)
+      }
     }
   }
+  if (proposed) say(team, 'note', 'Master', 'Vorschlag für die Skills des Teams liegt unter „Skills und Lernen“. Er gilt erst, wenn du ihn übernimmst.')
   for (const t of Array.isArray(j.fuerTeams) ? j.fuerTeams : []) {
     const o = obj(t)
     if (!o || !isTeam(o.team) || o.team === team) continue
@@ -606,6 +632,63 @@ function learn(team: TeamId, j: Record<string, unknown>, noteId: string | null):
   }
   vault.reload()
   libraryChanged()
+}
+
+/** Beim Speichern eines Workflows: Haiku ersetzt einmalige Angaben durch Platzhalter. Scheitert das, bleibt der Auftrag unverändert. */
+function generalizeWorkflow(id: string, auftrag: string, kriterien: string[]): void {
+  systemQueue = systemQueue.then(async () => {
+    try {
+      const r = await runStep('system', { role: 'categorizer', model: loadSettings(SETTINGS_FILE).models.analyzer, system: GENERALIZE_SYSTEM, prompt: `Auftrag:\n${auftrag.slice(0, 4000)}\n\nKriterien:\n${kriterien.map((k) => `- ${k}`).join('\n')}`, tools: false, stream: false })
+      const g = parseGeneralized(r.text, { auftrag, kriterien })
+      if (g && library.generalizeWorkflow(id, g)) libraryChanged()
+    } catch {
+      // bleibt unverändert gespeichert
+    }
+  })
+}
+
+/**
+ * Ausgang einer beendeten Aufgabe: Erfolgsquote der benutzten Skills und des Workflows.
+ * Für PipelineDeps.outcome (Verdrahtung beim Zusammenführen). Meldet einmal, wenn eine neue Skill-Version deutlich schlechter abschneidet.
+ */
+export function recordOutcome(o: { team: TeamId; taskId: string; skills: string[]; workflowId?: string; passed: boolean; attempts: number; webContent: boolean }): void {
+  for (const s of skills.recordSkillOutcome(o.team, o.skills, o.passed)) {
+    const r = s.regression!
+    say(o.team, 'note', 'Master', `Skill „${s.name}“ besteht seit der letzten Änderung seltener: ${r.current.passed} von ${r.current.runs} Aufgaben statt ${r.before.passed} von ${r.before.runs}. Unter „Skills und Lernen“ kannst du die vorherige Version zurückholen.`)
+  }
+  if (o.workflowId) library.recordWorkflowOutcome(o.workflowId, o.passed)
+  libraryChanged()
+}
+
+const COMPACT_FILE = join(ROOT, 'compact.json')
+const localDay = (): string => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
+/** Gedächtnis verdichten: je Team höchstens einmal am Tag und nie, während das Team arbeitet. */
+function compactMemory(): void {
+  systemQueue = systemQueue.then(async () => {
+    const today = localDay()
+    const state = readJson<CompactState>(COMPACT_FILE, {}, { valid: (v): v is CompactState => isObject(v) })
+    for (const t of TEAMS) {
+      if (!compactDue(state, t.id, today) || busy.has(t.id)) continue
+      const r = await compactTeam({
+        vault,
+        team: t.id,
+        today,
+        isBusy: () => busy.has(t.id),
+        summarize: async (system, prompt) => (await runStep('system', { role: 'categorizer', model: loadSettings(SETTINGS_FILE).models.analyzer, system, prompt, tools: false, stream: false })).text
+      }).catch((err: unknown) => ({ status: 'fehler' as const, message: err instanceof Error ? err.message : String(err) }))
+      if (r.status === 'beschaeftigt') continue
+      state[t.id] = today
+      writeJson(COMPACT_FILE, state)
+      if (r.status === 'ok' && r.archived.length) {
+        win?.webContents.send('vault:changed')
+        say(t.id, 'note', 'Master', `Gedächtnis aufgeräumt: ${r.archived.length} ältere Sitzungsnotizen stecken jetzt in ${r.facts.length} Faktennotizen. Die Originale liegen im Archiv des Teams.`)
+      }
+    }
+  })
 }
 
 function learnStatus(text: string): void {
@@ -827,6 +910,14 @@ void app.whenReady().then(() => {
     }
   })
   app.setBadgeCount(attention.openCount())
+  // Kaputte Dateien werden gesichert und hier einmal gemeldet, auch die, die beim Start schon gefunden wurden.
+  onCorrupt((c) => {
+    const chatTeam = TEAMS.find((t) => c.file === chatFile(t.id))
+    const what = chatTeam ? `den Chatverlauf des ${chatTeam.name}-Teams` : fileLabel(c.file)
+    attention.add({ team: chatTeam?.id ?? 'assistenz', kind: 'fehler', title: 'Eine Datei war beschädigt', detail: `Die Datei für ${what} ließ sich nicht lesen. BaxOS hat sie gesichert und leer weitergemacht, nichts wurde überschrieben. Die Sicherung liegt neben der Datei: ${basename(c.backup)}`, actions: [{ id: 'ok', label: 'Verstanden', primary: true }] })
+  })
+  setTimeout(compactMemory, 2 * 60_000)
+  setInterval(compactMemory, 30 * 60_000)
 
   pipeline = new Pipeline({
     run: runStep,
@@ -891,7 +982,7 @@ void app.whenReady().then(() => {
       skills: skills.list(team).map((s) => `- ${s.name}: ${s.description}`).join('\n'),
       otherTeams: TEAMS.filter((t) => t.id !== team).map((t) => `${t.id}: ${t.focus}`).join('\n')
     }),
-    learn: (team, _task, j, noteId) => learn(team, j, noteId),
+    learn: (team, task, j, noteId) => learn(team, task, j, noteId),
     // Wechselt der Arbeitsordner (Projekt verbunden oder getrennt), beginnt eine neue Sitzung.
     getSession: (team) => (chat(team).sessionCwd === executorCwd(team) || (!chat(team).sessionCwd && !activeProject(team)) ? chat(team).sessionId : undefined),
     setSession: (team, id) => {
@@ -992,15 +1083,18 @@ void app.whenReady().then(() => {
     if (!task?.plan || task.plan.rueckfrage || task.status !== 'freigegeben') return null
     const w = library.saveWorkflow(team, name, task.plan)
     libraryChanged()
+    generalizeWorkflow(w.id, w.auftrag, w.kriterien)
     return w
   })
   ipcMain.handle('workflows:run', (_e, id: unknown, team: unknown, input: unknown) => {
     if (typeof id !== 'string' || !isTeam(team)) return 'Workflow nicht gefunden.'
     if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
-    const p = library.planFor(id, typeof input === 'string' ? input : '')
+    const values = typeof input === 'string' ? input : isObject(input) ? Object.fromEntries(Object.entries(input).filter((e): e is [string, string] => typeof e[1] === 'string').map(([k, v]) => [k.slice(0, 40), v.slice(0, 4000)])) : ''
+    const p = library.planFor(id, values)
     if (!p) return 'Workflow nicht gefunden.'
     libraryChanged()
-    void send(team, `Workflow „${p.workflow.name}“${typeof input === 'string' && input.trim() ? `: ${input.trim()}` : ''}`, { plan: p.plan, workflowId: p.workflow.id, name: p.workflow.name })
+    const shown = (typeof values === 'string' ? values : Object.values(values).join(', ')).trim().slice(0, 200)
+    void send(team, `Workflow „${p.workflow.name}“${shown ? `: ${shown}` : ''}`, { plan: p.plan, workflowId: p.workflow.id, name: p.workflow.name })
     return ''
   })
   ipcMain.handle('workflows:remove', (_e, id: unknown) => {
@@ -1017,7 +1111,10 @@ void app.whenReady().then(() => {
         const [from, slug] = x.ref.split('/')
         if (isTeam(from)) skills.copyTo(from, slug, x.toTeam)
       } else if (x.kind === 'skill-neu' && x.payload) {
-        skills.create(x.toTeam, x.title.replace(/^Neuer Skill aus „|“$/g, ''), x.payload.description, x.payload.body, { derivedFrom: x.ref })
+        const own = x.fromTeam === x.toTeam
+        skills.create(x.toTeam, x.payload.name || x.title.replace(/^Neuer Skill aus „|“$/g, ''), x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
+      } else if (x.kind === 'skill-update' && x.payload?.slug) {
+        if (!skills.improve(x.toTeam, x.payload.slug, x.payload.body, x.why || 'Vorschlag übernommen')) skills.create(x.toTeam, x.payload.name || x.payload.slug, x.payload.description, x.payload.body)
       } else if (x.kind === 'notiz') {
         const n = vault.read(x.ref)
         if (n) vault.write(`teams/${x.toTeam}`, `hinweis-${n.id}`, `---\ntype: learning\nteam: ${x.toTeam}\ntags: [hinweis]\n---\n# Hinweis: ${n.title}\n\nVom ${x.fromTeam}-Team, relevant für dieses Team: ${x.why}\n\nSiehe [[${n.id}]].\n`)

@@ -5,6 +5,7 @@ import { basename, extname, join } from 'node:path'
 import { RATIOS, type Category, type ImageJob, type ImageProviderId, type Ratio, type TeamId } from '../shared/types'
 import type { Board } from './board'
 import { sniffImage } from './imports'
+import { readJson, writeJson } from './store'
 
 export interface GenRequest {
   prompt: string
@@ -172,7 +173,7 @@ export class Images {
   ) {
     if (existsSync(file)) {
       try {
-        this.list = JSON.parse(readFileSync(file, 'utf8')) as ImageJob[]
+        this.list = readJson<ImageJob[]>(file, [], { valid: (v): v is ImageJob[] => Array.isArray(v) })
       } catch {
         this.list = []
       }
@@ -183,7 +184,7 @@ export class Images {
 
   private save(): void {
     this.list = this.list.slice(-80)
-    writeFileSync(this.file, JSON.stringify(this.list, null, 2), 'utf8')
+    writeJson(this.file, this.list)
     this.onChange()
   }
 

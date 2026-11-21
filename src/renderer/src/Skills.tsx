@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
+import { History, TriangleAlert } from 'lucide-react'
 import { TEAMS, type SkillInfo, type Suggestion, type TeamId, type Workflow } from '../../shared/types'
+import { lineDiff, outcomeText } from '../../shared/diff'
+import { placeholderLabel } from '../../shared/placeholders'
 import { Markdown, stripFrontmatter } from './Markdown'
 import { AutoTextarea, PageHeader, teamName as nameOf } from './ui'
+import './skills.css'
 
 const teamName = (id: string): string => (id === 'lernen' ? 'Lernmaterial' : nameOf(id))
 
@@ -35,33 +39,9 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
             {open.length > 0 && <span className="count">{open.length}</span>}
           </div>
           {!sugs && loading}
-          {sugs && open.length === 0 && <p className="card-text muted">Keine offenen Vorschläge. Entsteht in einem Team etwas, das einem anderen hilft, erscheint es hier.</p>}
+          {sugs && open.length === 0 && <p className="card-text muted">Keine offenen Vorschläge. Neue und geänderte Skills erscheinen hier, bevor sie gelten.</p>}
           {open.map((s) => (
-            <div key={s.id} className="row">
-              <div className="grow stack">
-                <div className="inline">
-                  <span className="dot live" aria-hidden="true" />
-                  <strong>{s.title}</strong>
-                </div>
-                <div className="muted">
-                  {teamName(s.fromTeam)} an {teamName(s.toTeam)}
-                </div>
-                <div className="card-text">{s.why}</div>
-                {s.payload && (
-                  <div className="skill-body">
-                    <Markdown text={stripFrontmatter(s.payload.body)} />
-                  </div>
-                )}
-              </div>
-              <div className="card-actions">
-                <button className="btn primary" onClick={() => void window.bax.decideSuggestion(s.id, true)}>
-                  Übernehmen
-                </button>
-                <button className="btn" onClick={() => void window.bax.decideSuggestion(s.id, false)}>
-                  Ablehnen
-                </button>
-              </div>
-            </div>
+            <SuggestionRow key={s.id} s={s} onDone={load} />
           ))}
         </section>
 
@@ -70,7 +50,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
           {!skills && loading}
           {skills?.length === 0 && <p className="card-text muted">Noch keine Skills. Sie entstehen, wenn ein Team ein wiederholbares Vorgehen erarbeitet oder du einen Vorschlag übernimmst.</p>}
           {skills?.map((s) => (
-            <SkillRow key={`${s.team}/${s.slug}`} skill={s} />
+            <SkillRow key={`${s.team}/${s.slug}`} skill={s} onDone={load} />
           ))}
         </section>
 
@@ -89,13 +69,102 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
   )
 }
 
-function SkillRow({ skill }: { skill: SkillInfo }): React.JSX.Element {
+const count = (k: number, one: string, many: string): string => `${k} ${k === 1 ? `Zeile ${one}` : `Zeilen ${many}`}`
+
+/** Unterschied zweier Fassungen. Neu und entfallen sind mit Zeichen und Text markiert, nicht nur über Farbe. */
+function Diff({ before, after }: { before: string; after: string }): React.JSX.Element {
+  const lines = lineDiff(stripFrontmatter(before).trim(), stripFrontmatter(after).trim())
+  const added = lines.filter((l) => l.op === '+').length
+  const removed = lines.filter((l) => l.op === '-').length
+  return (
+    <div className="diff-wrap">
+      <div className="muted diff-sum">
+        {before.trim() ? `${count(added, 'neu', 'neu')}, ${count(removed, 'entfällt', 'entfallen')}` : 'Ganz neuer Skill'}
+      </div>
+      <ol className="diff" aria-label="Unterschied zur aktuellen Fassung">
+        {lines.map((l, i) => (
+          <li key={i} className={`diff-line diff-${l.op === '+' ? 'add' : l.op === '-' ? 'del' : 'same'}`}>
+            <span className="diff-sign" aria-hidden="true">
+              {l.op === '+' ? '+' : l.op === '-' ? '−' : ''}
+            </span>
+            {l.op !== '=' && <span className="sr-only">{l.op === '+' ? 'Neu: ' : 'Entfällt: '}</span>}
+            <span className="diff-text">{l.text || ' '}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+function SuggestionRow({ s, onDone }: { s: Suggestion; onDone: () => void }): React.JSX.Element {
+  const own = s.fromTeam === s.toTeam
+  const [before, setBefore] = useState<string | null>(null)
+  const [after, setAfter] = useState<string | null>(s.payload?.body ?? null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (s.kind === 'skill-update' && s.payload?.slug) void window.bax.skillBody(s.toTeam, s.payload.slug).then(setBefore)
+    else if (s.kind === 'skill-neu') setBefore('')
+    else if (s.kind === 'skill') {
+      const [from, slug] = s.ref.split('/')
+      void window.bax.skillBody(from as TeamId, slug).then(setAfter)
+      void window.bax.skillBody(s.toTeam, slug).then(setBefore)
+    }
+  }, [s])
+  const decide = (accept: boolean): void => {
+    setBusy(true)
+    void window.bax.decideSuggestion(s.id, accept).finally(() => {
+      setBusy(false)
+      onDone()
+    })
+  }
+  return (
+    <div className="row">
+      <div className="grow stack">
+        <div className="inline">
+          <span className="dot live" aria-hidden="true" />
+          <strong>{s.title}</strong>
+        </div>
+        <div className="muted">{own ? `Für das ${teamName(s.toTeam)}-Team` : `${teamName(s.fromTeam)} an ${teamName(s.toTeam)}`}</div>
+        <div className="card-text">{s.why}</div>
+        {s.kind === 'skill-update' && before !== null && after !== null && <Diff before={before} after={after} />}
+        {s.kind === 'skill' && before !== null && after !== null && (before.trim() ? <Diff before={before} after={after} /> : <div className="skill-body"><Markdown text={stripFrontmatter(after)} /></div>)}
+        {s.kind === 'skill-neu' && after !== null && (
+          <div className="skill-body">
+            <Markdown text={stripFrontmatter(after)} />
+          </div>
+        )}
+      </div>
+      <div className="card-actions">
+        <button className="btn primary" disabled={busy} onClick={() => decide(true)}>
+          Übernehmen
+        </button>
+        <button className="btn" disabled={busy} onClick={() => decide(false)}>
+          Verwerfen
+        </button>
+      </div>
+    </div>
+  )
+}
+
+function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): React.JSX.Element {
   const [shown, setShown] = useState<string | null>(null)
   const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
     setBody('')
     if (shown) void window.bax.skillBody(skill.team, skill.slug, shown).then(setBody)
   }, [shown, skill])
+  const current = skill.outcomes?.[skill.version]
+  const reg = skill.regression
+  const rollback = (version: string): void => {
+    setBusy(true)
+    void window.bax.skillRollback(skill.team, skill.slug, version).finally(() => {
+      setBusy(false)
+      setShown(null)
+      onDone()
+    })
+  }
+  const older = [...skill.versions].reverse().filter((v) => v !== skill.version)
   return (
     <div className="row col">
       <div className="row-head">
@@ -104,51 +173,88 @@ function SkillRow({ skill }: { skill: SkillInfo }): React.JSX.Element {
             <strong>{skill.name}</strong>
             <span className="chip">{teamName(skill.team)}</span>
           </div>
-          <div className="muted">
-            Version {skill.version} · {skill.updated}
-            {skill.derivedFrom ? ` · übernommen von ${skill.derivedFrom}` : ''}
-          </div>
           <div className="card-text">{skill.description}</div>
+          <div className="muted skill-rate">
+            {outcomeText(current)}
+            {skill.versions.length > 1 && current?.runs ? ' seit der letzten Änderung' : ''}
+          </div>
         </div>
-        <label className="muted inline">
-          Text
-          <select value={shown ?? ''} onChange={(e) => setShown(e.target.value || null)}>
-            <option value="">ausgeblendet</option>
-            {[...skill.versions].reverse().map((v) => (
-              <option key={v} value={v}>
-                Version {v}
-              </option>
-            ))}
-          </select>
-        </label>
+        <button className="btn" aria-expanded={shown === skill.version} onClick={() => setShown(shown === skill.version ? null : skill.version)}>
+          {shown === skill.version ? 'Anleitung ausblenden' : 'Anleitung ansehen'}
+        </button>
       </div>
+      {reg && (
+        <div className="skill-warn" role="status">
+          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+          <div className="grow">
+            <strong>Seit der letzten Änderung besteht dieser Skill seltener.</strong>
+            <div className="muted">
+              Jetzt {reg.current.passed} von {reg.current.runs} Aufgaben, vorher {reg.before.passed} von {reg.before.runs}.
+            </div>
+          </div>
+          <button className="btn" disabled={busy} onClick={() => rollback(reg.previous)}>
+            <History size={16} strokeWidth={1.5} aria-hidden="true" />
+            Vorherige Version zurückholen
+          </button>
+        </div>
+      )}
       {shown && (
         <>
+          {shown !== skill.version && <div className="muted">Ältere Fassung, Version {shown}</div>}
           <div className="skill-body">{body ? <Markdown text={stripFrontmatter(body)} /> : <p className="muted">Lädt</p>}</div>
           {shown !== skill.version && (
-            <button className="btn self-start" onClick={() => void window.bax.skillRollback(skill.team, skill.slug, shown).then(() => setShown(null))}>
-              Version {shown} zurückholen
-            </button>
+            <div className="card-actions">
+              <button className="btn" disabled={busy} onClick={() => rollback(shown)}>
+                Diese Fassung zurückholen
+              </button>
+              <button className="btn ghost" onClick={() => setShown(null)}>
+                Schließen
+              </button>
+            </div>
           )}
         </>
       )}
+      <details className="guide skill-details">
+        <summary>Details</summary>
+        <div className="muted">
+          Version {skill.version}
+          {skill.updated ? ` · geändert am ${skill.updated}` : ''}
+          {skill.derivedFrom ? ` · übernommen von ${skill.derivedFrom}` : ''}
+        </div>
+        {older.length > 0 && (
+          <ul className="skill-versions">
+            {older.map((v) => (
+              <li key={v}>
+                <span className="grow">
+                  Version {v} · {outcomeText(skill.outcomes?.[v])}
+                </span>
+                <button className="btn ghost" aria-label={`Version ${v} ansehen`} onClick={() => setShown(v)}>
+                  Ansehen
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
     </div>
   )
 }
 
 function FlowRow({ flow, onOpenTeam }: { flow: Workflow; onOpenTeam: (team: TeamId) => void }): React.JSX.Element {
   const [team, setTeam] = useState<TeamId>(flow.team)
-  const [input, setInput] = useState('')
+  const fields = flow.platzhalter ?? []
+  const [values, setValues] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState('')
   const [running, setRunning] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const input = fields.length ? values : (values.eingabe ?? '')
   return (
     <div className="row col">
       <div className="row-head">
         <div className="grow">
           <strong>{flow.name}</strong>
           <div className="muted">
-            Entstanden im {teamName(flow.team)}-Team · {flow.runs} Läufe · {flow.kriterien.length} Kriterien
+            Entstanden im {teamName(flow.team)}-Team · {flow.runs} {flow.runs === 1 ? 'Lauf' : 'Läufe'} · {outcomeText(flow.outcome, { one: 'Lauf', many: 'Läufen', none: 'Noch kein Lauf geprüft' })}
           </div>
         </div>
         {confirm ? (
@@ -185,7 +291,16 @@ function FlowRow({ flow, onOpenTeam }: { flow: Workflow; onOpenTeam: (team: Team
             </option>
           ))}
         </select>
-        <input className="grow" aria-label="Eingabe für diesen Lauf" placeholder="Eingabe für diesen Lauf, z. B. Thema oder Datei" value={input} onChange={(e) => setInput(e.target.value)} />
+        {(fields.length ? fields : ['eingabe']).map((f) => (
+          <input
+            key={f}
+            className="grow"
+            aria-label={fields.length ? placeholderLabel(f) : 'Eingabe für diesen Lauf'}
+            placeholder={fields.length ? placeholderLabel(f) : 'Eingabe für diesen Lauf, z. B. Thema oder Datei'}
+            value={values[f] ?? ''}
+            onChange={(e) => setValues({ ...values, [f]: e.target.value })}
+          />
+        ))}
         <button className="btn primary" type="submit" disabled={running}>
           {running ? 'Startet' : 'Starten'}
         </button>
