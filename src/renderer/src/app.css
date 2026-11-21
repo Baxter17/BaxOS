@@ -18,12 +18,12 @@ input::placeholder, textarea::placeholder { color: var(--text-muted); }
 /* Eingaben und Schaltflächen: eine Höhe, ein Radius */
 input, select, textarea { min-height: var(--control); padding: 0 var(--space-3); border-radius: var(--radius-m); border: 1px solid var(--border-strong); background: var(--bg); transition: border-color var(--fast) var(--ease); }
 textarea { padding: var(--space-2) var(--space-3); resize: vertical; line-height: 1.45; }
-input:hover, select:hover, textarea:hover { border-color: rgba(246, 241, 251, 0.28); }
+input:hover, select:hover, textarea:hover { border-color: rgba(242, 242, 243, 0.28); }
 input:focus, select:focus, textarea:focus { border-color: var(--accent); outline: none; }
 .btn { min-height: var(--control); padding: 0 var(--space-3); border-radius: var(--radius-m); border: 1px solid var(--border-strong); background: var(--surface-raised); font-weight: 500; white-space: nowrap; transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
 .btn:hover:not(:disabled) { background: var(--surface-active); }
 .btn:active:not(:disabled) { transform: scale(0.98); }
-.btn[aria-pressed='true'] { background: var(--surface-active); border-color: rgba(246, 241, 251, 0.28); }
+.btn[aria-pressed='true'] { background: var(--surface-active); border-color: rgba(242, 242, 243, 0.28); }
 .btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
 
@@ -215,7 +215,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 .studio.empty { justify-content: center; padding-bottom: 96px; }
 .studio-brand { font-size: 28px; font-weight: 500; letter-spacing: -0.02em; }
 .composer-xl { width: min(720px, 100%); padding: var(--space-3); border-radius: var(--radius-xl); background: var(--surface); border: 1px solid var(--border-strong); display: flex; flex-direction: column; gap: var(--space-2); transition: border-color var(--fast) var(--ease); }
-.composer-xl:focus-within { border-color: rgba(246, 241, 251, 0.32); }
+.composer-xl:focus-within { border-color: rgba(242, 242, 243, 0.32); }
 .composer-xl textarea { width: 100%; min-height: 56px; max-height: 220px; resize: none; border: 0; background: transparent; font-size: 16px; padding: var(--space-1) var(--space-2); }
 .composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .opt { min-height: var(--control); height: var(--control); padding: 0 var(--space-3); border-radius: 16px; background: var(--surface-raised); border: 1px solid transparent; color: var(--text-soft); transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
@@ -227,7 +227,7 @@ select.opt { appearance: none; }
 .ref-row { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-2); }
 .ref { position: relative; width: 48px; height: 48px; border-radius: var(--radius-m); overflow: hidden; border: 1px solid var(--border-strong); }
 .ref img { width: 100%; height: 100%; object-fit: cover; }
-.ref button { position: absolute; inset: 0; background: rgba(21, 11, 38, 0.7); color: var(--text); opacity: 0; transition: opacity var(--fast) var(--ease); }
+.ref button { position: absolute; inset: 0; background: rgba(17, 17, 19, 0.7); color: var(--text); opacity: 0; transition: opacity var(--fast) var(--ease); }
 .ref:hover button, .ref button:focus-visible { opacity: 1; }
 .jobs { width: min(1080px, 100%); display: flex; flex-direction: column; gap: var(--space-6); }
 .job-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-2); }

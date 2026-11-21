@@ -61,7 +61,7 @@ Der Bereich „Bilder“ erzeugt bis zu vier Bilder pro Auftrag, wahlweise mit R
 
 ## Gestaltung
 
-Richtung: ein Leitstand bei Nacht. Night Violet (#1E1033) ist der Raum, Dragonfruit (#FF4696) die eine Signallampe. Der Akzent steht nur für die Hauptaktion, den Fokus, eingeschaltete Schalter und offene Punkte im Master. Auswahl ist eine Flächenstufe mit Haarlinie, Status eine kleine Lampe vor ruhigem Text. Abstände liegen auf einem 4-Pixel-Raster, Bedienelemente sind 32 Pixel hoch, Symbole kommen aus einem Satz (Lucide, 16 Pixel, Strich 1,5). Alle Werte stehen in `src/renderer/src/tokens.css`.
+Richtung: ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Pink (#FF4696) die eine Signallampe. Der Akzent steht nur für die Hauptaktion, den Fokus, eingeschaltete Schalter und offene Punkte im Master. Auswahl ist eine Flächenstufe mit Haarlinie, Status eine kleine Lampe vor ruhigem Text. Abstände liegen auf einem 4-Pixel-Raster, Bedienelemente sind 32 Pixel hoch, Symbole kommen aus einem Satz (Lucide, 16 Pixel, Strich 1,5). Alle Werte stehen in `src/renderer/src/tokens.css`, die Regeln in `docs/DESIGN.md`.
 
 Jeder Bereich ist über die Menüleiste und per Tastenkürzel erreichbar (Strg/Cmd+0 bis 9, Seitenleiste mit Strg/Cmd+B, Einstellungen mit Strg/Cmd+Komma).
 

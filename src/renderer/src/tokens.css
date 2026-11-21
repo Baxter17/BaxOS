@@ -1,31 +1,31 @@
 /*
  * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
- * Richtung: ein Leitstand bei Nacht. Night Violet ist der Raum, Dragonfruit die eine Signallampe.
- * Kontrast auf --surface: Text 16,1:1, Text weich 12,3:1, Text gedämpft 7,1:1, Akzent 5,6:1.
+ * Richtung: ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Pink (#FF4696) die eine Signallampe.
+ * Kontrast auf --surface: Text 15,5:1, Text weich 11,3:1, Text gedämpft 6,2:1, Akzent 5,4:1.
  */
 :root {
   color-scheme: dark;
 
-  /* Eine Neutralskala, zu Night Violet #1E1033 getönt */
-  --bg: #150b26;
-  --bg-nav: #1a0e2e;
-  --surface: #1e1033;
-  --surface-raised: #2a1a45;
-  --surface-active: #38245c;
+  /* Eine neutrale Grauskala */
+  --bg: #111113;
+  --bg-nav: #151517;
+  --surface: #1a1a1d;
+  --surface-raised: #232327;
+  --surface-active: #2f2f35;
   /* Haarlinien: Textfarbe mit geringer Deckkraft */
-  --border: rgba(246, 241, 251, 0.08);
-  --border-strong: rgba(246, 241, 251, 0.16);
+  --border: rgba(242, 242, 243, 0.08);
+  --border-strong: rgba(242, 242, 243, 0.16);
 
   /* Drei Textrollen */
-  --text: #f6f1fb;
-  --text-soft: #dcd2ea;
-  --text-muted: #ab9dc4;
+  --text: #f2f2f3;
+  --text-soft: #d0d0d5;
+  --text-muted: #9a9aa3;
 
   /* Ein Akzent: Hauptaktion, Fokus, Schalter an, die eine Zahl, die zählt */
   --accent: #ff4696;
   --accent-hover: #ff6aab;
-  --on-accent: #1e1033;
-  --on-light: #1e1033;
+  --on-accent: #17171a;
+  --on-light: #17171a;
   --focus: #ff4696;
 
   /* Bedeutungsfarben, nur als Statuslampe oder Text */

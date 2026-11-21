@@ -1,0 +1,26 @@
+# BaxOS: Gestaltungsrichtung
+
+Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/renderer/src/tokens.css`.
+
+## Richtung
+
+- **Produkt:** Das Arbeits-OS eines Solo-Gründers. Agent-Teams erledigen Coding, Design, Marketing und Content, er entscheidet nur, wo es ihn braucht.
+- **Charakter:** ruhig, genau, nächtlich.
+- **Welt:** ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Instrumente und Statuslampen tragen die Information.
+- **Momente:** das Gedächtnis-Netz und der Ablauf einer Aufgabe (Plan, Ausführung, Prüfung, Freigabe). Dort darf die Oberfläche reich werden. Erzeugte Bilder und Artifacts bringen ihre eigene Farbe mit.
+- **Signatur:** die Statuslampe. Ein kleiner Punkt zeigt, wer arbeitet und wo du gebraucht wirst. Sonst nichts Dekoratives.
+
+## Regeln
+
+1. **Abstände:** alles auf dem 4-Pixel-Raster. Gleiches ist gleich groß. Abstand in einer Gruppe ist kleiner als zwischen Gruppen. Navigation ist am dichtesten (Zeilen 32, Abstand 2), Karten 16 bis 24, Seitenrand 24 bis 32.
+2. **Farbe:** eine neutrale Grauskala für Hintergrund, Flächen, Linien und Text. Drei Textrollen. Ein Akzent (Pink `#FF4696`), selten: Hauptaktion, Fokus, eingeschalteter Schalter, offene Punkte im Master, aktueller Schritt. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent. Bedeutungsfarben nur als Lampe oder Text. Keine Farbverläufe, kein Leuchten, keine farbigen Schatten. Tiefe kommt aus Flächenstufen und Haarlinien.
+3. **Symbole:** ein Satz (Lucide), 16 Pixel, Strich 1,5, in der Farbe ihrer Textrolle. Keine Emoji.
+4. **Texte:** kurz, deutsch, Du-Form. Beschriftungen sagen, was passiert. Keine Ausrufezeichen, kein Schlusspunkt auf kurzen Beschriftungen, keine Auslassungspunkte in Platzhaltern, keine Werbewörter. Fehler sagen, was schiefging und was zu tun ist.
+5. **Schrift:** Systemschrift, 13 Pixel Grundgröße, nichts unter 11. Gewichte 400 und 500, 600 nur für den Seitentitel. Hierarchie über Größe und Farbe. Zahlen tabellarisch, Zähler und Messwerte in Mono.
+6. **Aufbau:** App-Proportionen. Seitenleiste 232, Inhalt füllt den Rest, Lesespalten höchstens 840 breit. Fenster ab 900 × 600 benutzbar.
+7. **Details:** Radien geschachtelt (innen = außen minus Abstand, nie unter 4). Bedienelemente 8, Karten 12, Flächen 16. Bedienelemente 32 hoch, nie unter 20 × 20. Jeder Zustand existiert: Hover, Fokus (sichtbarer Ring), gedrückt, deaktiviert, leer, lädt, Fehler.
+8. **Bewegung:** eine Kurve (`--ease`), kurz (`--fast`). Nur Farbe, Deckkraft und Transform. Nichts läuft in Schleife, außer es ist wirklich live. `prefers-reduced-motion` wird beachtet.
+9. **Bedienung:** alles per Tastatur erreichbar, jeder Bereich hat einen Menüpunkt mit Kürzel. Nichts wird nur über Farbe vermittelt. Kontrast mindestens 4,5:1 für Text.
+10. **Schablonen-Probe:** Würde der Bildschirm mit einem anderen Produktnamen genauso passen, fehlt ihm die Richtung. Dann Moment und Signatur stärken, nicht Dekoration hinzufügen.
+
+Quellen der Regeln: [unslop](https://github.com/heydamir/unslop) von Damir Sokolovsky (CC BY 4.0) und der [Apple Design Skill](https://github.com/dickwu/apple-design-skill).
