@@ -1,4 +1,4 @@
-import type { AttentionItem, ChatMessage, Critique, Plan, Role, Task, TaskStep, TeamId, Verdict } from '../shared/types'
+import type { AgentRole, AttentionItem, ChatMessage, Critique, Plan, Role, Task, TaskAgent, TaskOutput, TaskStep, TeamId, Verdict } from '../shared/types'
 import { BAXOS_DONE_NOTE } from './baxosTeam'
 import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritique } from './critic'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
@@ -14,6 +14,8 @@ export interface StepRequest {
   stream: boolean
   /** Kostengrenze dieses Laufs in US-Dollar. */
   maxBudgetUsd?: number
+  /** Blickwinkel bei Kritik (und bei der Prüfung mit Kritik in Stufe S), für die Anzeige der Agenten. */
+  angle?: string
 }
 
 export interface StepResult {
@@ -27,6 +29,10 @@ export interface StepResult {
   webContent?: boolean
   /** budget = das SDK hat den Lauf an der Kostengrenze angehalten. */
   stopped?: 'budget'
+  /** Benutzte Verbindungen mit verständlichem Namen (Web, Browser, Kalender, Board …). */
+  connections?: string[]
+  /** Gelesene Skills als „team/slug“. */
+  skills?: string[]
 }
 
 export interface SessionNote {
@@ -52,7 +58,8 @@ export interface PipelineDeps {
   models(): { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string; critic?: string }
   orchestratorSystem(team: TeamId): string
   executorSystem(team: TeamId): string
-  memoryIndex(team: TeamId): string
+  /** Gedächtnis-Übersicht für den Plan, mit Aufgabe nach Relevanz sortiert. */
+  memoryIndex(team: TeamId, task?: string): string
   noteIds(): string[]
   say(team: TeamId, role: ChatMessage['role'], who: string, text: string): void
   onTask(task: Task): void
@@ -74,6 +81,8 @@ export interface PipelineDeps {
   skillsOf?(team: TeamId): { slug: string; name: string }[]
   /** Genau ein Aufruf je beendeter Aufgabe. */
   outcome?: (o: TaskOutcome) => void
+  /** Verbindungen, die die Aufgabe dem Text nach braucht und die dem Team fehlen. */
+  missing?(team: TeamId, text: string): string[]
 }
 
 /** Token je Stufe, nur noch zur Anzeige im Aufgabenpanel. Die Bremse rechnet in US-Dollar (BUDGET_USD). */
@@ -130,6 +139,20 @@ export function parseVerdict(text: string): Verdict {
 const fingerprint = (defects: string[]): string => [...defects].map((s) => s.toLowerCase().trim()).sort().join('|')
 
 const STEP_OF_ROLE: Partial<Record<Role, TaskStep>> = { orchestrator: 'planung', executor: 'ausfuehrung', analyzer: 'pruefung', critic: 'kritik' }
+/** Rolle eines Laufs in Alltagssprache, für die Agenten in der rechten Leiste. */
+const AGENT_OF_ROLE: Partial<Record<Role, AgentRole>> = { orchestrator: 'plan', executor: 'ausfuehrung', analyzer: 'pruefung', critic: 'kritik', consolidator: 'gedaechtnis' }
+
+/** Setzt den Agenten einer Rolle (und eines Blickwinkels) und gibt eine neue Liste zurück. */
+export function withAgent(list: TaskAgent[] | undefined, role: AgentRole, angle: string | undefined, patch: (a: TaskAgent) => Partial<TaskAgent>, model = ''): TaskAgent[] {
+  const all = list ?? []
+  const i = all.findIndex((a) => a.role === role && (a.angle ?? '') === (angle ?? ''))
+  const base: TaskAgent = i >= 0 ? all[i] : { role, ...(angle ? { angle } : {}), model, state: 'geplant', runs: 0, costUsd: 0 }
+  const next = { ...base, ...patch(base) }
+  return i >= 0 ? all.map((a, k) => (k === i ? next : a)) : [...all, next]
+}
+
+/** Vereinigung zweier Listen ohne Doppelte, Reihenfolge des ersten Auftretens. */
+const union = (a: string[] | undefined, b: string[] | undefined): string[] => [...new Set([...(a ?? []), ...(b ?? [])])]
 
 /** Skills des Teams, die in Aufgabe oder Auftrag mit /slug oder mit Namen genannt sind. */
 export function namedSkills(texts: string[], skills: { slug: string; name: string }[]): string[] {
@@ -183,14 +206,47 @@ export class Pipeline {
   private async step(task: Task, req: StepRequest): Promise<StepResult> {
     const s = STEP_OF_ROLE[req.role]
     if (s) this.stage.set(task.id, s)
-    const r = await this.d.run(task.team, req)
+    const role = AGENT_OF_ROLE[req.role]
+    // Live: wer gerade arbeitet, steht sofort in der Leiste.
+    if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'arbeitet', model: req.model }), req.model) })
+    let r: StepResult
+    try {
+      r = await this.d.run(task.team, req)
+    } catch (err) {
+      if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'fehler' }), req.model) })
+      throw err
+    }
     task.tokens += r.tokens
     task.costUsd = (task.costUsd ?? 0) + (r.costUsd ?? 0)
     if (r.webContent) {
       this.web.add(task.id)
       task.webContent = true
     }
+    if (r.connections?.length) task.connections = union(task.connections, r.connections)
+    if (r.skills?.length) task.skillsUsed = union(task.skillsUsed, r.skills)
+    if (role) task.agents = withAgent(task.agents, role, req.angle, (a) => ({ state: 'fertig', runs: a.runs + 1, costUsd: a.costUsd + (r.costUsd ?? 0) }), req.model)
     return r
+  }
+
+  /**
+   * Nach dem Plan: welche Agenten kommen (Ausführung, Prüfung, Kritik je Blickwinkel) und welche Skills sind
+   * im Auftrag genannt. Für die Anzeige, ändert nichts am Ablauf.
+   */
+  private planned(task: Task, plan: Plan): Partial<Task> {
+    const m = this.d.models()
+    const { combined, angles } = criticsFor(plan, task.team)
+    let agents = withAgent(task.agents, 'ausfuehrung', undefined, () => ({}), task.model ?? m.executorDefault)
+    agents = withAgent(agents, 'pruefung', combined ? angles[0] : undefined, () => ({}), m.analyzer)
+    if (!combined) for (const a of angles) agents = withAgent(agents, 'kritik', a, () => ({}), m.critic ?? m.executorDefault)
+    const named = this.d.skillsOf ? namedSkills([task.text, plan.auftrag], this.d.skillsOf(task.team)).map((x) => `${task.team}/${x}`) : []
+    return { agents, ...(named.length ? { skillsUsed: union(task.skillsUsed, named) } : {}) }
+  }
+
+  /** Ein Artifact oder Bild ist in der Aufgabe entstanden. */
+  addOutput(taskId: string, out: TaskOutput): void {
+    const task = this.tasks.get(taskId)
+    if (!task || task.outputs?.some((o) => o.cardId === out.cardId)) return
+    this.update(task, { outputs: [...(task.outputs ?? []), out] })
   }
 
   private budgetUsd(task: Task): number {
@@ -207,6 +263,8 @@ export class Pipeline {
     this.tasks.set(task.id, task)
     this.current.set(team, task.id)
     if (previous?.queued?.length) task.queued = previous.queued
+    const missing = this.d.missing?.(team, text) ?? []
+    if (missing.length) task.missing = missing
     this.d.onTask({ ...task })
     try {
       if (preset) {
@@ -214,6 +272,7 @@ export class Pipeline {
         const plan = choice.modell ? { ...preset.plan, modell: choice.modell } : preset.plan
         const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
         this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: BUDGET_USD[plan.komplexitaet], workflowId: preset.workflowId })
+        this.update(task, this.planned(task, plan))
         this.d.say(team, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}${choice.modell ? ', von dir gewählt' : ''}).`)
         await this.loop(task)
         return
@@ -232,7 +291,7 @@ export class Pipeline {
       role: 'orchestrator',
       model: m.orchestrator,
       system: this.d.orchestratorSystem(team),
-      prompt: orchestratorPrompt(task.text, this.d.memoryIndex(team), this.lastContext.get(team) ?? '', this.d.today?.() ?? ''),
+      prompt: orchestratorPrompt(task.text, this.d.memoryIndex(team, task.text), this.lastContext.get(team) ?? '', this.d.today?.() ?? ''),
       tools: false,
       stream: false
     })
@@ -247,6 +306,7 @@ export class Pipeline {
     }
     const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
     this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: BUDGET_USD[plan.komplexitaet] })
+    this.update(task, this.planned(task, plan))
     const c = criticsFor(plan, team)
     const critics = c.combined ? '' : `\nKritik: ${c.angles.map((a) => `„${a}“`).join(', ')}.`
     this.d.say(team, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${choice.modell ? ', von dir gewählt' : ''}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}${critics}`)
@@ -312,7 +372,7 @@ export class Pipeline {
     const unreadable: string[] = []
     let verdict: Verdict
     if (combined) {
-      const r = await this.step(task, { role: 'analyzer', model: m.analyzer, system: CHECK_AND_CRITIC_SYSTEM, prompt: checkAndCriticPrompt({ plan, result, changes, artifacts, blickwinkel: angles[0] }), tools: false, stream: false })
+      const r = await this.step(task, { role: 'analyzer', model: m.analyzer, system: CHECK_AND_CRITIC_SYSTEM, prompt: checkAndCriticPrompt({ plan, result, changes, artifacts, blickwinkel: angles[0] }), tools: false, stream: false, angle: angles[0] })
       const both = parseCheckAndCritique(r.text, angles[0], parseVerdict)
       verdict = both.verdict
       if (both.critique) critiques.push(both.critique)
@@ -322,7 +382,7 @@ export class Pipeline {
       verdict = parseVerdict(r.text)
       if (verdict.pass) {
         for (const angle of angles) {
-          const c = await this.step(task, { role: 'critic', model: m.critic ?? m.executorDefault, system: CRITIC_SYSTEM, prompt: criticPrompt({ plan, result, changes, artifacts, blickwinkel: angle }), tools: false, stream: false })
+          const c = await this.step(task, { role: 'critic', model: m.critic ?? m.executorDefault, system: CRITIC_SYSTEM, prompt: criticPrompt({ plan, result, changes, artifacts, blickwinkel: angle }), tools: false, stream: false, angle })
           const parsed = parseCritique(c.text, angle)
           if (parsed) critiques.push(parsed)
           else unreadable.push(angle)
@@ -404,7 +464,10 @@ export class Pipeline {
   private finish(task: Task, passed: boolean): void {
     if (this.outcomes.has(task.id)) return
     this.outcomes.add(task.id)
-    const skills = this.d.skillsOf ? namedSkills([task.text, task.plan?.auftrag ?? ''], this.d.skillsOf(task.team)) : []
+    const named = this.d.skillsOf ? namedSkills([task.text, task.plan?.auftrag ?? ''], this.d.skillsOf(task.team)) : []
+    // Dazu die Skills des eigenen Teams, die der Agent wirklich gelesen hat.
+    const read = (task.skillsUsed ?? []).filter((x) => x.startsWith(`${task.team}/`)).map((x) => x.slice(task.team.length + 1))
+    const skills = union(named, read)
     this.d.outcome?.({ team: task.team, taskId: task.id, skills, workflowId: task.workflowId, passed, attempts: task.attempts, webContent: this.web.has(task.id) })
   }
 

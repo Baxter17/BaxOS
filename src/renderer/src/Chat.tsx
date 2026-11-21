@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Bot, Bug, Check, Camera, CircleSlash, CircleX, Hourglass, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, Bot, Bug, Check, Camera, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, type Card, type ChatMessage, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { AutoTextarea, CARD_KIND, fmt, IconButton, Menu, PageHeader, STATUS_LABEL, useMedia, useOutside } from './ui'
-import { budgetUse, explainError, isLoginError, roleName, splitDetails, taskSteps, TEAM_CATEGORY } from './labels'
+import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
 import { useMic } from './Mic'
 import { flowFields, FlowForm } from './FlowForm'
+import { Facts } from './Facts'
 
 interface Props {
   team: TeamDef
@@ -191,7 +192,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
   return (
     <>
       <PageHeader crumb={`Teams / ${team.name}`} title={team.name}>
-        {task && <IconButton icon={PanelRight} label={panel ? 'Ablauf ausblenden' : 'Ablauf einblenden'} aria-pressed={panel} onClick={() => setChoice(!panel)} />}
+        <IconButton icon={PanelRight} label={panel ? 'Leiste ausblenden' : 'Leiste einblenden'} aria-pressed={panel} onClick={() => setChoice(!panel)} />
       </PageHeader>
       <div className="chat-layout">
         <section className="chat" aria-label={`Chat ${team.name}`}>
@@ -294,7 +295,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
             onOpenConnections={onOpenConnections}
           />
         </section>
-        {task && panel && <TaskPanel task={task} />}
+        {panel && <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} />}
       </div>
       {flowAsk && (
         <FlowForm
@@ -755,125 +756,6 @@ function CardPicker({ attached, onToggle, onClose }: { attached: Card[]; onToggl
         <span className="mono">{attached.length}</span> von <span className="mono">{MAX_SEND_CARDS}</span> Karten{full ? ', mehr gehen nicht' : ''}
       </div>
     </div>
-  )
-}
-
-const STEP_ICON = { done: Check, failed: CircleX, stopped: CircleSlash, wait: Hourglass } as const
-
-function TaskPanel({ task }: { task: Task }): React.JSX.Element {
-  const steps = taskSteps(task)
-  const use = budgetUse(task)
-  const share = use.share
-  const [flowName, setFlowName] = useState('')
-  const [saved, setSaved] = useState('')
-  useEffect(() => {
-    setFlowName('')
-    setSaved('')
-  }, [task.id])
-  return (
-    <aside className="panel task" aria-label="Aktuelle Aufgabe">
-      <div className="task-head">
-        <h2>Aufgabe</h2>
-        <span className={`chip state-${task.interrupted ? 'fehler' : task.paused ? 'wartet' : task.status}`}>{task.interrupted ? 'durch Neustart beendet' : task.paused ? 'wartet auf dich' : task.status === 'freigegeben' && task.approval !== 'nutzer' ? 'Prüfung bestanden' : STATUS_LABEL[task.status]}</span>
-      </div>
-      <p className="task-text" title={ownText(task.text)}>
-        {ownText(task.text)}
-      </p>
-      <ol className="steps">
-        {steps.map((st, i) => {
-          const Icon = st.state in STEP_ICON ? STEP_ICON[st.state as keyof typeof STEP_ICON] : null
-          const current = st.state === 'now' || st.state === 'wait' || st.state === 'failed' || st.state === 'stopped'
-          return (
-            <li key={i} className={st.state} aria-current={current ? 'step' : undefined}>
-              {Icon && st.state !== 'done' ? <Icon size={20} strokeWidth={1.5} aria-hidden="true" className="step-icon" /> : <span aria-hidden="true">{st.state === 'done' ? <Check size={12} strokeWidth={2} /> : i + 1}</span>}
-              <div className="step-body">
-                {st.label}
-                <small className="sr-only">{st.state === 'done' ? ', erledigt' : st.state === 'now' ? ', läuft' : st.state === 'open' ? ', offen' : ''}</small>
-                {st.note && <small className="step-note">{st.note}</small>}
-              </div>
-            </li>
-          )
-        })}
-      </ol>
-      {task.critiques && task.critiques.length > 0 && (
-        <details className="critiques">
-          <summary>
-            Kritik: {task.critiques.length} {task.critiques.length === 1 ? 'Blickwinkel' : 'Blickwinkel'}, {(() => {
-              const n = task.critiques.reduce((k, c) => k + c.punkte.length, 0)
-              return n === 1 ? '1 Punkt' : `${n} Punkte`
-            })()}
-            {task.critiques.some((c) => c.punkte.some((p) => p.schwere === 'hoch')) ? ', davon wichtige' : ''}
-          </summary>
-          {task.critiques.map((c) => (
-            <div key={c.blickwinkel} className="critique">
-              <strong>{c.blickwinkel}</strong> <span className="muted">{c.urteil}</span>
-              <ul className="criteria">
-                {c.punkte.map((p, k) => (
-                  <li key={k}>
-                    <span className="muted">{p.schwere === 'hoch' ? 'Wichtig' : p.schwere === 'mittel' ? 'Mittel' : 'Klein'}: </span>
-                    {p.befund}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
-        </details>
-      )}
-      {task.plan && !task.plan.rueckfrage && task.plan.kriterien.length > 0 && (
-        <div>
-          <div className="muted">Geprüft wird</div>
-          <ul className="criteria">
-            {task.plan.kriterien.map((k) => (
-              <li key={k}>{k}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      {task.verdict && !task.verdict.pass && (
-        <div>
-          <div className="muted">Offene Mängel</div>
-          <ul className="criteria">
-            {task.verdict.verletzt.map((k) => (
-              <li key={k}>{k}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <div className="task-meta">
-        <div className="muted">Versuch {Math.max(1, task.attempts)}</div>
-        <div className="muted">{use.text}</div>
-        <div className="meter" role="img" aria-label={`${share} Prozent des Budgets verbraucht`}>
-          <div style={{ width: `${share}%`, background: share >= 80 ? 'var(--warn)' : 'var(--text-muted)' }} />
-        </div>
-        {(
-
-          <details className="tech">
-            <summary>Details</summary>
-            <span className="mono">{[use.detail, task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')}</span>
-          </details>
-        )}
-      </div>
-      {task.workspace && <Changes task={task} />}
-      {task.status === 'freigegeben' && !task.workflowId && !task.plan?.rueckfrage && (
-        <form
-          className="save-flow"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void window.bax.saveWorkflow(task.team, flowName).then((w) => setSaved(w ? `Als Workflow „${w.name}“ gespeichert` : 'Speichern nicht möglich. Gib einen anderen Namen ein.'))
-          }}
-        >
-          <input aria-label="Name des Workflows" placeholder="Name des Workflows" value={flowName} onChange={(e) => setFlowName(e.target.value)} />
-          <button className="btn" type="submit" disabled={!flowName.trim() || saved.startsWith('Als')}>
-            Als Workflow speichern
-          </button>
-          {saved && (
-            <span className="muted" role="status">
-              {saved}
-            </span>
-          )}
-        </form>
-      )}
-    </aside>
   )
 }
 

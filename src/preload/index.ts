@@ -75,6 +75,7 @@ const api: BaxApi = {
   removeWorkflow: (id) => ipcRenderer.invoke('workflows:remove', id),
   suggestions: () => ipcRenderer.invoke('suggestions:list'),
   decideSuggestion: (id, accept) => ipcRenderer.invoke('suggestions:decide', id, accept),
+  openInApp: (target) => ipcRenderer.invoke('ui:open', target),
   onLibraryChanged: (cb) => {
     const fn = (): void => cb()
     ipcRenderer.on('library:changed', fn)

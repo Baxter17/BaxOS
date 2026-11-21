@@ -32,6 +32,8 @@ import { compactDue, compactTeam, type CompactState } from './compact'
 import { parseGeneralized } from '../shared/placeholders'
 import { importLoginPath } from './health'
 import { registerUi } from './uiIpc'
+import { askAfterSkillChange, askForTask, type CrossDeps } from './crossSkills'
+import { connectionNames, connectorName, neededConnections } from '../shared/facts'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -278,7 +280,9 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
         costUsd += usageCost(u)
       }
       const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser/i.test(t))
-      run.resolve({ text: ev.text, sessionId: ev.sessionId, tokens, costUsd, webContent, stopped: ev.stopped })
+      // Für „Benutzt“ in der Leiste: Werkzeugnamen als verständliche Verbindungen, gelesene Skills.
+      const known = Object.entries(loadSettings(SETTINGS_FILE).connectors).map(([id, c]) => ({ id, label: c.label }))
+      run.resolve({ text: ev.text, sessionId: ev.sessionId, tokens, costUsd, webContent, stopped: ev.stopped, connections: connectionNames(ev.tools ?? [], known), skills: ev.skills ?? [] })
     } else run.reject(new Error(ev.message))
   }
 }
@@ -332,6 +336,31 @@ function remember(team: TeamId, cardId: string): void {
   const set = outputs.get(id) ?? new Set<string>()
   set.add(cardId)
   outputs.set(id, set)
+  const card = board.card(cardId)
+  if (card) pipeline.addOutput(id, { cardId, title: card.title, kind: card.kind })
+}
+
+/** Für die Skill-Fragen zwischen Teams: Skills, Vorschläge und die jüngsten Aufgaben je Team. */
+const cross = (): CrossDeps => ({
+  skills,
+  library,
+  recentTasks: (team) =>
+    store
+      .tasks()
+      .filter((t) => t.team === team)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, 10)
+      .map((t) => t.text.split(/\n\n(?:Referenz-Karten im Board|Verbindliche Skills für diese Aufgabe):/)[0].slice(0, 300))
+})
+
+/** Verbindungen, die ein Team gerade hat, mit denselben Namen wie in der Leiste. */
+function availableConnections(team: TeamId): string[] {
+  const st = loadSettings(SETTINGS_FILE)
+  const names = Object.entries(st.connectors)
+    .filter(([, c]) => c.enabled && (c.teams === 'alle' || c.teams.includes(team)))
+    .map(([id, c]) => connectorName(id, c.label))
+  if (google.connected() || secretOr('GCAL_ICS_URL')) names.push('Kalender')
+  return names
 }
 
 /** Inhalte der Artifacts dieser Aufgabe (gekürzt), Bilder nur mit Titel und Art. */
@@ -750,8 +779,13 @@ function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: str
   for (const t of Array.isArray(j.fuerTeams) ? j.fuerTeams : []) {
     const o = obj(t)
     if (!o || !isTeam(o.team) || o.team === team) continue
-    if (changed) library.suggest({ kind: 'skill', title: `Skill „${changed.name}“`, fromTeam: team, toTeam: o.team, why: str(o.grund), ref: `${team}/${changed.slug}` })
-    else if (noteId) library.suggest({ kind: 'notiz', title: `Notiz „${vault.read(noteId)?.title ?? noteId}“`, fromTeam: team, toTeam: o.team, why: str(o.grund), ref: noteId })
+    // Skills: gefragt wird nur, wenn der Skill auch ohne Modell messbar zum Team passt (askAfterSkillChange unten).
+    if (!changed && noteId) library.suggest({ kind: 'notiz', title: `Notiz „${vault.read(noteId)?.title ?? noteId}“`, fromTeam: team, toTeam: o.team, why: str(o.grund), ref: noteId })
+  }
+  if (changed) {
+    const info = skills.list(team).find((x) => x.slug === changed.slug)
+    const named = (Array.isArray(j.fuerTeams) ? j.fuerTeams : []).map((t) => obj(t)?.team).filter((t): t is TeamId => isTeam(t))
+    if (info) askAfterSkillChange(cross(), info, named)
   }
   vault.reload()
   libraryChanged()
@@ -906,6 +940,8 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
     const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
     const task = taskText(text, cards, skills.list(team))
+    // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
+    if (!preset && askForTask(cross(), team, text).length) libraryChanged()
     await pipeline.start(team, task, preset, { modell: options.model })
   } finally {
     release(team)
@@ -1119,7 +1155,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const list = c.files.map((f) => `${f.path} ${f.untracked ? '(neu, nicht committet)' : f.binary ? '(binär)' : `+${f.added} -${f.removed}`}`).join('\n')
       return [`Geänderte Dateien im Projekt ${p.name} (Branch ${c.branch}):\n${list || '(keine)'}`, c.uncommitted ? `Nicht committete Änderungen: ${c.uncommitted}` : '', c.diff ? `Diff (gekürzt):\n${c.diff}${c.truncated ? '\n[gekürzt]' : ''}` : ''].filter(Boolean).join('\n\n')
     },
-    memoryIndex: (team) => vault.indexText(team),
+    memoryIndex: (team, text) => vault.indexText(team, 4000, text ?? ''),
+    // Nur bei Teams ohne Projekt: dort heißt „Kalender“ im Text eher Termin als Kalender-Komponente.
+    missing: (team, text) => {
+      if (activeProject(team)) return []
+      const have = availableConnections(team)
+      return neededConnections(text).filter((n) => !have.includes(n))
+    },
     noteIds: () => vault.ids(),
     say,
     onTask: (task) => {
@@ -1303,7 +1345,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('skills:list', () => skills.list())
   ipcMain.handle('skills:body', (_e, team: unknown, slug: unknown, version: unknown) => (isTeam(team) && typeof slug === 'string' ? skills.body(team, slugify(slug), typeof version === 'string' ? version : undefined) : ''))
   ipcMain.handle('skills:rollback', (_e, team: unknown, slug: unknown, version: unknown) => {
-    if (isTeam(team) && typeof slug === 'string' && typeof version === 'string' && skills.rollback(team, slugify(slug), version)) libraryChanged()
+    const s = isTeam(team) && typeof slug === 'string' && typeof version === 'string' ? skills.rollback(team, slugify(slug), version) : null
+    if (!s) return
+    askAfterSkillChange(cross(), s)
+    libraryChanged()
   })
   ipcMain.handle('workflows:list', () => library.workflows())
   ipcMain.handle('workflows:save', (_e, team: unknown, name: unknown) => {
@@ -1332,6 +1377,17 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     libraryChanged()
   })
   ipcMain.handle('suggestions:list', () => library.suggestions())
+  // Aus der rechten Leiste im Chat: zu „Skills und Lernen“ springen oder eine Karte im Board öffnen.
+  // Läuft über die Befehle der Menüleiste, das Board öffnet die Karte, sobald es angezeigt wird.
+  ipcMain.handle('ui:open', (_e, target: unknown) => {
+    const t = isObject(target) ? target : null
+    if (t?.kind === 'skills') win?.webContents.send('menu:command', 'skills')
+    else if (t?.kind === 'card' && typeof t.id === 'string' && board.card(t.id)) {
+      win?.webContents.send('menu:command', 'board')
+      const id = t.id
+      setTimeout(() => win?.webContents.send('board:changed', id), 150)
+    }
+  })
   ipcMain.handle('suggestions:decide', (_e, id: unknown, accept: unknown) => {
     if (typeof id !== 'string') return
     const x = library.decide(id, accept === true)
@@ -1341,9 +1397,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         if (isTeam(from)) skills.copyTo(from, slug, x.toTeam)
       } else if (x.kind === 'skill-neu' && x.payload) {
         const own = x.fromTeam === x.toTeam
-        skills.create(x.toTeam, x.payload.name || x.title.replace(/^Neuer Skill aus „|“$/g, ''), x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
+        const s = skills.create(x.toTeam, x.payload.name || x.title.replace(/^Neuer Skill aus „|“$/g, ''), x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
+        if (s && own) askAfterSkillChange(cross(), s)
       } else if (x.kind === 'skill-update' && x.payload?.slug) {
-        if (!skills.improve(x.toTeam, x.payload.slug, x.payload.body, x.why || 'Vorschlag übernommen')) skills.create(x.toTeam, x.payload.name || x.payload.slug, x.payload.description, x.payload.body)
+        const own = x.fromTeam === x.toTeam
+        const s = skills.improve(x.toTeam, x.payload.slug, x.payload.body, own ? x.why || 'Vorschlag übernommen' : `neue Fassung von ${x.ref} übernommen`) ?? skills.create(x.toTeam, x.payload.name || x.payload.slug, x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
+        // Eigene Änderungen gehen als Frage an passende Teams und als neue Fassung an Kopien. Übernommene Fassungen nicht weiter.
+        if (s && own) askAfterSkillChange(cross(), s)
       } else if (x.kind === 'notiz') {
         const n = vault.read(x.ref)
         if (n) vault.write(`teams/${x.toTeam}`, `hinweis-${n.id}`, `---\ntype: learning\nteam: ${x.toTeam}\ntags: [hinweis]\n---\n# Hinweis: ${n.title}\n\nVom ${x.fromTeam}-Team, relevant für dieses Team: ${x.why}\n\nSiehe [[${n.id}]].\n`)

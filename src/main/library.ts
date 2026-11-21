@@ -123,11 +123,27 @@ export class Library {
     return full
   }
 
-  /** Legt einen Vorschlag an. null, wenn stummgeschaltet, schon vorhanden oder das Tageslimit erreicht ist. */
+  /** true, wenn die Art Vorschlag für dieses Team-Paar nach drei Ablehnungen schweigt. */
+  muted(item: Pick<Suggestion, 'kind' | 'fromTeam' | 'toTeam'>): boolean {
+    return (this.s.rejections[this.key(item)] ?? 0) >= MUTE_AFTER
+  }
+
+  /**
+   * Legt einen Vorschlag an. null, wenn stummgeschaltet, schon vorhanden oder das Tageslimit erreicht ist.
+   * Mit Version (Skill-Fragen zwischen Teams) gilt als schon vorhanden: gleiche Art, gleicher Skill, gleiche
+   * Version, gleiches Zielteam, egal wie entschieden. Eine offene Frage zu einer älteren Version wird ersetzt.
+   */
   suggest(item: Omit<Suggestion, 'id' | 'status' | 'at'>): Suggestion | null {
     if (item.fromTeam === item.toTeam) return null
-    if ((this.s.rejections[this.key(item)] ?? 0) >= MUTE_AFTER) return null
-    if (this.s.suggestions.some((x) => x.kind === item.kind && x.ref === item.ref && x.toTeam === item.toTeam)) return null
+    if (this.muted(item)) return null
+    const same = this.s.suggestions.filter((x) => x.kind === item.kind && x.ref === item.ref && x.toTeam === item.toTeam)
+    if (item.version === undefined ? same.length > 0 : same.some((x) => x.version === item.version || x.version === undefined)) return null
+    const older = same.find((x) => x.status === 'offen')
+    if (older) {
+      Object.assign(older, { ...item, at: this.now().toISOString() })
+      this.save()
+      return older
+    }
     const day = this.now().toISOString().slice(0, 10)
     // Das Tageslimit gilt für Vorschläge zwischen Teams, eigene Skill-Vorschläge zählen nicht mit.
     if (this.s.suggestions.filter((x) => x.at.slice(0, 10) === day && x.fromTeam !== x.toTeam).length >= MAX_SUGGESTIONS_PER_DAY) return null

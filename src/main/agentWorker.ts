@@ -2,6 +2,7 @@ import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/cla
 import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
 import { agentEnv, toolVerdict, type Roots } from './policy'
+import { skillRead } from '../shared/facts'
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
 const port = (process as unknown as { parentPort: { on(e: 'message', cb: (m: { data: WorkerRequest }) => void): void; postMessage(m: WorkerEvent): void } }).parentPort
@@ -68,6 +69,8 @@ async function run(req: RunRequest): Promise<void> {
   let text = ''
   /** Werkzeuge, die der Lauf benutzt hat (für „Webinhalte gelesen“). */
   const used = new Set<string>()
+  /** Gelesene Skills als „team/slug“, für „Benutzt“ in der rechten Leiste. */
+  const skillReads = new Set<string>()
   const byServer = Object.fromEntries(Object.entries(req.autoAllow ?? {}).map(([k, v]) => [k, new RegExp(v, 'i')]))
   const chromeAllow = req.chromeAllow ? new RegExp(req.chromeAllow, 'i') : null
   // Ohne Angaben darf ein Lauf nur in seinem Arbeitsordner und im Vault lesen.
@@ -151,7 +154,12 @@ async function run(req: RunRequest): Promise<void> {
       }))
     for await (const msg of query({ prompt: req.prompt, options })) {
       if (msg.type === 'assistant') {
-        for (const b of msg.message.content) if (b.type === 'tool_use') used.add(b.name)
+        for (const b of msg.message.content) {
+          if (b.type !== 'tool_use') continue
+          used.add(b.name)
+          const read = skillRead(b.name, b.input)
+          if (read) skillReads.add(read)
+        }
       } else if (msg.type === 'stream_event') {
         const ev = msg.event
         if (msg.parent_tool_use_id === null && ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
@@ -161,7 +169,7 @@ async function run(req: RunRequest): Promise<void> {
       } else if (msg.type === 'result') {
         if (msg.subtype === 'error_max_budget_usd') {
           // Kein Fehler: die Aufgabe pausiert und Thomas entscheidet über mehr Budget.
-          port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'budget' })
+          port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'budget', skills: [...skillReads] })
           return
         }
         if (msg.subtype !== 'success') {
@@ -173,7 +181,7 @@ async function run(req: RunRequest): Promise<void> {
           port.postMessage({ type: 'error', runId, message: `${msg.result}${hint}` })
           return
         }
-        port.postMessage({ type: 'done', runId, text: msg.result || text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used] })
+        port.postMessage({ type: 'done', runId, text: msg.result || text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], skills: [...skillReads] })
         return
       }
     }
