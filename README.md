@@ -31,7 +31,7 @@ npm run dist       # Installer für das eigene System
 - Referenz-Board: Karten für Bilder, Links, Texte und Artifacts. Erfassen per Ziehen, Einfügen, Eingabefeld oder „Zum Board“ im Chat. Haiku ordnet Text- und Link-Karten ein, Unsicheres landet unter „Zu prüfen“.
 - Artifacts: Agents speichern Ergebnisse mit eigenen Werkzeugen (`artifact_save`, `artifact_update`). Jedes Artifact öffnet einen Tab im Board und ist zugleich eine Karte, jede Änderung ist eine neue Version. HTML wird ohne Skripte angezeigt.
 - Board-Werkzeuge für Agents: `board_search`, `board_get`, `board_add`.
-- Claude-App als eingebetteter Tab mit eigener Anmeldung. „Ansicht zum Board“ legt ein Bildschirmfoto ab.
+- Claude-App als eingebetteter Tab mit eigener Anmeldung. Chats lassen sich in sechs Farben markieren und erscheinen in einer eigenen Liste; in der Chat-Liste von claude.ai bekommen sie einen farbigen Balken. Aus einem Chat entstehen Referenzen im Board: der ganze Chat als Link, markierter Text als Textkarte oder die Ansicht als Bildschirmfoto.
 - Skills: jedes Team hat eigene Skills unter `vault/skills/<team>/<name>/SKILL.md`. Nach einer freigegebenen Aufgabe legt Haiku bei einem wiederholbaren Vorgehen einen Skill an oder verbessert einen vorhandenen. Jede Änderung ist eine neue Version mit Changelog, ältere Versionen lassen sich zurückholen.
 - Workflows: der Ablauf einer freigegebenen Aufgabe lässt sich speichern und in jedem Team mit neuer Eingabe starten. Der Planungsschritt entfällt dabei.
 - Vorschläge zwischen Teams: hilft ein Skill oder eine Notiz einem anderen Team, erscheint ein Vorschlag zum Übernehmen oder Ablehnen. Höchstens fünf pro Tag, nach drei Ablehnungen schweigt diese Art Vorschlag für das Team-Paar.

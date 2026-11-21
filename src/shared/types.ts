@@ -1,3 +1,5 @@
+import type { ChatMark, MarkColor } from './chatmarks'
+
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content'
 
 export interface TeamDef {
@@ -276,6 +278,10 @@ export interface BaxApi {
   images(): Promise<ImageJob[]>
   imageStatus(): Promise<ImageStatus>
   setImageSettings(patch: { provider?: ImageProviderId; dailyLimit?: number; agentsMayGenerate?: boolean }): Promise<void>
+  chatMarks(): Promise<ChatMark[]>
+  markChat(url: string, title: string, color: MarkColor): Promise<ChatMark | null>
+  unmarkChat(id: string): Promise<void>
+  addChatRef(ref: { url: string; title: string; text?: string; color?: MarkColor }): Promise<Card | null>
   generateImages(req: { prompt: string; ratio: Ratio; count: number; refCards: string[]; category: Category }): Promise<string>
   onImagesChanged(cb: () => void): () => void
   openSettings(): Promise<void>

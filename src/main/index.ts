@@ -7,6 +7,7 @@ import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
 import { CATEGORIES, RATIOS, TEAMS, type AgentEvent, type Card, type Ratio, type ChatMessage, type RunRequest, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
 import { codexProvider, Images, openaiProvider } from './images'
@@ -643,6 +644,25 @@ void app.whenReady().then(() => {
   ipcMain.handle('secrets:set', (_e, name: unknown, value: unknown) => {
     if (typeof name !== 'string' || typeof value !== 'string' || !allowedSecrets(loadSettings(SETTINGS_FILE)).has(name)) return 'Unbekannte Zugangsdaten.'
     return secrets.set(name, value)
+  })
+  ipcMain.handle('marks:list', () => library.chatMarks())
+  ipcMain.handle('marks:set', (_e, url: unknown, title: unknown, color: unknown) => (typeof url === 'string' ? library.markChat(url, typeof title === 'string' ? title : '', color) : null))
+  ipcMain.handle('marks:remove', (_e, id: unknown) => {
+    if (typeof id === 'string') library.unmarkChat(id)
+  })
+  // Referenz aus dem Claude-Tab: markierter Text als Textkarte, sonst der Chat als Link-Karte.
+  ipcMain.handle('board:addChatRef', (_e, ref: unknown) => {
+    const r = ref as { url?: unknown; title?: unknown; text?: unknown; color?: unknown } | null
+    const id = r && typeof r.url === 'string' ? chatIdFromUrl(r.url) : null
+    if (!r || !id) return null
+    const title = (typeof r.title === 'string' ? r.title : '').replace(/\s*[-–|]\s*Claude\s*$/i, '').trim().slice(0, 100) || 'Claude-Chat'
+    const tags = ['claude', ...(isMarkColor(r.color) ? [MARK_COLORS[r.color].label] : [])]
+    const text = typeof r.text === 'string' ? r.text.trim().slice(0, 20000) : ''
+    const before = board.cards().length
+    const card = text ? board.addText(title, text, 'claude', { tags }) : board.addUrl(chatUrl(id), 'claude', { title, tags })
+    if (!card) return null
+    if (text) board.update(card.id, { note: `Aus dem Claude-Chat: ${chatUrl(id)}` })
+    return added(board.card(card.id), board.cards().length > before)
   })
   ipcMain.handle('images:list', () => images.jobs())
   ipcMain.handle('images:status', () => {

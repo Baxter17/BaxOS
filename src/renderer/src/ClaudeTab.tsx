@@ -1,23 +1,105 @@
-import { useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
+import { chatIdFromUrl, MARK_COLORS, marksCss, type ChatMark, type MarkColor } from '../../shared/chatmarks'
 
-/** Die Claude-App als eingebetteter Tab mit eigener, dauerhafter Anmeldung. */
+const COLORS = Object.keys(MARK_COLORS) as MarkColor[]
+
+/** Die Claude-App als eingebetteter Tab mit eigener, dauerhafter Anmeldung, farbigen Chat-Markierungen und Referenzen fürs Board. */
 export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
   const view = useRef<WebviewTag>(null)
+  const cssKey = useRef<string | null>(null)
+  const ready = useRef(false)
+  const [url, setUrl] = useState('https://claude.ai/')
+  const [title, setTitle] = useState('')
+  const [marks, setMarks] = useState<ChatMark[]>([])
+  const [filter, setFilter] = useState<MarkColor | null>(null)
   const [hint, setHint] = useState('')
+  const [panel, setPanel] = useState(true)
 
+  const chatId = chatIdFromUrl(url)
+  const current = marks.find((m) => m.id === chatId)
+  const load = useCallback(() => void window.bax.chatMarks().then(setMarks), [])
+  useEffect(() => {
+    if (!hidden) load()
+  }, [hidden, load])
+
+  // Markierte Chats in der Chat-Liste von claude.ai einfärben. Greift nur, solange deren Links auf /chat/<id> enden.
+  const paint = useCallback(async (list: ChatMark[]) => {
+    const w = view.current
+    if (!w || !ready.current) return
+    try {
+      if (cssKey.current) await w.removeInsertedCSS(cssKey.current)
+      cssKey.current = list.length ? await w.insertCSS(marksCss(list)) : null
+    } catch {
+      cssKey.current = null
+    }
+  }, [])
+  useEffect(() => void paint(marks), [marks, paint])
+
+  useEffect(() => {
+    const w = view.current
+    if (!w) return
+    const nav = (e: { url: string; isMainFrame?: boolean }): void => {
+      if (e.isMainFrame !== false) setUrl(e.url)
+    }
+    const named = (e: { title: string }): void => setTitle(e.title)
+    const dom = (): void => {
+      ready.current = true
+      cssKey.current = null
+      setUrl(w.getURL())
+      setTitle(w.getTitle())
+      void window.bax.chatMarks().then((m) => paint(m))
+    }
+    w.addEventListener('did-navigate', nav)
+    w.addEventListener('did-navigate-in-page', nav)
+    w.addEventListener('page-title-updated', named)
+    w.addEventListener('dom-ready', dom)
+    return () => {
+      w.removeEventListener('did-navigate', nav)
+      w.removeEventListener('did-navigate-in-page', nav)
+      w.removeEventListener('page-title-updated', named)
+      w.removeEventListener('dom-ready', dom)
+    }
+  }, [paint])
+
+  const mark = (color: MarkColor): void => {
+    if (!chatId) return
+    const done = current?.color === color ? window.bax.unmarkChat(chatId) : window.bax.markChat(url, title, color)
+    void Promise.resolve(done).then(load)
+  }
+
+  const refChat = async (): Promise<void> => {
+    if (!chatId) return
+    const card = await window.bax.addChatRef({ url, title, color: current?.color })
+    setHint(card ? 'Chat liegt als Referenz im Board.' : 'Der Chat konnte nicht abgelegt werden.')
+  }
+  const refSelection = async (): Promise<void> => {
+    if (!chatId || !ready.current) return
+    let text = ''
+    try {
+      text = String(await view.current!.executeJavaScript('window.getSelection ? String(window.getSelection()) : ""'))
+    } catch {
+      text = ''
+    }
+    if (!text.trim()) return setHint('Markiere zuerst Text im Chat.')
+    const card = await window.bax.addChatRef({ url, title, text, color: current?.color })
+    setHint(card ? 'Auswahl liegt als Referenz im Board.' : 'Die Auswahl konnte nicht abgelegt werden.')
+  }
   const capture = async (): Promise<void> => {
     try {
-      const image = await view.current!.capturePage()
-      const png = image.toPNG()
+      const png = (await view.current!.capturePage()).toPNG()
       const data = png.buffer.slice(png.byteOffset, png.byteOffset + png.byteLength) as ArrayBuffer
       const card = await window.bax.addImage(`claude-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.png`, data, 'claude')
-      setHint(card ? 'Bildschirmfoto liegt im Referenz-Board unter „Zu prüfen“.' : 'Das Bildschirmfoto konnte nicht abgelegt werden.')
+      setHint(card ? 'Bildschirmfoto liegt im Board unter „Zu prüfen“.' : 'Das Bildschirmfoto konnte nicht abgelegt werden.')
     } catch {
       setHint('Das Bildschirmfoto konnte nicht erstellt werden.')
     }
   }
+  const open = (m: ChatMark): void => {
+    if (m.url.startsWith('https://claude.ai/chat/')) void view.current?.loadURL(m.url)
+  }
 
+  const shown = marks.filter((m) => !filter || m.color === filter)
   return (
     <div className="claude" hidden={hidden}>
       <header className="header">
@@ -25,12 +107,56 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
           <div className="crumb">Claude</div>
           <h1 className="title">Claude-App</h1>
         </div>
-        {hint && <span className="muted" role="status">{hint}</span>}
+        <button className="btn" aria-pressed={panel} onClick={() => setPanel((p) => !p)}>
+          Markierte Chats ({marks.length})
+        </button>
+      </header>
+      <div className="claude-bar">
+        <div className="swatches" role="group" aria-label="Diesen Chat farbig markieren">
+          {COLORS.map((c) => (
+            <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`${MARK_COLORS[c].label}${current?.color === c ? ', Markierung entfernen' : ''}`} aria-pressed={current?.color === c} disabled={!chatId} onClick={() => mark(c)} />
+          ))}
+        </div>
+        <button className="btn" disabled={!chatId} onClick={() => void refChat()}>
+          Chat als Referenz
+        </button>
+        <button className="btn" disabled={!chatId} onClick={() => void refSelection()}>
+          Auswahl als Referenz
+        </button>
         <button className="btn" onClick={() => void capture()}>
           Ansicht zum Board
         </button>
-      </header>
-      <webview ref={view} className="panel claude-view" src="https://claude.ai/" partition="persist:claude" />
+        <span className="muted grow" role="status">
+          {hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Dieser Chat ist nicht markiert.') : 'Öffne einen Chat, um ihn zu markieren.')}
+        </span>
+      </div>
+      <div className="claude-body">
+        <webview ref={view} className="panel claude-view" src="https://claude.ai/" partition="persist:claude" />
+        {panel && (
+          <aside className="panel marks" aria-label="Markierte Chats">
+            <div className="swatches" role="group" aria-label="Nach Farbe filtern">
+              <button className="pill" aria-pressed={!filter} onClick={() => setFilter(null)}>
+                Alle
+              </button>
+              {COLORS.map((c) => (
+                <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`Nur ${MARK_COLORS[c].label}`} aria-pressed={filter === c} onClick={() => setFilter(filter === c ? null : c)} />
+              ))}
+            </div>
+            {shown.length === 0 && <p className="muted">{marks.length ? 'Keine Chats in dieser Farbe.' : 'Noch keine markierten Chats. Öffne einen Chat und wähle oben eine Farbe.'}</p>}
+            {shown.map((m) => (
+              <div key={m.id} className="mark-row">
+                <button className="mark-open" aria-current={m.id === chatId} onClick={() => open(m)}>
+                  <span className="mark-dot" style={{ background: MARK_COLORS[m.color].hex }} aria-hidden="true" />
+                  <span className="mark-title">{m.title}</span>
+                </button>
+                <button className="tab-close" aria-label={`Markierung von ${m.title} entfernen`} onClick={() => void window.bax.unmarkChat(m.id).then(load)}>
+                  ×
+                </button>
+              </div>
+            ))}
+          </aside>
+        )}
+      </div>
     </div>
   )
 }

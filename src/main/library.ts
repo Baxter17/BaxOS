@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chatIdFromUrl, chatUrl, isMarkColor, type ChatMark } from '../shared/chatmarks'
 import type { MotionBoard, Plan, Suggestion, TeamId, Workflow } from '../shared/types'
 
 interface Store {
@@ -7,6 +8,7 @@ interface Store {
   /** Ablehnungen je Art und Team-Paar. Ab drei kommt diese Art Vorschlag für das Paar nicht mehr. */
   rejections: Record<string, number>
   motion: MotionBoard[]
+  chatMarks: ChatMark[]
 }
 
 export const MAX_SUGGESTIONS_PER_DAY = 5
@@ -14,7 +16,7 @@ export const MUTE_AFTER = 3
 
 /** Workflows, Vorschläge zwischen Teams und Motion-Boards in einer Datei. */
 export class Library {
-  private s: Store = { workflows: [], suggestions: [], rejections: {}, motion: [] }
+  private s: Store = { workflows: [], suggestions: [], rejections: {}, motion: [], chatMarks: [] }
 
   constructor(
     private readonly file: string,
@@ -91,6 +93,26 @@ export class Library {
     if (!accept) this.s.rejections[this.key(x)] = (this.s.rejections[this.key(x)] ?? 0) + 1
     this.save()
     return x
+  }
+
+  chatMarks(): ChatMark[] {
+    return [...this.s.chatMarks].sort((a, b) => b.at.localeCompare(a.at))
+  }
+
+  /** Markiert einen Claude-Chat farbig. Eine neue Farbe ersetzt die alte, der Titel wird aktualisiert. */
+  markChat(url: string, title: string, color: unknown): ChatMark | null {
+    const id = chatIdFromUrl(url)
+    if (!id || !isMarkColor(color)) return null
+    const clean = title.replace(/\s+/g, ' ').replace(/\s*[-–|]\s*Claude\s*$/i, '').trim().slice(0, 120) || 'Chat ohne Titel'
+    const mark: ChatMark = { id, url: chatUrl(id), title: clean, color, at: this.now().toISOString() }
+    this.s.chatMarks = [...this.s.chatMarks.filter((m) => m.id !== id), mark]
+    this.save()
+    return mark
+  }
+
+  unmarkChat(id: string): void {
+    this.s.chatMarks = this.s.chatMarks.filter((m) => m.id !== id)
+    this.save()
   }
 
   motion(): MotionBoard[] {
