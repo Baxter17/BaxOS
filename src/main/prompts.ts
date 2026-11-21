@@ -1,4 +1,4 @@
-import type { Account, Plan, Task, TeamDef } from '../shared/types'
+import { MAX_SEND_CARDS, type Account, type Plan, type SendOptions, type Task, type TeamDef } from '../shared/types'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
 // Wechselnde Inhalte (Aufgabe, Gedächtnis-Index, Mängel) stehen immer in der Nutzernachricht.
@@ -14,7 +14,9 @@ export function orchestratorSystem(team: TeamDef): string {
     '- kriterien: 2 bis 5 Akzeptanzkriterien, jedes einzeln am Ergebnis prüfbar, ohne Zugriff auf weitere Quellen.',
     '- modell "stark" nur bei Architektur, Änderungen über mehrere Dateien, unklarer Anforderung oder hohem Risiko. Sonst "standard".',
     '- komplexitaet: S = kurze Antwort, M = normale Aufgabe, L = umfangreiche Aufgabe.',
-    '- auftrag: präziser Arbeitsauftrag in höchstens 120 Wörtern, mit allem, was der Agent wissen muss. Nenne passende Notiz-IDs aus dem Gedächtnis-Index.'
+    '- auftrag: präziser Arbeitsauftrag in höchstens 120 Wörtern, mit allem, was der Agent wissen muss. Nenne passende Notiz-IDs aus dem Gedächtnis-Index.',
+    '- Nennt Thomas einen Skill des Teams mit /name (zum Beispiel /fehler-untersuchen), ist dieser Skill für diese Aufgabe verbindlich. Nenne ihn im auftrag ausdrücklich mit Namen, damit der Agent ihn zuerst liest und befolgt.',
+    '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.'
   ].join('\n')
 }
 
@@ -150,3 +152,33 @@ export const CATEGORIZER_SYSTEM = [
   '- tags: höchstens 4 kurze Schlagworte in Kleinbuchstaben.',
   '- sicher ist nur true, wenn die Kategorie aus den Angaben eindeutig hervorgeht. Bei bloßem Dateinamen ohne Aussage: false.'
 ].join('\n')
+
+/** Mit /name genannte Einträge im Text, in der Reihenfolge des Auftretens. */
+export function slashNames(text: string): string[] {
+  return [...new Set([...text.matchAll(/(?:^|\s)\/([a-z0-9][a-z0-9-]*)/gi)].map((m) => m[1].toLowerCase()))]
+}
+
+/**
+ * Aufgabentext für die Pipeline: der Text von Thomas, dazu die angehängten Board-Karten
+ * und die mit /name gewählten Skills des Teams, damit Fable und der Agent sie sicher sehen.
+ */
+export function taskText(text: string, cards: { id: string; title: string }[], skills: { slug: string; name: string }[]): string {
+  const named = slashNames(text)
+  const chosen = named.map((n) => skills.find((s) => s.slug === n)).filter((s): s is { slug: string; name: string } => !!s)
+  return [
+    text,
+    cards.length ? `Referenz-Karten im Board: ${cards.map((c) => `${c.id} (${c.title || 'ohne Titel'})`).join(', ')}. Lies sie mit board_get.` : '',
+    chosen.length ? `Verbindliche Skills für diese Aufgabe: ${chosen.map((s) => `${s.name} (/${s.slug})`).join(', ')}.` : ''
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+}
+
+/** Optionen aus dem Renderer prüfen: nur bekannte Modelle, höchstens sechs Karten-IDs. */
+export function parseSendOptions(v: unknown): SendOptions {
+  const o = v as { model?: unknown; cards?: unknown } | null
+  if (!o || typeof o !== 'object') return {}
+  const model = o.model === 'standard' || o.model === 'stark' ? o.model : undefined
+  const cards = Array.isArray(o.cards) ? [...new Set(o.cards.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length < 200))].slice(0, MAX_SEND_CARDS) : []
+  return { model, cards }
+}

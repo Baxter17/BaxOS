@@ -12,15 +12,22 @@ Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/rendere
 
 ## Regeln
 
-1. **Abstände:** alles auf dem 4-Pixel-Raster. Gleiches ist gleich groß. Abstand in einer Gruppe ist kleiner als zwischen Gruppen. Navigation ist am dichtesten (Zeilen 32, Abstand 2), Karten 16 bis 24, Seitenrand 24 bis 32.
-2. **Farbe:** eine neutrale Grauskala für Hintergrund, Flächen, Linien und Text. Drei Textrollen. Ein Akzent (Pink `#FF4696`), selten: Hauptaktion, Fokus, eingeschalteter Schalter, offene Punkte im Master, aktueller Schritt. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent. Bedeutungsfarben nur als Lampe oder Text. Keine Farbverläufe, kein Leuchten, keine farbigen Schatten. Tiefe kommt aus Flächenstufen und Haarlinien.
+1. **Abstände:** alles auf dem 4-Pixel-Raster. Gleiches ist gleich groß. Abstand in einer Gruppe ist kleiner als zwischen Gruppen. Navigation ist am dichtesten (Zeilen 36, Abstand 2), Karten 16 bis 24, Seitenrand 24 bis 32.
+2. **Farbe:** eine neutrale Grauskala für Hintergrund, Flächen, Linien und Text. Drei Textrollen. Ein Akzent (Pink `#FF4696`), selten: Hauptaktion, Fokus, eingeschalteter Schalter, offene Punkte im Master, aktueller Schritt. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent (eine Ausnahme siehe unten). Bedeutungsfarben nur als Lampe oder Text. Keine Farbverläufe, kein Leuchten, keine farbigen Schatten. Tiefe kommt aus Flächenstufen und Haarlinien.
 3. **Symbole:** ein Satz (Lucide), 16 Pixel, Strich 1,5, in der Farbe ihrer Textrolle. Keine Emoji.
 4. **Texte:** kurz, deutsch, Du-Form. Beschriftungen sagen, was passiert. Keine Ausrufezeichen, kein Schlusspunkt auf kurzen Beschriftungen, keine Auslassungspunkte in Platzhaltern, keine Werbewörter. Fehler sagen, was schiefging und was zu tun ist.
 5. **Schrift:** Systemschrift, 13 Pixel Grundgröße, nichts unter 11. Gewichte 400 und 500, 600 nur für den Seitentitel. Hierarchie über Größe und Farbe. Zahlen tabellarisch, Zähler und Messwerte in Mono.
-6. **Aufbau:** App-Proportionen. Seitenleiste 232, Inhalt füllt den Rest, Lesespalten höchstens 840 breit. Fenster ab 900 × 600 benutzbar.
-7. **Details:** Radien geschachtelt (innen = außen minus Abstand, nie unter 4). Bedienelemente 8, Karten 12, Flächen 16. Bedienelemente 32 hoch, nie unter 20 × 20. Jeder Zustand existiert: Hover, Fokus (sichtbarer Ring), gedrückt, deaktiviert, leer, lädt, Fehler.
+6. **Aufbau:** App-Proportionen. Seitenleiste 248 als freistehende Fläche (8 vom Fensterrand, Radius 16, Flächenstufe `--surface`, Haarlinie), Inhalt füllt den Rest, Lesespalten höchstens 840 breit. Fenster ab 900 × 600 benutzbar.
+7. **Details:** Radien geschachtelt (innen = außen minus Abstand, nie unter 4). Bedienelemente 8, Karten 12, Flächen 16, Eingabekarten (Chat, Schnellfeld, Bilder) 20. Bedienelemente 32 hoch, nie unter 20 × 20. Jeder Zustand existiert: Hover, Fokus (sichtbarer Ring), gedrückt, deaktiviert, leer, lädt, Fehler.
 8. **Bewegung:** eine Kurve (`--ease`), kurz (`--fast`). Nur Farbe, Deckkraft und Transform. Nichts läuft in Schleife, außer es ist wirklich live. `prefers-reduced-motion` wird beachtet.
 9. **Bedienung:** alles per Tastatur erreichbar, jeder Bereich hat einen Menüpunkt mit Kürzel. Nichts wird nur über Farbe vermittelt. Kontrast mindestens 4,5:1 für Text.
 10. **Schablonen-Probe:** Würde der Bildschirm mit einem anderen Produktnamen genauso passen, fehlt ihm die Richtung. Dann Moment und Signatur stärken, nicht Dekoration hinzufügen.
+
+## Ausnahmen
+
+Zwei Stellen folgen bewusst dem Aufbau der Referenzen und nicht den Regeln 2 und 7:
+
+1. **Aktive Zeile der Seitenleiste:** eine voll gefüllte Pille in der Kontrastfarbe des dunklen Themas, helle Fläche `--text` mit dunkler Schrift `--on-light` (16,0:1), Symbole, Zähler und Status in `--on-light-soft` (7,9:1). Neutral, nie pink. Alle anderen Auswahlzustände bleiben Flächenstufe mit Haarlinie.
+2. **Pillenform** gibt es nur an zwei Stellen: Zeilen der Seitenleiste (36 hoch, `--radius-pill`) und Chips und runde Knöpfe in der Leiste des Eingabefelds (32 hoch, Senden 36). Gewählter Modus und gewähltes Modell sind als Flächenstufe mit Haarlinie hervorgehoben, nicht pink. Überall sonst bleiben Bedienelemente bei Radius 8.
 
 Quellen der Regeln: [unslop](https://github.com/heydamir/unslop) von Damir Sokolovsky (CC BY 4.0) und der [Apple Design Skill](https://github.com/dickwu/apple-design-skill).

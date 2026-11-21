@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ArrowUp } from 'lucide-react'
 import { TEAMS, type Card, type Task, type TeamId, type UsageSummary } from '../../shared/types'
 import { AttentionCard, useAttention } from './Master'
 import { dayLabel, useAgenda } from './Termine'
@@ -199,14 +200,13 @@ function QuickTask({ busy, onSent }: { busy: Record<string, boolean>; onSent: (t
   }
   return (
     <form
-      className="panel ov-quick"
-      aria-labelledby="ov-quick"
+      className="composer ov-quick"
+      aria-label="Aufgabe an Team"
       onSubmit={(e) => {
         e.preventDefault()
         submit()
       }}
     >
-      <h2 id="ov-quick">Aufgabe an Team</h2>
       <div className="segment" role="group" aria-label="Team">
         {TEAMS.map((t) => (
           <button key={t.id} type="button" aria-pressed={team === t.id} onClick={() => setTeam(t.id)} title={busy[t.id] ? `${t.name} arbeitet gerade` : undefined}>
@@ -216,6 +216,7 @@ function QuickTask({ busy, onSent }: { busy: Record<string, boolean>; onSent: (t
       </div>
       <AutoTextarea
         ref={area}
+        className="composer-plain"
         aria-label={`Aufgabe an das ${teamName(team)}-Team`}
         placeholder={`Was soll ${teamName(team)} tun`}
         rows={2}
@@ -226,12 +227,12 @@ function QuickTask({ busy, onSent }: { busy: Record<string, boolean>; onSent: (t
         }}
         onEnter={submit}
       />
-      <div className="inline">
+      <div className="composer-bar">
         <span className="muted grow" role="status">
           {busy[team] ? `${teamName(team)} arbeitet gerade. Du kannst schreiben und später senden.` : sent || 'Enter sendet, Umschalt+Enter macht eine neue Zeile'}
         </span>
-        <button className="btn primary" type="submit" disabled={!text.trim() || !!busy[team]}>
-          Senden
+        <button className="send" type="submit" aria-label="Senden" title="Senden (Enter)" disabled={!text.trim() || !!busy[team]}>
+          <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
         </button>
       </div>
     </form>

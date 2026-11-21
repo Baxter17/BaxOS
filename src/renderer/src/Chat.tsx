@@ -1,17 +1,60 @@
-import { useEffect, useRef, useState } from 'react'
-import { Bug, PanelRight, X } from 'lucide-react'
-import type { ChatMessage, Task, TaskChanges, TeamDef, TeamId } from '../../shared/types'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { ArrowUp, Bot, Bug, Check, Camera, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { MAX_SEND_CARDS, slugify, type Card, type ChatMessage, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
-import { AutoTextarea, fmt, IconButton, PageHeader, STATUS_LABEL, STEP_OF, STEPS, useMedia } from './ui'
+import { AutoTextarea, CARD_KIND, fmt, IconButton, Menu, PageHeader, STATUS_LABEL, STEP_OF, STEPS, useMedia, useOutside } from './ui'
 
 interface Props {
   team: TeamDef
   hidden: boolean
   busy: boolean
   onSend: (team: TeamId) => void
+  onOpenConnections: () => void
 }
 
-export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element | null {
+/** Ein Eintrag für /befehle: Skill des Teams oder gespeicherter Workflow. */
+interface Command {
+  kind: 'skill' | 'workflow'
+  slug: string
+  name: string
+  hint: string
+  id: string
+}
+
+type Model = 'auto' | Plan['modell']
+const MODELS: { id: Model; label: string; hint: string }[] = [
+  { id: 'auto', label: 'Automatisch', hint: 'Fable entscheidet' },
+  { id: 'standard', label: 'Sonnet', hint: 'für die meisten Aufgaben' },
+  { id: 'stark', label: 'Opus', hint: 'für schwere Aufgaben' }
+]
+
+/** Symbole für Verbindungen und Konten. Unbekanntes bekommt den Stecker. */
+const LINK_ICON: Record<string, LucideIcon> = { meta: Megaphone, lexware: Receipt, motion: Clapperboard, chrome: Globe, github: GitBranch, instagram: Camera, tiktok: Music2, youtube: Play, chatgpt: Bot, gemini: Bot }
+const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: ImageIcon, url: Link2, text: FileText, artifact: FileText }
+
+const SLASH = /(^|\s)\/([a-z0-9][a-z0-9-]*)/gi
+const slashAt = (text: string, caret: number): { start: number; query: string } | null => {
+  const m = /(^|\s)\/([a-z0-9-]*)$/i.exec(text.slice(0, caret))
+  return m ? { start: caret - m[2].length - 1, query: m[2].toLowerCase() } : null
+}
+const named = (text: string): string[] => [...text.matchAll(SLASH)].map((m) => m[2].toLowerCase())
+const flowSlug = (w: Workflow): string => slugify(w.name) || w.id
+/** /befehle in eigenen Nachrichten hervorheben, wie im Eingabefeld. */
+const withCommands = (text: string): React.ReactNode[] => {
+  const out: React.ReactNode[] = []
+  let last = 0
+  for (const m of text.matchAll(SLASH)) {
+    const at = m.index + m[1].length
+    out.push(text.slice(last, at), <b key={at} className="cmd">{`/${m[2]}`}</b>)
+    last = at + m[2].length + 1
+  }
+  out.push(text.slice(last))
+  return out
+}
+/** Aufgabentext ohne die angehängten Abschnitte für Karten und Skills. */
+const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board|Verbindliche Skills für diese Aufgabe):/)[0]
+
+export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): React.JSX.Element | null {
   const [messages, setMessages] = useState<ChatMessage[] | null>(null)
   const [task, setTask] = useState<Task | null>(null)
   const [draft, setDraft] = useState('')
@@ -21,9 +64,28 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
   const [choice, setChoice] = useState<boolean | null>(null)
   const [project, setProject] = useState<{ name: string; mode: string } | null>(null)
   const [debug, setDebug] = useState(false)
+  const [skills, setSkills] = useState<SkillInfo[]>([])
+  const [flows, setFlows] = useState<Workflow[]>([])
+  const [links, setLinks] = useState<{ id: string; label: string }[]>([])
+  const [attached, setAttached] = useState<Card[]>([])
+  const [model, setModel] = useState<Model>('auto')
+  const [error, setError] = useState('')
   const panel = choice ?? !narrow
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+
+  const loadLibrary = useCallback(() => {
+    void window.bax.skills().then((x) => setSkills(x.filter((s) => s.team === team.id)))
+    void window.bax.workflows().then((x) => setFlows(x.filter((w) => w.team === team.id)))
+  }, [team.id])
+  const loadLinks = useCallback(() => {
+    void Promise.all([window.bax.connectors(), window.bax.accounts()]).then(([c, a]) =>
+      setLinks([
+        ...c.filter((x) => x.enabled && x.ready && (x.teams === 'alle' || x.teams.includes(team.id))).map((x) => ({ id: x.id, label: x.label })),
+        ...a.filter((x) => x.enabled && x.chrome && x.teams.includes(team.id)).map((x) => ({ id: x.id, label: `${x.label}-Konto` }))
+      ])
+    )
+  }, [team.id])
 
   useEffect(() => {
     void window.bax.history(team.id).then(setMessages)
@@ -39,10 +101,19 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
     })
   }, [team.id])
 
-  // Ob das Team ein Projekt hat, entscheidet über „Fehler untersuchen“.
+  // Projekt, Skills, Workflows und Verbindungen bestimmen, was das Eingabefeld anbietet.
   useEffect(() => {
-    if (!hidden) void window.bax.teamProject(team.id).then(setProject)
-  }, [hidden, team.id])
+    if (hidden) return
+    void window.bax.teamProject(team.id).then(setProject)
+    loadLibrary()
+    loadLinks()
+    const offLib = window.bax.onLibraryChanged(loadLibrary)
+    const offImg = window.bax.onImagesChanged(loadLinks)
+    return () => {
+      offLib()
+      offImg()
+    }
+  }, [hidden, team.id, loadLibrary, loadLinks])
 
   useEffect(() => {
     if (!hidden) end.current?.scrollIntoView({ block: 'end' })
@@ -53,94 +124,142 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
     if (!hidden) input.current?.focus()
   }, [hidden])
 
+  const commands = useMemo<Command[]>(
+    () => [
+      ...skills.map((s) => ({ kind: 'skill' as const, slug: s.slug, name: s.name, hint: s.description, id: s.slug })),
+      ...flows.map((w) => ({ kind: 'workflow' as const, slug: flowSlug(w), name: w.name, hint: `Workflow, ${w.runs === 1 ? 'ein Lauf' : `${fmt.format(w.runs)} Läufe`}`, id: w.id }))
+    ],
+    [skills, flows]
+  )
+
   if (hidden) return null
 
   const submit = (): void => {
     const text = draft.trim()
     if (!text || busy) return
+    setError('')
+    const flow = flows.find((w) => named(text).includes(flowSlug(w)))
+    const cards = attached.map((c) => c.id)
+    if (flow) {
+      // Ein Workflow läuft mit dem übrigen Text als Eingabe, angehängte Karten gehen mit.
+      const rest = text.replace(new RegExp(`(^|\\s)/${flowSlug(flow)}(?=\\s|$)`, 'i'), ' ').trim()
+      const refs = attached.length ? `\n\nReferenz-Karten im Board: ${attached.map((c) => `${c.id} (${c.title || 'ohne Titel'})`).join(', ')}. Lies sie mit board_get.` : ''
+      void window.bax.runWorkflow(flow.id, team.id, rest + refs).then((err) => (err ? setError(err) : onSend(team.id)))
+    } else {
+      onSend(team.id)
+      void window.bax.send(team.id, text, { model: model === 'auto' ? undefined : model, cards })
+    }
     setDraft('')
-    onSend(team.id)
-    void window.bax.send(team.id, text)
+    setAttached([])
     input.current?.focus()
   }
 
   const color = `var(${team.colorVar})`
   const who = (m: ChatMessage): string => m.who ?? (m.role === 'user' ? 'Du' : m.role === 'error' ? 'Fehler' : `${team.name}-Team`)
+  const insert = (slug: string): void => {
+    const el = input.current
+    const at = el ? el.selectionStart : draft.length
+    const before = draft.slice(0, at)
+    const pad = before && !/\s$/.test(before) ? ' ' : ''
+    const next = `${before}${pad}/${slug} ${draft.slice(at)}`
+    setDraft(next)
+    const caret = before.length + pad.length + slug.length + 2
+    requestAnimationFrame(() => {
+      input.current?.focus()
+      input.current?.setSelectionRange(caret, caret)
+    })
+  }
+  const empty = messages?.length === 0 && !live && !busy
   return (
     <>
       <PageHeader crumb={`Teams / ${team.name}`} title={team.name}>
-        {busy && (
-          <button className="btn" onClick={() => void window.bax.cancel(team.id)}>
-            Abbrechen
-          </button>
-        )}
         {task && <IconButton icon={PanelRight} label={panel ? 'Ablauf ausblenden' : 'Ablauf einblenden'} aria-pressed={panel} onClick={() => setChoice(!panel)} />}
       </PageHeader>
       <div className="chat-layout">
-        <section className="panel chat" aria-label={`Chat ${team.name}`}>
+        <section className="chat" aria-label={`Chat ${team.name}`}>
           <div className="thread" aria-live="polite">
-            {!messages && (
-              <p className="empty" role="status">
-                Lädt
-              </p>
-            )}
-            {messages?.length === 0 && !live && (
-              <div className="empty">
-                <p>Gib dem {team.name}-Team eine Aufgabe.</p>
-                <p className="muted">Schwerpunkt: {team.focus}</p>
-              </div>
-            )}
-            {messages?.map((m) =>
-              m.role === 'note' ? (
-                <div key={m.id} className="note-line">
-                  <strong>{who(m)}</strong> {m.text}
-                </div>
-              ) : (
-                <Message
-                  key={m.id}
-                  who={who(m)}
-                  text={m.text}
-                  rich={m.role === 'assistant'}
-                  color={m.role === 'user' ? 'var(--text)' : m.who ? 'var(--role)' : color}
-                  error={m.role === 'error'}
-                  onKeep={m.role === 'assistant' && !m.who ? () => window.bax.addText(m.text.replace(/^#+\s*/, '').split('\n')[0].slice(0, 60), m.text, 'chat', team.id) : undefined}
+            <div className={empty ? 'thread-col start' : 'thread-col'}>
+              {!messages && (
+                <p className="muted" role="status">
+                  Lädt
+                </p>
+              )}
+              {empty && (
+                <ChatStart
+                  team={team}
+                  flows={flows}
+                  skills={skills}
+                  project={project?.name}
+                  onCommand={insert}
+                  onDebug={() => setDebug(true)}
                 />
-              )
-            )}
-            {live && <Message who={`${team.name}-Team`} text={live} color={color} rich />}
-            {busy && !live && (
-              <div className="note-line working" role="status">
-                <span className="dot live" aria-hidden="true" />
-                {task ? STATUS_LABEL[task.status] : 'arbeitet'}
-              </div>
-            )}
-            <div ref={end} />
+              )}
+              {messages?.map((m) =>
+                m.role === 'note' ? (
+                  <div key={m.id} className="note-line">
+                    <span className="dot" aria-hidden="true" style={{ background: m.who === 'Master' ? 'var(--text-muted)' : 'var(--role)' }} />
+                    <span>
+                      <strong>{who(m)}</strong> {m.text}
+                    </span>
+                  </div>
+                ) : m.role === 'user' ? (
+                  <div key={m.id} className="msg mine">
+                    <span className="sr-only">Du: </span>
+                    <div className="msg-text">{withCommands(m.text)}</div>
+                  </div>
+                ) : (
+                  <Message
+                    key={m.id}
+                    who={who(m)}
+                    text={m.text}
+                    rich={m.role === 'assistant'}
+                    color={m.who ? 'var(--role)' : color}
+                    error={m.role === 'error'}
+                    onKeep={m.role === 'assistant' && !m.who ? () => window.bax.addText(m.text.replace(/^#+\s*/, '').split('\n')[0].slice(0, 60), m.text, 'chat', team.id) : undefined}
+                  />
+                )
+              )}
+              {live && <Message who={`${team.name}-Team`} text={live} color={color} rich />}
+              {busy && !live && (
+                <div className="note-line" role="status">
+                  <span className="dot live" aria-hidden="true" />
+                  <span>{task ? STATUS_LABEL[task.status] : 'arbeitet'}</span>
+                </div>
+              )}
+              <div ref={end} />
+            </div>
           </div>
-          <form
-            className="composer"
-            onSubmit={(e) => {
-              e.preventDefault()
-              submit()
-            }}
-          >
-            <AutoTextarea ref={input} aria-label={`Aufgabe an das ${team.name}-Team`} placeholder={busy ? 'Das Team arbeitet, du kannst schon weiterschreiben' : 'Aufgabe an das Team'} rows={1} value={draft} onChange={(e) => setDraft(e.target.value)} onEnter={submit} />
-            {project && (
-              <button className="btn with-icon" type="button" disabled={busy} onClick={() => setDebug(true)} title={`Fehler in ${project.name} untersuchen lassen`}>
-                <Bug size={16} strokeWidth={1.5} aria-hidden="true" />
-                Fehler untersuchen
-              </button>
-            )}
-            <button className="btn primary" type="submit" disabled={busy || !draft.trim()} title="Enter sendet, Umschalt+Enter macht eine neue Zeile">
-              Senden
-            </button>
-          </form>
+          <Composer
+            team={team}
+            inputRef={input}
+            draft={draft}
+            setDraft={setDraft}
+            busy={busy}
+            commands={commands}
+            skills={skills}
+            attached={attached}
+            setAttached={setAttached}
+            model={model}
+            setModel={setModel}
+            links={links}
+            project={project?.name}
+            error={error}
+            onSubmit={submit}
+            onCancel={() => void window.bax.cancel(team.id)}
+            onInsert={insert}
+            onDebug={() => setDebug(true)}
+            onOpenConnections={onOpenConnections}
+          />
         </section>
         {task && panel && <TaskPanel task={task} />}
       </div>
       {debug && project && (
         <DebugForm
           project={project.name}
-          onClose={() => setDebug(false)}
+          onClose={() => {
+            setDebug(false)
+            input.current?.focus()
+          }}
           onSubmit={async (r) => {
             const err = await window.bax.startDebug(team.id, r)
             if (!err) {
@@ -152,6 +271,425 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
         />
       )}
     </>
+  )
+}
+
+/** Leerer Chat: Team, Schwerpunkt und echte Einstiege, die es für dieses Team gibt. */
+function ChatStart({ team, flows, skills, project, onCommand, onDebug }: { team: TeamDef; flows: Workflow[]; skills: SkillInfo[]; project?: string; onCommand: (slug: string) => void; onDebug: () => void }): React.JSX.Element {
+  const entries: { key: string; icon: LucideIcon; title: string; hint: string; run: () => void }[] = []
+  if (project) entries.push({ key: 'debug', icon: Bug, title: 'Fehler untersuchen', hint: `Ursache in ${project} finden, mit Test nachstellen, beheben`, run: onDebug })
+  for (const w of [...flows].sort((a, b) => b.runs - a.runs).slice(0, 2)) entries.push({ key: w.id, icon: WorkflowIcon, title: w.name, hint: `Workflow, /${flowSlug(w)}`, run: () => onCommand(flowSlug(w)) })
+  for (const s of skills.filter((s) => !(project && s.slug === 'fehler-untersuchen'))) if (entries.length < 3) entries.push({ key: s.slug, icon: Puzzle, title: s.name, hint: `Skill, /${s.slug}`, run: () => onCommand(s.slug) })
+  return (
+    <div className="chat-start">
+      <div className="chat-start-team">
+        <span className="dot lamp-lg" aria-hidden="true" style={{ background: `var(${team.colorVar})` }} />
+        <h2>{team.name}-Team</h2>
+      </div>
+      <p className="chat-start-focus">{team.focus}</p>
+      {entries.length > 0 && (
+        <ul className="chat-start-list" aria-label="Einstiege">
+          {entries.map((e) => (
+            <li key={e.key}>
+              <button type="button" className="start-entry" onClick={e.run}>
+                <e.icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span className="grow">
+                  <span className="start-title">{e.title}</span>
+                  <span className="start-hint ellipsis">{e.hint}</span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+type Open = null | 'cards' | 'skills' | 'mode' | 'model' | 'links'
+
+interface ComposerProps {
+  team: TeamDef
+  inputRef: React.RefObject<HTMLTextAreaElement | null>
+  draft: string
+  setDraft: (v: string) => void
+  busy: boolean
+  commands: Command[]
+  skills: SkillInfo[]
+  attached: Card[]
+  setAttached: (f: (c: Card[]) => Card[]) => void
+  model: Model
+  setModel: (m: Model) => void
+  links: { id: string; label: string }[]
+  project?: string
+  error: string
+  onSubmit: () => void
+  onCancel: () => void
+  onInsert: (slug: string) => void
+  onDebug: () => void
+  onOpenConnections: () => void
+}
+
+/** Eingabefeld als Karte: Anhänge, Text mit /befehlen, Leiste mit Karten, Verbindungen, Skills, Modus, Modell und Senden. */
+function Composer(p: ComposerProps): React.JSX.Element {
+  const [open, setOpen] = useState<Open>(null)
+  const [slash, setSlash] = useState<{ start: number; query: string } | null>(null)
+  const [pick, setPick] = useState(0)
+  const mirror = useRef<HTMLDivElement>(null)
+  const triggers = useRef<Partial<Record<Exclude<Open, null>, HTMLButtonElement | null>>>({})
+  const close = (restore: boolean): void => {
+    const was = open
+    setOpen(null)
+    if (restore && was) triggers.current[was]?.focus()
+  }
+  const toggle = (o: Exclude<Open, null>): void => setOpen((x) => (x === o ? null : o))
+
+  const known = new Set(p.commands.map((c) => c.slug))
+  const matches = slash ? p.commands.filter((c) => c.slug.includes(slash.query) || c.name.toLowerCase().includes(slash.query)).slice(0, 8) : []
+  const suggest = !!slash && matches.length > 0
+
+  const track = (el: HTMLTextAreaElement): void => {
+    const s = el.selectionStart === el.selectionEnd ? slashAt(el.value, el.selectionStart) : null
+    setSlash(s)
+    setPick(0)
+  }
+  const choose = (c: Command): void => {
+    const el = p.inputRef.current
+    if (!el || !slash) return
+    const caret = el.selectionStart
+    const next = `${p.draft.slice(0, slash.start)}/${c.slug} ${p.draft.slice(caret).replace(/^\s+/, '')}`
+    p.setDraft(next)
+    setSlash(null)
+    const at = slash.start + c.slug.length + 2
+    requestAnimationFrame(() => el.setSelectionRange(at, at))
+  }
+
+  // Gespiegelte Ebene hinter dem Textfeld: gleiche Schrift, /befehle hervorgehoben.
+  const parts: React.ReactNode[] = []
+  let last = 0
+  for (const m of p.draft.matchAll(SLASH)) {
+    const at = m.index + m[1].length
+    if (!known.has(m[2].toLowerCase())) continue
+    parts.push(p.draft.slice(last, at), <b key={at}>{`/${m[2]}`}</b>)
+    last = at + m[2].length + 1
+  }
+  parts.push(p.draft.slice(last), '​')
+
+  const mode = 'Auftrag'
+  const current = MODELS.find((m) => m.id === p.model)!
+  return (
+    <form
+      className="composer"
+      onSubmit={(e) => {
+        e.preventDefault()
+        p.onSubmit()
+      }}
+    >
+      {suggest && (
+        <div className="menu up suggest" role="listbox" id={`slash-${p.team.id}`} aria-label="Skills und Workflows">
+          {matches.map((c, i) => (
+            <div
+              key={`${c.kind}-${c.id}`}
+              id={`slash-${p.team.id}-${i}`}
+              role="option"
+              aria-selected={i === pick}
+              className="menu-item"
+              onMouseDown={(e) => {
+                e.preventDefault()
+                choose(c)
+              }}
+              onMouseEnter={() => setPick(i)}
+            >
+              {c.kind === 'skill' ? <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" /> : <WorkflowIcon size={16} strokeWidth={1.5} aria-hidden="true" />}
+              <span className="slash-name">/{c.slug}</span>
+              <span className="menu-hint grow ellipsis">{c.kind === 'skill' ? c.name : c.hint}</span>
+            </div>
+          ))}
+        </div>
+      )}
+      {p.attached.length > 0 && (
+        <ul className="attach-row" aria-label="Angehängte Karten">
+          {p.attached.map((c) => (
+            <li key={c.id} className={c.kind === 'image' && c.asset ? 'attach thumb' : 'attach'} title={c.title}>
+              {c.kind === 'image' && c.asset ? (
+                <img src={`bax-asset://a/${c.asset}`} alt={c.title || 'Bild'} />
+              ) : (
+                <>
+                  {(() => {
+                    const I = KIND_ICON[c.kind]
+                    return <I size={16} strokeWidth={1.5} aria-hidden="true" />
+                  })()}
+                  <span className="ellipsis">{c.title || CARD_KIND[c.kind]}</span>
+                </>
+              )}
+              <button
+                type="button"
+                className="attach-remove"
+                aria-label={`${c.title || CARD_KIND[c.kind]} entfernen`}
+                title="Entfernen"
+                onClick={() => {
+                  p.setAttached((a) => a.filter((x) => x.id !== c.id))
+                  p.inputRef.current?.focus()
+                }}
+              >
+                <X size={12} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="composer-field">
+        <div ref={mirror} className="composer-mirror" aria-hidden="true">
+          {parts}
+        </div>
+        <AutoTextarea
+          ref={p.inputRef}
+          className="composer-input"
+          aria-label={`Aufgabe an das ${p.team.name}-Team`}
+          aria-autocomplete="list"
+          aria-controls={suggest ? `slash-${p.team.id}` : undefined}
+          aria-activedescendant={suggest ? `slash-${p.team.id}-${pick}` : undefined}
+          placeholder={p.busy ? 'Das Team arbeitet, du kannst schon weiterschreiben' : p.commands.length ? 'Aufgabe an das Team, / für Skills' : 'Aufgabe an das Team'}
+          rows={1}
+          spellCheck={false}
+          value={p.draft}
+          onChange={(e) => {
+            p.setDraft(e.target.value)
+            track(e.target)
+          }}
+          onSelect={(e) => track(e.currentTarget)}
+          onBlur={() => setSlash(null)}
+          onScroll={(e) => {
+            if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
+          }}
+          onKeyDown={(e) => {
+            if (!suggest) return
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              setPick((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length)
+            } else if (e.key === 'Enter' || e.key === 'Tab') {
+              e.preventDefault()
+              choose(matches[pick])
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              setSlash(null)
+            }
+          }}
+          onEnter={p.onSubmit}
+        />
+      </div>
+      <div className="composer-bar">
+        <div className="chip-wrap">
+          <button ref={(el) => void (triggers.current.cards = el)} type="button" className="round-btn" aria-label="Karten aus dem Board anhängen" title="Karten aus dem Board anhängen" aria-haspopup="dialog" aria-expanded={open === 'cards'} onClick={() => toggle('cards')}>
+            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+          </button>
+          {open === 'cards' && <CardPicker attached={p.attached} onToggle={(c) => p.setAttached((a) => (a.some((x) => x.id === c.id) ? a.filter((x) => x.id !== c.id) : a.length >= MAX_SEND_CARDS ? a : [...a, c]))} onClose={close} />}
+        </div>
+        <div className="chip-wrap">
+          <button
+            ref={(el) => void (triggers.current.links = el)}
+            type="button"
+            className={p.links.length ? 'chip-btn' : 'chip-btn quiet'}
+            aria-haspopup="menu"
+            aria-expanded={open === 'links'}
+            aria-label={p.links.length ? `${p.links.length} aktive Verbindungen` : 'Keine Verbindung'}
+            onClick={() => toggle('links')}
+          >
+            {p.links.length ? (
+              <>
+                <span className="link-icons" aria-hidden="true">
+                  {p.links.slice(0, 3).map((l) => {
+                    const I = LINK_ICON[l.id] ?? Plug
+                    return <I key={l.id} size={16} strokeWidth={1.5} />
+                  })}
+                </span>
+                <span className="mono">{p.links.length}</span>
+              </>
+            ) : (
+              'Keine Verbindung'
+            )}
+          </button>
+          {open === 'links' && (
+            <Menu
+              label="Verbindungen dieses Teams"
+              className="up"
+              items={[...p.links.map((l) => ({ id: `l-${l.id}`, label: l.label, icon: LINK_ICON[l.id] ?? Plug, group: undefined as string | undefined })), { id: 'open', label: 'Verbindungen öffnen', icon: Plug, group: p.links.length ? 'Einstellen' : undefined }]}
+              onClose={close}
+              onSelect={(id) => {
+                close(id !== 'open')
+                if (id === 'open') p.onOpenConnections()
+              }}
+            />
+          )}
+        </div>
+        {p.skills.length > 0 && (
+          <div className="chip-wrap">
+            <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${p.skills.length} Skills des Teams`} title="Skill wählen" onClick={() => toggle('skills')}>
+              <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
+              <span className="mono">{p.skills.length}</span>
+            </button>
+            {open === 'skills' && (
+              <Menu
+                label="Skills des Teams"
+                className="up wide"
+                items={p.skills.map((s) => ({ id: s.slug, label: s.name, hint: `/${s.slug}` }))}
+                onClose={close}
+                onSelect={(slug) => {
+                  close(false)
+                  p.onInsert(slug)
+                }}
+              />
+            )}
+          </div>
+        )}
+        {p.project && (
+          <div className="chip-wrap">
+            <button ref={(el) => void (triggers.current.mode = el)} type="button" className="chip-btn on" aria-haspopup="menu" aria-expanded={open === 'mode'} aria-label={`Modus ${mode}`} onClick={() => toggle('mode')}>
+              <MessageSquareText size={16} strokeWidth={1.5} aria-hidden="true" />
+              {mode}
+            </button>
+            {open === 'mode' && (
+              <Menu
+                label="Modus"
+                className="up"
+                items={[
+                  { id: 'auftrag', label: 'Auftrag', icon: MessageSquareText, checked: true },
+                  { id: 'debug', label: 'Fehler untersuchen', icon: Bug, checked: false, hint: p.project }
+                ]}
+                onClose={close}
+                onSelect={(id) => {
+                  close(id === 'auftrag')
+                  if (id === 'debug') p.onDebug()
+                }}
+              />
+            )}
+          </div>
+        )}
+        <div className="chip-wrap">
+          <button ref={(el) => void (triggers.current.model = el)} type="button" className={p.model === 'auto' ? 'chip-btn' : 'chip-btn on'} aria-haspopup="menu" aria-expanded={open === 'model'} aria-label={`Modell ${current.label}`} onClick={() => toggle('model')}>
+            <Cpu size={16} strokeWidth={1.5} aria-hidden="true" />
+            {current.label}
+          </button>
+          {open === 'model' && (
+            <Menu
+              label="Modell"
+              className="up wide"
+              items={MODELS.map((m) => ({ id: m.id, label: m.label, hint: m.hint, checked: m.id === p.model }))}
+              onClose={close}
+              onSelect={(id) => {
+                p.setModel(id as Model)
+                close(true)
+              }}
+            />
+          )}
+        </div>
+        <span className="grow" />
+        {p.error && (
+          <span className="error-text composer-error" role="alert">
+            {p.error}
+          </span>
+        )}
+        {p.busy ? (
+          <button type="button" className="send stop" aria-label="Abbrechen" title="Abbrechen" onClick={p.onCancel}>
+            <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
+          </button>
+        ) : (
+          <button type="submit" className="send" aria-label="Senden" title="Senden (Enter), neue Zeile mit Umschalt+Enter" disabled={!p.draft.trim()}>
+            <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </form>
+  )
+}
+
+/** Auswahl von Board-Karten mit Suche. Pfeiltasten wandern, Enter hängt an oder ab, Esc schließt. */
+function CardPicker({ attached, onToggle, onClose }: { attached: Card[]; onToggle: (c: Card) => void; onClose: (restore: boolean) => void }): React.JSX.Element {
+  const [q, setQ] = useState('')
+  const [cards, setCards] = useState<Card[] | null>(null)
+  const [at, setAt] = useState(0)
+  const box = useRef<HTMLDivElement>(null)
+  useOutside(box, () => onClose(false))
+  useEffect(() => {
+    const t = setTimeout(() => void window.bax.cards(q, '').then((c) => setCards([...c].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 40))), q ? 120 : 0)
+    return () => clearTimeout(t)
+  }, [q])
+  useEffect(() => setAt(0), [q])
+  const full = attached.length >= MAX_SEND_CARDS
+  const list = cards ?? []
+  return (
+    <div ref={box} className="menu up picker" role="dialog" aria-label="Karten aus dem Board">
+      <div className="picker-search">
+        <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+        <input
+          autoFocus
+          role="combobox"
+          aria-expanded="true"
+          aria-controls="picker-list"
+          aria-activedescendant={list[at] ? `pick-${list[at].id}` : undefined}
+          aria-label="Karten suchen"
+          placeholder="Karten suchen"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault()
+              if (list.length) setAt((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length)
+            } else if (e.key === 'Enter') {
+              e.preventDefault()
+              if (list[at]) onToggle(list[at])
+            } else if (e.key === 'Escape') {
+              e.preventDefault()
+              e.stopPropagation()
+              onClose(true)
+            } else if (e.key === 'Tab') onClose(false)
+          }}
+        />
+      </div>
+      <div className="picker-list" id="picker-list" role="listbox" aria-multiselectable="true" aria-label="Karten">
+        {!cards && <div className="menu-empty">Lädt</div>}
+        {cards && list.length === 0 && <div className="menu-empty">{q ? 'Keine Karte passt' : 'Das Board ist noch leer'}</div>}
+        {list.map((c, i) => {
+          const on = attached.some((x) => x.id === c.id)
+          const I = KIND_ICON[c.kind]
+          return (
+            <div
+              key={c.id}
+              id={`pick-${c.id}`}
+              role="option"
+              aria-selected={on}
+              aria-disabled={!on && full}
+              className={i === at ? 'menu-item active' : 'menu-item'}
+              onMouseEnter={() => setAt(i)}
+              onMouseDown={(e) => {
+                e.preventDefault()
+                onToggle(c)
+              }}
+            >
+              {c.kind === 'image' && c.asset ? (
+                <img className="pick-thumb" src={`bax-asset://a/${c.asset}`} alt="" />
+              ) : (
+                <span className="pick-icon" aria-hidden="true">
+                  <I size={16} strokeWidth={1.5} />
+                </span>
+              )}
+              <span className="grow ellipsis">{c.title || CARD_KIND[c.kind]}</span>
+              {on ? (
+                <span className="menu-hint pick-on">
+                  <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+                  angehängt
+                </span>
+              ) : (
+                <span className="menu-hint">{CARD_KIND[c.kind]}</span>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      <div className="picker-foot">
+        <span className="mono">{attached.length}</span> von <span className="mono">{MAX_SEND_CARDS}</span> Karten{full ? ', mehr gehen nicht' : ''}
+      </div>
+    </div>
   )
 }
 
@@ -170,8 +708,8 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
         <h2>Aufgabe</h2>
         <span className={`chip state-${task.status}`}>{STATUS_LABEL[task.status]}</span>
       </div>
-      <p className="task-text" title={task.text}>
-        {task.text}
+      <p className="task-text" title={ownText(task.text)}>
+        {ownText(task.text)}
       </p>
       <ol className="steps">
         {STEPS.map((s, i) => (
@@ -414,7 +952,7 @@ function DiffView({ title, diff, truncated, onClose, onOpenFile }: { title: stri
 function Message({ who, text, color, error, rich, onKeep }: { who: string; text: string; color: string; error?: boolean; rich?: boolean; onKeep?: () => Promise<unknown> }): React.JSX.Element {
   const [kept, setKept] = useState<'' | 'ok' | 'fehler'>('')
   return (
-    <div className={error ? 'msg error' : 'msg'} role={error ? 'alert' : undefined}>
+    <div className={error ? 'msg reply error' : 'msg reply'} role={error ? 'alert' : undefined}>
       <span className="msg-who">
         <span className="dot" aria-hidden="true" style={{ background: error ? 'var(--error)' : color }} />
         {who}

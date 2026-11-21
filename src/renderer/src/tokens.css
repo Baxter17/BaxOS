@@ -2,6 +2,8 @@
  * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
  * Richtung: ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Pink (#FF4696) die eine Signallampe.
  * Kontrast auf --surface: Text 15,5:1, Text weich 11,3:1, Text gedämpft 6,2:1, Akzent 5,4:1.
+ * Aktive Pille der Seitenleiste: --on-light auf --text 16,0:1, --on-light-soft auf --text 7,9:1.
+ * Chips und Menüs: Text weich auf --surface-raised 10,2:1, gedämpft auf --surface-raised 5,6:1, auf --surface-active 4,8:1.
  */
 :root {
   color-scheme: dark;
@@ -26,6 +28,7 @@
   --accent-hover: #ff6aab;
   --on-accent: #17171a;
   --on-light: #17171a;
+  --on-light-soft: #4a4a52;
   --focus: #ff4696;
 
   /* Bedeutungsfarben, nur als Statuslampe oder Text */
@@ -53,10 +56,19 @@
   --radius-m: 8px;
   --radius-l: 12px;
   --radius-xl: 16px;
+  /* Große Eingabekarte (Chat, Bilder, Schnellfeld) */
+  --radius-2xl: 20px;
+  /* Pillenform nur für Zeilen der Seitenleiste und Chips in der Leiste des Eingabefelds */
+  --radius-pill: 999px;
 
   --control: 32px;
+  --nav-width: 248px;
+  --nav-row: 36px;
+  /* Abstand der freistehenden Seitenleiste zum Fensterrand */
+  --frame: 8px;
   --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 120ms;
+  --menu: 180ms;
 }

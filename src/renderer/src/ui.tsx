@@ -1,5 +1,5 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react'
-import type { LucideIcon } from 'lucide-react'
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type RefObject, type TextareaHTMLAttributes } from 'react'
+import { Check, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 
 /** Einheitliche Kopfzeile: Pfad, Titel, rechts die Aktionen des Bereichs. */
@@ -119,4 +119,83 @@ export function useMedia(query: string): boolean {
     return () => m.removeEventListener('change', on)
   }, [query])
   return match
+}
+
+/** Schließt bei Klick außerhalb von ref. */
+export function useOutside(ref: RefObject<HTMLElement | null>, onOutside: () => void, active = true): void {
+  const cb = useRef(onOutside)
+  cb.current = onOutside
+  useEffect(() => {
+    if (!active) return
+    const on = (e: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(e.target as Node)) cb.current()
+    }
+    document.addEventListener('mousedown', on)
+    return () => document.removeEventListener('mousedown', on)
+  }, [ref, active])
+}
+
+export interface MenuEntry {
+  id: string
+  label: string
+  icon?: LucideIcon
+  /** Ruhiger Text rechts, z. B. ein Kürzel oder eine Erklärung. */
+  hint?: string
+  /** Bei Auswahl-Menüs: der gewählte Eintrag. */
+  checked?: boolean
+  /** Überschrift über diesem Eintrag. */
+  group?: string
+  lead?: ReactNode
+}
+
+/**
+ * Kleines Aufklappmenü. Pfeiltasten wandern, Enter wählt, Esc und Tab schließen.
+ * Der Fokus springt beim Öffnen auf den gewählten oder ersten Eintrag und beim Schließen zurück zum Auslöser.
+ */
+export function Menu({ label, items, onSelect, onClose, className, empty }: { label: string; items: MenuEntry[]; onSelect: (id: string) => void; onClose: (restore: boolean) => void; className?: string; empty?: string }): React.JSX.Element {
+  const box = useRef<HTMLDivElement>(null)
+  const radio = items.some((i) => i.checked !== undefined)
+  useOutside(box, () => onClose(false))
+  useEffect(() => {
+    const all = box.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]')
+    const start = [...(all ?? [])].find((b) => b.getAttribute('aria-checked') === 'true') ?? all?.[0]
+    start?.focus()
+  }, [])
+  const move = (e: React.KeyboardEvent): void => {
+    const all = [...(box.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]') ?? [])]
+    const at = all.indexOf(document.activeElement as HTMLButtonElement)
+    const to = (i: number): void => {
+      e.preventDefault()
+      all[(i + all.length) % all.length]?.focus()
+    }
+    if (e.key === 'ArrowDown') to(at + 1)
+    else if (e.key === 'ArrowUp') to(at - 1)
+    else if (e.key === 'Home') to(0)
+    else if (e.key === 'End') to(all.length - 1)
+    else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      onClose(true)
+    } else if (e.key === 'Tab') onClose(false)
+  }
+  return (
+    <div ref={box} className={`menu ${className ?? ''}`} role="menu" aria-label={label} onKeyDown={move}>
+      {items.length === 0 && empty && <div className="menu-empty">{empty}</div>}
+      {items.map((i) => (
+        <div key={i.id} role="none" className="menu-row">
+          {i.group && (
+            <div className="menu-group" role="presentation">
+              {i.group}
+            </div>
+          )}
+          <button type="button" role={radio ? 'menuitemradio' : 'menuitem'} aria-checked={radio ? !!i.checked : undefined} className="menu-item" tabIndex={-1} onClick={() => onSelect(i.id)}>
+            {i.lead ?? (i.icon ? <i.icon size={16} strokeWidth={1.5} aria-hidden="true" /> : null)}
+            <span className="grow ellipsis">{i.label}</span>
+            {i.hint && <span className="menu-hint">{i.hint}</span>}
+            {radio && <Check size={16} strokeWidth={1.5} aria-hidden="true" className={i.checked ? 'menu-check' : 'menu-check off'} />}
+          </button>
+        </div>
+      ))}
+    </div>
+  )
 }

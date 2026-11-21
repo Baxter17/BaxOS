@@ -376,10 +376,28 @@ export interface Note extends NoteMeta {
   backlinks: string[]
 }
 
+/** Wahl im Eingabefeld des Chats. model überschreibt die Modellwahl von Fable, cards hängt Board-Karten an. */
+export interface SendOptions {
+  model?: Plan['modell']
+  cards?: string[]
+}
+
+/** Kurzname für /befehle, wie bei Skills: klein, ohne Umlaute und Leerzeichen. */
+export const slugify = (s: string): string =>
+  s
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+
+/** Höchstzahl angehängter Board-Karten je Auftrag. */
+export const MAX_SEND_CARDS = 6
+
 export interface BaxApi {
   platform: string
   history(team: TeamId): Promise<ChatMessage[]>
-  send(team: TeamId, text: string): Promise<void>
+  send(team: TeamId, text: string, options?: SendOptions): Promise<void>
   cancel(team: TeamId): Promise<void>
   onAgentEvent(cb: (e: AgentEvent) => void): () => void
   usageToday(): Promise<UsageSummary>

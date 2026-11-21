@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type RunRequest, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
@@ -21,7 +21,7 @@ import { Secrets } from './secrets'
 import { Library, motionBrief } from './library'
 import { Skills, slugify } from './skills'
 import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
-import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem } from './prompts'
+import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
 import { accountInfos, accountsFor, allowedSecrets, browserImageBlocker, connectorInfos, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
 
@@ -666,14 +666,17 @@ function transcribe(file: string): Promise<string> {
   })
 }
 
-async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2]): Promise<void> {
+async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}): Promise<void> {
   if (busy.has(team)) return
   busy.add(team)
   // Eine neue Nachricht beantwortet offene Rückfragen dieses Teams.
   attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage', 'ok')
   say(team, 'user', '', text)
+  // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
+  const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
+  const task = taskText(text, cards, skills.list(team))
   try {
-    await pipeline.start(team, text, preset)
+    await pipeline.start(team, task, preset, { modell: options.model })
   } finally {
     release(team)
   }
@@ -908,8 +911,8 @@ void app.whenReady().then(() => {
   })
 
   ipcMain.handle('chat:history', (_e, team: unknown) => (isTeam(team) ? chat(team).messages : []))
-  ipcMain.handle('chat:send', (_e, team: unknown, text: unknown) => {
-    if (isTeam(team) && typeof text === 'string' && text.trim()) void send(team, text.trim())
+  ipcMain.handle('chat:send', (_e, team: unknown, text: unknown, options: unknown) => {
+    if (isTeam(team) && typeof text === 'string' && text.trim()) void send(team, text.trim(), undefined, parseSendOptions(options))
   })
   ipcMain.handle('chat:cancel', (_e, team: unknown) => {
     if (isTeam(team)) workers.get(team)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)

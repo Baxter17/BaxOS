@@ -317,3 +317,47 @@ describe('Assistenz-Team', () => {
     expect(orchestratorPrompt('Verschieb den Zahnarzt', '', '', 'Samstag')).toContain('Heute: Samstag')
   })
 })
+
+describe('Sende-Optionen aus dem Eingabefeld', () => {
+  it('die Modellwahl im Chat überschreibt die Entscheidung des Plans', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['ok'], analyzer: [PASS], consolidator: [NOTE] })
+    await s.p.start(team, 'Drei Hooks bitte', undefined, { modell: 'stark' })
+    expect(s.calls.find((c) => c.role === 'executor')?.model).toBe('opus')
+    expect(s.p.task(team)).toMatchObject({ model: 'opus', plan: { modell: 'stark' } })
+    expect(s.said.some((x) => x.includes('Modell opus, von dir gewählt'))).toBe(true)
+  })
+  it('ohne Wahl entscheidet der Plan, auch bei Workflows greift die Wahl', async () => {
+    const s = setup({ orchestrator: [JSON.stringify({ komplexitaet: 'L', modell: 'stark', kriterien: ['a'], auftrag: 'x' })], executor: ['ok'], analyzer: [PASS], consolidator: [NOTE] })
+    await s.p.start(team, 'Umbau')
+    expect(s.calls.find((c) => c.role === 'executor')?.model).toBe('opus')
+    const w = setup({ executor: ['ok'], analyzer: [PASS], consolidator: [NOTE] })
+    await w.p.start('content', 'x', { workflowId: 'w1', name: 'Hooks', plan: { komplexitaet: 'S', modell: 'stark', kriterien: ['a'], auftrag: 'y' } }, { modell: 'standard' })
+    expect(w.calls.find((c) => c.role === 'executor')?.model).toBe('sonnet')
+  })
+  it('eine Rückfrage bleibt eine Rückfrage, auch mit Modellwahl', async () => {
+    const s = setup({ orchestrator: [JSON.stringify({ rueckfrage: 'Für welche Plattform?' })] })
+    await s.p.start(team, 'Mach Werbung', undefined, { modell: 'stark' })
+    expect(s.p.task(team)).toMatchObject({ status: 'wartet' })
+    expect(s.calls.map((c) => c.role)).toEqual(['orchestrator'])
+  })
+  it('prüft Optionen aus dem Renderer', async () => {
+    const { parseSendOptions } = await import('../src/main/prompts')
+    expect(parseSendOptions(null)).toEqual({})
+    expect(parseSendOptions({ model: 'riesig', cards: 'a' })).toEqual({ model: undefined, cards: [] })
+    expect(parseSendOptions({ model: 'stark', cards: ['a', 'a', 3, 'b', 'c', 'd', 'e', 'f', 'g'] })).toEqual({ model: 'stark', cards: ['a', 'b', 'c', 'd', 'e', 'f'] })
+  })
+  it('hängt Karten und mit /name gewählte Skills an den Aufgabentext', async () => {
+    const { taskText, slashNames } = await import('../src/main/prompts')
+    const skills = [{ slug: 'fehler-untersuchen', name: 'Fehler untersuchen' }, { slug: 'ad-hook', name: 'Ad-Hook' }]
+    expect(slashNames('Bitte /ad-hook nutzen, nicht a/b und /Fehler-untersuchen')).toEqual(['ad-hook', 'fehler-untersuchen'])
+    const t = taskText('Drei Hooks /ad-hook /gibtsnicht', [{ id: 'c1', title: 'Moodboard' }, { id: 'c2', title: '' }], skills)
+    expect(t).toContain('Referenz-Karten im Board: c1 (Moodboard), c2 (ohne Titel). Lies sie mit board_get.')
+    expect(t).toContain('Verbindliche Skills für diese Aufgabe: Ad-Hook (/ad-hook).')
+    expect(t).not.toContain('gibtsnicht)')
+    expect(taskText('Nur Text', [], skills)).toBe('Nur Text')
+  })
+  it('der Plan-Prompt macht /name-Skills verbindlich', async () => {
+    const { orchestratorSystem } = await import('../src/main/prompts')
+    expect(orchestratorSystem({ id: 'coding', name: 'Coding', colorVar: '', focus: '' })).toContain('mit /name')
+  })
+})

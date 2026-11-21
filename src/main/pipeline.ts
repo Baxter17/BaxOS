@@ -120,18 +120,24 @@ export class Pipeline {
     return r
   }
 
-  /** Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt. */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string }): Promise<void> {
+  /**
+   * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
+   * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
+   */
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string }, choice: { modell?: Plan['modell'] } = {}): Promise<void> {
     const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, createdAt: new Date().toISOString() }
     this.tasks.set(task.id, task)
     this.current.set(team, task.id)
     this.d.onTask({ ...task })
     try {
       const m = this.d.models()
+      const pick = (plan: Plan): Plan => (choice.modell ? { ...plan, modell: choice.modell } : plan)
+      const chosen = choice.modell ? ', von dir gewählt' : ''
       if (preset) {
-        const model = preset.plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
-        this.update(task, { plan: preset.plan, model, budget: BUDGET[preset.plan.komplexitaet], workflowId: preset.workflowId })
-        this.d.say(team, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}).`)
+        const plan = pick(preset.plan)
+        const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
+        this.update(task, { plan, model, budget: BUDGET[preset.plan.komplexitaet], workflowId: preset.workflowId })
+        this.d.say(team, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}${chosen}).`)
         await this.loop(task)
         return
       }
@@ -143,7 +149,8 @@ export class Pipeline {
         tools: false,
         stream: false
       })
-      const plan = parsePlan(planned.text, text)
+      const parsed = parsePlan(planned.text, text)
+      const plan = parsed.rueckfrage ? parsed : pick(parsed)
       if (plan.rueckfrage) {
         this.lastContext.set(team, `Thomas: ${text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
         this.update(task, { plan, status: 'wartet' })
@@ -153,7 +160,7 @@ export class Pipeline {
       }
       const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
       this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet] })
-      this.d.say(team, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}`)
+      this.d.say(team, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${chosen}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}`)
       await this.loop(task)
     } catch (err) {
       this.fail(task, err)

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Bell, CalendarDays, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, Plug, Search, Workflow, type LucideIcon } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Bell, CalendarDays, ChevronDown, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Plug, Search, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type TeamId, type UsageSummary } from '../../shared/types'
 import { Board } from './Board'
 import { Chat } from './Chat'
@@ -13,7 +13,7 @@ import { Overview } from './Overview'
 import { Palette, type PaletteTarget } from './Palette'
 import { SkillsScreen } from './Skills'
 import { Termine } from './Termine'
-import { AREA_LABEL, fmt, type Area } from './ui'
+import { AREA_LABEL, fmt, Menu, type Area } from './ui'
 
 type Screen = { kind: 'chat'; team: TeamId } | { kind: Area }
 
@@ -113,7 +113,7 @@ export function App(): React.JSX.Element {
       <span className="nav-icon" aria-hidden="true">
         <Icon size={16} strokeWidth={1.5} />
       </span>
-      <span className="grow">{label}</span>
+      <span className="grow ellipsis">{label}</span>
       {!!count && <span className="count" aria-label={`${count} offen`}>{count}</span>}
     </button>
   )
@@ -121,55 +121,66 @@ export function App(): React.JSX.Element {
   return (
     <div className="app">
       <nav className={window.bax.platform === 'darwin' ? 'nav mac' : 'nav'} aria-label="Hauptnavigation" hidden={navHidden}>
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">B</span>
-          <span className="grow">BaxOS</span>
-          <button className="nav-search" onClick={() => setPalette(true)} aria-label="Befehlspalette öffnen" title={`Befehlspalette (${mod}K)`}>
-            <Search size={16} strokeWidth={1.5} aria-hidden="true" />
-            <kbd>{mod}K</kbd>
-          </button>
-        </div>
-        <div className="nav-group">
-          {item('overview', 'Übersicht', Gauge)}
-          {item('master', 'Master', Bell, open)}
-          {item('claude', 'Claude-App', MessageSquare)}
-          {item('termine', 'Termine', CalendarDays)}
-        </div>
-        <div className="nav-group">
-          <div className="nav-label">Teams</div>
-          {TEAMS.map((t) => (
-            <button key={t.id} className="nav-item" aria-current={screen.kind === 'chat' && screen.team === t.id ? 'page' : undefined} onClick={() => setScreen({ kind: 'chat', team: t.id })}>
+        <Identity onConnections={() => setScreen({ kind: 'connections' })} onHide={() => setNavHidden(true)} />
+        <div className="nav-scroll">
+          <div className="nav-group">
+            <button className="nav-item" onClick={() => setPalette(true)} aria-keyshortcuts={window.bax.platform === 'darwin' ? 'Meta+K' : 'Control+K'}>
               <span className="nav-icon" aria-hidden="true">
-                <span className="dot" style={{ background: `var(${t.colorVar})` }} />
+                <Search size={16} strokeWidth={1.5} />
               </span>
-              <span className="grow">{t.name}</span>
-              {busy[t.id] && (
-                <span className="nav-status" role="status">
-                  <span className="dot live" aria-hidden="true" />
-                  arbeitet
-                </span>
-              )}
+              <span className="grow">Suchen</span>
+              <span className="nav-key">{mod}K</span>
             </button>
-          ))}
+            {item('overview', 'Übersicht', Gauge)}
+            {item('master', 'Master', Bell, open)}
+            {item('termine', 'Termine', CalendarDays)}
+            {item('claude', 'Claude-App', MessageSquare)}
+          </div>
+          <hr className="nav-rule" />
+          <div className="nav-group" role="group" aria-labelledby="nav-teams">
+            <div className="nav-head" id="nav-teams">
+              Teams
+            </div>
+            {TEAMS.map((t) => (
+              <button key={t.id} className="nav-item" aria-current={screen.kind === 'chat' && screen.team === t.id ? 'page' : undefined} onClick={() => setScreen({ kind: 'chat', team: t.id })}>
+                <span className="nav-icon" aria-hidden="true">
+                  <span className="dot lamp" style={{ background: `var(${t.colorVar})` }} />
+                </span>
+                <span className="grow ellipsis">{t.name}</span>
+                {busy[t.id] && (
+                  <span className="nav-status" role="status">
+                    arbeitet
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+          <div className="nav-group" role="group" aria-labelledby="nav-tools">
+            <div className="nav-head" id="nav-tools">
+              Werkzeuge
+            </div>
+            {item('board', 'Referenz-Board', LayoutGrid, newArtifact && screen.kind !== 'board' ? 1 : 0)}
+            {item('images', 'Bilder', ImageIcon)}
+            {item('motion', 'Motion', Workflow)}
+            {item('memory', 'Gedächtnis', Network)}
+            {item('skills', 'Skills und Lernen', GraduationCap, proposals)}
+            {item('connections', 'Verbindungen', Plug)}
+          </div>
         </div>
-        <div className="nav-group">
-          <div className="nav-label">Werkzeuge</div>
-          {item('board', 'Referenz-Board', LayoutGrid, newArtifact && screen.kind !== 'board' ? 1 : 0)}
-          {item('images', 'Bilder', ImageIcon)}
-          {item('motion', 'Motion', Workflow)}
-          {item('memory', 'Gedächtnis', Network)}
-          {item('skills', 'Skills und Lernen', GraduationCap, proposals)}
-          {item('connections', 'Verbindungen', Plug)}
-        </div>
-        <div className="usage">
-          <span>Token heute</span>
-          <strong>{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</strong>
-          <span>{usage ? `${usage.runs} Modell-Läufe · ${fmt.format(usage.cacheReadTokens)} aus Cache` : 'noch keine Läufe'}</span>
+        <div className="nav-foot">
+          <button
+            className="usage"
+            onClick={() => setScreen({ kind: 'overview' })}
+            title={usage ? `${fmt.format(usage.runs)} Modell-Läufe, ${fmt.format(usage.cacheReadTokens)} Token aus dem Cache. Zur Übersicht` : 'Zur Übersicht'}
+          >
+            <span className="mono">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</span>
+            <span>Token heute</span>
+          </button>
         </div>
       </nav>
       <main className="main">
         {TEAMS.map((t) => (
-          <Chat key={t.id} team={t} hidden={!(screen.kind === 'chat' && screen.team === t.id)} busy={!!busy[t.id]} onSend={markBusy} />
+          <Chat key={t.id} team={t} hidden={!(screen.kind === 'chat' && screen.team === t.id)} busy={!!busy[t.id]} onSend={markBusy} onOpenConnections={() => setScreen({ kind: 'connections' })} />
         ))}
         {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openTeam} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onSent={markBusy} />}
         {screen.kind === 'termine' && <Termine onOpenConnections={() => setScreen({ kind: 'connections' })} />}
@@ -183,6 +194,47 @@ export function App(): React.JSX.Element {
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}
       </main>
       {palette && <Palette busy={busy} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
+    </div>
+  )
+}
+
+/** Identitätszeile mit Menü: Verbindungen, Vault, Einstellungen, Seitenleiste. */
+function Identity({ onConnections, onHide }: { onConnections: () => void; onHide: () => void }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const close = (restore: boolean): void => {
+    setOpen(false)
+    if (restore) trigger.current?.focus()
+  }
+  return (
+    <div className="identity">
+      <button ref={trigger} className="identity-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => e.key === 'ArrowDown' && (e.preventDefault(), setOpen(true))}>
+        <span className="brand-mark" aria-hidden="true">
+          B
+        </span>
+        <span className="grow">BaxOS</span>
+        <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+      </button>
+      {open && (
+        <Menu
+          label="BaxOS"
+          className="identity-menu"
+          items={[
+            { id: 'connections', label: 'Verbindungen', icon: Plug },
+            { id: 'vault', label: 'Vault-Ordner öffnen', icon: FolderOpen },
+            { id: 'settings', label: 'Einstellungsdatei öffnen', icon: FileCog },
+            { id: 'hide', label: 'Seitenleiste ausblenden', icon: PanelLeftClose, hint: `${mod}B` }
+          ]}
+          onClose={close}
+          onSelect={(id) => {
+            close(id !== 'hide' && id !== 'connections')
+            if (id === 'connections') onConnections()
+            else if (id === 'vault') void window.bax.openVault()
+            else if (id === 'settings') void window.bax.openSettings()
+            else onHide()
+          }}
+        />
+      )}
     </div>
   )
 }

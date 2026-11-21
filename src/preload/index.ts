@@ -4,7 +4,7 @@ import type { AgentEvent, BaxApi } from '../shared/types'
 const api: BaxApi = {
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
-  send: (team, text) => ipcRenderer.invoke('chat:send', team, text),
+  send: (team, text, options) => ipcRenderer.invoke('chat:send', team, text, options),
   cancel: (team) => ipcRenderer.invoke('chat:cancel', team),
   onAgentEvent: (cb) => {
     const fn = (_e: IpcRendererEvent, ev: AgentEvent): void => cb(ev)
