@@ -116,7 +116,9 @@ const api: BaxApi = {
   openTaskInEditor: (team, file, line) => ipcRenderer.invoke('editor:openTask', team, file, line),
   removeWorktree: (team, confirmed) => ipcRenderer.invoke('task:removeWorktree', team, confirmed),
   teamProject: (team) => ipcRenderer.invoke('projects:teamProject', team),
-  startDebug: (team, report) => ipcRenderer.invoke('debug:start', team, report)
+  startDebug: (team, report) => ipcRenderer.invoke('debug:start', team, report),
+  unqueue: (team, id) => ipcRenderer.invoke('chat:unqueue', team, id),
+  revokeCommand: (projectId, command) => ipcRenderer.invoke('projects:revokeCommand', projectId, command)
 }
 
 contextBridge.exposeInMainWorld('bax', api)

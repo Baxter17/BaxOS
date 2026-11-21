@@ -1,6 +1,6 @@
 import type { ChatMark, MarkColor } from './chatmarks'
 
-export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz'
+export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
 
 export interface TeamDef {
   id: TeamId
@@ -14,7 +14,8 @@ export const TEAMS: TeamDef[] = [
   { id: 'design', name: 'Design', colorVar: '--team-design', focus: 'UI-Design, Design-Tokens, Layouts' },
   { id: 'marketing', name: 'Marketing', colorVar: '--team-marketing', focus: 'Kampagnen, Anzeigen, Positionierung' },
   { id: 'content', name: 'Content', colorVar: '--team-content', focus: 'Artikel, Social-Media-Texte, Redaktionsplan' },
-  { id: 'assistenz', name: 'Assistenz', colorVar: '--team-assistenz', focus: 'Termine, Planung, Organisation, Recherche' }
+  { id: 'assistenz', name: 'Assistenz', colorVar: '--team-assistenz', focus: 'Termine, Planung, Organisation, Recherche' },
+  { id: 'baxos', name: 'BaxOS', colorVar: '--team-baxos', focus: 'BaxOS selbst weiterentwickeln: Quelltext, Tests, Oberfläche' }
 ]
 
 export interface ChatMessage {
@@ -26,7 +27,7 @@ export interface ChatMessage {
   at: string
 }
 
-export type Role = 'orchestrator' | 'executor' | 'analyzer' | 'consolidator' | 'categorizer'
+export type Role = 'orchestrator' | 'executor' | 'analyzer' | 'critic' | 'consolidator' | 'categorizer'
 
 export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' | 'freigegeben' | 'wartet' | 'eskaliert' | 'verworfen' | 'fehler'
 
@@ -36,7 +37,26 @@ export interface Plan {
   modell: 'standard' | 'stark'
   kriterien: string[]
   auftrag: string
+  /** Blickwinkel der Kritiker bei großen Aufgaben, höchstens drei. Fehlt es, gilt die Staffelung in critic.ts. */
+  kritiker?: { blickwinkel: string }[]
 }
+
+/** Ein Punkt des Kritikers. „hoch“ löst eine Nachbesserung aus. */
+export interface CritiquePoint {
+  schwere: 'hoch' | 'mittel' | 'niedrig'
+  befund: string
+  vorschlag: string
+}
+
+/** Urteil eines Kritikers mit seinem Blickwinkel. */
+export interface Critique {
+  blickwinkel: string
+  urteil: string
+  punkte: CritiquePoint[]
+}
+
+/** Schritt, in dem eine Aufgabe gescheitert ist. */
+export type TaskStep = 'planung' | 'ausfuehrung' | 'pruefung' | 'kritik' | 'freigabe'
 
 export interface Verdict {
   pass: boolean
@@ -62,9 +82,38 @@ export interface Task {
   workflowId?: string
   /** Bei Aufgaben in einem verbundenen Projekt: Projekt und Arbeits-Branch. */
   workspace?: { projectId: string; project: string; branch: string; note?: string; path?: string; worktree?: boolean }
+  /** Geschätzte Kosten in US-Dollar laut SDK, inklusive Cache. Daran hängt die Budgetbremse. */
+  costUsd?: number
+  /** Budget der Aufgabe in US-Dollar (Stufe S, M, L). */
+  budgetUsd?: number
+  /** Sitzung des Ausführers. Fortgesetzt wird nur innerhalb der Nachbesserungen dieser Aufgabe. */
+  sessionId?: string
+  /** Urteile der Kritiker aus der letzten Runde. */
+  critiques?: Critique[]
+  /** Schritt, in dem die Aufgabe gescheitert ist (für die Anzeige im Aufgabenpanel). */
+  failedStep?: TaskStep
+  /** Im Lauf wurden Webinhalte gelesen. Gelerntes daraus wird nur ein Vorschlag. */
+  webContent?: boolean
+  /** Gesetzt, solange die Aufgabe auf eine Antwort von Thomas wartet: „pausiert, wartet auf dich“. */
+  paused?: { reason: string; since: string }
+  /** true = durch einen Neustart von BaxOS beendet. */
+  interrupted?: boolean
+  /** Wer das Ergebnis freigegeben hat: nur die Prüfung oder Thomas selbst (Klick im Master oder Push). */
+  approval?: 'pruefung' | 'nutzer'
+  /** Push- und Pull-Request-Stand bei Projekt-Aufgaben. */
+  shipped?: { pushed: boolean; prUrl?: string; removed?: boolean }
+  /** Nachrichten an dieses Team, die nach dieser Aufgabe starten (sichtbare Warteschlange). */
+  queued?: QueuedMessage[]
 }
 
-export type AttentionKind = 'rueckfrage' | 'eskalation' | 'budget' | 'freigabe' | 'fehler'
+/** Nachricht an ein beschäftigtes Team, startet danach von selbst. */
+export interface QueuedMessage {
+  id: string
+  text: string
+  at: string
+}
+
+export type AttentionKind = 'rueckfrage' | 'eskalation' | 'budget' | 'freigabe' | 'fehler' | 'ergebnis' | 'neustart'
 
 export interface AttentionItem {
   id: string
@@ -76,6 +125,8 @@ export interface AttentionItem {
   actions: { id: string; label: string; primary?: boolean }[]
   at: string
   resolved?: string
+  /** Wie oft derselbe Eintrag (gleiche Aufgabe, gleicher Text) gemeldet wurde. */
+  count?: number
 }
 
 export interface GraphData {
@@ -214,6 +265,8 @@ export interface Project {
   defaultBranch: string
   /** worktree = eigene Arbeitskopie je Aufgabe (Standard), direkt = im Projektordner auf einem Branch. */
   mode?: 'worktree' | 'direkt'
+  /** „Für dieses Projekt immer erlauben“: exakte Befehlstexte (Tests, Analyse, Installation). */
+  allowedCommands?: string[]
 }
 
 export interface ProjectInfo extends Project {
@@ -406,7 +459,12 @@ export interface SendOptions {
 export const slugify = (s: string): string =>
   s
     .toLowerCase()
+    .replace(/ä/g, 'ae')
+    .replace(/ö/g, 'oe')
+    .replace(/ü/g, 'ue')
+    .replace(/ß/g, 'ss')
     .normalize('NFKD')
+    .replace(/\p{M}+/gu, '')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48)
@@ -497,6 +555,10 @@ export interface BaxApi {
   openTaskInEditor(team: TeamId, file?: string, line?: number): Promise<string>
   removeWorktree(team: TeamId, confirmed: boolean): Promise<string>
   teamProject(team: TeamId): Promise<{ name: string; mode: 'worktree' | 'direkt' } | null>
+  /** Wartende Nachricht aus der Warteschlange eines Teams nehmen. */
+  unqueue(team: TeamId, id: string): Promise<void>
+  /** „Für dieses Projekt immer erlauben“ für einen Befehl widerrufen. */
+  revokeCommand(projectId: string, command: string): Promise<void>
   startDebug(team: TeamId, report: { fehler: string; schritte: string; erwartet: string }): Promise<string>
 }
 
@@ -525,6 +587,8 @@ export interface RunRequest {
   /** true = der Lauf bekommt die BaxOS-Werkzeuge für Board und Artifacts. */
   boardTools?: boolean
   extraDirs?: string[]
+  /** Kostengrenze des Laufs in US-Dollar (maxBudgetUsd im SDK). */
+  maxBudgetUsd?: number
 }
 
 export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permission-reply'; permId: string; allow: boolean } | { type: 'rpc-reply'; rpcId: string; result: string }
@@ -533,5 +597,5 @@ export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
   | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
-  | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[] }
+  | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' }
   | { type: 'error'; runId: string; message: string }

@@ -2,9 +2,25 @@ import { useCallback, useEffect, useState } from 'react'
 import type { AttentionItem, AttentionKind, TeamId } from '../../shared/types'
 import { PageHeader, teamColor, teamName } from './ui'
 
-export const KIND: Record<AttentionKind, string> = { rueckfrage: 'Rückfrage', eskalation: 'Entscheidung', budget: 'Budget', freigabe: 'Freigabe', fehler: 'Fehler' }
+export const KIND: Record<AttentionKind, string> = { rueckfrage: 'Rückfrage', eskalation: 'Entscheidung', budget: 'Budget', freigabe: 'Freigabe', fehler: 'Fehler', ergebnis: 'Ergebnis', neustart: 'Neustart' }
 const time = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const clock = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' })
+
+/** Gruppen im Master, in dieser Reihenfolge. Fehler stehen für sich und nicht unter „Braucht dich“. */
+export const GROUPS: { id: string; title: string; kinds: AttentionKind[] }[] = [
+  { id: 'entscheiden', title: 'Braucht deine Entscheidung', kinds: ['freigabe', 'rueckfrage', 'eskalation', 'budget'] },
+  { id: 'ergebnisse', title: 'Ergebnisse prüfen', kinds: ['ergebnis'] },
+  { id: 'fehler', title: 'Fehler und Unterbrechungen', kinds: ['fehler', 'neustart'] }
+]
+
+/** Was wirklich deine Entscheidung braucht (für „Braucht dich“ in der Übersicht): ohne Fehler. */
+export const needsYou = (items: AttentionItem[]): AttentionItem[] => items.filter((i) => !i.resolved && i.kind !== 'fehler' && i.kind !== 'neustart')
+
+/** Aktionen, die nur im Fenster wirken und den Eintrag offen lassen. */
+const LOCAL = new Set(['open'])
+
+/** Wie ein erledigter Eintrag beendet wurde, auch wenn es keine Aktion war. */
+const ENDED: Record<string, string> = { neustart: 'durch Neustart beendet', abgelaufen: 'Lauf beendet, nicht mehr nötig' }
 
 /** Offene Master-Einträge, live aus dem Main-Prozess. */
 export function useAttention(): { items: AttentionItem[] | null; reload: () => void } {
@@ -23,6 +39,7 @@ export function AttentionCard({ item, onOpenTeam, compact }: { item: AttentionIt
   const [error, setError] = useState('')
   const today = new Date(item.at).toDateString() === new Date().toDateString()
   const act = (id: string): void => {
+    if (LOCAL.has(id)) return onOpenTeam(item.team)
     setPending(id)
     setError('')
     window.bax.resolveAttention(item.id, id).then(
@@ -33,12 +50,18 @@ export function AttentionCard({ item, onOpenTeam, compact }: { item: AttentionIt
       }
     )
   }
+  const failed = item.kind === 'fehler' || item.kind === 'neustart'
   return (
     <article className={compact ? 'attention compact' : 'panel card attention'} aria-label={`${KIND[item.kind]}: ${item.title}`}>
       <div className="card-head">
         <span className="dot live" aria-hidden="true" />
         <h2 className="grow">{item.title}</h2>
-        <span className={item.kind === 'fehler' ? 'chip state-fehler' : 'chip'}>{KIND[item.kind]}</span>
+        {(item.count ?? 1) > 1 && (
+          <span className="muted mono" aria-label={`${item.count} Mal aufgetreten`}>
+            {item.count} Mal
+          </span>
+        )}
+        <span className={failed ? 'chip state-fehler' : 'chip'}>{KIND[item.kind]}</span>
       </div>
       {/* Freigaben zeigen den vollen Text: freigegeben wird nur, was du gesehen hast. */}
       <p className={item.kind === 'freigabe' ? 'card-text full-detail' : 'card-text clamp'}>{item.detail}</p>
@@ -79,9 +102,23 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
           </p>
         )}
         {items && open.length === 0 && <p className="panel empty-card">Nichts offen. Der Master meldet sich, sobald ein Team eine Entscheidung, Freigabe oder Antwort von dir braucht.</p>}
-        {open.map((i) => (
-          <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} />
-        ))}
+        {GROUPS.map((g) => {
+          const list = open.filter((i) => g.kinds.includes(i.kind))
+          if (!list.length) return null
+          return (
+            <section key={g.id} aria-labelledby={`master-${g.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
+              <div className="ov-head">
+                <h2 id={`master-${g.id}`} className="grow" style={{ fontSize: 14 }}>
+                  {g.title}
+                </h2>
+                <span className="count">{list.length}</span>
+              </div>
+              {list.map((i) => (
+                <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} />
+              ))}
+            </section>
+          )
+        })}
         {done.length > 0 && (
           <section className="panel card">
             <h2>Zuletzt erledigt</h2>
@@ -92,7 +129,7 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
                   <span className="grow">
                     {teamName(i.team)} · {i.title}
                   </span>
-                  <span className="muted">{i.actions.find((a) => a.id === i.resolved)?.label ?? i.resolved}</span>
+                  <span className="muted">{i.actions.find((a) => a.id === i.resolved)?.label ?? ENDED[i.resolved ?? ''] ?? i.resolved}</span>
                 </div>
               ))}
             </div>

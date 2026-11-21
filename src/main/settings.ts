@@ -17,7 +17,7 @@ export interface ConnectorConfig {
 }
 
 export interface Settings {
-  models: { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string }
+  models: { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string; critic: string }
   connectors: Record<string, ConnectorConfig>
   images: { provider: ImageProviderId; openaiModel: string; geminiModel: string; dailyLimit: number; agentsMayGenerate: boolean }
   /** Verbundene Code-Projekte. Je Team gilt das erste passende. */
@@ -29,7 +29,7 @@ export interface Settings {
 const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|insights?)([_A-Z-]|$)|_(get|list|search|read|insights)($|_)'
 
 export const DEFAULT_SETTINGS: Settings = {
-  models: { orchestrator: 'claude-fable-5-2', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku' },
+  models: { orchestrator: 'fable', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku', critic: 'sonnet' },
   images: { provider: 'chatgpt', openaiModel: 'gpt-image-2', geminiModel: 'gemini-3.1-flash-image', dailyLimit: 40, agentsMayGenerate: true },
   projects: [],
   accounts: {

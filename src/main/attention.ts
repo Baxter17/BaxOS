@@ -37,6 +37,19 @@ export class Attention {
   }
 
   add(item: Omit<AttentionItem, 'id' | 'at'>): AttentionItem {
+    // Gleicher Fehler derselben Aufgabe: ein Eintrag mit Zähler statt eines Stapels. Auch nach
+    // „Erneut versuchen“ kommt derselbe Eintrag wieder hoch, mit erhöhtem Zähler.
+    if (item.kind === 'fehler' && item.taskId) {
+      const same = this.items.find((i) => (!i.resolved || i.resolved === 'retry') && i.kind === 'fehler' && i.taskId === item.taskId && i.detail === item.detail)
+      if (same) {
+        same.resolved = undefined
+        same.count = (same.count ?? 1) + 1
+        same.at = new Date().toISOString()
+        this.items = [...this.items.filter((i) => i !== same), same]
+        this.save()
+        return same
+      }
+    }
     const full: AttentionItem = { ...item, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, at: new Date().toISOString() }
     this.items.push(full)
     this.save(full)
@@ -50,6 +63,19 @@ export class Attention {
     item.resolved = action
     this.save()
     return item
+  }
+
+  /** Schließt einen offenen Eintrag, der nicht mehr bedienbar ist (z. B. nach einem Neustart). */
+  close(id: string, reason: string): void {
+    const item = this.items.find((i) => i.id === id)
+    if (!item || item.resolved) return
+    item.resolved = reason
+    this.save()
+  }
+
+  /** Einen Eintrag nachschlagen. */
+  get(id: string): AttentionItem | null {
+    return this.items.find((i) => i.id === id) ?? null
   }
 
   /** Erledigt offene Einträge, die zu einem Filter passen, z. B. Rückfragen nach einer neuen Nachricht. */
