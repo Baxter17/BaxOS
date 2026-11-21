@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { Ledger } from '../src/main/ledger'
 import { ensureVault, parseNote, Vault } from '../src/main/vault'
+import { DEFAULTS as GRAPH_DEFAULTS, groups as graphGroups, regionCenters, visible } from '../src/renderer/src/graph/model'
 
 describe('parseNote', () => {
   it('liest Frontmatter, Titel, Team und Links', () => {
@@ -78,5 +79,38 @@ describe('Vault: Netz und Schreiben', () => {
     expect(b).toBe(`${a}-2`)
     expect(v.read(a)?.title).toBe('A')
     expect(v.read('baxos')?.backlinks).toContain(a)
+  })
+})
+
+describe('Gedächtnis-Netz: Filter, Gruppen und Regionen', () => {
+  const data = {
+    nodes: [
+      { id: 'a', title: 'A', team: 'coding', type: 'fact', degree: 2 },
+      { id: 'b', title: 'B', team: 'coding', type: 'session', degree: 1 },
+      { id: 'c', title: 'C', team: 'design', type: 'skill', degree: 1 },
+      { id: 'd', title: 'D', team: 'shared', type: 'fact', degree: 0 }
+    ],
+    edges: [
+      ['a', 'b'],
+      ['a', 'c']
+    ] as [string, string][]
+  }
+  it('filtert Sitzungen, Skills, unverbundene Notizen und ausgeblendete Gruppen', () => {
+    expect(visible(data, { ...GRAPH_DEFAULTS, showSessions: false }).edges).toEqual([['a', 'c']])
+    expect(visible(data, { ...GRAPH_DEFAULTS, showSkills: false, showOrphans: false }).nodes.map((n) => n.id)).toEqual(['a', 'b'])
+    expect(visible(data, { ...GRAPH_DEFAULTS, hiddenTeams: ['coding'] }).nodes.map((n) => n.id)).toEqual(['c', 'd'])
+  })
+  it('zählt Gruppen in fester Reihenfolge mit Unterzeile', () => {
+    const g = graphGroups(data.nodes, 'team')
+    expect(g.map((x) => [x.key, x.count])).toEqual([['coding', 2], ['design', 1], ['shared', 1]])
+    expect(g[0].name).toBe('Coding')
+    expect(g[0].sub).toBe('Fakten · Sitzungen')
+  })
+  it('legt Wolken so, dass sie sich nicht überlappen', () => {
+    const c = regionCenters([{ key: 'x', count: 400 }, { key: 'y', count: 40 }, { key: 'z', count: 4 }], 10)
+    const [x, y, z] = ['x', 'y', 'z'].map((k) => c.get(k)!)
+    const apart = (p: typeof x, q: typeof x): boolean => Math.hypot(p.x - q.x, p.y - q.y) >= p.r + q.r
+    expect(apart(x, y) && apart(y, z) && apart(x, z)).toBe(true)
+    expect(regionCenters([{ key: 'x', count: 3 }], 10).get('x')).toMatchObject({ x: 0, y: 0 })
   })
 })
