@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
 import { RotateCw, X } from 'lucide-react'
 import { chatIdFromUrl, MARK_COLORS, marksCss, type ChatMark, type MarkColor } from '../../shared/chatmarks'
-import { IconButton, PageHeader } from './ui'
+import { IconButton, PageHeader, Tip } from './ui'
 
 const COLORS = Object.keys(MARK_COLORS) as MarkColor[]
 
@@ -136,7 +136,11 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
             const on = current?.color === c
             // Farbe nie allein: Name als Tooltip und für Vorleser, gewählte Farbe zusätzlich mit Ring und Text daneben.
             const tip = page !== 'bereit' ? `${name}: geht, sobald claude.ai geladen ist` : !chatId ? `${name}: öffne zuerst einen Chat` : on ? `${name}: Markierung entfernen` : `Mit ${name} markieren`
-            return <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={on ? `${name}, gewählt, Markierung entfernen` : `Mit ${name} markieren`} title={tip} aria-pressed={on} disabled={!chatId || page !== 'bereit'} onClick={() => mark(c)} />
+            return (
+              <Tip key={c} text={tip}>
+                <button className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={on ? `${name}, gewählt, Markierung entfernen` : `Mit ${name} markieren`} aria-pressed={on} disabled={!chatId || page !== 'bereit'} onClick={() => mark(c)} />
+              </Tip>
+            )
           })}
         </div>
         <button className="btn" disabled={!chatId || page !== 'bereit'} onClick={() => void refChat()}>
@@ -149,7 +153,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
           Ansicht zum Board
         </button>
         <span className="muted grow" role="status">
-          {page !== 'bereit' ? 'Die Leiste ist aktiv, sobald claude.ai geladen ist.' : hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Dieser Chat ist nicht markiert') : 'Öffne einen Chat, um ihn zu markieren.')}
+          {page !== 'bereit' ? '' : hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Nicht markiert') : 'Kein Chat offen')}
         </span>
       </div>
       <div className="claude-body">
@@ -161,8 +165,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
                 <p className="muted">claude.ai lädt</p>
               ) : (
                 <>
-                  <p>claude.ai lässt sich gerade nicht laden.</p>
-                  <p className="muted">Prüfe deine Internetverbindung und lade die Seite neu.</p>
+                  <p>claude.ai lässt sich gerade nicht laden. Prüf die Internetverbindung.</p>
                   <button
                     className="btn"
                     onClick={() => {
@@ -184,10 +187,12 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
                 Alle
               </button>
               {COLORS.map((c) => (
-                <button key={c} className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`Nur ${MARK_COLORS[c].label} zeigen`} title={`Nur ${MARK_COLORS[c].label} zeigen`} aria-pressed={filter === c} onClick={() => setFilter(filter === c ? null : c)} />
+                <Tip key={c} text={`Nur ${MARK_COLORS[c].label} zeigen`}>
+                  <button className="swatch" style={{ background: MARK_COLORS[c].hex }} aria-label={`Nur ${MARK_COLORS[c].label} zeigen`} aria-pressed={filter === c} onClick={() => setFilter(filter === c ? null : c)} />
+                </Tip>
               ))}
             </div>
-            {shown.length === 0 && <p className="muted">{marks.length ? 'Keine Chats in dieser Farbe.' : 'Noch keine markierten Chats. Öffne einen Chat und wähle oben eine Farbe.'}</p>}
+            {shown.length === 0 && <p className="muted">{marks.length ? 'Keine Chats in dieser Farbe.' : 'Noch keine markierten Chats.'}</p>}
             {shown.map((m) => (
               <div key={m.id} className="mark-row">
                 <button className="mark-open" aria-current={m.id === chatId} onClick={() => open(m)}>

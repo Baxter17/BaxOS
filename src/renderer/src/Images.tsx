@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUp, LayoutGrid, Send, Sparkles, X } from 'lucide-react'
-import { AutoTextarea, IconButton, teamColor, teamName } from './ui'
+import { AutoTextarea, IconButton, InfoTip, teamColor, teamName, Tip } from './ui'
 import { CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type Card, type Category, type ImageJob, type ImageStatus, type Ratio, type TeamId } from '../../shared/types'
 
 const RATIO_LIST = Object.keys(RATIOS) as Ratio[]
@@ -47,7 +47,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
       .then(
         (err) => {
           setMsg(err)
-          setInfo(!err && browser ? 'An das Design-Team übergeben. Es erzeugt die Bilder im Browser, die Ergebnisse landen im Referenz-Board' : '')
+          setInfo(!err && browser ? 'An das Design-Team übergeben, die Bilder entstehen im Browser' : '')
           if (!err) setPrompt('')
         },
         () => setMsg('Der Auftrag konnte nicht gestartet werden. Versuch es noch einmal.')
@@ -62,11 +62,11 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
   const notReadyText = !status
     ? ''
     : status.provider === 'chatgpt' && !status.codexInstalled
-      ? 'Die Codex-CLI wurde auf diesem Rechner nicht gefunden. Sie wird für Bilder über das ChatGPT-Abo gebraucht.'
+      ? 'Für Bilder über das ChatGPT-Abo fehlt die Codex-CLI.'
       : status.provider === 'openai' && !status.openaiKey
-        ? 'Für OpenAI fehlt der API-Schlüssel. Trag ihn unter Verbindungen ein.'
+        ? 'Für OpenAI fehlt der API-Schlüssel.'
         : status.provider === 'gemini' && !status.geminiKey
-          ? 'Für Gemini fehlt der API-Schlüssel. Trag ihn unter Verbindungen ein.'
+          ? 'Für Gemini fehlt der API-Schlüssel.'
           : status.provider === 'chatgpt-browser' || status.provider === 'gemini-browser'
             ? status.browser[status.provider]
             : ''
@@ -82,7 +82,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
           submit()
         }}
       >
-        <AutoTextarea ref={input} autoFocus aria-label="Bildbeschreibung" placeholder="Beschreibe, was entstehen soll" value={prompt} onChange={(e) => setPrompt(e.target.value)} onEnter={submit} />
+        <AutoTextarea ref={input} autoFocus aria-label="Bildbeschreibung" placeholder="Hausfassade bei Nacht, warme Fenster" value={prompt} onChange={(e) => setPrompt(e.target.value)} onEnter={submit} />
         {refs.length > 0 && (
           <div className="ref-row">
             {refs.map((id) => {
@@ -126,9 +126,11 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
             ))}
           </select>
           <span className="grow" />
-          <button className="go" type="submit" aria-label="Bilder erzeugen" title="Bilder erzeugen (Enter)" disabled={!prompt.trim() || sending}>
-            <ArrowUp size={20} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <Tip text="Bilder erzeugen (Enter)">
+            <button className="go" type="submit" aria-label="Bilder erzeugen" disabled={!prompt.trim() || sending}>
+              <ArrowUp size={20} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </Tip>
         </div>
       </form>
       {(msg || notReady) && (
@@ -145,8 +147,9 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
         </p>
       )}
       {status && (
-        <div className="muted">
-          Heute <span className="mono">{status.usedToday}</span> von <span className="mono">{status.dailyLimit}</span> Bildern · Ergebnisse landen im Referenz-Board
+        <div className="muted with-tip">
+          Heute <span className="mono">{status.usedToday}</span> von <span className="mono">{status.dailyLimit}</span> Bildern
+          <InfoTip label="Hinweis zu Ergebnissen" text="Ergebnisse landen im Referenz-Board." />
         </div>
       )}
       {jobs.length > 0 && (
@@ -195,7 +198,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
             setRatio(big.job.ratio)
             setRefs((r) => (r.includes(big.card.id) ? r : [...r, big.card.id].slice(-4)))
             setBig(null)
-            setInfo('Das Bild ist als Referenz angehängt. Ändere die Beschreibung und erzeuge die Variante.')
+            setInfo('Bild als Referenz angehängt')
             requestAnimationFrame(() => input.current?.focus())
           }}
           onGive={async (team, text) => {
@@ -224,9 +227,11 @@ function Lightbox({ job, card, onClose, onOpenCard, onVariant, onGive }: { job: 
           <span className="muted">
             {job.ratio} · {IMAGE_PROVIDERS[job.provider] ?? job.provider}
           </span>
-          <button ref={close} type="button" className="icon-btn" aria-label="Schließen" title="Schließen (Esc)" onClick={onClose}>
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <Tip text="Schließen (Esc)">
+            <button ref={close} type="button" className="icon-btn" aria-label="Schließen" onClick={onClose}>
+              <X size={16} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </Tip>
         </div>
         <div className="lightbox-img">
           <img src={`bax-asset://a/${card.asset}`} alt={job.prompt.slice(0, 120)} />
@@ -262,7 +267,7 @@ function Lightbox({ job, card, onClose, onOpenCard, onVariant, onGive }: { job: 
               ))}
             </select>
             <span className="dot" aria-hidden="true" style={{ background: teamColor(team) }} />
-            <input className="grow" autoFocus aria-label="Was soll das Team damit tun" placeholder="Was soll das Team damit tun" value={text} onChange={(e) => setText(e.target.value)} />
+            <input className="grow" autoFocus aria-label="Was soll das Team damit tun" placeholder="Als Banner für Instagram zuschneiden" value={text} onChange={(e) => setText(e.target.value)} />
             <button className="btn primary" type="submit">
               Senden
             </button>

@@ -3,7 +3,7 @@ import { Check, ChevronRight, CircleSlash, CircleX, FileText, Hourglass, Image a
 import { TEAMS, type Card, type SkillInfo, type Suggestion, type Task, type TeamDef } from '../../shared/types'
 import type { RoleModels } from '../../shared/uiTypes'
 import { connectorName, openItems, parseSummary, restingAgents, teamAgents, type AgentView, type OpenItem } from '../../shared/facts'
-import { STATUS_LABEL } from './ui'
+import { STATUS_LABEL, Tip } from './ui'
 import { budgetUse, taskSteps } from './labels'
 import './facts.css'
 
@@ -83,13 +83,17 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
           'Team',
           <dl className="fk-pairs">
             <dt>Agenten</dt>
-            <dd title={restingAgents(models).map((a) => `${a.label}: ${a.model ?? 'Modell unbekannt'}`).join('\n')}>{restingAgents(models).map((a) => a.label).join(', ')}</dd>
+            <Tip text={restingAgents(models).map((a) => `${a.label}: ${a.model ?? 'Modell unbekannt'}`).join(' · ')}>
+              <dd>{restingAgents(models).map((a) => a.label).join(', ')}</dd>
+            </Tip>
             <dt>Skills</dt>
             <dd>
               {own.length ? (
-                <button className="fk-link mono" onClick={() => void window.bax.openInApp({ kind: 'skills' })} title={own.map((s) => s.name).join(', ')}>
-                  {own.length}
-                </button>
+                <Tip text={own.map((s) => s.name).join(', ')}>
+                  <button className="fk-link mono" onClick={() => void window.bax.openInApp({ kind: 'skills' })}>
+                    {own.length}
+                  </button>
+                </Tip>
               ) : (
                 <span className="mono">0</span>
               )}
@@ -156,6 +160,16 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
               </div>
             </dd>
           </dl>
+          {!!task.plan?.kriterien.length && (
+            <details className="tech">
+              <summary>Geprüft wird ({task.plan.kriterien.length})</summary>
+              <ul className="fk-list">
+                {task.plan.kriterien.map((k) => (
+                  <li key={k}>{k}</li>
+                ))}
+              </ul>
+            </details>
+          )}
           <details className="tech">
             <summary>Details</summary>
             <span className="mono">{[use.detail, task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')}</span>
@@ -181,10 +195,12 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
                 const Icon = KIND_ICON[o.kind] ?? FileText
                 return (
                   <li key={o.cardId}>
-                    <button className="fk-row" onClick={() => void window.bax.openInApp({ kind: 'card', id: o.cardId })} title="Im Board öffnen">
-                      <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
-                      <span className="ellipsis">{o.title || 'Ohne Titel'}</span>
-                    </button>
+                    <Tip text="Im Board öffnen">
+                      <button className="fk-row" onClick={() => void window.bax.openInApp({ kind: 'card', id: o.cardId })}>
+                        <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                        <span className="ellipsis">{o.title || 'Ohne Titel'}</span>
+                      </button>
+                    </Tip>
                   </li>
                 )
               })}
@@ -207,10 +223,12 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
         ) : (
           <ul className="fk-list fk-open">
             {open.map((o) => (
-              <li key={o.text} title={SOURCE[o.source]}>
-                <span className="sr-only">{SOURCE[o.source]}: </span>
-                {o.text}
-              </li>
+              <Tip key={o.text} text={SOURCE[o.source]} describe={false}>
+                <li>
+                  <span className="sr-only">{SOURCE[o.source]}: </span>
+                  {o.text}
+                </li>
+              </Tip>
             ))}
           </ul>
         ),
@@ -226,7 +244,7 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
             {usedSkills.length === 0
               ? 'keine'
               : usedSkills.map((s) => (
-                  <button key={s.ref} className="fk-link fk-chip" onClick={() => void window.bax.openInApp({ kind: 'skills' })} title={s.team !== team.id ? `Skill von ${teamName(s.team)}` : 'Zu Skills und Lernen'}>
+                  <button key={s.ref} className="fk-link fk-chip" onClick={() => void window.bax.openInApp({ kind: 'skills' })}>
                     <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
                     <span className="fk-chip-text">
                       {s.name}
@@ -283,14 +301,16 @@ function Agents({ list }: { list: AgentView[] }): React.JSX.Element {
     <>
       <ul className="fk-agents">
         {list.map((a) => (
-          <li key={a.key} className={`fk-agent ${STATE_CLASS[a.state]}`} title={[a.model && `Modell ${a.model}`, a.runs ? `${a.runs} ${a.runs === 1 ? 'Lauf' : 'Läufe'}` : '', a.share ? `${a.share} % der Kosten` : ''].filter(Boolean).join(' · ') || undefined}>
-            <span className="fk-lamp" aria-hidden="true" />
-            <span className="grow fk-agent-name">
-              {a.label}
-              {a.angle && <span className="muted"> · {a.angle}</span>}
-            </span>
-            <span className="fk-state">{a.state}</span>
-          </li>
+          <Tip key={a.key} text={[a.model && `Modell ${a.model}`, a.runs ? `${a.runs} ${a.runs === 1 ? 'Lauf' : 'Läufe'}` : '', a.share ? `${a.share} % der Kosten` : ''].filter(Boolean).join(' · ') || a.state} describe={false}>
+            <li className={`fk-agent ${STATE_CLASS[a.state]}`}>
+              <span className="fk-lamp" aria-hidden="true" />
+              <span className="grow fk-agent-name">
+                {a.label}
+                {a.angle && <span className="muted"> · {a.angle}</span>}
+              </span>
+              <span className="fk-state">{a.state}</span>
+            </li>
+          </Tip>
         ))}
       </ul>
       <details className="tech">

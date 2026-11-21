@@ -182,3 +182,12 @@ describe('Pipeline führt die Daten der Leiste an der Aufgabe', () => {
     expect(p.byId(id)?.outputs).toEqual([{ cardId: 'c1', title: 'Hooks', kind: 'artifact' }])
   })
 })
+
+describe('Schlussform im Verlauf', () => {
+  it('trennt Ergebnis und Schlussform, lässt eine reine Schlussform ganz', async () => {
+    const { splitSummary } = await import('../src/shared/facts')
+    expect(splitSummary('Drei Hooks\n\n1. A\n\nErledigt:\n- A\n\nOffen:\n- B')).toEqual({ main: 'Drei Hooks\n\n1. A', summary: 'Erledigt:\n- A\n\nOffen:\n- B' })
+    expect(splitSummary('Erledigt:\n- A')).toEqual({ main: 'Erledigt:\n- A', summary: '' })
+    expect(splitSummary('Nur Text ohne Form.')).toEqual({ main: 'Nur Text ohne Form.', summary: '' })
+  })
+})

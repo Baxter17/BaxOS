@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import { Mic as MicIcon, Square, X } from 'lucide-react'
 import { clock, encodeWav, insertText, level, MAX_SECONDS, resample, TARGET_RATE } from './dictation'
+import { IconButton, Tip } from './ui'
 
 /*
  * Diktat im Eingabefeld: erster Klick nimmt auf, zweiter Klick beendet, der erkannte Text landet an der
@@ -201,7 +202,9 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
   const seconds = state.kind === 'rec' || state.kind === 'busy' ? Math.max(0, (now - state.since) / 1000) : 0
   const label = recording ? 'Diktat beenden und Text einfügen' : state.kind === 'busy' ? 'Wird erkannt' : 'Diktieren'
 
+  // Das Kürzel steht schon in aria-keyshortcuts, der Tooltip zeigt es nur sehend.
   const btn = (
+    <Tip text={`${label} (${MIC_KEY_LABEL})`} describe={false}>
     <button
       ref={button}
       type="button"
@@ -209,12 +212,12 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
       aria-label={label}
       aria-pressed={recording}
       aria-keyshortcuts={MIC_KEYS}
-      title={`${label} (${MIC_KEY_LABEL})`}
       disabled={state.kind === 'busy' || state.kind === 'starting'}
       onClick={toggle}
     >
       {recording ? <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" /> : <MicIcon size={16} strokeWidth={1.5} aria-hidden="true" />}
     </button>
+    </Tip>
   )
 
   let status: React.JSX.Element | null = null
@@ -237,12 +240,12 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
             <span key={i} style={{ transform: `scaleY(${Math.max(0.15, Math.min(1, lvl * f * 1.6))})` }} />
           ))}
         </span>
-        <span className="muted grow mic-hint" title={`Klick aufs Mikrofon beendet und fügt ein. Esc verwirft. Höchstens ${MAX_SECONDS / 60} Minuten am Stück.`}>
-          Esc verwirft
-        </span>
-        <button type="button" className="btn ghost mic-act" onClick={cancel}>
-          Verwerfen
-        </button>
+        <span className="grow" />
+        <Tip text={`Esc verwirft. Klick aufs Mikrofon beendet und fügt ein, höchstens ${MAX_SECONDS / 60} Minuten am Stück.`}>
+          <button type="button" className="btn ghost mic-act" onClick={cancel}>
+            Verwerfen
+          </button>
+        </Tip>
       </div>
     )
   } else if (state.kind === 'busy') {
@@ -271,19 +274,16 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
             Noch einmal erkennen
           </button>
         )}
-        <button
-          type="button"
+        <IconButton
+          icon={X}
           className="icon-btn mic-close"
-          aria-label="Hinweis schließen"
-          title="Schließen"
+          label="Hinweis schließen"
           onClick={() => {
             lastWav.current = null
             setState({ kind: 'idle' })
             target.current?.focus()
           }}
-        >
-          <X size={16} strokeWidth={1.5} aria-hidden="true" />
-        </button>
+        />
       </div>
     )
   } else if (state.kind === 'note') {

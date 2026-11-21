@@ -137,6 +137,19 @@ export function parseSummary(text: string): Summary {
   return { done: firstSentences(text), open: [], formatted: false }
 }
 
+/**
+ * Trennt die Schlussform „Erledigt/Offen“ vom eigentlichen Ergebnis. Der Verlauf zeigt das Ergebnis und klappt
+ * die Schlussform ein, weil sie schon in der Leiste steht. Besteht die Antwort nur aus der Schlussform, bleibt sie ganz.
+ */
+export function splitSummary(text: string): { main: string; summary: string } {
+  const lines = (text ?? '').split(/\r?\n/)
+  const i = lines.findIndex((l) => heading(l) !== null)
+  if (i < 0) return { main: text ?? '', summary: '' }
+  const main = lines.slice(0, i).join('\n').trim()
+  if (!main) return { main: text ?? '', summary: '' }
+  return { main, summary: lines.slice(i).join('\n').trim() }
+}
+
 /** Die ersten Sätze einer Antwort ohne Überschriften, Codeblöcke und Aufzählungszeichen. */
 export function firstSentences(text: string, max = 2): string[] {
   const plain = (text ?? '')

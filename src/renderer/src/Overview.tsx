@@ -6,7 +6,7 @@ import { failedStep, isLoginError } from './labels'
 import { AttentionCard, needsYou, useAttention } from './Master'
 import { useMic } from './Mic'
 import { dayLabel, useAgenda } from './Termine'
-import { AutoTextarea, CARD_KIND, fmt, Menu, PageHeader, plain, STATUS_LABEL, STEP_OF, STEPS, teamColor, teamName, useMedia } from './ui'
+import { AutoTextarea, CARD_KIND, fmt, IconButton, InfoTip, Menu, PageHeader, plain, STATUS_LABEL, STEP_OF, STEPS, teamColor, teamName, Tip, useMedia } from './ui'
 
 interface Props {
   busy: Record<string, boolean>
@@ -79,7 +79,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
               Lädt
             </p>
           )}
-          {items && open.length === 0 && !login && <p className="muted">Nichts offen. Hier erscheint, was eine Entscheidung, Freigabe oder Antwort von dir braucht.</p>}
+          {items && open.length === 0 && !login && <p className="muted">Nichts offen.</p>}
           <div className="ov-attention">
             {login && <LoginAttention item={login} onOpenTeam={onOpenTeam} onOpenConnections={() => onOpenConnections('claude')} />}
             {open.slice(0, login ? max - 1 : max).map((i, k) => (
@@ -91,7 +91,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
             <p className="ov-faults">
               <span className="dot" aria-hidden="true" style={{ background: 'var(--error)' }} />
               <span className="grow">
-                {otherFaults.length === 1 ? 'Ein Fehler oder eine Unterbrechung' : `${otherFaults.length} Fehler oder Unterbrechungen`} im Master, zum Nachsehen, nicht zum Entscheiden.
+                {otherFaults.length === 1 ? 'Ein Fehler oder eine Unterbrechung' : `${otherFaults.length} Fehler oder Unterbrechungen`} im Master
               </span>
               <button className="keep" onClick={onOpenMaster}>
                 Ansehen
@@ -107,19 +107,13 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
 
         <div className="ov-side">
           <QuickTask busy={busy} onSent={onSent} area={quick} onOpenConnections={() => onOpenConnections('diktat')} />
-          <TodayEvents onOpen={onOpenTermine} />
+          <TodayEvents onOpen={onOpenTermine} onConnect={() => onOpenConnections('kalender')} />
           <section className="panel ov-usage" aria-labelledby="ov-usage">
-            <h2 id="ov-usage">Token heute</h2>
+            <h2 id="ov-usage" className="with-tip">
+              Token heute
+              {usage && <InfoTip label="Hinweis zu Token heute" text={`${fmt.format(usage.runs)} Modell-Läufe, ${fmt.format(usage.cacheReadTokens)} Token aus dem Cache.`} />}
+            </h2>
             <div className="ov-number mono">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</div>
-            <div className="muted">
-              {usage ? (
-                <>
-                  <span className="mono">{fmt.format(usage.runs)}</span> Modell-Läufe · <span className="mono">{fmt.format(usage.cacheReadTokens)}</span> aus Cache
-                </>
-              ) : (
-                'Lädt'
-              )}
-            </div>
             {usage && usage.runs > 0 && (
               <dl className="ov-byteam">
                 {TEAMS.map((t) => (
@@ -148,7 +142,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
                 Lädt
               </p>
             )}
-            {recent?.length === 0 && <p className="muted">Noch nichts im Board. Bilder, Artifacts und abgelegte Antworten erscheinen hier.</p>}
+            {recent?.length === 0 && <p className="muted">Noch nichts im Board.</p>}
             {recent && recent.length > 0 && (
               <div className="ov-strip">
                 {recent.map((c) => {
@@ -189,9 +183,11 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
                       <span className="dot" aria-hidden="true" style={{ background: teamColor(t.id) }} />
                       {t.name}
                     </span>
-                    <span className="ov-team-task ellipsis" title={task?.text}>
-                      {task ? task.text : <span className="muted">Noch keine Aufgabe</span>}
-                    </span>
+                    {task && (
+                      <span className="ov-team-task ellipsis" title={task.text}>
+                        {task.text}
+                      </span>
+                    )}
                     <span className="ov-team-state">
                       <span className="dot" aria-hidden="true" style={{ background: lamp }} />
                       {state}
@@ -273,19 +269,21 @@ function QuickTask({ busy, onSent, area, onOpenConnections }: { busy: Record<str
           )}
         </div>
         <span className="muted grow ov-quick-hint" role="status">
-          {sent || (busy[team] ? `${teamName(team)} arbeitet, Enter reiht ein` : 'Enter sendet')}
+          {sent || (busy[team] ? `${teamName(team)} arbeitet, wird eingereiht` : '')}
         </span>
         {mic.button}
-        <button className="send" type="submit" aria-label="Senden" title="Senden (Enter)" disabled={!text.trim() || mic.recording}>
-          <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
-        </button>
+        <Tip text={busy[team] ? 'Einreihen (Enter)' : 'Senden (Enter)'}>
+          <button className="send" type="submit" aria-label={busy[team] ? 'Einreihen' : 'Senden'} disabled={!text.trim() || mic.recording}>
+            <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </Tip>
       </div>
     </form>
   )
 }
 
 /** Termine von heute und morgen. Ohne Kalender ein Satz, wie man ihn verbindet. */
-function TodayEvents({ onOpen }: { onOpen: () => void }): React.JSX.Element {
+function TodayEvents({ onOpen, onConnect }: { onOpen: () => void; onConnect: () => void }): React.JSX.Element {
   const { view, days, today } = useAgenda(2)
   return (
     <section className="panel ov-events" aria-labelledby="ov-events">
@@ -302,7 +300,14 @@ function TodayEvents({ onOpen }: { onOpen: () => void }): React.JSX.Element {
           Lädt
         </p>
       )}
-      {view?.source === 'none' && <p className="muted">Noch kein Kalender verbunden. Unter Verbindungen richtest du Google Kalender ein.</p>}
+      {view?.source === 'none' && (
+        <p className="muted ov-empty">
+          <span className="grow">Noch kein Kalender verbunden.</span>
+          <button className="keep" onClick={onConnect}>
+            Verbinden
+          </button>
+        </p>
+      )}
       {view?.error && <p className="error-text">{view.error}</p>}
       {view &&
         view.source !== 'none' &&
@@ -346,8 +351,7 @@ function LoginAttention({ item, onOpenTeam, onOpenConnections }: { item: Attenti
         <span className="chip state-fehler">Fehler</span>
       </div>
       <p className="card-text">
-        {task ? `Die Aufgabe „${task}“ ist nicht gestartet, weil ` : 'Eine Aufgabe ist nicht gestartet, weil '}
-        Claude auf diesem Rechner nicht angemeldet ist. Unter Verbindungen steht, wie du dich in zwei Schritten anmeldest. Danach versuchst du es im Chat ohne Neustart noch einmal.
+        {task ? `„${task}“ ist nicht gestartet.` : 'Eine Aufgabe ist nicht gestartet.'} Melde dich unter Verbindungen an und versuch es dann im Chat noch einmal.
       </p>
       <div className="card-actions">
         <button className="btn" onClick={onOpenConnections}>
@@ -385,12 +389,12 @@ function StartList({ tasks, onOpenConnections, onFocusQuick, onShown }: { tasks:
       id: 'claude',
       title: 'Claude anmelden',
       done: claude === 'ok',
-      text: claude === 'ok' ? 'Angemeldet.' : claude === 'fehlt' ? 'Noch nicht angemeldet. Ohne Anmeldung kann kein Team arbeiten.' : claude === 'unbekannt' ? 'Status unbekannt, wird beim ersten Auftrag geprüft.' : 'Wird geprüft',
+      text: claude === 'ok' ? '' : claude === 'fehlt' ? 'Ohne Anmeldung arbeitet kein Team.' : claude === 'unbekannt' ? 'Wird beim ersten Auftrag geprüft.' : 'Wird geprüft',
       action: 'Anleitung öffnen',
       run: () => onOpenConnections('claude')
     },
-    { id: 'project', title: 'Projekt verbinden', done: project === true, text: project ? 'Ein Projekt ist verbunden.' : 'Verbinde ein GitHub-Repo oder einen Ordner, damit das Coding-Team in deinem Code arbeitet.', action: 'Projekt verbinden', run: () => onOpenConnections('github') },
-    { id: 'task', title: 'Erste Aufgabe geben', done: asked === true || anyTask, text: asked || anyTask ? 'Erledigt.' : 'Schreib oder diktier rechts im Schnellfeld, was ein Team tun soll.', action: 'Aufgabe schreiben', run: onFocusQuick }
+    { id: 'project', title: 'Projekt verbinden', done: project === true, text: project ? '' : 'Ein Repo oder Ordner, in dem Coding arbeitet.', action: 'Projekt verbinden', run: () => onOpenConnections('github') },
+    { id: 'task', title: 'Erste Aufgabe geben', done: asked === true || anyTask, text: asked || anyTask ? '' : 'Im Schnellfeld rechts.', action: 'Aufgabe schreiben', run: onFocusQuick }
   ]
   const loaded = claude !== null && project !== null && asked !== null
   const all = loaded && steps.every((x) => x.done)
@@ -408,18 +412,14 @@ function StartList({ tasks, onOpenConnections, onFocusQuick, onShown }: { tasks:
         <span className="muted">
           <span className="mono">{done}</span> von <span className="mono">3</span> erledigt
         </span>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Erste Schritte ausblenden"
-          title="Ausblenden"
+        <IconButton
+          icon={X}
+          label="Erste Schritte ausblenden"
           onClick={() => {
             localStorage.setItem(START_KEY, 'weg')
             setDismissed(true)
           }}
-        >
-          <X size={16} strokeWidth={1.5} aria-hidden="true" />
-        </button>
+        />
       </div>
       <ol className="start-steps">
         {steps.map((x, i) => (
@@ -432,7 +432,7 @@ function StartList({ tasks, onOpenConnections, onFocusQuick, onShown }: { tasks:
                 {x.title}
                 <span className="sr-only">{x.done ? ', erledigt' : ', offen'}</span>
               </span>
-              <span className="muted">{x.text}</span>
+              {x.text && <span className="muted">{x.text}</span>}
             </span>
             {!x.done && (
               <button className={i === current ? 'btn primary' : 'btn'} onClick={x.run}>

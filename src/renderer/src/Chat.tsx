@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Bot, Bug, Check, Camera, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, type Card, type ChatMessage, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
-import { AutoTextarea, CARD_KIND, fmt, IconButton, Menu, PageHeader, STATUS_LABEL, useMedia, useOutside } from './ui'
+import { AutoTextarea, CARD_KIND, fmt, IconButton, InfoTip, Menu, PageHeader, STATUS_LABEL, Tip, useMedia, useOutside } from './ui'
 import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
+import { splitSummary } from '../../shared/facts'
 import { useMic } from './Mic'
 import { flowFields, FlowForm } from './FlowForm'
 import { Facts } from './Facts'
@@ -27,9 +28,9 @@ interface Command {
 
 type Model = 'auto' | Plan['modell']
 const MODELS: { id: Model; label: string; hint: string }[] = [
-  { id: 'auto', label: 'Automatisch', hint: 'der Plan entscheidet' },
-  { id: 'standard', label: 'Standard', hint: 'Sonnet, für die meisten Aufgaben' },
-  { id: 'stark', label: 'Stark', hint: 'Opus, für schwere Aufgaben' }
+  { id: 'auto', label: 'Automatisch', hint: 'Plan entscheidet' },
+  { id: 'standard', label: 'Standard', hint: 'meiste Aufgaben' },
+  { id: 'stark', label: 'Stark', hint: 'schwere Aufgaben' }
 ]
 
 /** Symbole für Verbindungen und Konten. Unbekanntes bekommt den Stecker. */
@@ -339,7 +340,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
 /** Leerer Chat: Team, Schwerpunkt und echte Einstiege, die es für dieses Team gibt. */
 function ChatStart({ team, flows, skills, project, onCommand, onDebug }: { team: TeamDef; flows: Workflow[]; skills: SkillInfo[]; project?: string; onCommand: (slug: string) => void; onDebug: () => void }): React.JSX.Element {
   const entries: { key: string; icon: LucideIcon; title: string; hint: string; run: () => void }[] = []
-  if (project) entries.push({ key: 'debug', icon: Bug, title: 'Fehler untersuchen', hint: `Ursache in ${project} finden, mit Test nachstellen, beheben`, run: onDebug })
+  if (project) entries.push({ key: 'debug', icon: Bug, title: 'Fehler untersuchen', hint: `in ${project}`, run: onDebug })
   for (const w of [...flows].sort((a, b) => b.runs - a.runs).slice(0, 2)) entries.push({ key: w.id, icon: WorkflowIcon, title: w.name, hint: `Workflow, /${flowSlug(w)}`, run: () => onCommand(flowSlug(w)) })
   for (const s of skills.filter((s) => !(project && s.slug === 'fehler-untersuchen'))) if (entries.length < 3) entries.push({ key: s.slug, icon: Puzzle, title: s.name, hint: `Skill, /${s.slug}`, run: () => onCommand(s.slug) })
   return (
@@ -485,18 +486,19 @@ function Composer(p: ComposerProps): React.JSX.Element {
                   <span className="ellipsis">{c.title || CARD_KIND[c.kind]}</span>
                 </>
               )}
-              <button
-                type="button"
-                className="attach-remove"
-                aria-label={`${c.title || CARD_KIND[c.kind]} entfernen`}
-                title="Entfernen"
-                onClick={() => {
-                  p.setAttached((a) => a.filter((x) => x.id !== c.id))
-                  p.inputRef.current?.focus()
-                }}
-              >
-                <X size={12} strokeWidth={2} aria-hidden="true" />
-              </button>
+              <Tip text="Entfernen">
+                <button
+                  type="button"
+                  className="attach-remove"
+                  aria-label={`${c.title || CARD_KIND[c.kind]} entfernen`}
+                  onClick={() => {
+                    p.setAttached((a) => a.filter((x) => x.id !== c.id))
+                    p.inputRef.current?.focus()
+                  }}
+                >
+                  <X size={12} strokeWidth={2} aria-hidden="true" />
+                </button>
+              </Tip>
             </li>
           ))}
         </ul>
@@ -512,7 +514,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           aria-autocomplete="list"
           aria-controls={suggest ? `slash-${p.team.id}` : undefined}
           aria-activedescendant={suggest ? `slash-${p.team.id}-${pick}` : undefined}
-          placeholder={p.busy ? 'Das Team arbeitet. Deine Nachricht wird eingereiht und startet danach' : p.commands.length ? 'Aufgabe an das Team, / für Skills' : 'Aufgabe an das Team'}
+          placeholder={p.busy ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
           rows={1}
           spellCheck={false}
           value={p.draft}
@@ -544,9 +546,11 @@ function Composer(p: ComposerProps): React.JSX.Element {
       {mic.status}
       <div className="composer-bar">
         <div className="chip-wrap">
-          <button ref={(el) => void (triggers.current.cards = el)} type="button" className="round-btn" aria-label="Karten aus dem Board anhängen" title="Karten aus dem Board anhängen" aria-haspopup="dialog" aria-expanded={open === 'cards'} onClick={() => toggle('cards')}>
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <Tip text="Karten aus dem Board anhängen">
+            <button ref={(el) => void (triggers.current.cards = el)} type="button" className="round-btn" aria-label="Karten aus dem Board anhängen" aria-haspopup="dialog" aria-expanded={open === 'cards'} onClick={() => toggle('cards')}>
+              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </Tip>
           {open === 'cards' && <CardPicker attached={p.attached} onToggle={(c) => p.setAttached((a) => (a.some((x) => x.id === c.id) ? a.filter((x) => x.id !== c.id) : a.length >= MAX_SEND_CARDS ? a : [...a, c]))} onClose={close} />}
         </div>
         <div className="chip-wrap">
@@ -588,10 +592,12 @@ function Composer(p: ComposerProps): React.JSX.Element {
         </div>
         {p.skills.length > 0 && (
           <div className="chip-wrap">
-            <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${p.skills.length} Skills des Teams`} title="Skill wählen" onClick={() => toggle('skills')}>
-              <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
-              <span className="mono">{p.skills.length}</span>
-            </button>
+            <Tip text="Skill wählen, oder / im Text tippen">
+              <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${p.skills.length} Skills des Teams`} onClick={() => toggle('skills')}>
+                <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span className="mono">{p.skills.length}</span>
+              </button>
+            </Tip>
             {open === 'skills' && (
               <Menu
                 label="Skills des Teams"
@@ -655,14 +661,18 @@ function Composer(p: ComposerProps): React.JSX.Element {
         )}
         {mic.button}
         {p.busy && (
-          <button type="button" className="send stop" aria-label="Laufende Aufgabe abbrechen" title="Laufende Aufgabe abbrechen" onClick={p.onCancel}>
-            <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
-          </button>
+          <Tip text="Laufende Aufgabe abbrechen">
+            <button type="button" className="send stop" aria-label="Laufende Aufgabe abbrechen" onClick={p.onCancel}>
+              <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
+            </button>
+          </Tip>
         )}
         {(!p.busy || p.draft.trim()) && (
-          <button type="submit" className="send" aria-label={p.busy ? 'Einreihen' : 'Senden'} title={p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'} disabled={!p.draft.trim() || mic.recording}>
-            <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
-          </button>
+          <Tip text={p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
+            <button type="submit" className="send" aria-label={p.busy ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
+              <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </Tip>
         )}
       </div>
     </form>
@@ -973,21 +983,22 @@ function LoginError({ latest, onRetry, onOpenConnections }: { latest: boolean; o
   }
   return (
     <div className="login-error">
-      <p className="msg-text">Claude ist auf diesem Rechner nicht angemeldet. Ohne Anmeldung kann das Team nicht arbeiten.</p>
+      <p className="msg-text">Claude ist auf diesem Rechner nicht angemeldet.</p>
       {latest && (
         <>
-          <p className="muted">Die Anmeldung dauert zwei Minuten, die Anleitung steht unter Verbindungen. Danach geht es hier ohne Neustart weiter.</p>
           <div className="change-actions">
-            <button className="btn primary" disabled={!onRetry || check === 'laeuft'} onClick={again}>
-              {check === 'laeuft' ? 'Wird geprüft' : 'Erneut versuchen'}
-            </button>
+            <Tip text="Nach der Anmeldung unter Verbindungen geht es hier ohne Neustart weiter.">
+              <button className="btn primary" disabled={!onRetry || check === 'laeuft'} onClick={again}>
+                {check === 'laeuft' ? 'Wird geprüft' : 'Erneut versuchen'}
+              </button>
+            </Tip>
             <button className="btn" onClick={onOpenConnections}>
               Zu Verbindungen
             </button>
           </div>
           {check === 'fehlt' && (
             <p className="error-text" role="alert">
-              Noch nicht angemeldet. Folge den zwei Schritten unter Verbindungen und versuch es dann noch einmal.
+              Noch nicht angemeldet. Melde dich unter Verbindungen an und versuch es dann noch einmal.
             </p>
           )}
         </>
@@ -1019,7 +1030,15 @@ function Message({ who, text, color, error, rich, login, onKeep }: { who: string
         {who}
       </span>
       {rich ? (
-        <Markdown text={text} />
+        <>
+          <Markdown text={splitSummary(text).main} />
+          {splitSummary(text).summary && (
+            <details className="tech">
+              <summary>Erledigt und offen</summary>
+              <Markdown text={splitSummary(text).summary} />
+            </details>
+          )}
+        </>
       ) : error && explainError(text).details ? (
         <>
           <div className="msg-text">{explainError(text).main}</div>
@@ -1075,23 +1094,23 @@ function DebugForm({ project, onClose, onSubmit }: { project: string; onClose: (
         }}
       >
         <div className="diff-head flush">
-          <h2 id="debug-title">Fehler untersuchen in {project}</h2>
-          <button type="button" className="icon-btn" aria-label="Schließen" title="Schließen (Esc)" onClick={onClose}>
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <h2 id="debug-title" className="grow with-tip">
+            Fehler untersuchen in {project}
+            <InfoTip label="Hinweis zu Fehler untersuchen" text="Das Coding-Team sucht die Ursache, stellt den Fehler mit einem Test nach, behebt ihn und lässt Tests und Analyse laufen. Es arbeitet in einer eigenen Arbeitskopie." />
+          </h2>
+          <IconButton icon={X} label="Schließen" tip="Schließen (Esc)" onClick={onClose} />
         </div>
-        <p className="muted">Das Coding-Team sucht die Ursache, schreibt einen Test, der den Fehler nachstellt, behebt ihn und lässt Tests und Analyse laufen. Es arbeitet in einer eigenen Arbeitskopie, du kannst parallel debuggen.</p>
         <label>
           Fehlermeldung oder Stacktrace
-          <textarea className="mono" autoFocus value={fehler} onChange={(e) => setFehler(e.target.value)} placeholder="Einfügen, was die Konsole oder VS Code zeigt" />
+          <textarea className="mono" autoFocus value={fehler} onChange={(e) => setFehler(e.target.value)} placeholder="TypeError: Cannot read properties of undefined" />
         </label>
         <label>
           Schritte zum Nachstellen
-          <textarea value={schritte} onChange={(e) => setSchritte(e.target.value)} placeholder="Zum Beispiel: Login öffnen, leeres Passwort, Absenden" />
+          <textarea value={schritte} onChange={(e) => setSchritte(e.target.value)} placeholder="Login öffnen, Passwort leer lassen, Absenden" />
         </label>
         <label>
           Erwartetes Verhalten
-          <textarea value={erwartet} onChange={(e) => setErwartet(e.target.value)} placeholder="Was stattdessen passieren soll" />
+          <textarea value={erwartet} onChange={(e) => setErwartet(e.target.value)} placeholder="Hinweis „Passwort fehlt“ erscheint" />
         </label>
         {error && (
           <p className="error-text" role="alert">

@@ -104,7 +104,7 @@ describe('Alltagssprache', () => {
     expect(roleName('user')).toBe('Du')
   })
   it('Technik wandert in die Details', () => {
-    expect(splitDetails('Plan steht (Stufe M, Modell sonnet). Geprüft wird:\n• A')).toEqual({ main: 'Plan steht. Geprüft wird:\n• A', details: ['Stufe M', 'Modell sonnet'] })
+    expect(splitDetails('Plan steht (Stufe M, Modell sonnet). Geprüft wird:\n• A')).toEqual({ main: 'Plan steht.', details: ['Stufe M', 'Modell sonnet', 'Geprüft wird: A'] })
     expect(splitDetails('Workflow „X“ gestartet, ohne neuen Plan (Modell opus, von dir gewählt).')).toEqual({ main: 'Workflow „X“ gestartet, ohne neuen Plan.', details: ['Modell opus', 'von dir gewählt'] })
     expect(splitDetails('Arbeits-Branch baxos/abc im Projekt ImmoMVP App.')).toEqual({ main: 'Arbeitet auf einem eigenen Stand im Projekt ImmoMVP App.', details: ['Branch baxos/abc'] })
     expect(splitDetails('Neuer Versuch mit opus.')).toEqual({ main: 'Neuer Versuch mit einem anderen Modell.', details: ['Modell opus'] })

@@ -26,18 +26,18 @@ function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
           ))}
         </select>
       )}
-      {k === 'prompt' && <textarea className="nodrag" aria-label="Prompt" rows={4} placeholder="Was soll entstehen?" value={data.text ?? ''} onChange={(e) => data.set({ text: e.target.value })} />}
+      {k === 'prompt' && <textarea className="nodrag" aria-label="Prompt" rows={4} placeholder="Langsame Fahrt auf die Fassade zu" value={data.text ?? ''} onChange={(e) => data.set({ text: e.target.value })} />}
       {k === 'generierung' && (
         <>
           <select className="nodrag" aria-label="Art" value={data.art ?? 'bild'} onChange={(e) => data.set({ art: e.target.value as 'bild' | 'video' })}>
             <option value="bild">Bild</option>
             <option value="video">Video</option>
           </select>
-          <input className="nodrag" aria-label="Format" placeholder="Format, z. B. 9:16" value={data.format ?? ''} onChange={(e) => data.set({ format: e.target.value })} />
+          <input className="nodrag" aria-label="Format" placeholder="9:16" value={data.format ?? ''} onChange={(e) => data.set({ format: e.target.value })} />
           {data.art === 'video' && <input className="nodrag" aria-label="Dauer in Sekunden" type="number" min={1} max={60} placeholder="Sekunden" value={data.dauer ?? ''} onChange={(e) => data.set({ dauer: Number(e.target.value) || undefined })} />}
         </>
       )}
-      {k === 'ergebnis' && <span className="muted">landet als Karte im Board (Motion)</span>}
+      {k === 'ergebnis' && <span className="muted">Karte im Board</span>}
       {k !== 'ergebnis' && <Handle type="source" position={Position.Right} />}
     </div>
   )
@@ -94,8 +94,8 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
   const serviceText = !service
     ? ''
     : !service.enabled || !service.ready
-      ? 'Für das Motion-Board ist noch kein Dienst für Bild- und Videogenerierung eingerichtet. Ausführen geht, sobald er unter Verbindungen an ist.'
-      : `Der Dienst für Bild- und Videogenerierung ist für das ${teamName(team)}-Team nicht freigegeben. Wähle ein anderes Team oder gib ihn unter Verbindungen frei.`
+      ? 'Für Motion fehlt noch ein Dienst für Bild und Video.'
+      : `Der Dienst ist für das ${teamName(team)}-Team nicht freigegeben.`
 
   useEffect(() => {
     void Promise.all([window.bax.motion(), window.bax.cards('', '')]).then(([bs, cs]) => {
@@ -190,7 +190,6 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
         <button
           className="btn primary"
           disabled={running || !serviceReady}
-          title={serviceReady ? undefined : 'Erst den Dienst unter Verbindungen einrichten'}
           onClick={() => {
             setRunning(true)
             void save()

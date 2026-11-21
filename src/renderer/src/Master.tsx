@@ -120,7 +120,7 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
             Lädt
           </p>
         )}
-        {items && open.length === 0 && <p className="panel empty-card">Nichts offen. Der Master meldet sich, sobald ein Team eine Entscheidung, Freigabe oder Antwort von dir braucht.</p>}
+        {items && open.length === 0 && <p className="panel empty-card">Nichts offen.</p>}
         {GROUPS.map((g) => {
           const list = open.filter((i) => g.kinds.includes(i.kind))
           // Die pinke Hauptaktion trägt nur der oberste offene Eintrag der Seite.
