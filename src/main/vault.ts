@@ -1,9 +1,21 @@
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, statSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, existsSync, statSync } from 'node:fs'
 import { join, relative, basename, sep } from 'node:path'
 import type { GraphData, Note, NoteMeta } from '../shared/types'
+import { writeFileAtomic } from './store'
+
+/** Ordnername für verdichtete Sitzungsnotizen, je Team unter teams/<team>/archiv. */
+export const ARCHIVE_DIR = 'archiv'
 
 interface ParsedNote extends NoteMeta {
   body: string
+}
+
+/** Notiz mit Pfad und Datum, für Index und Verdichtung. Nicht für die Oberfläche. */
+export interface VaultEntry extends ParsedNote {
+  /** Pfad relativ zum Vault, mit / getrennt. */
+  rel: string
+  /** Datum aus dem Frontmatter (updated) oder der Datei, JJJJ-MM-TT. */
+  updated: string
 }
 
 /** Liest Frontmatter (einfaches key: value, Listen als [a, b]) und [[Links]] aus einer Notiz. */
@@ -35,8 +47,11 @@ export function parseNote(text: string, relPath: string): ParsedNote {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 140)
+  // Archivierte Notizen: Feld im Frontmatter oder Lage im Archivordner (falls das Feld nach einem Absturz fehlt).
+  const archived = /^(true|ja|\d{4}-\d\d-\d\d)$/i.test(meta.archived ?? '') || parts.slice(0, -1).includes(ARCHIVE_DIR)
   return {
     id,
+    ...(archived ? { archived: true } : {}),
     title: meta.title || (isSkill && meta.name ? `Skill: ${meta.name}` : '') || heading?.[1].trim() || id,
     type: meta.type || (isSkill ? 'skill' : 'fact'),
     team: meta.team || ((parts[0] === 'teams' || parts[0] === 'skills') && parts[1] ? parts[1] : 'shared'),
@@ -58,8 +73,10 @@ function walk(dir: string, out: string[] = []): string[] {
   return out
 }
 
+const UPDATED = /^updated:\s*(\d{4}-\d\d-\d\d)/m
+
 export class Vault {
-  private notes = new Map<string, ParsedNote>()
+  private notes = new Map<string, VaultEntry>()
 
   constructor(readonly dir: string) {}
 
@@ -69,14 +86,22 @@ export class Vault {
     if (!existsSync(this.dir)) return
     for (const file of walk(this.dir)) {
       const rel = relative(this.dir, file).split(sep).join('/')
-      const note = parseNote(readFileSync(file, 'utf8'), rel)
-      this.notes.set(note.id, note)
+      const text = readFileSync(file, 'utf8')
+      const note = parseNote(text, rel)
+      const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? ''
+      const updated = UPDATED.exec(head)?.[1] ?? statSync(file).mtime.toISOString().slice(0, 10)
+      this.notes.set(note.id, { ...note, rel, updated })
     }
   }
 
-  private meta(n: ParsedNote): NoteMeta {
-    const { body: _body, ...meta } = n
+  private meta(n: VaultEntry): NoteMeta {
+    const { body: _body, rel: _rel, updated: _updated, ...meta } = n
     return meta
+  }
+
+  /** Alle Notizen mit Pfad und Datum. */
+  entries(): VaultEntry[] {
+    return [...this.notes.values()]
   }
 
   list(): NoteMeta[] {
@@ -86,7 +111,7 @@ export class Vault {
   search(query: string): NoteMeta[] {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
     if (!terms.length) return this.list()
-    const scored: { n: ParsedNote; score: number }[] = []
+    const scored: { n: VaultEntry; score: number }[] = []
     for (const n of this.notes.values()) {
       const title = n.title.toLowerCase()
       const tags = n.tags.join(' ').toLowerCase()
@@ -107,7 +132,7 @@ export class Vault {
     const n = this.notes.get(id)
     if (!n) return null
     const backlinks = [...this.notes.values()].filter((o) => o.links.includes(id)).map((o) => o.id)
-    return { ...n, backlinks }
+    return { ...this.meta(n), body: n.body, backlinks }
   }
 
   ids(): string[] {
@@ -130,7 +155,7 @@ export class Vault {
         degree.set(l, (degree.get(l) ?? 0) + 1)
       }
     }
-    const nodes = [...this.notes.values()].map((n) => ({ id: n.id, title: n.title, team: n.team, type: n.type, degree: degree.get(n.id) ?? 0 }))
+    const nodes = [...this.notes.values()].map((n) => ({ id: n.id, title: n.title, team: n.team, type: n.type, degree: degree.get(n.id) ?? 0, ...(n.archived ? { archived: true } : {}) }))
     return { nodes, edges }
   }
 
@@ -145,18 +170,19 @@ export class Vault {
     let id = base
     for (let i = 2; this.notes.has(id) || existsSync(join(this.dir, folder, `${id}.md`)); i++) id = `${base}-${i}`
     mkdirSync(join(this.dir, folder), { recursive: true })
-    writeFileSync(join(this.dir, folder, `${id}.md`), content, 'utf8')
+    writeFileAtomic(join(this.dir, folder, `${id}.md`), content)
     this.reload()
     return id
   }
 
-  /** Kompakter Index für den System-Prompt: nur Titel und Kurztext, begrenzt auf maxChars. */
+  /**
+   * Kompakter Index für den System-Prompt: nur Titel und Kurztext, begrenzt auf maxChars.
+   * Sortiert nach Nutzen (siehe indexOrder), abgeschnitten wird am unwichtigen Ende. Archivierte Notizen fehlen.
+   */
   indexText(team: string, maxChars = 4000): string {
     const lines: string[] = []
     let used = 0
-    const ordered = this.list().sort((a, b) => Number(b.team === team) - Number(a.team === team))
-    for (const n of ordered) {
-      if (n.team !== team && n.team !== 'shared' && n.team !== 'core') continue
+    for (const n of indexOrder(this.entries(), team)) {
       const line = `- ${n.id} (${n.type}): ${n.excerpt.slice(0, 80)}`
       if (used + line.length > maxChars) break
       lines.push(line)
@@ -164,6 +190,34 @@ export class Vault {
     }
     return lines.join('\n')
   }
+}
+
+/** Rang des Notiztyps im Index: Fakten und Entscheidungen zuerst, Sitzungsnotizen zuletzt. */
+export function typeRank(type: string): number {
+  if (['fact', 'decision', 'entity'].includes(type)) return 0
+  if (['learning', 'skill'].includes(type)) return 1
+  if (type === 'session') return 3
+  return 2
+}
+
+/**
+ * Reihenfolge für den Index eines Teams. Nur eigene, gemeinsame und Kern-Notizen, ohne Archiv.
+ * 1. Sitzungsnotizen stehen immer am Ende, auch die eigenen (sie sind Verlauf, kein Wissen).
+ * 2. Davor: Notizen des eigenen Teams vor gemeinsamen.
+ * 3. Innerhalb: Fakten und Entscheidungen vor Lernnotizen und Skills vor dem Rest.
+ * 4. Neueres vor Älterem, dann Titel.
+ */
+export function indexOrder<T extends Pick<VaultEntry, 'team' | 'type' | 'updated' | 'title' | 'archived'>>(notes: T[], team: string): T[] {
+  return notes
+    .filter((n) => !n.archived && (n.team === team || n.team === 'shared' || n.team === 'core'))
+    .sort(
+      (a, b) =>
+        Number(a.type === 'session') - Number(b.type === 'session') ||
+        Number(b.team === team) - Number(a.team === team) ||
+        typeRank(a.type) - typeRank(b.type) ||
+        b.updated.localeCompare(a.updated) ||
+        a.title.localeCompare(b.title, 'de')
+    )
 }
 
 const SEED: Record<string, string> = {
@@ -176,6 +230,6 @@ export function ensureVault(dir: string, teams: string[]): void {
   for (const sub of ['core', 'shared', ...teams.map((t) => `teams/${t}`)]) mkdirSync(join(dir, sub), { recursive: true })
   for (const [rel, text] of Object.entries(SEED)) {
     const p = join(dir, rel)
-    if (!existsSync(p)) writeFileSync(p, text, 'utf8')
+    if (!existsSync(p)) writeFileAtomic(p, text)
   }
 }

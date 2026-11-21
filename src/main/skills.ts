@@ -1,6 +1,51 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, appendFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, appendFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { SkillInfo, TeamId } from '../shared/types'
+import type { SkillInfo, SkillOutcome, TeamId } from '../shared/types'
+import { isObject, readJson, writeFileAtomic, writeJson } from './store'
+
+/** Erst ab so vielen Aufgaben je Version wird die Erfolgsquote zweier Versionen verglichen. */
+export const REGRESSION_MIN_RUNS = 5
+/** Um so viel (Anteil, 0,2 = 20 Prozentpunkte) muss die neue Version schlechter sein, damit ein Hinweis kommt. */
+export const REGRESSION_DROP = 0.2
+
+interface SkillStats {
+  /** Aufgaben und bestandene Prüfungen je Version. */
+  versions: Record<string, SkillOutcome>
+  /** Version, zu der schon ein Hinweis auf eine schlechtere Quote kam. */
+  warned?: string
+}
+
+const rate = (o: SkillOutcome): number => (o.runs ? o.passed / o.runs : 0)
+
+/**
+ * Vergleicht die aktuelle Version mit der vorherigen. Ein Hinweis entsteht erst, wenn beide genug Läufe haben
+ * und die aktuelle deutlich seltener besteht.
+ */
+export function findRegression(outcomes: Record<string, SkillOutcome>, versions: string[], current: string, minRuns = REGRESSION_MIN_RUNS, drop = REGRESSION_DROP): SkillInfo['regression'] {
+  const i = versions.indexOf(current)
+  if (i < 1) return undefined
+  const previous = versions[i - 1]
+  const now = outcomes[current]
+  const before = outcomes[previous]
+  if (!now || !before || now.runs < minRuns || before.runs < minRuns) return undefined
+  if (rate(now) > rate(before) - drop) return undefined
+  return { previous, current: now, before }
+}
+
+/** Woher eine Skill-Änderung stammt. */
+export interface SkillSource {
+  /** Eine Aufgabe, die du gestellt hast und die freigegeben wurde. */
+  approvedTask: boolean
+  /** Die Aufgabe hat Inhalte aus dem Netz gelesen (Webseiten, Browser, Videos). undefined heißt unbekannt. */
+  webContent?: boolean
+}
+
+/**
+ * Darf eine Skill-Änderung ohne Rückfrage übernommen werden? Nur aus einer freigegebenen Aufgabe,
+ * die nachweislich keinen Webinhalt gelesen hat. Alles andere, auch Unbekanntes, wird ein Vorschlag:
+ * fremder Text darf nie ungesehen zu einer Arbeitsanweisung für die Teams werden.
+ */
+export const autoApplySkill = (src: SkillSource): boolean => src.approvedTask && src.webContent === false
 
 export const slugify = (s: string): string =>
   s
@@ -44,15 +89,53 @@ export class Skills {
     }
     const vdir = join(this.dir(team, slug), 'versions')
     const versions = existsSync(vdir) ? readdirSync(vdir).filter((f) => /^\d+\.\d+\.\d+\.md$/.test(f)).map((f) => f.slice(0, -3)).sort(cmp) : []
-    return { info: { team, name: meta.name || slug, slug, description: meta.description || '', version: meta.version || '1.0.0', updated: meta.updated || '', versions, derivedFrom: meta.derived_from || undefined }, body: m ? text.slice(m[0].length).trim() : text.trim() }
+    const version = meta.version || '1.0.0'
+    const outcomes = this.stats(team, slug).versions
+    const regression = findRegression(outcomes, versions, version)
+    return { info: { team, name: meta.name || slug, slug, description: meta.description || '', version, updated: meta.updated || '', versions, derivedFrom: meta.derived_from || undefined, outcomes, ...(regression ? { regression } : {}) }, body: m ? text.slice(m[0].length).trim() : text.trim() }
+  }
+
+  private statsFile(team: string, slug: string): string {
+    return join(this.dir(team, slug), 'stats.json')
+  }
+
+  /** Erfolg je Version, neben dem Skill in stats.json, nicht im Skill-Text. */
+  private stats(team: string, slug: string): SkillStats {
+    const s = readJson<SkillStats>(this.statsFile(team, slug), { versions: {} }, { valid: (v): v is SkillStats => isObject(v) && isObject(v.versions) })
+    return { ...s, versions: { ...s.versions } }
+  }
+
+  /**
+   * Erfasst den Ausgang einer Aufgabe für jeden genannten Skill des Teams (Name oder Kurzname), gezählt bei der aktuellen Version.
+   * Gibt die Skills zurück, deren aktuelle Version gerade erstmals deutlich schlechter abschneidet als die vorherige.
+   */
+  recordSkillOutcome(team: TeamId, slugs: string[], passed: boolean): SkillInfo[] {
+    const warn: SkillInfo[] = []
+    for (const slug of new Set(slugs.map(slugify))) {
+      const cur = this.parse(team, slug)
+      if (!cur) continue
+      const s = this.stats(team, slug)
+      const v = cur.info.version
+      const o = s.versions[v] ?? { runs: 0, passed: 0 }
+      s.versions[v] = { runs: o.runs + 1, passed: o.passed + (passed ? 1 : 0) }
+      const info = this.parse(team, slug)!.info
+      const reg = findRegression(s.versions, info.versions, v)
+      if (reg && s.warned !== v) {
+        s.warned = v
+        warn.push({ ...info, outcomes: s.versions, regression: reg })
+      }
+      writeJson(this.statsFile(team, slug), s)
+    }
+    return warn
   }
 
   private write(info: Omit<SkillInfo, 'versions'>, body: string, change: string): SkillInfo {
     const dir = this.dir(info.team, info.slug)
     mkdirSync(join(dir, 'versions'), { recursive: true })
     const head = ['---', `name: ${one(info.name)}`, `description: ${one(info.description)}`, `version: ${info.version}`, `team: ${info.team}`, `updated: ${info.updated}`, info.derivedFrom ? `derived_from: ${info.derivedFrom}` : '', '---'].filter(Boolean).join('\n')
-    writeFileSync(join(dir, 'SKILL.md'), `${head}\n\n${body.trim()}\n`, 'utf8')
-    writeFileSync(join(dir, 'versions', `${info.version}.md`), `${body.trim()}\n`, 'utf8')
+    // Erst die Version, dann SKILL.md: bricht es dazwischen ab, bleibt die bisherige Fassung gültig.
+    writeFileAtomic(join(dir, 'versions', `${info.version}.md`), `${body.trim()}\n`)
+    writeFileAtomic(join(dir, 'SKILL.md'), `${head}\n\n${body.trim()}\n`)
     appendFileSync(join(dir, 'CHANGELOG.md'), `- ${info.version} (${info.updated}): ${one(change)}\n`, 'utf8')
     return this.parse(info.team, info.slug)!.info
   }

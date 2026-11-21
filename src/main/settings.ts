@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
+import { isObject, readJson, writeJson } from './store'
 import { ACCOUNT_IDS, type Account, type AccountId, type AccountInfo, type ConnectorInfo, type ImageProviderId, type Project, type TeamId } from '../shared/types'
 
 export interface ConnectorConfig {
@@ -87,14 +88,8 @@ export const DEFAULT_SETTINGS: Settings = {
 }
 
 export function loadSettings(file: string): Settings {
-  let stored: Partial<Settings> = {}
-  if (existsSync(file)) {
-    try {
-      stored = JSON.parse(readFileSync(file, 'utf8')) as Partial<Settings>
-    } catch {
-      return DEFAULT_SETTINGS
-    }
-  }
+  // Eine kaputte Datei wird gesichert (settings.json.kaputt-<datum>), damit Projekte und Konten nicht verloren gehen.
+  const stored = readJson<Partial<Settings>>(file, {}, { valid: (v): v is Partial<Settings> => isObject(v) })
   const accounts = Object.fromEntries(ACCOUNT_IDS.map((id) => [id, { ...DEFAULT_SETTINGS.accounts[id], ...stored.accounts?.[id], label: DEFAULT_SETTINGS.accounts[id].label }])) as Settings['accounts']
   const projects = Array.isArray(stored.projects) ? stored.projects.filter((p) => p && typeof p.id === 'string' && typeof p.path === 'string' && Array.isArray(p.teams)) : []
   const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts }
@@ -102,7 +97,7 @@ export function loadSettings(file: string): Settings {
   for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.
   const text = JSON.stringify(merged, null, 2)
-  if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text, 'utf8')
+  if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeJson(file, merged)
   return merged
 }
 
@@ -158,7 +153,7 @@ export function connectorsFor(settings: Settings, team: TeamId, env: NodeJS.Proc
 }
 
 export function saveSettings(file: string, settings: Settings): void {
-  writeFileSync(file, JSON.stringify(settings, null, 2), 'utf8')
+  writeJson(file, settings)
 }
 
 const SECRET_LABELS: Record<string, string> = { META_ADS_TOKEN: 'Zugangstoken', LEXWARE_API_TOKEN: 'API-Schlüssel', MOTION_MCP_URL: 'Server-Adresse', MOTION_MCP_TOKEN: 'Token', OPENAI_API_KEY: 'API-Schlüssel', GEMINI_API_KEY: 'API-Schlüssel', GITHUB_TOKEN: 'Token', GCAL_ICS_URL: 'iCal-Adresse', GOOGLE_CLIENT_ID: 'Client-ID', GOOGLE_CLIENT_SECRET: 'Client-Secret' }

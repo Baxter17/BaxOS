@@ -79,7 +79,8 @@ export interface AttentionItem {
 }
 
 export interface GraphData {
-  nodes: { id: string; title: string; team: string; type: string; degree: number }[]
+  /** archived: verdichtete Sitzungsnotiz im Archiv (Frontmatter archived: true). */
+  nodes: { id: string; title: string; team: string; type: string; degree: number; archived?: boolean }[]
   edges: [string, string][]
 }
 
@@ -132,6 +133,15 @@ export interface SkillInfo {
   updated: string
   versions: string[]
   derivedFrom?: string
+  /** Aufgaben und bestandene Prüfungen je Version. */
+  outcomes?: Record<string, SkillOutcome>
+  /** Die aktuelle Version besteht deutlich seltener als die vorherige (genug Läufe vorausgesetzt). */
+  regression?: { previous: string; current: SkillOutcome; before: SkillOutcome }
+}
+
+export interface SkillOutcome {
+  runs: number
+  passed: number
 }
 
 export interface Workflow {
@@ -144,18 +154,26 @@ export interface Workflow {
   modell: Plan['modell']
   runs: number
   createdAt: string
+  /** Aufgaben aus diesem Workflow, die geprüft wurden, und wie viele davon bestanden. */
+  outcome?: SkillOutcome
+  /** Platzhalter im Auftrag ({{eingabe}} zuerst). Wird beim Lesen ermittelt. */
+  platzhalter?: string[]
 }
 
 export interface Suggestion {
   id: string
-  /** skill = Skill eines anderen Teams übernehmen, skill-neu = neuer Skill aus Lernmaterial, notiz = Gedächtnis-Notiz verknüpfen. */
-  kind: 'skill' | 'skill-neu' | 'notiz'
+  /**
+   * skill = Skill eines anderen Teams übernehmen, skill-neu = neuer Skill (aus Lernmaterial oder einer Aufgabe des eigenen Teams),
+   * skill-update = Änderung an einem vorhandenen Skill des Teams, notiz = Gedächtnis-Notiz verknüpfen.
+   */
+  kind: 'skill' | 'skill-neu' | 'skill-update' | 'notiz'
   title: string
   fromTeam: TeamId | 'lernen'
   toTeam: TeamId
   why: string
   ref: string
-  payload?: { description: string; body: string }
+  /** name und slug bei Skill-Vorschlägen des eigenen Teams, base = Version, auf der eine Änderung beruht. */
+  payload?: { description: string; body: string; name?: string; slug?: string; base?: string }
   status: 'offen' | 'angenommen' | 'abgelehnt'
   at: string
 }
@@ -369,6 +387,8 @@ export interface NoteMeta {
   tags: string[]
   links: string[]
   excerpt: string
+  /** Verdichtete Sitzungsnotiz im Archiv. Frontmatter archived: true. */
+  archived?: boolean
 }
 
 export interface Note extends NoteMeta {
@@ -439,7 +459,8 @@ export interface BaxApi {
   skillRollback(team: TeamId, slug: string, version: string): Promise<void>
   workflows(): Promise<Workflow[]>
   saveWorkflow(team: TeamId, name: string): Promise<Workflow | null>
-  runWorkflow(id: string, team: TeamId, input: string): Promise<string>
+  /** input: Text für {{eingabe}} oder Werte je Platzhalter. */
+  runWorkflow(id: string, team: TeamId, input: string | Record<string, string>): Promise<string>
   removeWorkflow(id: string): Promise<void>
   suggestions(): Promise<Suggestion[]>
   decideSuggestion(id: string, accept: boolean): Promise<void>

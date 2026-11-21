@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
+import { readJson, writeJson } from './store'
 import type { AttentionItem } from '../shared/types'
 
 /** Der Master: sammelt alles, was eine Entscheidung von Thomas braucht. Arbeitet ohne Modell, kostet keine Token. */
@@ -11,7 +12,7 @@ export class Attention {
   ) {
     if (existsSync(file)) {
       try {
-        this.items = JSON.parse(readFileSync(file, 'utf8')) as AttentionItem[]
+        this.items = readJson<AttentionItem[]>(file, [], { valid: (v): v is AttentionItem[] => Array.isArray(v) })
       } catch {
         this.items = []
       }
@@ -23,7 +24,7 @@ export class Attention {
     const open = this.items.filter((i) => !i.resolved)
     const done = this.items.filter((i) => i.resolved).slice(-30)
     this.items = [...done, ...open]
-    writeFileSync(this.file, JSON.stringify(this.items, null, 2), 'utf8')
+    writeJson(this.file, this.items)
     this.onChange(open.length, added)
   }
 

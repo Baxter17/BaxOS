@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { isObject, readJson, writeJson } from './store'
 
 export interface Cipher {
   available(): boolean
@@ -20,13 +20,7 @@ export class Secrets {
     private readonly file: string,
     private readonly cipher: Cipher
   ) {
-    if (existsSync(file)) {
-      try {
-        this.data = JSON.parse(readFileSync(file, 'utf8')) as Record<string, string>
-      } catch {
-        this.data = {}
-      }
-    }
+    this.data = readJson<Record<string, string>>(file, {}, { valid: (v): v is Record<string, string> => isObject(v) && Object.values(v).every((x) => typeof x === 'string') })
   }
 
   available(): boolean {
@@ -56,7 +50,7 @@ export class Secrets {
       if (v.length > 4000) return 'Der Wert ist zu lang.'
       this.data[name] = this.cipher.encrypt(v).toString('base64')
     }
-    writeFileSync(this.file, JSON.stringify(this.data, null, 2), 'utf8')
+    writeJson(this.file, this.data)
     return ''
   }
 

@@ -1,0 +1,26 @@
+/* Skills und Lernen: Erfolgsquote, Hinweis auf schlechtere Version, Unterschied eines Vorschlags. Nur Tokens aus tokens.css. */
+
+.skill-rate { font-variant-numeric: tabular-nums; margin-top: var(--space-1); }
+
+/* Hinweis: Symbol und Text tragen die Bedeutung, die Farbe nur die Lampe am Symbol. */
+.skill-warn { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-radius: var(--radius-m); background: var(--surface-raised); border: 1px solid var(--border-strong); color: var(--text-soft); }
+.skill-warn > svg { flex: none; color: var(--warn); }
+.skill-warn strong { font-weight: 500; color: var(--text); }
+.skill-warn .grow { min-width: 200px; }
+
+.guide.skill-details { border-top: 0; padding-top: 0; }
+.skill-details[open] { display: flex; flex-direction: column; gap: var(--space-2); }
+.skill-versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.skill-versions li { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) 0; color: var(--text-soft); font-variant-numeric: tabular-nums; }
+
+.diff-wrap { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-2); }
+.diff-sum { font-variant-numeric: tabular-nums; }
+.diff { list-style: none; margin: 0; padding: var(--space-2) 0; border-radius: var(--radius-m); background: var(--bg); border: 1px solid var(--border); max-height: 320px; overflow-y: auto; font-family: var(--mono); font-size: 12px; line-height: 20px; }
+.diff-line { display: flex; gap: var(--space-2); padding: 0 var(--space-3); color: var(--text-muted); overflow-wrap: anywhere; }
+.diff-sign { flex: none; width: 12px; text-align: center; }
+.diff-text { white-space: pre-wrap; min-width: 0; }
+.diff-add { background: var(--surface-raised); color: var(--text); }
+.diff-add .diff-sign { color: var(--ok); }
+.diff-del { color: var(--text-muted); }
+.diff-del .diff-text { text-decoration: line-through; text-decoration-color: var(--text-muted); }
+.diff-del .diff-sign { color: var(--error); }
