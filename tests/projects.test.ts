@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -101,7 +101,9 @@ describe('Projekte mit echtem Git', () => {
     git(local, 'remote', 'set-url', 'origin', 'git@github.com:baxter17/app.git')
     mkdirSync(join(local, 'sub'))
     const p = await projects.connectFolder(join(local, 'sub'))
-    expect(p).toMatchObject({ path: local, repo: 'baxter17/app', name: 'lokal', defaultBranch: 'main' })
+    expect(p).toMatchObject({ repo: 'baxter17/app', name: 'lokal', defaultBranch: 'main' })
+    // Git meldet den echten Pfad: unter macOS /private/var statt /var, unter Windows ohne Kurznamen.
+    expect(realpathSync.native(p.path)).toBe(realpathSync.native(local))
     const plain = tmp()
     await expect(projects.connectFolder(plain)).rejects.toThrow('kein Git-Arbeitsverzeichnis')
   })

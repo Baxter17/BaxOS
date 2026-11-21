@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
-import { delimiter, posix, win32 } from 'node:path'
+import { posix, win32 } from 'node:path'
 
 /*
  * Visual Studio Code finden und öffnen. Die Befehle werden hier rein zusammengestellt und sind
@@ -24,7 +24,7 @@ export function candidates(e: EditorEnv): string[] {
   const win = e.platform === 'win32'
   const { join } = P(e)
   const names = win ? ['code.cmd'] : ['code']
-  const path = (e.env.PATH ?? e.env.Path ?? '').split(win ? ';' : delimiter).filter(Boolean)
+  const path = (e.env.PATH ?? e.env.Path ?? '').split(P(e).delimiter).filter(Boolean)
   const out = path.flatMap((dir) => names.map((n) => join(dir, n)))
   if (e.platform === 'darwin') {
     out.push('/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code')
