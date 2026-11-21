@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Markdown } from './Markdown'
 import { X } from 'lucide-react'
 import type { GraphData, Note, NoteMeta } from '../../shared/types'
 import { Graph, type GraphHandle } from './Graph'
@@ -72,7 +73,7 @@ export function Memory(): React.JSX.Element {
         </div>
         <div className="segment" role="group" aria-label="Ansicht">
           <button aria-pressed={view === 'netz'} onClick={() => setView('netz')}>
-            Netz
+            Karte
           </button>
           <button aria-pressed={view === 'liste'} onClick={() => setView('liste')}>
             Liste
@@ -122,7 +123,9 @@ export function Memory(): React.JSX.Element {
                   </button>
                 </div>
                 <h2 className="mem-detail-title">{note.title}</h2>
-                <div className="note-body">{note.body.replace(/^#\s+.*\n+/, '').trim()}</div>
+                <div className="note-md">
+                  <Markdown text={note.body.replace(/^#\s+.*\n+/, '').replace(/\[\[([^\]|]+)(?:\|([^\]]*))?\]\]/g, (_m, target: string, label?: string) => label || target).trim()} />
+                </div>
                 <LinkRow label="Verweist auf" ids={note.links} titles={titles} onPick={jump} />
                 <LinkRow label="Verlinkt von" ids={note.backlinks} titles={titles} onPick={jump} />
               </>

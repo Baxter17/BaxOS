@@ -43,7 +43,7 @@ export function AttentionCard({ item, onOpenTeam, compact }: { item: AttentionIt
       <p className="card-text clamp">{item.detail}</p>
       <div className="card-actions">
         {item.actions.map((a) => (
-          <button key={a.id} className={a.primary ? 'btn primary' : 'btn'} disabled={!!pending} onClick={() => act(a.id)}>
+          <button key={a.id} className={a.primary && a.id !== 'ok' ? 'btn primary' : 'btn'} disabled={!!pending} onClick={() => act(a.id)}>
             {a.label}
           </button>
         ))}

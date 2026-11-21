@@ -26,7 +26,9 @@ npm run dist       # Installer für das eigene System
 - Ablauf jeder Aufgabe: Fable plant und legt Akzeptanzkriterien fest, Sonnet oder Opus führt aus, Haiku prüft nur Ergebnis plus Kriterien. Höchstens zwei Nachbesserungen.
 - Token-Budget je Aufgabe (S, M, L). Bei 80 Prozent ohne bestandene Prüfung pausiert die Aufgabe.
 - Master: sammelt Rückfragen, gescheiterte Prüfungen, Budget-Pausen, Fehler und Freigaben für schreibende Aktionen. Meldet sich per Systembenachrichtigung, wenn BaxOS nicht im Vordergrund ist.
-- Gedächtnis als Markdown-Vault mit `[[Links]]`, Suche, Netz-Ansicht und Live-Aktualisierung. Nach jeder freigegebenen Aufgabe schreibt Haiku eine Sitzungsnotiz.
+- Übersicht als Startbildschirm: was dich braucht, Stand der Teams, Schnellfeld für Aufgaben, zuletzt Entstandenes.
+- Befehlspalette (Strg/Cmd+K): Bereiche ansteuern, Aufgaben an Teams schicken, Workflows starten, Notizen und Karten finden.
+- Gedächtnis als Markdown-Vault mit `[[Links]]` und Live-Aktualisierung. Die Karte zeichnet das Wissen als Netz oder als Regionen je Team oder Typ, mit Filtern, Legende und einstellbaren Kräften, ausgelegt auf einige tausend Notizen. Dazu eine Listenansicht mit Suche. Nach jeder freigegebenen Aufgabe schreibt Haiku eine Sitzungsnotiz.
 - Verbindungen (Meta Ads, Lexware Office, Motion-Dienst, Chrome-Erweiterung) in der App verwaltbar. Lesende Werkzeuge laufen direkt, alles andere braucht eine Freigabe im Master.
 - Referenz-Board: Karten für Bilder, Links, Texte und Artifacts. Erfassen per Ziehen, Einfügen, Eingabefeld oder „Zum Board“ im Chat. Haiku ordnet Text- und Link-Karten ein, Unsicheres landet unter „Zu prüfen“.
 - Artifacts: Agents speichern Ergebnisse mit eigenen Werkzeugen (`artifact_save`, `artifact_update`). Jedes Artifact öffnet einen Tab im Board und ist zugleich eine Karte, jede Änderung ist eine neue Version. HTML wird ohne Skripte angezeigt.
