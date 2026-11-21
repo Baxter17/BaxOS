@@ -7,5 +7,9 @@ export const uiApi: UiApi = {
   voiceStatus: () => ipcRenderer.invoke('voice:status'),
   setVoice: (patch) => ipcRenderer.invoke('voice:settings', patch),
   transcribe: (wav) => ipcRenderer.invoke('voice:transcribe', wav),
-  micAccess: () => ipcRenderer.invoke('voice:access')
+  micAccess: () => ipcRenderer.invoke('voice:access'),
+  claudeLogin: () => ipcRenderer.invoke('health:login'),
+  claudeLoginCancel: () => ipcRenderer.invoke('health:loginCancel'),
+  roleModels: () => ipcRenderer.invoke('models:get'),
+  setRoleModel: (role, model) => ipcRenderer.invoke('models:set', role, model)
 }

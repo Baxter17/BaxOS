@@ -6,7 +6,9 @@ Agentisches Arbeits-OS für Coding, Design, Marketing, Content und Gedächtnis. 
 
 Bei jedem Push auf `main` baut GitHub Actions Installer für macOS (`.dmg`) und Windows (`.exe`). Auf GitHub unter Actions den neuesten Lauf „Installer bauen“ öffnen und unten das Paket für dein System herunterladen. Die Installer sind nicht signiert: macOS und Windows warnen beim ersten Start, unter macOS per Rechtsklick → Öffnen starten.
 
-Vorher einmal Claude Code anmelden (`claude login`). BaxOS nutzt diese lokale Anmeldung und hat kein eigenes Login.
+## Erster Start
+
+BaxOS nutzt die Anmeldung von Claude Code auf deinem Rechner und hat kein eigenes Login. Beim ersten Start führt die Übersicht durch drei Schritte: Claude anmelden, Projekt verbinden, erste Aufgabe geben. Unter Verbindungen, Karte „Claude“, startet „Bei Claude anmelden“ die offizielle Anmeldung des mitgelieferten Claude Code: dein Browser öffnet sich, du meldest dich an, BaxOS prüft danach von selbst. Ein Terminal ist dafür nicht nötig, als Ausweg steht der Befehl `claude auth login` zum Kopieren daneben. Der Selbsttest prüft ohne Modellaufruf, ob Claude angemeldet ist und ob Git, Codex, Whisper und VS Code gefunden werden. Aus dem Finder gestartet übernimmt BaxOS den Suchpfad deiner Anmelde-Shell, damit diese Programme auffindbar sind.
 
 ## Start für die Entwicklung
 
@@ -22,9 +24,13 @@ npm run dist       # Installer für das eigene System
 
 ## Stand
 
-- Fünf Team-Chats (Coding, Design, Marketing, Content, Assistenz), je ein eigener Agent-Prozess mit dem Claude Agent SDK. Assistenz übernimmt Termine, Planung, Organisation und Recherche in normaler Sprache und kennt heutiges Datum, Wochentag und Zeitzone.
-- Ablauf jeder Aufgabe: Fable plant und legt Akzeptanzkriterien fest, Sonnet oder Opus führt aus, Haiku prüft nur Ergebnis plus Kriterien. Höchstens zwei Nachbesserungen.
-- Token-Budget je Aufgabe (S, M, L). Bei 80 Prozent ohne bestandene Prüfung pausiert die Aufgabe.
+- Sechs Team-Chats (Coding, Design, Marketing, Content, Assistenz und BaxOS), je ein eigener Agent-Prozess mit dem Claude Agent SDK. Das Team BaxOS arbeitet am Quelltext von BaxOS selbst, in einer eigenen Arbeitskopie. Assistenz übernimmt Termine, Planung, Organisation und Recherche in normaler Sprache und kennt heutiges Datum, Wochentag und Zeitzone.
+- Ablauf jeder Aufgabe in vier Schritten: Plan (legt fest, was geprüft wird), Ausführung, Prüfung und Kritik, Freigabe. Ab Stufe M sieht ein Kritiker das Ergebnis aus einem eigenen Blickwinkel an, bei großen Aufgaben zwei bis drei; ein wichtiger Befund löst eine Nachbesserung aus. Höchstens zwei Nachbesserungen. Schritt 4 heißt „Prüfung bestanden“, bis du selbst freigibst. Welches Modell welche Rolle übernimmt (Plan, Ausführung, schwere Ausführung, Prüfung, Kritik), stellst du unter Verbindungen, „Rollen und Modelle“, ein.
+- Budget je Aufgabe in Kosten (Stufe S 0,50 $, M 2 $, L 6 $, geschätzt vom SDK inklusive Cache). Bei 80 Prozent ohne bestandene Prüfung pausiert die Aufgabe; das Aufgabenpanel zeigt den Anteil am Budget, Betrag und Token unter „Details“.
+- Warteschlange: schreibst du einem Team, das gerade arbeitet, wird die Nachricht sichtbar eingereiht und startet danach von selbst. Über dem Eingabefeld steht, was wartet, mit „Entfernen“.
+- Aufgaben überstehen einen Neustart: sie liegen in `tasks.json`. Was beim Beenden lief, steht im Master als „Durch Neustart beendet“ mit „Aufgabe neu starten“; Arbeitskopien mit ungepushten Änderungen bleiben mit Push und Pull Request erreichbar. Wartet eine Aufgabe auf dich, heißt sie „pausiert, wartet auf dich“ und geht nicht verloren.
+- Befehle wie Tests, Analyse oder Installation lassen sich je Projekt „Für dieses Projekt immer erlauben“. Unter Verbindungen beim Projekt stehen sie mit „Entziehen“.
+- Diktat: Mikrofon im Chat und im Schnellfeld der Übersicht (Strg/⌘+Umschalt+M). Der Text landet an der Cursor-Stelle und wird nie von selbst gesendet. Erkannt wird mit Whisper auf diesem Rechner oder über OpenAI (Modell einstellbar, Standard `gpt-transcribe`); die Aufnahme wird gleich danach gelöscht. Das Mikrofon darf nur die eigene Oberfläche benutzen, nie der Claude-Tab.
 - Master: sammelt Rückfragen, gescheiterte Prüfungen, Budget-Pausen, Fehler und Freigaben für schreibende Aktionen. Meldet sich per Systembenachrichtigung, wenn BaxOS nicht im Vordergrund ist.
 - Übersicht als Startbildschirm: was dich braucht, Stand der Teams, Schnellfeld für Aufgaben, zuletzt Entstandenes.
 - Befehlspalette (Strg/Cmd+K): Bereiche ansteuern, Aufgaben an Teams schicken, Workflows starten, Notizen und Karten finden.
@@ -34,8 +40,8 @@ npm run dist       # Installer für das eigene System
 - Artifacts: Agents speichern Ergebnisse mit eigenen Werkzeugen (`artifact_save`, `artifact_update`). Jedes Artifact öffnet einen Tab im Board und ist zugleich eine Karte, jede Änderung ist eine neue Version. HTML wird ohne Skripte angezeigt.
 - Board-Werkzeuge für Agents: `board_search`, `board_get`, `board_add`.
 - Claude-App als eingebetteter Tab mit eigener Anmeldung. Chats lassen sich in sechs Farben markieren und erscheinen in einer eigenen Liste; in der Chat-Liste von claude.ai bekommen sie einen farbigen Balken. Aus einem Chat entstehen Referenzen im Board: der ganze Chat als Link, markierter Text als Textkarte oder die Ansicht als Bildschirmfoto.
-- Skills: jedes Team hat eigene Skills unter `vault/skills/<team>/<name>/SKILL.md`. Nach einer freigegebenen Aufgabe legt Haiku bei einem wiederholbaren Vorgehen einen Skill an oder verbessert einen vorhandenen. Jede Änderung ist eine neue Version mit Changelog, ältere Versionen lassen sich zurückholen.
-- Workflows: der Ablauf einer freigegebenen Aufgabe lässt sich speichern und in jedem Team mit neuer Eingabe starten. Der Planungsschritt entfällt dabei.
+- Skills: jedes Team hat eigene Skills unter `vault/skills/<team>/<name>/SKILL.md`. Nach einer freigegebenen Aufgabe schlägt die Prüfung bei einem wiederholbaren Vorgehen einen neuen Skill oder eine Verbesserung vor; du übernimmst oder lehnst ab unter „Skills und Lernen“. Automatisch übernommen wird nur, was aus einer von dir freigegebenen Aufgabe ohne Webinhalte stammt. BaxOS zählt je Version, wie oft Aufgaben mit dem Skill die Prüfung bestehen, und bietet bei einer schlechteren neuen Version „Vorherige Version zurückholen“ an.
+- Workflows: der Ablauf einer freigegebenen Aufgabe lässt sich speichern und in jedem Team mit neuer Eingabe starten. Beim Speichern wird der Auftrag mit Platzhaltern wie `{{eingabe}}` verallgemeinert; beim Start aus Chat, Befehlspalette oder „Skills und Lernen“ fragt BaxOS die Werte je Platzhalter ab. Der Planungsschritt entfällt dabei.
 - Vorschläge zwischen Teams: hilft ein Skill oder eine Notiz einem anderen Team, erscheint ein Vorschlag zum Übernehmen oder Ablehnen. Höchstens fünf pro Tag, nach drei Ablehnungen schweigt diese Art Vorschlag für das Team-Paar.
 - Lernen aus Videos und Texten: Transkript einfügen oder Datei wählen. Daraus entsteht eine Gedächtnis-Notiz und bei einem beschriebenen Vorgehen ein Skill-Vorschlag. Video- und Audiodateien brauchen das Programm `whisper` auf dem Rechner.
 - Motion: Knoten-Canvas aus Referenz, Prompt, Generierung und Ergebnis. „Ausführen“ übergibt das Board an ein Team, das den verbundenen Generierungsdienst nutzt. Jede Generierung braucht deine Freigabe im Master.
@@ -98,12 +104,15 @@ Alles liegt lokal unter `~/BaxOS/`:
 - `worktrees/` Arbeitskopien der Aufgaben
 - `calendar-cache.json` letzter Stand des iCal-Kalenders
 - `settings.json` Modelle pro Rolle und Verbindungen
+- `tasks.json` Aufgaben und Warteschlange, übersteht einen Neustart
+- `voice.json` Weg und Modell fürs Diktat
 
 ## Aufbau
 
 - `src/main/index.ts` Fenster, IPC, Team-Prozesse
 - `src/main/agentWorker.ts` Agent SDK im eigenen Prozess
-- `src/main/pipeline.ts` Ablauf Plan, Ausführung, Prüfung, Freigabe
+- `src/main/pipeline.ts` Ablauf Plan, Ausführung, Prüfung, Freigabe; `critic.ts` Kritiker; `tasks.ts` Aufgaben und Warteschlange
+- `src/main/health.ts` Selbsttest, Suchpfad, Anmeldung über Claude Code; `voice.ts` Diktat und Mikrofon-Rechte; `uiIpc.ts` deren IPC
 - `src/main/attention.ts` Master
 - `src/main/board.ts` Referenz-Board und Artifacts
 - `src/main/skills.ts`, `library.ts` Skills, Workflows, Vorschläge, Motion

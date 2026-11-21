@@ -108,6 +108,12 @@ export function App(): React.JSX.Element {
     }
   }, [refreshUsage, refreshOpen])
 
+  // Der aktive Eintrag der Seitenleiste ist immer ganz sichtbar, auch wenn die Liste scrollt (sechs Teams, kleines Fenster).
+  useEffect(() => {
+    const t = setTimeout(() => document.querySelector('.nav-scroll [aria-current="page"]')?.scrollIntoView({ block: 'nearest' }), 0)
+    return () => clearTimeout(t)
+  }, [screen, navHidden])
+
   useEffect(() => {
     if (screen.kind === 'claude') setClaudeUsed(true)
     if (screen.kind === 'board') setNewArtifact(false)

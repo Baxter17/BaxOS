@@ -166,3 +166,21 @@ export async function checkHealth(d: HealthDeps = {}): Promise<HealthReport> {
   ]
   return { at: new Date().toISOString(), items, path: d.path ?? 'unveraendert' }
 }
+
+// ── Anmeldung aus BaxOS heraus ──────────────────────────────────────────────
+
+/**
+ * Argumente für die offizielle Anmeldung von Claude Code. Das Programm öffnet selbst den Browser und
+ * nimmt die Antwort über einen Rückruf auf localhost entgegen; BaxOS sieht dabei keine Zugangsdaten.
+ */
+export const LOGIN_ARGS = ['auth', 'login', '--claudeai']
+/** So lange darf die Anmeldung im Browser dauern. */
+export const LOGIN_TIMEOUT = 5 * 60 * 1000
+
+/** Deutet das Ende des Anmeldeprogramms. */
+export function readLogin(r: RunResult): string {
+  if (r.missing) return 'Claude Code ist auf diesem Rechner nicht auffindbar. Melde dich im Terminal mit „claude auth login“ an.'
+  if (r.timedOut) return 'Die Anmeldung wurde nicht abgeschlossen. Starte sie noch einmal oder melde dich im Terminal mit „claude auth login“ an.'
+  if (r.code !== 0) return 'Die Anmeldung hat nicht geklappt. Versuch es noch einmal oder melde dich im Terminal mit „claude auth login“ an.'
+  return ''
+}

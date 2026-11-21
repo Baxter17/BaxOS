@@ -3,6 +3,8 @@ import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, Graduat
 import { TEAMS, type Card, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, teamColor, teamName, type Area } from './ui'
 import { DICTATE_EVENT, MIC_KEY_LABEL } from './Mic'
+import { flowFields } from './FlowForm'
+import { placeholderLabel } from '../../shared/placeholders'
 
 export type PaletteTarget = { kind: 'area'; area: Area } | { kind: 'team'; team: TeamId } | { kind: 'card'; id: string } | { kind: 'note'; id: string } | { kind: 'sidebar' }
 
@@ -34,6 +36,7 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
   const [mode, setMode] = useState<Mode>({ kind: 'root' })
   const [query, setQuery] = useState('')
   const [text, setText] = useState('')
+  const [values, setValues] = useState<Record<string, string>>({})
   const [index, setIndex] = useState(0)
   const [flows, setFlows] = useState<Workflow[]>([])
   const [notes, setNotes] = useState<NoteMeta[]>([])
@@ -112,18 +115,19 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
     list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' })
   }, [index, items])
 
+  const fields = mode.kind === 'flow' ? flowFields(mode.flow) : []
+  const multi = fields.length > 1
   const send = (): void => {
     const t = text.trim()
-    if (!t || sending) return
+    if ((!t && !multi) || sending) return
     if (mode.kind === 'task') {
-      if (busy[mode.team]) return setError(`Das ${teamName(mode.team)}-Team arbeitet gerade. Warte, bis es fertig ist, oder brich die Aufgabe im Chat ab.`)
       onSent(mode.team)
       void window.bax.send(mode.team, t)
       onGo({ kind: 'team', team: mode.team })
     } else if (mode.kind === 'flow') {
       setSending(true)
       void window.bax
-        .runWorkflow(mode.flow.id, mode.flow.team, t)
+        .runWorkflow(mode.flow.id, mode.flow.team, multi ? values : { [fields[0]]: t })
         .then((err) => (err ? setError(err) : onGo({ kind: 'team', team: mode.flow.team })))
         .catch(() => setError('Der Workflow konnte nicht gestartet werden.'))
         .finally(() => setSending(false))
@@ -133,6 +137,7 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
   const back = (): void => {
     setMode({ kind: 'root' })
     setText('')
+    setValues({})
   }
 
   const onKey = (e: React.KeyboardEvent): void => {
@@ -239,8 +244,25 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
               </button>
               {subTeam && <span className="dot" aria-hidden="true" style={{ background: teamColor(subTeam) }} />}
               <span className="grow">{subTitle}</span>
-              {subTeam && busy[subTeam] && <span className="muted">arbeitet gerade</span>}
+              {subTeam && busy[subTeam] && <span className="muted">{mode.kind === 'task' ? 'arbeitet, deine Nachricht wird eingereiht' : 'arbeitet gerade'}</span>}
             </div>
+            {multi ? (
+              <form
+                className="palette-fields"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  send()
+                }}
+              >
+                {fields.map((f, i) => (
+                  <label key={f}>
+                    {placeholderLabel(f)}
+                    <input autoFocus={i === 0} value={values[f] ?? ''} onChange={(e) => setValues({ ...values, [f]: e.target.value })} />
+                  </label>
+                ))}
+                <button type="submit" hidden />
+              </form>
+            ) : (
             <AutoTextarea
               ref={area}
               aria-label={mode.kind === 'task' ? `${subTitle}, Enter sendet` : 'Eingabe für diesen Lauf, Enter startet'}
@@ -250,6 +272,7 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
               onChange={(e) => setText(e.target.value)}
               onEnter={send}
             />
+            )}
             {error && (
               <p className="error-text" role="alert">
                 {error}

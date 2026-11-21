@@ -1,8 +1,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
-import type { HealthReport, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
-import { CONNECTOR_HINT } from './labels'
+import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
+import { CONNECTOR_HINT, MODEL_ALIASES, validModel } from './labels'
 import { PageHeader } from './ui'
 
 type GroupId = 'noetig' | 'empfohlen' | 'optional'
@@ -123,6 +123,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
 
         <GroupHead id="optional" count={count('optional')} />
         {img && <ImageSettings img={img} onChange={load} onJump={jump} />}
+        <RoleModelsCard />
         {chrome && <Connector c={chrome} onChange={load} />}
         {accounts && <Accounts accounts={accounts} onChange={load} onJump={jump} />}
         {others.map((c) => (
@@ -157,9 +158,26 @@ function GroupHead({ id, count }: { id: GroupId; count: [number, number] }): Rea
 const STATE_TEXT = { ok: 'angemeldet', fehlt: 'nicht angemeldet', unbekannt: 'unbekannt' } as const
 
 /** Erste Karte: Claude-Anmeldung mit „Erneut prüfen“ und Anleitung in zwei Schritten. */
+const LOGIN_CMD = 'claude auth login'
+
 function ClaudeCard({ health, checking, onRecheck }: { health: HealthReport | null; checking: boolean; onRecheck: () => void }): React.JSX.Element {
   const c = health?.items.find((i) => i.id === 'claude')
   const state = c?.state
+  const [login, setLogin] = useState<'' | 'laeuft'>('')
+  const [msg, setMsg] = useState('')
+  const [copied, setCopied] = useState(false)
+  // Startet nur das offizielle Programm. Es öffnet den Browser, BaxOS sieht keine Zugangsdaten.
+  const start = (): void => {
+    setLogin('laeuft')
+    setMsg('')
+    void window.bax
+      .claudeLogin()
+      .then(setMsg, () => setMsg('Die Anmeldung ließ sich nicht starten.'))
+      .finally(() => {
+        setLogin('')
+        onRecheck()
+      })
+  }
   return (
     <article className="panel card" id="conn-claude" aria-labelledby="claude-title">
       <div className="conn-head">
@@ -167,26 +185,61 @@ function ClaudeCard({ health, checking, onRecheck }: { health: HealthReport | nu
           Claude
         </h2>
         <span className={state === 'ok' ? 'chip ok' : state === 'fehlt' ? 'chip state-fehler' : 'chip state-wartet'}>{checking && !c ? 'wird geprüft' : state ? STATE_TEXT[state] : 'wird geprüft'}</span>
-        <button className="btn" disabled={checking} onClick={onRecheck}>
+        <button className="btn ghost" disabled={checking} onClick={onRecheck}>
           {checking ? 'Wird geprüft' : 'Erneut prüfen'}
         </button>
       </div>
       <p className="card-text">{c?.detail ?? 'BaxOS prüft die Anmeldung bei Claude, ohne ein Modell zu benutzen.'}</p>
       <p className="muted">Alle Teams arbeiten mit deiner Anmeldung bei Claude Code auf diesem Rechner. BaxOS hat kein eigenes Login und kein eigenes Passwort.</p>
       {state !== 'ok' && (
-        <ol className="steps-guide" aria-label="Anmelden in zwei Schritten">
-          {LOGIN_STEPS.map(([t, d], i) => (
-            <li key={t}>
-              <span className="step-num mono" aria-hidden="true">
-                {i + 1}
-              </span>
-              <span>
-                <strong>{t}</strong>
-                <span className="muted"> {d}</span>
-              </span>
-            </li>
-          ))}
-        </ol>
+        <>
+          <div className="card-actions">
+            <button className="btn primary" disabled={login === 'laeuft'} onClick={start}>
+              {login === 'laeuft' ? 'Warte auf den Browser' : 'Bei Claude anmelden'}
+            </button>
+            {login === 'laeuft' && (
+              <button className="btn ghost" onClick={() => void window.bax.claudeLoginCancel()}>
+                Abbrechen
+              </button>
+            )}
+          </div>
+          <p className="muted">
+            {login === 'laeuft'
+              ? 'Claude Code hat die Anmeldung im Browser geöffnet. Melde dich dort an, danach prüft BaxOS von selbst. Höchstens fünf Minuten.'
+              : 'Der Knopf startet die offizielle Anmeldung von Claude Code. Sie öffnet deinen Browser, du meldest dich mit deinem Claude-Konto an, fertig.'}
+          </p>
+          {msg && (
+            <p className="error-text" role="alert">
+              {msg}
+            </p>
+          )}
+          <details className="guide">
+            <summary>Lieber im Terminal anmelden</summary>
+            <ol>
+              {LOGIN_STEPS.map(([t, d]) => (
+                <li key={t}>
+                  <strong>{t}</strong>
+                  <span>{d}</span>
+                </li>
+              ))}
+            </ol>
+            <div className="secret">
+              <span className="field-label">Befehl</span>
+              <code className="cmd-line mono">{LOGIN_CMD}</code>
+              <button
+                className="btn"
+                onClick={() =>
+                  void navigator.clipboard.writeText(LOGIN_CMD).then(
+                    () => setCopied(true),
+                    () => setCopied(false)
+                  )
+                }
+              >
+                {copied ? 'Kopiert' : 'Kopieren'}
+              </button>
+            </div>
+          </details>
+        </>
       )}
     </article>
   )
@@ -508,6 +561,22 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
           : 'Das Team arbeitet direkt in deinem Ordner auf einem eigenen Branch. Das geht nur, wenn dort nichts offen ist, und wechselt deinen Branch.'}
       </p>
       <TeamPills label={`Teams für ${p.name}`} teams={p.teams} onToggle={(id) => void window.bax.updateProject(p.id, { teams: toggled(p.teams, id) }).then(onChange)} />
+      {p.allowedCommands && p.allowedCommands.length > 0 && (
+        <div className="allowed">
+          <span className="field-label">Immer erlaubt</span>
+          <ul className="allowed-list" aria-label={`Dauerhaft erlaubte Befehle in ${p.name}`}>
+            {p.allowedCommands.map((c) => (
+              <li key={c}>
+                <code className="mono">{c}</code>
+                <button className="btn ghost" onClick={() => void window.bax.revokeCommand(p.id, c).then(onChange)}>
+                  Entziehen
+                </button>
+              </li>
+            ))}
+          </ul>
+          <p className="muted">Diese Befehle laufen in diesem Projekt ohne Rückfrage. Entziehen heißt: beim nächsten Mal fragt das Team wieder im Master.</p>
+        </div>
+      )}
       {p.shadowed.length > 0 && <p className="muted">Für {p.shadowed.map((t) => TEAMS.find((x) => x.id === t)?.name).join(' und ')} gilt ein anderes Projekt weiter oben. Je Team arbeitet nur das erste.</p>}
       {p.teams.length === 0 && <p className="muted">Kein Team zugeordnet. Das Projekt ruht.</p>}
     </li>
@@ -729,6 +798,69 @@ function ImageSettings({ img, onChange, onJump }: { img: ImageStatus; onChange: 
           dürfen selbst Bilder erzeugen
         </span>
       </div>
+    </article>
+  )
+}
+
+const ROLE_TEXT: { id: keyof RoleModels; label: string; text: string }[] = [
+  { id: 'orchestrator', label: 'Plan', text: 'Zerlegt den Auftrag, legt fest, was geprüft wird, und wählt die Größe der Aufgabe.' },
+  { id: 'executorDefault', label: 'Ausführung', text: 'Erledigt die meisten Aufgaben.' },
+  { id: 'executorHeavy', label: 'Schwere Ausführung', text: 'Für große oder schwierige Aufgaben, wenn der Plan es so festlegt oder du „Stark“ wählst.' },
+  { id: 'analyzer', label: 'Prüfung', text: 'Prüft das Ergebnis gegen die Punkte aus dem Plan.' },
+  { id: 'critic', label: 'Kritik', text: 'Sieht das Ergebnis aus eigenen Blickwinkeln an und findet, was die Prüfung übersieht.' }
+]
+
+/** Modelle der Rollen: Kurznamen des SDK oder eine volle Kennung. */
+function RoleModelsCard(): React.JSX.Element {
+  const [models, setModels] = useState<RoleModels | null>(null)
+  const [draft, setDraft] = useState<Partial<RoleModels>>({})
+  const [msg, setMsg] = useState<Partial<Record<keyof RoleModels, string>>>({})
+  const load = useCallback(() => void window.bax.roleModels().then(setModels), [])
+  useEffect(load, [load])
+  return (
+    <article className="panel card" id="conn-modelle" aria-labelledby="models-title">
+      <div className="conn-head">
+        <h2 className="grow" id="models-title">
+          Rollen und Modelle
+        </h2>
+      </div>
+      <p className="card-text">Jede Aufgabe läuft durch dieselben Rollen. Hier legst du fest, welches Claude-Modell welche Rolle übernimmt. Die Voreinstellung passt für fast alles.</p>
+      <datalist id="model-aliases">
+        {MODEL_ALIASES.map((m) => (
+          <option key={m} value={m} />
+        ))}
+      </datalist>
+      {models &&
+        ROLE_TEXT.map((r) => {
+          const value = draft[r.id] ?? models[r.id]
+          const bad = !validModel(value)
+          return (
+            <form
+              key={r.id}
+              className="secret role-row"
+              onSubmit={(e) => {
+                e.preventDefault()
+                if (bad) return
+                void window.bax.setRoleModel(r.id, value).then((err) => {
+                  setMsg({ ...msg, [r.id]: err || 'Übernommen' })
+                  if (!err) {
+                    setDraft({ ...draft, [r.id]: undefined })
+                    load()
+                  }
+                })
+              }}
+            >
+              <label htmlFor={`model-${r.id}`}>{r.label}</label>
+              <input id={`model-${r.id}`} className="mono num-model" list="model-aliases" autoComplete="off" spellCheck={false} value={value} aria-invalid={bad} aria-describedby={`model-${r.id}-text`} onChange={(e) => setDraft({ ...draft, [r.id]: e.target.value })} />
+              <button className="btn" type="submit" disabled={bad || value === models[r.id]}>
+                Übernehmen
+              </button>
+              <span className="muted grow" id={`model-${r.id}-text`}>
+                {bad ? 'Erlaubt: fable, opus, sonnet, haiku oder eine Kennung wie claude-sonnet-4-5' : msg[r.id] || r.text}
+              </span>
+            </form>
+          )
+        })}
     </article>
   )
 }

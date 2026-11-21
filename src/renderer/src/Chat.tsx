@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Bot, Bug, Check, Camera, CircleX, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, Bot, Bug, Check, Camera, CircleSlash, CircleX, Hourglass, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, type Card, type ChatMessage, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
-import { AutoTextarea, CARD_KIND, fmt, IconButton, Menu, PageHeader, STATUS_LABEL, STEP_OF, STEPS, useMedia, useOutside } from './ui'
-import { failedStep, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
+import { AutoTextarea, CARD_KIND, fmt, IconButton, Menu, PageHeader, STATUS_LABEL, useMedia, useOutside } from './ui'
+import { budgetUse, explainError, isLoginError, roleName, splitDetails, taskSteps, TEAM_CATEGORY } from './labels'
 import { useMic } from './Mic'
+import { flowFields, FlowForm } from './FlowForm'
 
 interface Props {
   team: TeamDef
@@ -72,6 +73,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
   const [attached, setAttached] = useState<Card[]>([])
   const [model, setModel] = useState<Model>('auto')
   const [error, setError] = useState('')
+  const [flowAsk, setFlowAsk] = useState<{ flow: Workflow; values: Record<string, string> } | null>(null)
   const panel = choice ?? !narrow
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
@@ -138,7 +140,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
 
   const submit = (): void => {
     const text = draft.trim()
-    if (!text || busy) return
+    if (!text) return
     setError('')
     const flow = flows.find((w) => named(text).includes(flowSlug(w)))
     const cards = attached.map((c) => c.id)
@@ -146,7 +148,14 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
       // Ein Workflow läuft mit dem übrigen Text als Eingabe, angehängte Karten gehen mit.
       const rest = text.replace(new RegExp(`(^|\\s)/${flowSlug(flow)}(?=\\s|$)`, 'i'), ' ').trim()
       const refs = attached.length ? `\n\nReferenz-Karten im Board: ${attached.map((c) => `${c.id} (${c.title || 'ohne Titel'})`).join(', ')}. Lies sie mit board_get.` : ''
-      void window.bax.runWorkflow(flow.id, team.id, rest + refs).then((err) => (err ? setError(err) : onSend(team.id)))
+      const fields = flowFields(flow)
+      if (fields.length > 1) {
+        // Mehrere Platzhalter: Werte einzeln abfragen, der übrige Text füllt {{eingabe}}.
+        setFlowAsk({ flow, values: { [fields[0]]: rest + refs } })
+        return
+      }
+      if (busy) return setError('Das Team arbeitet gerade. Workflows starten, wenn es frei ist.')
+      void window.bax.runWorkflow(flow.id, team.id, { [fields[0]]: rest + refs }).then((err) => (err ? setError(err) : onSend(team.id)))
     } else {
       onSend(team.id)
       void window.bax.send(team.id, text, { model: model === 'auto' ? undefined : model, cards })
@@ -237,12 +246,32 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
               {busy && !live && (
                 <div className="note-line" role="status">
                   <span className="dot live" aria-hidden="true" />
-                  <span>{task ? STATUS_LABEL[task.status] : 'arbeitet'}</span>
+                  <span>{task?.paused ? `wartet auf dich: ${task.paused.reason}` : task ? STATUS_LABEL[task.status] : 'arbeitet'}</span>
                 </div>
               )}
               <div ref={end} />
             </div>
           </div>
+          {task?.queued && task.queued.length > 0 && (
+            <section className="queue" aria-label="Warteschlange">
+              <div className="muted">
+                {task.queued.length === 1 ? 'Wartet, startet nach der laufenden Aufgabe' : `${task.queued.length} Nachrichten warten, sie starten nacheinander`}
+              </div>
+              <ul>
+                {task.queued.map((q) => (
+                  <li key={q.id}>
+                    <span className="dot" aria-hidden="true" />
+                    <span className="grow ellipsis" title={q.text}>
+                      {ownText(q.text)}
+                    </span>
+                    <button type="button" className="btn ghost queue-remove" onClick={() => void window.bax.unqueue(team.id, q.id)}>
+                      Entfernen
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <Composer
             team={team}
             inputRef={input}
@@ -267,6 +296,24 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
         </section>
         {task && panel && <TaskPanel task={task} />}
       </div>
+      {flowAsk && (
+        <FlowForm
+          flow={flowAsk.flow}
+          initial={flowAsk.values}
+          onClose={() => {
+            setFlowAsk(null)
+            input.current?.focus()
+          }}
+          onSubmit={async (values) => {
+            const err = await window.bax.runWorkflow(flowAsk.flow.id, team.id, values)
+            if (!err) {
+              onSend(team.id)
+              setFlowAsk(null)
+            }
+            return err
+          }}
+        />
+      )}
       {debug && project && (
         <DebugForm
           project={project.name}
@@ -464,7 +511,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           aria-autocomplete="list"
           aria-controls={suggest ? `slash-${p.team.id}` : undefined}
           aria-activedescendant={suggest ? `slash-${p.team.id}-${pick}` : undefined}
-          placeholder={p.busy ? 'Das Team arbeitet, du kannst schon weiterschreiben' : p.commands.length ? 'Aufgabe an das Team, / für Skills' : 'Aufgabe an das Team'}
+          placeholder={p.busy ? 'Das Team arbeitet. Deine Nachricht wird eingereiht und startet danach' : p.commands.length ? 'Aufgabe an das Team, / für Skills' : 'Aufgabe an das Team'}
           rows={1}
           spellCheck={false}
           value={p.draft}
@@ -606,12 +653,13 @@ function Composer(p: ComposerProps): React.JSX.Element {
           </span>
         )}
         {mic.button}
-        {p.busy ? (
-          <button type="button" className="send stop" aria-label="Abbrechen" title="Abbrechen" onClick={p.onCancel}>
+        {p.busy && (
+          <button type="button" className="send stop" aria-label="Laufende Aufgabe abbrechen" title="Laufende Aufgabe abbrechen" onClick={p.onCancel}>
             <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
           </button>
-        ) : (
-          <button type="submit" className="send" aria-label="Senden" title="Senden (Enter), neue Zeile mit Umschalt+Enter" disabled={!p.draft.trim() || mic.recording}>
+        )}
+        {(!p.busy || p.draft.trim()) && (
+          <button type="submit" className="send" aria-label={p.busy ? 'Einreihen' : 'Senden'} title={p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'} disabled={!p.draft.trim() || mic.recording}>
             <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
           </button>
         )}
@@ -710,10 +758,12 @@ function CardPicker({ attached, onToggle, onClose }: { attached: Card[]; onToggl
   )
 }
 
+const STEP_ICON = { done: Check, failed: CircleX, stopped: CircleSlash, wait: Hourglass } as const
+
 function TaskPanel({ task }: { task: Task }): React.JSX.Element {
-  const failed = failedStep(task)
-  const at = failed ?? STEP_OF[task.status]
-  const share = Math.min(100, Math.round((task.tokens / Math.max(1, task.budget)) * 100))
+  const steps = taskSteps(task)
+  const use = budgetUse(task)
+  const share = use.share
   const [flowName, setFlowName] = useState('')
   const [saved, setSaved] = useState('')
   useEffect(() => {
@@ -724,28 +774,51 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
     <aside className="panel task" aria-label="Aktuelle Aufgabe">
       <div className="task-head">
         <h2>Aufgabe</h2>
-        <span className={`chip state-${task.status}`}>{STATUS_LABEL[task.status]}</span>
+        <span className={`chip state-${task.interrupted ? 'fehler' : task.paused ? 'wartet' : task.status}`}>{task.interrupted ? 'durch Neustart beendet' : task.paused ? 'wartet auf dich' : task.status === 'freigegeben' && task.approval !== 'nutzer' ? 'Prüfung bestanden' : STATUS_LABEL[task.status]}</span>
       </div>
       <p className="task-text" title={ownText(task.text)}>
         {ownText(task.text)}
       </p>
       <ol className="steps">
-        {STEPS.map((s, i) =>
-          i === failed ? (
-            <li key={s} className="failed" aria-current="step">
-              <CircleX size={20} strokeWidth={1.5} aria-hidden="true" />
-              <small className="sr-only">Gescheitert: </small>
-              {s}
-              <small className="step-note">gescheitert</small>
-            </li>
-          ) : (
-            <li key={s} className={i < at ? 'done' : i === at && failed === null ? 'now' : ''} aria-current={i === at && failed === null ? 'step' : undefined}>
-              <span aria-hidden="true">{i + 1}</span>
-              {s}
+        {steps.map((st, i) => {
+          const Icon = st.state in STEP_ICON ? STEP_ICON[st.state as keyof typeof STEP_ICON] : null
+          const current = st.state === 'now' || st.state === 'wait' || st.state === 'failed' || st.state === 'stopped'
+          return (
+            <li key={i} className={st.state} aria-current={current ? 'step' : undefined}>
+              {Icon && st.state !== 'done' ? <Icon size={20} strokeWidth={1.5} aria-hidden="true" className="step-icon" /> : <span aria-hidden="true">{st.state === 'done' ? <Check size={12} strokeWidth={2} /> : i + 1}</span>}
+              <div className="step-body">
+                {st.label}
+                <small className="sr-only">{st.state === 'done' ? ', erledigt' : st.state === 'now' ? ', läuft' : st.state === 'open' ? ', offen' : ''}</small>
+                {st.note && <small className="step-note">{st.note}</small>}
+              </div>
             </li>
           )
-        )}
+        })}
       </ol>
+      {task.critiques && task.critiques.length > 0 && (
+        <details className="critiques">
+          <summary>
+            Kritik: {task.critiques.length} {task.critiques.length === 1 ? 'Blickwinkel' : 'Blickwinkel'}, {(() => {
+              const n = task.critiques.reduce((k, c) => k + c.punkte.length, 0)
+              return n === 1 ? '1 Punkt' : `${n} Punkte`
+            })()}
+            {task.critiques.some((c) => c.punkte.some((p) => p.schwere === 'hoch')) ? ', davon wichtige' : ''}
+          </summary>
+          {task.critiques.map((c) => (
+            <div key={c.blickwinkel} className="critique">
+              <strong>{c.blickwinkel}</strong> <span className="muted">{c.urteil}</span>
+              <ul className="criteria">
+                {c.punkte.map((p, k) => (
+                  <li key={k}>
+                    <span className="muted">{p.schwere === 'hoch' ? 'Wichtig' : p.schwere === 'mittel' ? 'Mittel' : 'Klein'}: </span>
+                    {p.befund}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </details>
+      )}
       {task.plan && !task.plan.rueckfrage && task.plan.kriterien.length > 0 && (
         <div>
           <div className="muted">Geprüft wird</div>
@@ -768,16 +841,15 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
       )}
       <div className="task-meta">
         <div className="muted">Versuch {Math.max(1, task.attempts)}</div>
-        <div className="muted mono">
-          {fmt.format(task.tokens)} von {fmt.format(task.budget)} Token
-        </div>
+        <div className="muted">{use.text}</div>
         <div className="meter" role="img" aria-label={`${share} Prozent des Budgets verbraucht`}>
           <div style={{ width: `${share}%`, background: share >= 80 ? 'var(--warn)' : 'var(--text-muted)' }} />
         </div>
-        {(task.model || task.plan) && (
+        {(
+
           <details className="tech">
             <summary>Details</summary>
-            <span className="mono">{[task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')}</span>
+            <span className="mono">{[use.detail, task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')}</span>
           </details>
         )}
       </div>
@@ -1064,7 +1136,19 @@ function Message({ who, text, color, error, rich, login, onKeep }: { who: string
         <span className="dot" aria-hidden="true" style={{ background: error ? 'var(--error)' : color }} />
         {who}
       </span>
-      {rich ? <Markdown text={text} /> : <div className="msg-text">{text}</div>}
+      {rich ? (
+        <Markdown text={text} />
+      ) : error && explainError(text).details ? (
+        <>
+          <div className="msg-text">{explainError(text).main}</div>
+          <details className="tech">
+            <summary>Details</summary>
+            <span className="mono">{text}</span>
+          </details>
+        </>
+      ) : (
+        <div className="msg-text">{text}</div>
+      )}
       {onKeep && (
         <button
           className="keep"

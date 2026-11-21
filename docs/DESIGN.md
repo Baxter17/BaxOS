@@ -23,6 +23,14 @@ Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/rendere
 9. **Bedienung:** alles per Tastatur erreichbar, jeder Bereich hat einen Menüpunkt mit Kürzel. Nichts wird nur über Farbe vermittelt. Kontrast mindestens 4,5:1 für Text.
 10. **Schablonen-Probe:** Würde der Bildschirm mit einem anderen Produktnamen genauso passen, fehlt ihm die Richtung. Dann Moment und Signatur stärken, nicht Dekoration hinzufügen.
 
+## Muster
+
+- **Eine pinke Hauptaktion je Ansicht.** Gibt es mehrere gleichartige Einträge (Master, Workflows, Vorschläge), trägt höchstens der oberste die gefüllte Hauptaktion, alle anderen sind neutral gefüllt (`.btn`). Solange in der Übersicht die Startliste steht, gehört ihr die Hauptaktion. Während einer Diktat-Aufnahme leuchtet nur der Aufnahme-Knopf, Senden ist dann gesperrt.
+- **Technik unter „Details“.** Modellnamen, Stufen, Branches, Kosten in Dollar und Fehlerkennungen stehen in einer aufklappbaren Zeile „Details“ (`.tech`), sichtbar ist der Satz für den Menschen. Rollen heißen nach ihrer Aufgabe: Plan, Ausführung, Prüfung, Kritik.
+- **Ablauf in vier Schritten.** Plan, Ausführung, Prüfung (mit Kritik, wenn Kritiker laufen), dann „Prüfung bestanden“ bis zur Freigabe durch Thomas und erst danach „Freigegeben“. Der Schritt, in dem eine Aufgabe steht, zeigt Symbol und Text: läuft, wartet auf dich (mit Grund), gescheitert, durch Neustart beendet.
+- **Gruppen nach Dringlichkeit.** Verbindungen gliedern sich in Nötig, Empfohlen, Optional mit dem Stand oben; der Master in Entscheidungen, Ergebnisse, Fehler. Fehler zählen nicht zu „Braucht dich“, sie stehen dort nur als kurzer Hinweis.
+- **Statuszeile über dem Eingabefeld.** Diktat, Warteschlange und Hinweise erscheinen als ruhige Zeile über der Leiste des Eingabefelds, mit Lampe und Text, nie als Dialog.
+
 ## Ausnahmen
 
 Zwei Stellen folgen bewusst dem Aufbau der Referenzen und nicht den Regeln 2 und 7:

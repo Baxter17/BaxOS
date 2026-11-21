@@ -135,7 +135,7 @@ function SuggestionRow({ s, onDone }: { s: Suggestion; onDone: () => void }): Re
         )}
       </div>
       <div className="card-actions">
-        <button className="btn primary" disabled={busy} onClick={() => decide(true)}>
+        <button className="btn" disabled={busy} onClick={() => decide(true)}>
           Übernehmen
         </button>
         <button className="btn" disabled={busy} onClick={() => decide(false)}>
@@ -301,7 +301,7 @@ function FlowRow({ flow, onOpenTeam }: { flow: Workflow; onOpenTeam: (team: Team
             onChange={(e) => setValues({ ...values, [f]: e.target.value })}
           />
         ))}
-        <button className="btn primary" type="submit" disabled={running}>
+        <button className="btn" type="submit" disabled={running}>
           {running ? 'Startet' : 'Starten'}
         </button>
       </form>

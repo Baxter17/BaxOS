@@ -169,7 +169,7 @@ async function run(req: RunRequest): Promise<void> {
           return
         }
         if (msg.is_error) {
-          const hint = /authenticat|login|credential/i.test(msg.result) ? ' Bitte einmal im Terminal „claude login“ ausführen und BaxOS neu starten.' : ''
+          const hint = /authenticat|login|credential/i.test(msg.result) ? ' Claude ist nicht angemeldet: unter Verbindungen „Bei Claude anmelden“, ein Neustart ist nicht nötig.' : ''
           port.postMessage({ type: 'error', runId, message: `${msg.result}${hint}` })
           return
         }

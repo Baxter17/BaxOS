@@ -3,7 +3,7 @@ import { ArrowUp, Check, ChevronDown, X } from 'lucide-react'
 import { TEAMS, type AttentionItem, type Card, type Task, type TeamId, type UsageSummary } from '../../shared/types'
 import type { CheckState } from '../../shared/uiTypes'
 import { failedStep, isLoginError } from './labels'
-import { AttentionCard, useAttention } from './Master'
+import { AttentionCard, needsYou, useAttention } from './Master'
 import { useMic } from './Mic'
 import { dayLabel, useAgenda } from './Termine'
 import { AutoTextarea, CARD_KIND, fmt, Menu, PageHeader, plain, STATUS_LABEL, STEP_OF, STEPS, teamColor, teamName, useMedia } from './ui'
@@ -48,7 +48,11 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
     }
   }, [loadRecent])
 
-  const open = items?.filter((i) => !i.resolved) ?? []
+  // Fehler zählen nicht zu „Braucht dich“. Eine fehlende Anmeldung zeigen wir trotzdem, sie blockiert alles.
+  const open = items ? needsYou(items) : []
+  const faults = items?.filter((i) => !i.resolved && (i.kind === 'fehler' || i.kind === 'neustart')) ?? []
+  const login = faults.find(loginProblem)
+  const otherFaults = faults.filter((i) => i !== login)
   const now = new Date()
   // In niedrigen Fenstern zeigt der Block weniger Punkte, damit die Teams im Blick bleiben.
   const max = useMedia('(max-height: 700px)') ? 2 : 3
@@ -75,15 +79,28 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
               Lädt
             </p>
           )}
-          {items && open.length === 0 && <p className="muted">Nichts offen. Hier erscheint, was eine Entscheidung, Freigabe oder Antwort von dir braucht.</p>}
+          {items && open.length === 0 && !login && <p className="muted">Nichts offen. Hier erscheint, was eine Entscheidung, Freigabe oder Antwort von dir braucht.</p>}
           <div className="ov-attention">
-            {open.slice(0, max).map((i) =>
-              loginProblem(i) ? <LoginAttention key={i.id} item={i} onOpenTeam={onOpenTeam} onOpenConnections={() => onOpenConnections('claude')} /> : <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} compact />
-            )}
+            {login && <LoginAttention item={login} onOpenTeam={onOpenTeam} onOpenConnections={() => onOpenConnections('claude')} />}
+            {open.slice(0, login ? max - 1 : max).map((i, k) => (
+              // Die pinke Hauptaktion gehört der Startliste, solange sie da ist, sonst dem obersten Eintrag.
+              <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} compact lead={!start && !login && k === 0} />
+            ))}
           </div>
-          {open.length > max && (
+          {otherFaults.length > 0 && (
+            <p className="ov-faults">
+              <span className="dot" aria-hidden="true" style={{ background: 'var(--error)' }} />
+              <span className="grow">
+                {otherFaults.length === 1 ? 'Ein Fehler oder eine Unterbrechung' : `${otherFaults.length} Fehler oder Unterbrechungen`} im Master, zum Nachsehen, nicht zum Entscheiden.
+              </span>
+              <button className="keep" onClick={onOpenMaster}>
+                Ansehen
+              </button>
+            </p>
+          )}
+          {open.length > (login ? max - 1 : max) && (
             <button className="keep" onClick={onOpenMaster}>
-              {open.length - max} weitere im Master
+              {open.length - (login ? max - 1 : max)} weitere im Master
             </button>
           )}
         </section>
@@ -162,9 +179,9 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
               const failed = task?.status === 'fehler'
               const broke = task ? failedStep(task) : null
               const step = task ? STEP_OF[task.status] : -1
-              const state = working ? (task ? STATUS_LABEL[task.status] : 'arbeitet') : waiting ? 'wartet auf dich' : failed ? 'Fehler' : 'frei'
-              const lamp = working ? 'var(--accent)' : waiting ? 'var(--warn)' : failed ? 'var(--error)' : 'var(--text-muted)'
-              const where = broke !== null ? `gescheitert bei ${STEPS[broke]}` : task && step >= 0 && step < STEPS.length ? `Schritt ${step + 1} von ${STEPS.length}, ${STEPS[step]}` : task?.status === 'freigegeben' ? 'abgeschlossen' : ''
+              const state = task?.paused ? 'wartet auf dich' : task?.interrupted ? 'durch Neustart beendet' : working ? (task ? STATUS_LABEL[task.status] : 'arbeitet') : waiting ? 'wartet auf dich' : failed ? 'Fehler' : task?.status === 'freigegeben' && task.approval !== 'nutzer' ? 'Prüfung bestanden, Freigabe offen' : 'frei'
+              const lamp = task?.paused || waiting ? 'var(--warn)' : working ? 'var(--accent)' : failed || task?.interrupted ? 'var(--error)' : 'var(--text-muted)'
+              const where = task?.paused ? task.paused.reason : broke !== null ? `gescheitert bei ${STEPS[broke]}` : task && step >= 0 && step < STEPS.length ? `Schritt ${step + 1} von ${STEPS.length}, ${STEPS[step]}` : task?.status === 'freigegeben' && task.approval === 'nutzer' ? 'abgeschlossen' : ''
               return (
                 <li key={t.id}>
                   <button className="ov-team" onClick={() => onOpenTeam(t.id)} aria-label={`${t.name}: ${state}${task ? `, ${task.text}` : ''}`}>
@@ -201,11 +218,11 @@ function QuickTask({ busy, onSent, area, onOpenConnections }: { busy: Record<str
   const mic = useMic({ target: area, value: text, setValue: (v) => (setText(v), setSent('')), onOpenConnections })
   const submit = (): void => {
     const t = text.trim()
-    if (!t || busy[team]) return
+    if (!t) return
     onSent(team)
     void window.bax.send(team, t)
     setText('')
-    setSent(`An ${teamName(team)} gesendet`)
+    setSent(busy[team] ? `Bei ${teamName(team)} eingereiht, startet danach` : `An ${teamName(team)} gesendet`)
     area.current?.focus()
   }
   return (
@@ -256,10 +273,10 @@ function QuickTask({ busy, onSent, area, onOpenConnections }: { busy: Record<str
           )}
         </div>
         <span className="muted grow ov-quick-hint" role="status">
-          {busy[team] ? `${teamName(team)} arbeitet gerade. Du kannst schreiben und später senden.` : sent || 'Enter sendet'}
+          {sent || (busy[team] ? `${teamName(team)} arbeitet, Enter reiht ein` : 'Enter sendet')}
         </span>
         {mic.button}
-        <button className="send" type="submit" aria-label="Senden" title="Senden (Enter)" disabled={!text.trim() || !!busy[team] || mic.recording}>
+        <button className="send" type="submit" aria-label="Senden" title="Senden (Enter)" disabled={!text.trim() || mic.recording}>
           <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
         </button>
       </div>

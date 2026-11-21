@@ -2,7 +2,11 @@ import { ipcMain, session, systemPreferences, type BrowserWindow, type Session }
 import { join } from 'node:path'
 import type { HealthReport, MicAccess } from '../shared/uiTypes'
 import { findCode } from './editor'
-import { checkHealth, findOnPath } from './health'
+import { execFile, type ChildProcess } from 'node:child_process'
+import { checkHealth, claudeBinary, findOnPath, LOGIN_ARGS, LOGIN_TIMEOUT, readLogin } from './health'
+import { loadSettings, saveSettings } from './settings'
+import type { RoleModels } from '../shared/uiTypes'
+import { validModel } from '../shared/models'
 import { agentEnv } from './policy'
 import { accessHint, loadVoiceConfig, permissionDecision, saveVoiceConfig, transcribeVoice, voiceStatus } from './voice'
 
@@ -46,6 +50,36 @@ export function registerUi(deps: UiDeps): void {
     const path = await deps.path
     // Dieselbe Umgebung wie die Agent-Prozesse: was sie an Anmeldung sehen, sieht auch der Test.
     return checkHealth({ env: agentEnv(process.env), findCode: () => findCode(), path })
+  })
+  // Anmeldung: nur das offizielle Programm starten, nie selbst Zugangsdaten anfassen. Kein Terminal nötig.
+  let login: { child: ChildProcess; done: Promise<string> } | null = null
+  ipcMain.handle('health:login', () => {
+    if (login) return login.done
+    const bin = claudeBinary()
+    if (!bin) return readLogin({ code: 1, stdout: '', missing: true })
+    let child: ChildProcess
+    const done = new Promise<string>((resolve) => {
+      child = execFile(bin, LOGIN_ARGS, { timeout: LOGIN_TIMEOUT, env: agentEnv(process.env), windowsHide: true }, (err) => {
+        const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null
+        resolve(e ? readLogin({ code: typeof e.code === 'number' ? e.code : 1, stdout: '', missing: e.code === 'ENOENT', timedOut: !!e.killed }) : '')
+      })
+      // Keine Eingabe: fragt das Programm nach einem Code, endet es mit der Frist statt zu hängen.
+      child.stdin?.end()
+    }).finally(() => (login = null))
+    login = { child: child!, done }
+    return done
+  })
+  ipcMain.handle('health:loginCancel', () => void login?.child.kill())
+  const settingsFile = join(deps.root, 'settings.json')
+  const ROLES: (keyof RoleModels)[] = ['orchestrator', 'executorDefault', 'executorHeavy', 'analyzer', 'critic']
+  ipcMain.handle('models:get', () => loadSettings(settingsFile).models)
+  ipcMain.handle('models:set', (_e, role: unknown, model: unknown) => {
+    if (!ROLES.includes(role as keyof RoleModels) || typeof model !== 'string') return 'Unbekannte Rolle.'
+    if (!validModel(model)) return 'Erlaubt sind fable, opus, sonnet, haiku oder eine volle Kennung wie claude-sonnet-4-5.'
+    const st = loadSettings(settingsFile)
+    st.models[role as keyof RoleModels] = model.trim()
+    saveSettings(settingsFile, st)
+    return ''
   })
   ipcMain.handle('voice:status', () => voiceStatus(loadVoiceConfig(file), have()))
   ipcMain.handle('voice:settings', (_e, patch: unknown) => {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AttentionItem, AttentionKind, TeamId } from '../../shared/types'
+import { explainLines } from './labels'
 import { PageHeader, teamColor, teamName } from './ui'
 
 export const KIND: Record<AttentionKind, string> = { rueckfrage: 'Rückfrage', eskalation: 'Entscheidung', budget: 'Budget', freigabe: 'Freigabe', fehler: 'Fehler', ergebnis: 'Ergebnis', neustart: 'Neustart' }
@@ -34,7 +35,11 @@ export function useAttention(): { items: AttentionItem[] | null; reload: () => v
 }
 
 /** Ein offener Punkt mit seinen Aktionen. Der Akzent markiert ihn als offen. */
-export function AttentionCard({ item, onOpenTeam, compact }: { item: AttentionItem; onOpenTeam: (team: TeamId) => void; compact?: boolean }): React.JSX.Element {
+/**
+ * lead: dieser Eintrag trägt die eine pinke Hauptaktion der Ansicht. Alle anderen bleiben neutral,
+ * damit Pink eine Signallampe bleibt (docs/DESIGN.md, Regel 2).
+ */
+export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { item: AttentionItem; onOpenTeam: (team: TeamId) => void; compact?: boolean; lead?: boolean }): React.JSX.Element {
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState('')
   const today = new Date(item.at).toDateString() === new Date().toDateString()
@@ -54,7 +59,7 @@ export function AttentionCard({ item, onOpenTeam, compact }: { item: AttentionIt
   return (
     <article className={compact ? 'attention compact' : 'panel card attention'} aria-label={`${KIND[item.kind]}: ${item.title}`}>
       <div className="card-head">
-        <span className="dot live" aria-hidden="true" />
+        <span className={failed ? 'dot' : 'dot live'} aria-hidden="true" style={failed ? { background: 'var(--error)' } : undefined} />
         <h2 className="grow">{item.title}</h2>
         {(item.count ?? 1) > 1 && (
           <span className="muted mono" aria-label={`${item.count} Mal aufgetreten`}>
@@ -64,10 +69,24 @@ export function AttentionCard({ item, onOpenTeam, compact }: { item: AttentionIt
         <span className={failed ? 'chip state-fehler' : 'chip'}>{KIND[item.kind]}</span>
       </div>
       {/* Freigaben zeigen den vollen Text: freigegeben wird nur, was du gesehen hast. */}
-      <p className={item.kind === 'freigabe' ? 'card-text full-detail' : 'card-text clamp'}>{item.detail}</p>
+      {(() => {
+        // Technische Kennungen (error_max_turns und Ähnliches) als Klartext, die Kennung unter Details.
+        const d = item.kind === 'freigabe' ? { main: item.detail, details: '' } : explainLines(item.detail)
+        return (
+          <>
+            <p className={item.kind === 'freigabe' ? 'card-text full-detail' : 'card-text clamp'}>{d.main}</p>
+            {d.details && (
+              <details className="tech">
+                <summary>Details</summary>
+                <span className="mono">{d.details}</span>
+              </details>
+            )}
+          </>
+        )
+      })()}
       <div className="card-actions">
         {item.actions.map((a) => (
-          <button key={a.id} className={a.primary && a.id !== 'ok' ? 'btn primary' : 'btn'} disabled={!!pending} onClick={() => act(a.id)}>
+          <button key={a.id} className={lead && a.primary && a.id !== 'ok' ? 'btn primary' : 'btn'} disabled={!!pending} onClick={() => act(a.id)}>
             {a.label}
           </button>
         ))}
@@ -104,6 +123,8 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
         {items && open.length === 0 && <p className="panel empty-card">Nichts offen. Der Master meldet sich, sobald ein Team eine Entscheidung, Freigabe oder Antwort von dir braucht.</p>}
         {GROUPS.map((g) => {
           const list = open.filter((i) => g.kinds.includes(i.kind))
+          // Die pinke Hauptaktion trägt nur der oberste offene Eintrag der Seite.
+          const top = GROUPS.flatMap((x) => open.filter((i) => x.kinds.includes(i.kind)))[0]?.id
           if (!list.length) return null
           return (
             <section key={g.id} aria-labelledby={`master-${g.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
@@ -114,7 +135,7 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): 
                 <span className="count">{list.length}</span>
               </div>
               {list.map((i) => (
-                <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} />
+                <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} lead={i.id === top} />
               ))}
             </section>
           )

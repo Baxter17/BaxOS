@@ -74,3 +74,96 @@ export const CONNECTOR_HINT: Record<string, string> = {
   chrome: 'Die Teams nutzen die Claude-Erweiterung in deinem Chrome, mit deinen Anmeldungen. Erweiterung installieren und in Chrome anmelden, dann hier anschalten. Konten und Bilder im Browser hängen daran.',
   github: 'Issues, Pull Requests und Reviews auf GitHub lesen und vorbereiten. Nutzt dasselbe Token wie die Projekte oben. Die Adresse des Dienstes ist nicht gegen GitHub geprüft.'
 }
+
+// ── Ablauf einer Aufgabe ────────────────────────────────────────────────────
+
+export type StepState = 'done' | 'now' | 'wait' | 'failed' | 'stopped' | 'open'
+
+export interface StepView {
+  label: string
+  state: StepState
+  /** Kurzer Zusatz zum Schritt, z. B. „wartet auf dich: Budget“. */
+  note?: string
+}
+
+const RUNNING_AT: Partial<Record<Task['status'], number>> = { planung: 0, ausfuehrung: 1, nachbessern: 1, pruefung: 2, wartet: 2, eskaliert: 2 }
+
+/** true, wenn für diese Aufgabe Kritiker laufen oder gelaufen sind. */
+export const hasCritics = (t: Task): boolean => !!(t.critiques?.length || t.plan?.kritiker?.length)
+
+/**
+ * Vier Schritte für die Anzeige: Plan, Ausführung, Prüfung (mit Kritik), dann „Prüfung bestanden“, bis
+ * Thomas selbst freigibt, erst danach „Freigegeben“. Pausen, Neustarts und Fehler markieren den Schritt, in dem
+ * die Aufgabe steht, statt einen falschen Schritt hervorzuheben.
+ */
+export function taskSteps(t: Task): StepView[] {
+  const labels = ['Plan', 'Ausführung', hasCritics(t) ? 'Prüfung und Kritik' : 'Prüfung', t.approval === 'nutzer' ? 'Freigegeben' : 'Prüfung bestanden']
+  const failed = failedStep(t)
+  if (t.status === 'freigegeben') {
+    // Eine Freigabe durch Thomas gibt es nur bei Projekt-Aufgaben (Master „Ergebnis prüfen“), sonst endet der Ablauf mit der Prüfung.
+    return labels.map((label, i) => (i < 3 || t.approval === 'nutzer' || !t.workspace ? { label, state: 'done' } : { label, state: 'wait', note: 'Freigabe durch dich offen' }))
+  }
+  // Wartet die Aufgabe mitten in der Ausführung (etwa auf eine Freigabe), steht sie in Schritt 2, nicht in der Prüfung.
+  const pausedAt = t.paused && t.result === undefined && !t.verdict ? 1 : undefined
+  const at = failed ?? pausedAt ?? RUNNING_AT[t.status] ?? -1
+  return labels.map((label, i): StepView => {
+    if (at < 0) return { label, state: 'open' }
+    if (i < at) return { label, state: 'done' }
+    if (i > at) return { label, state: 'open' }
+    if (t.interrupted) return { label, state: 'stopped', note: 'durch Neustart beendet' }
+    if (failed !== null) return { label, state: 'failed', note: t.failedStep === 'kritik' ? 'gescheitert in der Kritik' : 'gescheitert' }
+    if (t.paused) return { label, state: 'wait', note: /^wartet/i.test(t.paused.reason) ? t.paused.reason : `wartet auf dich: ${t.paused.reason}` }
+    if (t.status === 'wartet' || t.status === 'eskaliert') return { label, state: 'wait', note: 'wartet auf dich' }
+    if (t.status === 'nachbessern') return { label, state: 'now', note: `Nachbesserung, Versuch ${Math.max(1, t.attempts)}` }
+    return { label, state: 'now' }
+  })
+}
+
+/** Verbrauch der Aufgabe nach dem Wert, an dem die Bremse hängt: Kosten, wenn es sie gibt, sonst Token. */
+export function budgetUse(t: Task): { share: number; text: string; detail: string } {
+  const money = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const num = new Intl.NumberFormat('de-DE')
+  if (typeof t.budgetUsd === 'number' && t.budgetUsd > 0) {
+    const share = Math.min(100, Math.round(((t.costUsd ?? 0) / t.budgetUsd) * 100))
+    return { share, text: `${share} % des Budgets dieser Aufgabe`, detail: `${money.format(t.costUsd ?? 0)} von ${money.format(t.budgetUsd)} · ${num.format(t.tokens)} Token` }
+  }
+  const share = Math.min(100, Math.round((t.tokens / Math.max(1, t.budget)) * 100))
+  return { share, text: `${share} % des Budgets dieser Aufgabe`, detail: `${num.format(t.tokens)} von ${num.format(t.budget)} Token` }
+}
+
+// ── Fehlertexte ─────────────────────────────────────────────────────────────
+
+const ERROR_CODES: [RegExp, string][] = [
+  [/'origin' does not appear to be a git repository|Could not read from remote repository|No configured push destination/i, 'Das Projekt hat kein erreichbares Repo bei GitHub. Prüf unter Verbindungen, ob es mit GitHub verbunden ist.'],
+  [/Authentication failed|Permission denied \(publickey\)|returned error: 403|Bad credentials/i, 'GitHub hat den Zugriff abgelehnt. Prüf das Token unter Verbindungen.'],
+  [/error_max_turns/, 'Die Aufgabe brauchte mehr Schritte als erlaubt. Teile sie in kleinere Aufträge auf oder versuch es erneut.'],
+  [/error_max_budget_usd/, 'Das Kostenbudget für diesen Lauf ist aufgebraucht.'],
+  [/error_during_execution/, 'Beim Ausführen ist ein Fehler aufgetreten. Versuch es noch einmal.'],
+  [/error_max_structured_output_retries/, 'Das Modell hat keine brauchbare Antwort geliefert. Versuch es noch einmal.'],
+  [/overloaded|\b529\b/i, 'Claude ist gerade überlastet. Versuch es in ein paar Minuten noch einmal.'],
+  [/rate.?limit|\b429\b/i, 'Das Nutzungslimit bei Claude ist gerade erreicht. Versuch es später noch einmal.'],
+  [/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|network|fetch failed/i, 'Claude ist gerade nicht erreichbar. Prüf die Internetverbindung.'],
+  [/process exited with code|exited unexpectedly|spawn .* ENOENT/i, 'Claude Code wurde unerwartet beendet. Versuch es noch einmal.']
+]
+
+/** Klartext für technische Fehlermeldungen; die Kennung kommt in die Details. Unbekanntes bleibt, wie es ist. */
+export function explainError(text: string): { main: string; details: string } {
+  for (const [re, plain] of ERROR_CODES) if (re.test(text)) return { main: plain, details: text }
+  return { main: text, details: '' }
+}
+
+/** Ersetzt in einem mehrzeiligen Text (z. B. Master-Eintrag) jede technische Zeile durch Klartext. */
+export function explainLines(text: string): { main: string; details: string } {
+  const details: string[] = []
+  const main = text
+    .split('\n')
+    .map((l) => {
+      const e = explainError(l)
+      if (e.details) details.push(e.details)
+      return e.main
+    })
+    .join('\n')
+  return { main, details: details.join('\n') }
+}
+
+export { MODEL_ALIASES, validModel } from '../../shared/models'

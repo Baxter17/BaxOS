@@ -46,4 +46,20 @@ export interface UiApi {
   /** WAV, mono, 16 kHz. Der Ton wird nach der Erkennung gelöscht. */
   transcribe(wav: ArrayBuffer): Promise<VoiceResult>
   micAccess(): Promise<MicAccess>
+  /** Startet die offizielle Anmeldung von Claude Code (Browser). Gibt '' oder einen Fehlertext zurück. */
+  claudeLogin(): Promise<string>
+  /** Bricht eine laufende Anmeldung ab. */
+  claudeLoginCancel(): Promise<void>
+  roleModels(): Promise<RoleModels>
+  /** Gibt '' oder einen Fehlertext zurück. */
+  setRoleModel(role: keyof RoleModels, model: string): Promise<string>
+}
+
+/** Modell je Rolle, wie in settings.json unter models. */
+export interface RoleModels {
+  orchestrator: string
+  executorDefault: string
+  executorHeavy: string
+  analyzer: string
+  critic: string
 }
