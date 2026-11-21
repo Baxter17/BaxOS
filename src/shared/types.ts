@@ -105,6 +105,39 @@ export interface Task {
   shipped?: { pushed: boolean; prUrl?: string; removed?: boolean }
   /** Nachrichten an dieses Team, die nach dieser Aufgabe starten (sichtbare Warteschlange). */
   queued?: QueuedMessage[]
+  // ── Für die rechte Leiste im Chat. Alle optional: ältere gespeicherte Aufgaben haben sie nicht. ──
+  /** Agenten dieser Aufgabe je Rolle (Kritiker je Blickwinkel), laufend aktualisiert. */
+  agents?: TaskAgent[]
+  /** Wirklich benutzte Skills als „team/slug“: im Auftrag genannt oder vom Agenten gelesen. */
+  skillsUsed?: string[]
+  /** Wirklich benutzte Verbindungen mit verständlichem Namen (Web, Browser, Kalender, Board …). */
+  connections?: string[]
+  /** Verbindungen, die die Aufgabe dem Text nach gebraucht hätte und die dem Team fehlen. */
+  missing?: string[]
+  /** Entstandene Artifacts und Bilder (Karten im Board). */
+  outputs?: TaskOutput[]
+}
+
+/** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
+export type AgentRole = 'plan' | 'ausfuehrung' | 'pruefung' | 'kritik' | 'gedaechtnis'
+
+/** Ein Agent des Teams in einer Aufgabe. */
+export interface TaskAgent {
+  role: AgentRole
+  /** Blickwinkel eines Kritikers. Bei Stufe S prüft die Prüfung mit Blickwinkel zugleich als Kritik. */
+  angle?: string
+  model: string
+  /** geplant = steht nach dem Plan fest, lief aber noch nicht. */
+  state: 'geplant' | 'arbeitet' | 'fertig' | 'fehler'
+  runs: number
+  costUsd: number
+}
+
+/** Etwas, das in der Aufgabe entstanden ist, als Karte im Board. */
+export interface TaskOutput {
+  cardId: string
+  title: string
+  kind: Card['kind']
 }
 
 /** Nachricht an ein beschäftigtes Team, startet danach von selbst. */
@@ -226,6 +259,10 @@ export interface Suggestion {
   ref: string
   /** name und slug bei Skill-Vorschlägen des eigenen Teams, base = Version, auf der eine Änderung beruht. */
   payload?: { description: string; body: string; name?: string; slug?: string; base?: string }
+  /** Version des Skills, um den es geht. Dieselbe Frage (Skill, Version, Zielteam) kommt nie zweimal. */
+  version?: string
+  /** Treffende Begriffe, deretwegen die Frage kommt. */
+  hits?: string[]
   status: 'offen' | 'angenommen' | 'abgelehnt'
   at: string
 }
@@ -524,6 +561,8 @@ export interface BaxApi extends UiApi {
   suggestions(): Promise<Suggestion[]>
   decideSuggestion(id: string, accept: boolean): Promise<void>
   onLibraryChanged(cb: () => void): () => void
+  /** Aus der rechten Leiste: Karte im Board öffnen oder zu „Skills und Lernen“ springen. */
+  openInApp(target: { kind: 'card'; id: string } | { kind: 'skills' }): Promise<void>
   learnText(team: TeamId | 'shared', title: string, text: string): Promise<string>
   learnFile(team: TeamId | 'shared'): Promise<string>
   onLearnStatus(cb: (status: string) => void): () => void
@@ -598,5 +637,5 @@ export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
   | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
-  | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' }
+  | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget'; skills?: string[] }
   | { type: 'error'; runId: string; message: string }

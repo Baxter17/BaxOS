@@ -139,7 +139,7 @@ function SuggestionRow({ s, onDone }: { s: Suggestion; onDone: () => void }): Re
           Übernehmen
         </button>
         <button className="btn" disabled={busy} onClick={() => decide(false)}>
-          Verwerfen
+          {s.kind === 'skill' && !own ? 'Nicht für dieses Team' : 'Verwerfen'}
         </button>
       </div>
     </div>

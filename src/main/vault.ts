@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, readdirSync, existsSync, statSync } from 'node
 import { join, relative, basename, sep } from 'node:path'
 import type { GraphData, Note, NoteMeta } from '../shared/types'
 import { writeFileAtomic } from './store'
+import { fit, terms } from '../shared/relevance'
 
 /** Ordnername für verdichtete Sitzungsnotizen, je Team unter teams/<team>/archiv. */
 export const ARCHIVE_DIR = 'archiv'
@@ -176,14 +177,16 @@ export class Vault {
   }
 
   /**
-   * Kompakter Index für den System-Prompt: nur Titel und Kurztext, begrenzt auf maxChars.
-   * Sortiert nach Nutzen (siehe indexOrder), abgeschnitten wird am unwichtigen Ende. Archivierte Notizen fehlen.
+   * Kompakter Index für den Plan: nur Titel und Kurztext, begrenzt auf maxChars.
+   * Mit Aufgabe steht das zur Aufgabe Passende vorn (siehe indexOrder), auch aus anderen Teams.
+   * Abgeschnitten wird am unwichtigen Ende. Archivierte Notizen fehlen.
    */
-  indexText(team: string, maxChars = 4000): string {
+  indexText(team: string, maxChars = 4000, task = ''): string {
     const lines: string[] = []
     let used = 0
-    for (const n of indexOrder(this.entries(), team)) {
-      const line = `- ${n.id} (${n.type}): ${n.excerpt.slice(0, 80)}`
+    for (const n of indexOrder(this.entries(), team, task)) {
+      const foreign = n.team !== team && n.team !== 'shared' && n.team !== 'core'
+      const line = `- ${n.id} (${n.type}${foreign ? `, Team ${n.team}` : ''}): ${n.excerpt.slice(0, 80)}`
       if (used + line.length > maxChars) break
       lines.push(line)
       used += line.length + 1
@@ -200,24 +203,44 @@ export function typeRank(type: string): number {
   return 2
 }
 
+/** Gewichte für die Relevanz einer Notiz zur Aufgabe: Titel vor Tags vor Kurztext. */
+export const NOTE_WEIGHTS = { title: 3, tags: 2, excerpt: 1 } as const
+
+/** Relevanz einer Notiz zu den Begriffen einer Aufgabe. 0 = kein Treffer. */
+export function noteRelevance(n: Pick<VaultEntry, 'title' | 'tags' | 'excerpt'>, taskTerms: string[]): number {
+  if (!taskTerms.length) return 0
+  return fit(taskTerms, [
+    { text: n.title, weight: NOTE_WEIGHTS.title },
+    { text: n.tags.join(' '), weight: NOTE_WEIGHTS.tags },
+    { text: n.excerpt, weight: NOTE_WEIGHTS.excerpt }
+  ]).score
+}
+
 /**
- * Reihenfolge für den Index eines Teams. Nur eigene, gemeinsame und Kern-Notizen, ohne Archiv.
- * 1. Sitzungsnotizen stehen immer am Ende, auch die eigenen (sie sind Verlauf, kein Wissen).
- * 2. Davor: Notizen des eigenen Teams vor gemeinsamen.
- * 3. Innerhalb: Fakten und Entscheidungen vor Lernnotizen und Skills vor dem Rest.
- * 4. Neueres vor Älterem, dann Titel.
+ * Reihenfolge für den Index eines Teams. Ohne Archiv.
+ * 1. Mit Aufgabe: Relevanz zur Aufgabe zuerst (Begriffe gegen Titel, Tags und Kurztext). Notizen anderer
+ *    Teams kommen nur mit Treffer hinein, dann aber nach vorn, auch vor eigene ohne Treffer.
+ * 2. Gleichstand und ohne Treffer wie bisher: Sitzungsnotizen ans Ende (sie sind Verlauf, kein Wissen),
+ *    eigenes Team vor gemeinsamen, Fakten und Entscheidungen vor Lernnotizen und Skills vor dem Rest,
+ *    Neueres vor Älterem, dann Titel.
  */
-export function indexOrder<T extends Pick<VaultEntry, 'team' | 'type' | 'updated' | 'title' | 'archived'>>(notes: T[], team: string): T[] {
-  return notes
-    .filter((n) => !n.archived && (n.team === team || n.team === 'shared' || n.team === 'core'))
+export function indexOrder<T extends Pick<VaultEntry, 'team' | 'type' | 'updated' | 'title' | 'archived'> & Partial<Pick<VaultEntry, 'tags' | 'excerpt'>>>(notes: T[], team: string, task = ''): T[] {
+  const q = task ? terms(task) : []
+  const scored = notes
+    .filter((n) => !n.archived)
+    .map((n) => ({ n, score: q.length ? noteRelevance({ title: n.title, tags: n.tags ?? [], excerpt: n.excerpt ?? '' }, q) : 0 }))
+    .filter(({ n, score }) => score > 0 || n.team === team || n.team === 'shared' || n.team === 'core')
+  return scored
     .sort(
-      (a, b) =>
+      ({ n: a, score: sa }, { n: b, score: sb }) =>
+        sb - sa ||
         Number(a.type === 'session') - Number(b.type === 'session') ||
         Number(b.team === team) - Number(a.team === team) ||
         typeRank(a.type) - typeRank(b.type) ||
         b.updated.localeCompare(a.updated) ||
         a.title.localeCompare(b.title, 'de')
     )
+    .map((x) => x.n)
 }
 
 const SEED: Record<string, string> = {

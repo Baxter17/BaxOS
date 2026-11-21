@@ -1,0 +1,267 @@
+import type { AgentRole, Task, TaskAgent } from './types'
+import { fold } from './relevance'
+
+/*
+ * Daten für die rechte Leiste im Chat, ohne Modellaufruf: was gemacht wurde, was offen ist, welche Skills und
+ * Verbindungen benutzt wurden und welche Agenten des Teams gearbeitet haben. Reine Funktionen, getestet.
+ */
+
+// ── Benutzte Skills und Verbindungen ───────────────────────────────────────
+
+/** Liest der Agent eine SKILL.md, ist der Skill benutzt. Gibt „team/slug“ zurück oder null. */
+export function skillRead(tool: string, input: unknown): string | null {
+  if (tool !== 'Read' || !input || typeof input !== 'object') return null
+  const path = (input as { file_path?: unknown }).file_path
+  if (typeof path !== 'string') return null
+  const m = /(?:^|[\\/])skills[\\/]([a-z]+)[\\/]([a-z0-9-]+)[\\/]SKILL\.md$/i.exec(path)
+  return m ? `${m[1].toLowerCase()}/${m[2].toLowerCase()}` : null
+}
+
+/** Verständliche Namen bekannter Verbindungen (ID in den Einstellungen). */
+const KNOWN: Record<string, string> = { 'meta-ads': 'Meta Ads', lexware: 'Lexware', github: 'GitHub', chrome: 'Browser' }
+
+/**
+ * Verständlicher Name der Verbindung hinter einem Werkzeug, oder null, wenn es keine ist (Lesen, Schreiben,
+ * Befehle, Rückfragen). Unbekannte Dienste heißen wie in den Verbindungen eingestellt, sonst wie ihr Server.
+ */
+export function connectionName(tool: string, connectors: { id: string; label: string }[] = []): string | null {
+  if (tool === 'WebFetch' || tool === 'WebSearch') return 'Web'
+  if (!tool.startsWith('mcp__')) return null
+  const [, server = '', ...rest] = tool.split('__')
+  const name = rest.join('__')
+  if (/chrome|browser/i.test(server)) return 'Browser'
+  if (server === 'baxos') {
+    if (name.startsWith('calendar_')) return 'Kalender'
+    if (name.startsWith('board_') || name.startsWith('artifact_')) return 'Board'
+    if (name.startsWith('image_')) return 'Bilder'
+    return null
+  }
+  return KNOWN[server] ?? connectors.find((c) => c.id === server)?.label ?? server
+}
+
+/** Benutzte Verbindungen einer Liste von Werkzeugnamen, jede einmal, in der Reihenfolge des ersten Aufrufs. */
+export function connectionNames(tools: string[], connectors: { id: string; label: string }[] = []): string[] {
+  const out: string[] = []
+  for (const t of tools) {
+    const n = connectionName(t, connectors)
+    if (n && !out.includes(n)) out.push(n)
+  }
+  return out
+}
+
+/** Name einer eingestellten Verbindung für die Leiste (dieselben Namen wie bei benutzten Verbindungen). */
+export const connectorName = (id: string, label: string): string => KNOWN[id] ?? label
+
+/**
+ * Verbindungen, die eine Aufgabe dem Text nach braucht. Bewusst eng: nur ausdrücklich genannte Dienste,
+ * damit „fehlt“ nicht bei jeder Erwähnung eines Wortes erscheint.
+ */
+export function neededConnections(text: string): string[] {
+  const t = fold(text)
+  const out: string[] = []
+  if (/\b(termin|termine|kalender|kalendereintrag)\b/.test(t)) out.push('Kalender')
+  if (/\b(instagram|tiktok|youtube|chatgpt|gemini|im browser|in chrome)\b/.test(t)) out.push('Browser')
+  if (/\b(meta ads|facebook ads|ads manager|werbeanzeigenmanager)\b/.test(t)) out.push('Meta Ads')
+  if (/\blexware\b/.test(t)) out.push('Lexware')
+  if (/\b(github issue|github issues|issues auf github)\b/.test(t)) out.push('GitHub')
+  return out
+}
+
+// ── Was gemacht wurde, was offen ist ────────────────────────────────────────
+
+/** Feste, knappe Form am Ende jeder Antwort des Ausführers (im festen Systemprompt, der Cache bleibt). */
+export const SUMMARY_RULE =
+  '- Beende jede Antwort mit zwei kurzen Abschnitten, genau so überschrieben: „Erledigt:“ mit einem bis fünf Stichpunkten, was du gemacht hast, und „Offen:“ mit Stichpunkten, was fehlt oder Thomas noch tun muss, oder „Offen: nichts“.'
+
+// Überschrift „Erledigt“ oder „Offen“: mit Doppelpunkt, als Markdown-Überschrift oder fett allein auf der Zeile.
+const HEAD = /^\s*(#{1,4}\s*)?(\*\*|__)?\s*(erledigt|gemacht|noch offen|offen|fehlt)\s*(?:\*\*|__)?\s*(:)?\s*(?:\*\*|__)?\s*(.*)$/i
+function heading(line: string): { kind: 'done' | 'open'; rest: string } | null {
+  const h = HEAD.exec(line)
+  if (!h) return null
+  const [, hash, bold, word, colon, rest = ''] = h
+  if (!colon && !(hash && !rest.trim()) && !(bold && !rest.trim())) return null
+  return { kind: /erledigt|gemacht/i.test(word) ? 'done' : 'open', rest }
+}
+const BULLET = /^\s*(?:[-*•]|\d+[.)])\s+(.*)$/
+const NOTHING = /^(nichts|keine?s?|nichts offen|alles erledigt|-|–|—)\.?$/i
+const MAX_POINTS = 5
+const MAX_LEN = 160
+
+const clean = (s: string): string => {
+  const t = s.replace(/\*\*|__|`/g, '').replace(/\[\[([^\]|]+)(\|[^\]]+)?\]\]/g, '$1').replace(/\s+/g, ' ').trim()
+  return t.length > MAX_LEN ? `${t.slice(0, MAX_LEN - 1).trimEnd()}…` : t
+}
+
+export interface Summary {
+  done: string[]
+  open: string[]
+  /** true = die Antwort hatte die feste Form, false = erste Sätze als Ersatz. */
+  formatted: boolean
+}
+
+/**
+ * Liest „Erledigt:“ und „Offen:“ aus der Schlussantwort, nachsichtig: Überschrift mit oder ohne #, fett oder
+ * nicht, Stichpunkte mit -, *, • oder Nummer. Fehlt die Form, stehen die ersten Sätze unter „Erledigt“.
+ */
+export function parseSummary(text: string): Summary {
+  const done: string[] = []
+  const open: string[] = []
+  let section: 'done' | 'open' | null = null
+  let found = false
+  let blankAfterContent = false
+  for (const line of (text ?? '').split(/\r?\n/)) {
+    const h = heading(line)
+    if (h) {
+      found = true
+      section = h.kind
+      blankAfterContent = false
+      const rest = clean(h.rest)
+      if (rest && !NOTHING.test(rest)) (section === 'done' ? done : open).push(rest)
+      continue
+    }
+    if (!section) continue
+    if (!line.trim()) {
+      blankAfterContent = (section === 'done' ? done : open).length > 0 || blankAfterContent
+      continue
+    }
+    const b = BULLET.exec(line)
+    // Fließtext nach einer Leerzeile gehört nicht mehr zum Abschnitt.
+    if (!b && blankAfterContent) {
+      section = null
+      continue
+    }
+    const item = clean(b ? b[1] : line)
+    if (item && !NOTHING.test(item)) (section === 'done' ? done : open).push(item)
+  }
+  if (found && (done.length || open.length || /offen/i.test(text))) return { done: done.slice(0, MAX_POINTS), open: open.slice(0, MAX_POINTS), formatted: true }
+  return { done: firstSentences(text), open: [], formatted: false }
+}
+
+/** Die ersten Sätze einer Antwort ohne Überschriften, Codeblöcke und Aufzählungszeichen. */
+export function firstSentences(text: string, max = 2): string[] {
+  const plain = (text ?? '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .split(/\r?\n/)
+    .filter((l) => !/^\s*#/.test(l))
+    .map((l) => l.replace(BULLET, '$1'))
+    .join(' ')
+  const sentences = clean(plain.replace(/\s+/g, ' '))
+    .split(/(?<=[.!?])\s+(?=[A-ZÄÖÜ0-9„])/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+  return sentences.slice(0, max).map(clean)
+}
+
+export type OpenSource = 'ausfuehrung' | 'pruefung' | 'kritik' | 'rueckfrage' | 'verbindung' | 'wartet'
+
+export interface OpenItem {
+  text: string
+  source: OpenSource
+}
+
+/**
+ * Was fehlt: offene Punkte aus der Antwort, nicht erfüllte Prüfpunkte, nicht behobene Kritik (wichtig und
+ * mittel), offene Rückfragen und Pausen, fehlende Verbindungen. Jeder Punkt einmal.
+ */
+export function openItems(task: Task): OpenItem[] {
+  const out: OpenItem[] = []
+  const seen = new Set<string>()
+  const add = (text: string, source: OpenSource): void => {
+    const t = clean(text)
+    const key = t.toLowerCase()
+    if (!t || seen.has(key)) return
+    seen.add(key)
+    out.push({ text: t, source })
+  }
+  if (task.plan?.rueckfrage && (task.status === 'wartet' || task.status === 'planung')) add(task.plan.rueckfrage, 'rueckfrage')
+  if (task.paused) add(task.paused.reason, 'wartet')
+  if (task.result) for (const o of parseSummary(task.result).open) add(o, 'ausfuehrung')
+  const fromCritic = new Set((task.critiques ?? []).flatMap((c) => c.punkte.map((p) => clean(p.befund).toLowerCase())))
+  if (task.verdict && !task.verdict.pass) for (const v of task.verdict.verletzt) add(v, fromCritic.has(clean(v).toLowerCase()) ? 'kritik' : 'pruefung')
+  for (const c of task.critiques ?? []) for (const p of c.punkte) if (p.schwere !== 'niedrig') add(p.befund, 'kritik')
+  // Was die Aufgabe am Ende doch benutzt hat, fehlt nicht.
+  for (const m of task.missing ?? []) if (!task.connections?.includes(m)) add(`Verbindung fehlt: ${m}`, 'verbindung')
+  return out
+}
+
+// ── Agenten des Teams ───────────────────────────────────────────────────────
+
+export type AgentViewState = 'arbeitet' | 'fertig' | 'fehler' | 'kommt noch' | 'nicht gebraucht' | 'wartet auf dich'
+
+export interface AgentView {
+  key: string
+  role: AgentRole
+  label: string
+  /** Blickwinkel bei Kritik. */
+  angle?: string
+  model?: string
+  state: AgentViewState
+  runs: number
+  /** Anteil an den Kosten der Aufgabe in Prozent, gerundet. */
+  share: number
+}
+
+const ROLE_LABEL: Record<AgentRole, string> = { plan: 'Plan', ausfuehrung: 'Ausführung', pruefung: 'Prüfung', kritik: 'Kritik', gedaechtnis: 'Gedächtnis' }
+const ORDER: AgentRole[] = ['plan', 'ausfuehrung', 'pruefung', 'kritik', 'gedaechtnis']
+const RUNNING = new Set<Task['status']>(['planung', 'ausfuehrung', 'pruefung', 'nachbessern'])
+
+/** Modelle je Rolle, wie unter „Rollen und Modelle“ eingestellt. */
+export interface ModelsByRole {
+  orchestrator: string
+  executorDefault: string
+  executorHeavy?: string
+  analyzer: string
+  critic?: string
+}
+
+/** Agenten in Ruhe (ohne Aufgabe): Plan, Ausführung, Prüfung, Kritik mit ihren eingestellten Modellen. */
+export function restingAgents(models: ModelsByRole | null): AgentView[] {
+  const m: Partial<Record<AgentRole, string | undefined>> = { plan: models?.orchestrator, ausfuehrung: models?.executorDefault, pruefung: models?.analyzer, kritik: models?.critic ?? models?.executorDefault }
+  return (['plan', 'ausfuehrung', 'pruefung', 'kritik'] as AgentRole[]).map((role) => ({ key: role, role, label: ROLE_LABEL[role], model: m[role], state: 'nicht gebraucht', runs: 0, share: 0 }))
+}
+
+/**
+ * Agenten einer Aufgabe mit Zustand: arbeitet, fertig, kommt noch, nicht gebraucht. Geplante Agenten, die
+ * nicht liefen, sind nach dem Ende „nicht gebraucht“. Eine pausierte Aufgabe zeigt den arbeitenden Agenten
+ * als „wartet auf dich“. Ältere Aufgaben ohne Angaben zeigen die Rollen ohne Zustand.
+ */
+export function teamAgents(task: Task, models: ModelsByRole | null = null): AgentView[] {
+  const running = RUNNING.has(task.status) && !task.interrupted
+  const list: TaskAgent[] = task.agents ?? []
+  const total = task.costUsd ?? list.reduce((k, a) => k + a.costUsd, 0)
+  const views: AgentView[] = []
+  const view = (a: TaskAgent): AgentView => {
+    let state: AgentViewState
+    if (a.state === 'arbeitet') state = !running ? 'fertig' : task.paused ? 'wartet auf dich' : 'arbeitet'
+    else if (a.state === 'geplant') state = running ? 'kommt noch' : 'nicht gebraucht'
+    else state = a.state
+    const label = a.role === 'pruefung' && a.angle ? 'Prüfung und Kritik' : ROLE_LABEL[a.role]
+    return { key: `${a.role}:${a.angle ?? ''}`, role: a.role, label, angle: a.angle, model: a.model || undefined, state, runs: a.runs, share: total > 0 ? Math.round((a.costUsd / total) * 100) : 0 }
+  }
+  for (const role of ORDER) {
+    const own = list.filter((a) => a.role === role)
+    if (own.length) {
+      views.push(...own.map(view))
+      continue
+    }
+    // Kritik steckt bei Stufe S in der Prüfung.
+    if (role === 'kritik' && list.some((a) => a.role === 'pruefung' && a.angle)) continue
+    if (!task.agents && !running) {
+      // Ältere Aufgabe ohne Angaben: was ihr Stand belegt, ist fertig, der Rest nicht gebraucht.
+      const ran = role === 'plan' ? !!task.plan && !task.workflowId : role === 'ausfuehrung' ? task.result !== undefined : role === 'pruefung' ? !!task.verdict : role === 'kritik' ? !!task.critiques?.length : false
+      views.push({ key: `${role}:`, role, label: ROLE_LABEL[role], state: ran ? 'fertig' : 'nicht gebraucht', runs: ran ? 1 : 0, share: 0 })
+      continue
+    }
+    const later = running && ORDER.indexOf(role) > ORDER.indexOf(currentRole(task))
+    const model = role === 'plan' ? models?.orchestrator : role === 'ausfuehrung' ? (task.model ?? models?.executorDefault) : role === 'kritik' ? (models?.critic ?? models?.executorDefault) : models?.analyzer
+    views.push({ key: `${role}:`, role, label: ROLE_LABEL[role], model, state: later ? 'kommt noch' : running && role === currentRole(task) ? 'arbeitet' : 'nicht gebraucht', runs: 0, share: 0 })
+  }
+  return views
+}
+
+/** Rolle, in der eine laufende Aufgabe dem Status nach steht. */
+function currentRole(task: Task): AgentRole {
+  if (task.status === 'planung') return 'plan'
+  if (task.status === 'ausfuehrung' || task.status === 'nachbessern') return 'ausfuehrung'
+  return 'pruefung'
+}

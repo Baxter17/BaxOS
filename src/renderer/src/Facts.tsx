@@ -1,0 +1,361 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Check, ChevronRight, CircleSlash, CircleX, FileText, Hourglass, Image as ImageIcon, Link2, Plug, Puzzle, type LucideIcon } from 'lucide-react'
+import { TEAMS, type Card, type SkillInfo, type Suggestion, type Task, type TeamDef } from '../../shared/types'
+import type { RoleModels } from '../../shared/uiTypes'
+import { connectorName, openItems, parseSummary, restingAgents, teamAgents, type AgentView, type OpenItem } from '../../shared/facts'
+import { STATUS_LABEL } from './ui'
+import { budgetUse, taskSteps } from './labels'
+import './facts.css'
+
+/*
+ * Rechte Leiste im Chat: ein ruhiger, aufklappbarer Baum, der zeigt, wo die Arbeit steht und worauf sie sich
+ * stützt. Abschnitte: Fortschritt, Ergebnis, Offen, Benutzt, Team, Vorschläge. Welche Abschnitte zu sind,
+ * merkt sich die Leiste je Team. Ohne Aufgabe zeigt sie das Team in Ruhe.
+ */
+
+interface Props {
+  team: TeamDef
+  task: Task | null
+  /** Eingeschaltete Verbindungen und Konten des Teams (wie im Eingabefeld). */
+  links: { id: string; label: string }[]
+  /** Änderungen im Projekt mit Diff, Push und Pull Request, bei Projekt-Aufgaben. */
+  changes?: React.ReactNode
+}
+
+type SectionId = 'fortschritt' | 'ergebnis' | 'offen' | 'benutzt' | 'team' | 'vorschlaege'
+
+const storeKey = (team: string): string => `baxos.facts.${team}`
+function loadClosed(team: string): Set<SectionId> {
+  try {
+    const v = JSON.parse(localStorage.getItem(storeKey(team)) ?? '[]') as unknown
+    return new Set(Array.isArray(v) ? (v.filter((x) => typeof x === 'string') as SectionId[]) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: ImageIcon, url: Link2, text: FileText, artifact: FileText }
+const STEP_ICON = { done: Check, failed: CircleX, stopped: CircleSlash, wait: Hourglass } as const
+const SOURCE: Record<OpenItem['source'], string> = { ausfuehrung: 'Aus der Antwort', pruefung: 'Prüfung', kritik: 'Kritik', rueckfrage: 'Rückfrage', verbindung: 'Verbindung', wartet: 'Wartet auf dich' }
+const teamName = (id: string): string => TEAMS.find((t) => t.id === id)?.name ?? id
+const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board|Verbindliche Skills für diese Aufgabe):/)[0]
+
+/** Fragen zu Skills anderer Teams für dieses Team (A2): übernehmen oder neue Fassung einer Kopie. */
+export const teamQuestions = (list: Suggestion[], team: string): Suggestion[] => list.filter((s) => s.status === 'offen' && s.toTeam === team && s.fromTeam !== team && (s.kind === 'skill' || s.kind === 'skill-update'))
+
+export function Facts({ team, task, links, changes }: Props): React.JSX.Element {
+  const [closed, setClosed] = useState<Set<SectionId>>(() => loadClosed(team.id))
+  const [skills, setSkills] = useState<SkillInfo[]>([])
+  const [sugs, setSugs] = useState<Suggestion[]>([])
+  const [models, setModels] = useState<RoleModels | null>(null)
+  const load = useCallback(() => {
+    void window.bax.skills().then(setSkills)
+    void window.bax.suggestions().then(setSugs)
+  }, [])
+  useEffect(() => {
+    load()
+    void window.bax.roleModels().then(setModels, () => setModels(null))
+    return window.bax.onLibraryChanged(load)
+  }, [load])
+  useEffect(() => setClosed(loadClosed(team.id)), [team.id])
+  const toggle = (id: SectionId): void =>
+    setClosed((c) => {
+      const next = new Set(c)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      localStorage.setItem(storeKey(team.id), JSON.stringify([...next]))
+      return next
+    })
+  const questions = useMemo(() => teamQuestions(sugs, team.id), [sugs, team.id])
+  const own = skills.filter((s) => s.team === team.id)
+  const sec = (id: SectionId, title: string, body: React.ReactNode, count?: number): React.JSX.Element => <Section key={id} team={team.id} id={id} title={title} count={count} open={!closed.has(id)} onToggle={() => toggle(id)}>{body}</Section>
+  const services = links.map((l) => connectorName(l.id, l.label))
+
+  if (!task) {
+    return (
+      <aside className="panel fk" aria-label={`Team ${team.name}`}>
+        <div className="fk-head">
+          <h2>Team</h2>
+          <span className="chip">in Ruhe</span>
+        </div>
+        {sec(
+          'team',
+          'Team',
+          <dl className="fk-pairs">
+            <dt>Agenten</dt>
+            <dd title={restingAgents(models).map((a) => `${a.label}: ${a.model ?? 'Modell unbekannt'}`).join('\n')}>{restingAgents(models).map((a) => a.label).join(', ')}</dd>
+            <dt>Skills</dt>
+            <dd>
+              {own.length ? (
+                <button className="fk-link mono" onClick={() => void window.bax.openInApp({ kind: 'skills' })} title={own.map((s) => s.name).join(', ')}>
+                  {own.length}
+                </button>
+              ) : (
+                <span className="mono">0</span>
+              )}
+            </dd>
+            <dt>Dienste</dt>
+            <dd>{services.length ? services.join(', ') : 'keine'}</dd>
+          </dl>
+        )}
+        {questions.length > 0 && sec('vorschlaege', 'Vorschläge', <Questions list={questions} onDone={load} />, questions.length)}
+      </aside>
+    )
+  }
+
+  const steps = taskSteps(task)
+  const use = budgetUse(task)
+  const summary = task.result ? parseSummary(task.result) : null
+  const open = openItems(task)
+  const agents = teamAgents(task, models)
+  const usedSkills = (task.skillsUsed ?? []).map((ref) => {
+    const [t, slug] = ref.split('/')
+    const s = skills.find((x) => x.team === t && x.slug === slug)
+    return { ref, name: s?.name ?? slug, team: t, exists: !!s }
+  })
+  const conns = task.connections ?? []
+  const chip = task.interrupted ? 'durch Neustart beendet' : task.paused ? 'wartet auf dich' : task.status === 'freigegeben' && task.approval !== 'nutzer' ? 'Prüfung bestanden' : STATUS_LABEL[task.status]
+  return (
+    <aside className="panel fk" aria-label="Aufgabe">
+      <div className="fk-head">
+        <h2>Aufgabe</h2>
+        <span className={`chip state-${task.interrupted ? 'fehler' : task.paused ? 'wartet' : task.status}`}>{chip}</span>
+      </div>
+      <p className="fk-task" title={ownText(task.text)}>
+        {ownText(task.text)}
+      </p>
+
+      {sec(
+        'fortschritt',
+        'Fortschritt',
+        <>
+          <ol className="steps fk-steps">
+            {steps.map((st, i) => {
+              const Icon = st.state in STEP_ICON ? STEP_ICON[st.state as keyof typeof STEP_ICON] : null
+              const current = st.state === 'now' || st.state === 'wait' || st.state === 'failed' || st.state === 'stopped'
+              return (
+                <li key={i} className={st.state} aria-current={current ? 'step' : undefined}>
+                  {Icon && st.state !== 'done' ? <Icon size={16} strokeWidth={1.5} aria-hidden="true" className="step-icon" /> : <span aria-hidden="true">{st.state === 'done' ? <Check size={12} strokeWidth={2} /> : i + 1}</span>}
+                  <div className="step-body">
+                    {st.label}
+                    <small className="sr-only">{st.state === 'done' ? ', erledigt' : st.state === 'now' ? ', läuft' : st.state === 'open' ? ', offen' : ''}</small>
+                    {st.note && <small className="step-note">{st.note}</small>}
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+          <dl className="fk-pairs">
+            <dt>Versuch</dt>
+            <dd className="mono">{Math.max(1, task.attempts)}</dd>
+            <dt>Budget</dt>
+            <dd>
+              <span className="mono">{use.share} %</span>
+              <div className="meter" role="img" aria-label={`${use.share} Prozent des Budgets verbraucht`}>
+                <div style={{ width: `${use.share}%`, background: use.share >= 80 ? 'var(--warn)' : 'var(--text-muted)' }} />
+              </div>
+            </dd>
+          </dl>
+          <details className="tech">
+            <summary>Details</summary>
+            <span className="mono">{[use.detail, task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')}</span>
+          </details>
+        </>
+      )}
+
+      {sec(
+        'ergebnis',
+        'Ergebnis',
+        <>
+          {!summary && !task.outputs?.length && !changes && <p className="fk-empty">Noch kein Ergebnis</p>}
+          {summary && summary.done.length > 0 && (
+            <ul className="fk-list" title={summary.formatted ? undefined : 'Anfang der Antwort'}>
+              {summary.done.map((d) => (
+                <li key={d}>{d}</li>
+              ))}
+            </ul>
+          )}
+          {task.outputs && task.outputs.length > 0 && (
+            <ul className="fk-rows" aria-label="Entstanden">
+              {task.outputs.map((o) => {
+                const Icon = KIND_ICON[o.kind] ?? FileText
+                return (
+                  <li key={o.cardId}>
+                    <button className="fk-row" onClick={() => void window.bax.openInApp({ kind: 'card', id: o.cardId })} title="Im Board öffnen">
+                      <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <span className="ellipsis">{o.title || 'Ohne Titel'}</span>
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {changes}
+          {task.status === 'freigegeben' && !task.workflowId && !task.plan?.rueckfrage && <SaveFlow task={task} />}
+        </>,
+        task.outputs?.length || undefined
+      )}
+
+      {sec(
+        'offen',
+        'Offen',
+        open.length === 0 ? (
+          <p className="fk-none">
+            <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+            Nichts offen
+          </p>
+        ) : (
+          <ul className="fk-list fk-open">
+            {open.map((o) => (
+              <li key={o.text} title={SOURCE[o.source]}>
+                <span className="sr-only">{SOURCE[o.source]}: </span>
+                {o.text}
+              </li>
+            ))}
+          </ul>
+        ),
+        open.length || undefined
+      )}
+
+      {sec(
+        'benutzt',
+        'Benutzt',
+        <dl className="fk-pairs">
+          <dt>Skills</dt>
+          <dd>
+            {usedSkills.length === 0
+              ? 'keine'
+              : usedSkills.map((s) => (
+                  <button key={s.ref} className="fk-link fk-chip" onClick={() => void window.bax.openInApp({ kind: 'skills' })} title={s.team !== team.id ? `Skill von ${teamName(s.team)}` : 'Zu Skills und Lernen'}>
+                    <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <span className="fk-chip-text">
+                      {s.name}
+                      {s.team !== team.id && <span className="muted"> · {teamName(s.team)}</span>}
+                    </span>
+                  </button>
+                ))}
+          </dd>
+          <dt>Verbindungen</dt>
+          <dd>
+            {conns.length === 0
+              ? 'keine'
+              : conns.map((c) => (
+                  <span key={c} className="fk-chip">
+                    <Plug size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <span className="fk-chip-text">{c}</span>
+                  </span>
+                ))}
+          </dd>
+        </dl>
+      )}
+
+      {sec('team', 'Team', <Agents list={agents} />, agents.filter((a) => a.state === 'arbeitet').length || undefined)}
+
+      {questions.length > 0 && sec('vorschlaege', 'Vorschläge', <Questions list={questions} onDone={load} />, questions.length)}
+    </aside>
+  )
+}
+
+/** Abschnitt mit Knopf zum Auf- und Zuklappen (Muster „Disclosure“). */
+function Section({ team, id, title, count, open, onToggle, children }: { team: string; id: SectionId; title: string; count?: number; open: boolean; onToggle: () => void; children: React.ReactNode }): React.JSX.Element {
+  const bodyId = `fk-${team}-${id}`
+  return (
+    <section className="fk-sec" aria-labelledby={`${bodyId}-h`}>
+      <h3 id={`${bodyId}-h`}>
+        <button className="fk-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
+          <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-chev" />
+          <span className="grow">{title}</span>
+          {count !== undefined && <span className="fk-count mono">{count}</span>}
+        </button>
+      </h3>
+      <div id={bodyId} className="fk-body" hidden={!open}>
+        {children}
+      </div>
+    </section>
+  )
+}
+
+const STATE_CLASS: Record<AgentView['state'], string> = { arbeitet: 'live', fertig: 'ok', fehler: 'err', 'kommt noch': 'idle', 'nicht gebraucht': 'off', 'wartet auf dich': 'wait' }
+
+/** Agenten mit Rolle und Zustand. Lampe und Text, nie nur Farbe. Modell, Läufe und Kostenanteil als Tooltip und unter Details. */
+function Agents({ list }: { list: AgentView[] }): React.JSX.Element {
+  return (
+    <>
+      <ul className="fk-agents">
+        {list.map((a) => (
+          <li key={a.key} className={`fk-agent ${STATE_CLASS[a.state]}`} title={[a.model && `Modell ${a.model}`, a.runs ? `${a.runs} ${a.runs === 1 ? 'Lauf' : 'Läufe'}` : '', a.share ? `${a.share} % der Kosten` : ''].filter(Boolean).join(' · ') || undefined}>
+            <span className="fk-lamp" aria-hidden="true" />
+            <span className="grow fk-agent-name">
+              {a.label}
+              {a.angle && <span className="muted"> · {a.angle}</span>}
+            </span>
+            <span className="fk-state">{a.state}</span>
+          </li>
+        ))}
+      </ul>
+      <details className="tech">
+        <summary>Details</summary>
+        <span className="mono">{list.filter((a) => a.model).map((a) => `${a.label}${a.angle ? ` (${a.angle})` : ''}: ${a.model}${a.runs ? `, ${a.runs}×, ${a.share} %` : ''}`).join(' · ')}</span>
+      </details>
+    </>
+  )
+}
+
+/** Skill-Fragen zwischen Teams: „Übernehmen“ oder „Nicht für dieses Team“. */
+function Questions({ list, onDone }: { list: Suggestion[]; onDone: () => void }): React.JSX.Element {
+  const [busy, setBusy] = useState('')
+  const decide = (id: string, accept: boolean): void => {
+    setBusy(id)
+    void window.bax.decideSuggestion(id, accept).finally(() => {
+      setBusy('')
+      onDone()
+    })
+  }
+  return (
+    <ul className="fk-questions">
+      {list.map((s) => (
+        <li key={s.id}>
+          <p className="fk-q">{s.title}</p>
+          <p className="fk-why">{s.why}</p>
+          <div className="fk-actions">
+            <button className="btn" disabled={!!busy} onClick={() => decide(s.id, true)}>
+              Übernehmen
+            </button>
+            <button className="btn" disabled={!!busy} onClick={() => decide(s.id, false)}>
+              Nicht für dieses Team
+            </button>
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** Den Ablauf einer freigegebenen Aufgabe als Workflow speichern (wie bisher im Aufgabenpanel). */
+function SaveFlow({ task }: { task: Task }): React.JSX.Element {
+  const [name, setName] = useState('')
+  const [saved, setSaved] = useState('')
+  useEffect(() => {
+    setName('')
+    setSaved('')
+  }, [task.id])
+  return (
+    <form
+      className="save-flow"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void window.bax.saveWorkflow(task.team, name).then((w) => setSaved(w ? `Als Workflow „${w.name}“ gespeichert` : 'Speichern nicht möglich. Gib einen anderen Namen ein.'))
+      }}
+    >
+      <input aria-label="Name des Workflows" placeholder="Name des Workflows" value={name} onChange={(e) => setName(e.target.value)} />
+      <button className="btn" type="submit" disabled={!name.trim() || saved.startsWith('Als')}>
+        Als Workflow speichern
+      </button>
+      {saved && (
+        <span className="muted" role="status">
+          {saved}
+        </span>
+      )}
+    </form>
+  )
+}
