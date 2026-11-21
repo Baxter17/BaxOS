@@ -18,9 +18,11 @@ export function parseNote(text: string, relPath: string): ParsedNote {
       if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim()
     }
   }
-  const id = basename(relPath).replace(/\.md$/i, '')
-  const heading = /^#\s+(.+)$/m.exec(body)
   const parts = relPath.split(/[\\/]/)
+  // Skills liegen als skills/<team>/<name>/SKILL.md und bekommen eine eindeutige ID.
+  const isSkill = parts[0] === 'skills' && parts.length === 4 && parts[3] === 'SKILL.md'
+  const id = isSkill ? `skill-${parts[1]}-${parts[2]}` : basename(relPath).replace(/\.md$/i, '')
+  const heading = /^#\s+(.+)$/m.exec(body)
   const tags = (meta.tags ?? '')
     .replace(/^\[|\]$/g, '')
     .split(',')
@@ -35,9 +37,9 @@ export function parseNote(text: string, relPath: string): ParsedNote {
     .slice(0, 140)
   return {
     id,
-    title: meta.title || heading?.[1].trim() || id,
-    type: meta.type || 'fact',
-    team: meta.team || (parts[0] === 'teams' && parts[1] ? parts[1] : 'shared'),
+    title: meta.title || (isSkill && meta.name ? `Skill: ${meta.name}` : '') || heading?.[1].trim() || id,
+    type: meta.type || (isSkill ? 'skill' : 'fact'),
+    team: meta.team || ((parts[0] === 'teams' || parts[0] === 'skills') && parts[1] ? parts[1] : 'shared'),
     tags,
     links,
     excerpt,
@@ -49,8 +51,9 @@ function walk(dir: string, out: string[] = []): string[] {
   for (const name of readdirSync(dir)) {
     if (name.startsWith('.')) continue
     const p = join(dir, name)
-    if (statSync(p).isDirectory()) walk(p, out)
-    else if (name.toLowerCase().endsWith('.md')) out.push(p)
+    if (statSync(p).isDirectory()) {
+      if (name !== 'versions') walk(p, out)
+    } else if (name.toLowerCase().endsWith('.md') && name !== 'CHANGELOG.md') out.push(p)
   }
   return out
 }

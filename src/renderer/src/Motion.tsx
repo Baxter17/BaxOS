@@ -1,0 +1,177 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { addEdge, Background, Controls, Handle, Position, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type Node, type NodeProps } from '@xyflow/react'
+import '@xyflow/react/dist/style.css'
+import { TEAMS, type Card, type MotionBoard, type MotionNode, type TeamId } from '../../shared/types'
+
+type Data = MotionNode['data'] & { kind: MotionNode['type']; cards: Card[]; set: (patch: MotionNode['data']) => void }
+const LABEL: Record<MotionNode['type'], string> = { referenz: 'Referenz', prompt: 'Prompt', generierung: 'Generierung', ergebnis: 'Ergebnis' }
+const newId = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+
+function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
+  const k = data.kind
+  return (
+    <div className={`mnode mnode-${k}`}>
+      {k !== 'referenz' && k !== 'prompt' && <Handle type="target" position={Position.Left} />}
+      {k === 'prompt' && <Handle type="target" position={Position.Left} />}
+      <span className="chip">{LABEL[k]}</span>
+      {k === 'referenz' && (
+        <select className="nodrag" aria-label="Karte aus dem Board" value={data.cardId ?? ''} onChange={(e) => data.set({ cardId: e.target.value })}>
+          <option value="">Karte wählen …</option>
+          {data.cards.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.title}
+            </option>
+          ))}
+        </select>
+      )}
+      {k === 'prompt' && <textarea className="nodrag" aria-label="Prompt" rows={4} placeholder="Was soll entstehen?" value={data.text ?? ''} onChange={(e) => data.set({ text: e.target.value })} />}
+      {k === 'generierung' && (
+        <>
+          <select className="nodrag" aria-label="Art" value={data.art ?? 'bild'} onChange={(e) => data.set({ art: e.target.value as 'bild' | 'video' })}>
+            <option value="bild">Bild</option>
+            <option value="video">Video</option>
+          </select>
+          <input className="nodrag" aria-label="Format" placeholder="Format, z. B. 9:16" value={data.format ?? ''} onChange={(e) => data.set({ format: e.target.value })} />
+          {data.art === 'video' && <input className="nodrag" aria-label="Dauer in Sekunden" type="number" min={1} max={60} placeholder="Sekunden" value={data.dauer ?? ''} onChange={(e) => data.set({ dauer: Number(e.target.value) || undefined })} />}
+        </>
+      )}
+      {k === 'ergebnis' && <span className="muted">landet als Karte im Board (Motion)</span>}
+      {k !== 'ergebnis' && <Handle type="source" position={Position.Right} />}
+    </div>
+  )
+}
+const nodeTypes = { box: Box }
+
+const starter = (): MotionBoard => ({
+  id: newId(),
+  name: 'Neues Motion-Board',
+  nodes: [
+    { id: 'r', type: 'referenz', x: 0, y: 0, data: {} },
+    { id: 'p', type: 'prompt', x: 260, y: 0, data: {} },
+    { id: 'g', type: 'generierung', x: 560, y: 0, data: { art: 'bild' } },
+    { id: 'e', type: 'ergebnis', x: 840, y: 20, data: {} }
+  ],
+  edges: [
+    { id: 'r-p', source: 'r', target: 'p' },
+    { id: 'p-g', source: 'p', target: 'g' },
+    { id: 'g-e', source: 'g', target: 'e' }
+  ]
+})
+
+export function Motion({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): React.JSX.Element {
+  const [boards, setBoards] = useState<MotionBoard[]>([])
+  const [id, setId] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [cards, setCards] = useState<Card[]>([])
+  const [team, setTeam] = useState<TeamId>('marketing')
+  const [msg, setMsg] = useState('')
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node<Data>>([])
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
+
+  const patch = useCallback((nodeId: string, p: MotionNode['data']) => setNodes((ns) => ns.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...p } } : n))), [setNodes])
+  const toFlow = useCallback((n: MotionNode, cs: Card[]): Node<Data> => ({ id: n.id, type: 'box', position: { x: n.x, y: n.y }, data: { ...n.data, kind: n.type, cards: cs, set: (p) => patch(n.id, p) } }), [patch])
+
+  const show = useCallback(
+    (b: MotionBoard, cs: Card[]) => {
+      setId(b.id)
+      setName(b.name)
+      setNodes(b.nodes.map((n) => toFlow(n, cs)))
+      setEdges(b.edges.map((e) => ({ ...e })))
+      setMsg('')
+    },
+    [setNodes, setEdges, toFlow]
+  )
+
+  useEffect(() => {
+    void Promise.all([window.bax.motion(), window.bax.cards('', '')]).then(([bs, cs]) => {
+      setCards(cs)
+      const list = bs.length ? bs : [starter()]
+      setBoards(list)
+      show(list[0], cs)
+    })
+  }, [show])
+
+  const current = useMemo((): MotionBoard | null => {
+    if (!id) return null
+    return {
+      id,
+      name: name.trim() || 'Motion-Board',
+      nodes: nodes.map((n) => {
+        const { kind, cards: _c, set: _s, ...data } = n.data
+        return { id: n.id, type: kind, x: Math.round(n.position.x), y: Math.round(n.position.y), data }
+      }),
+      edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target }))
+    }
+  }, [id, name, nodes, edges])
+
+  const save = async (): Promise<MotionBoard | null> => {
+    if (!current) return null
+    await window.bax.saveMotion(current)
+    setBoards((bs) => (bs.some((b) => b.id === current.id) ? bs.map((b) => (b.id === current.id ? current : b)) : [...bs, current]))
+    return current
+  }
+  const add = (type: MotionNode['type']): void => {
+    const n: MotionNode = { id: newId(), type, x: 80 + nodes.length * 30, y: 220 + (nodes.length % 4) * 30, data: type === 'generierung' ? { art: 'bild' } : {} }
+    setNodes((ns) => [...ns, toFlow(n, cards)])
+  }
+  const onConnect = useCallback((c: Connection) => setEdges((es) => addEdge({ ...c, id: newId() }, es)), [setEdges])
+
+  return (
+    <>
+      <header className="header">
+        <div className="grow">
+          <div className="crumb">Wissen / Motion</div>
+          <h1 className="title">Motion</h1>
+        </div>
+        <select aria-label="Board" value={id ?? ''} onChange={(e) => void save().then(() => show(boards.find((b) => b.id === e.target.value)!, cards))}>
+          {boards.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
+        </select>
+        <button
+          className="btn"
+          onClick={() =>
+            void save().then(() => {
+              const b = starter()
+              setBoards((bs) => [...bs, b])
+              show(b, cards)
+            })
+          }
+        >
+          Neues Board
+        </button>
+      </header>
+      <div className="motion-bar">
+        <input aria-label="Name des Boards" value={name} onChange={(e) => setName(e.target.value)} />
+        {(['referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => (
+          <button key={t} className="btn" onClick={() => add(t)}>
+            + {LABEL[t]}
+          </button>
+        ))}
+        <span className="grow" />
+        <button className="btn" onClick={() => void save().then(() => setMsg('Gespeichert.'))}>
+          Speichern
+        </button>
+        <select aria-label="Team für die Ausführung" value={team} onChange={(e) => setTeam(e.target.value as TeamId)}>
+          {TEAMS.filter((t) => t.id !== 'coding').map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name}
+            </option>
+          ))}
+        </select>
+        <button className="btn primary" onClick={() => void save().then((b) => b && window.bax.runMotion(b.id, team).then((err) => (err ? setMsg(err) : onOpenTeam(team))))}>
+          Ausführen
+        </button>
+      </div>
+      {msg && <div className="muted" role="status">{msg}</div>}
+      <div className="panel motion-canvas">
+        <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={onConnect} className="dark" fitView proOptions={{ hideAttribution: true }} deleteKeyCode={['Backspace', 'Delete']}>
+          <Background gap={24} />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+      </div>
+    </>
+  )
+}

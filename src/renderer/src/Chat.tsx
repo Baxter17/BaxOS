@@ -124,6 +124,12 @@ export function Chat({ team, hidden, busy, onSend }: Props): React.JSX.Element |
 function TaskPanel({ task }: { task: Task }): React.JSX.Element {
   const at = STEP_OF[task.status]
   const share = Math.min(100, Math.round((task.tokens / task.budget) * 100))
+  const [flowName, setFlowName] = useState('')
+  const [saved, setSaved] = useState('')
+  useEffect(() => {
+    setFlowName('')
+    setSaved('')
+  }, [task.id])
   return (
     <aside className="panel task" aria-label="Aktuelle Aufgabe">
       <div className="task-head">
@@ -165,6 +171,21 @@ function TaskPanel({ task }: { task: Task }): React.JSX.Element {
       <div className="meter" role="img" aria-label={`${share} Prozent des Budgets verbraucht`}>
         <div style={{ width: `${share}%`, background: share >= 80 ? 'var(--warn)' : 'var(--ok)' }} />
       </div>
+      {task.status === 'freigegeben' && !task.workflowId && !task.plan?.rueckfrage && (
+        <form
+          className="save-flow"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void window.bax.saveWorkflow(task.team, flowName).then((w) => setSaved(w ? `Als Workflow „${w.name}“ gespeichert.` : 'Speichern nicht möglich.'))
+          }}
+        >
+          <input aria-label="Name des Workflows" placeholder="Name des Workflows" value={flowName} onChange={(e) => setFlowName(e.target.value)} />
+          <button className="btn" type="submit" disabled={!flowName.trim() || !!saved}>
+            Als Workflow speichern
+          </button>
+          {saved && <span className="muted" role="status">{saved}</span>}
+        </form>
+      )}
     </aside>
   )
 }

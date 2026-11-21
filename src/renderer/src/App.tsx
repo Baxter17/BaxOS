@@ -6,8 +6,10 @@ import { ClaudeTab } from './ClaudeTab'
 import { Connections } from './Connections'
 import { Master } from './Master'
 import { Memory } from './Memory'
+import { Motion } from './Motion'
+import { SkillsScreen } from './Skills'
 
-type Screen = { kind: 'chat'; team: TeamId } | { kind: 'memory' } | { kind: 'master' } | { kind: 'connections' } | { kind: 'board' } | { kind: 'claude' }
+type Screen = { kind: 'chat'; team: TeamId } | { kind: 'memory' } | { kind: 'master' } | { kind: 'connections' } | { kind: 'board' } | { kind: 'claude' } | { kind: 'skills' } | { kind: 'motion' }
 
 const fmt = new Intl.NumberFormat('de-DE')
 
@@ -18,6 +20,7 @@ export function App(): React.JSX.Element {
   const [open, setOpen] = useState(0)
   const [claudeUsed, setClaudeUsed] = useState(false)
   const [newArtifact, setNewArtifact] = useState(false)
+  const [proposals, setProposals] = useState(0)
 
   const refreshUsage = useCallback(() => void window.bax.usageToday().then(setUsage), [])
   const refreshOpen = useCallback(() => void window.bax.attention().then((items) => setOpen(items.filter((i) => !i.resolved).length)), [])
@@ -36,11 +39,15 @@ export function App(): React.JSX.Element {
       }
     })
     const offAttention = window.bax.onAttention(refreshOpen)
+    const loadProposals = (): void => void window.bax.suggestions().then((x) => setProposals(x.filter((i) => i.status === 'offen').length))
+    loadProposals()
+    const offLibrary = window.bax.onLibraryChanged(loadProposals)
     const offBoard = window.bax.onBoardChanged((opened) => opened && setNewArtifact(true))
     return () => {
       offAgent()
       offAttention()
       offBoard()
+      offLibrary()
     }
   }, [refreshUsage, refreshOpen])
 
@@ -50,7 +57,7 @@ export function App(): React.JSX.Element {
   }, [screen])
 
   const markBusy = useCallback((team: TeamId) => setBusy((b) => ({ ...b, [team]: true })), [])
-  const item = (kind: 'master' | 'memory' | 'connections' | 'board' | 'claude', label: string, count?: number): React.JSX.Element => (
+  const item = (kind: 'master' | 'memory' | 'connections' | 'board' | 'claude' | 'skills' | 'motion', label: string, count?: number): React.JSX.Element => (
     <button className="nav-item" aria-current={screen.kind === kind ? 'page' : undefined} onClick={() => setScreen({ kind })}>
       <span className="grow">{label}</span>
       {!!count && <span className="count" aria-label={`${count} offen`}>{count}</span>}
@@ -83,7 +90,9 @@ export function App(): React.JSX.Element {
         <div className="nav-group">
           <div className="nav-label">Wissen</div>
           {item('board', 'Referenz-Board', newArtifact && screen.kind !== 'board' ? 1 : 0)}
+          {item('motion', 'Motion')}
           {item('memory', 'Gedächtnis')}
+          {item('skills', 'Skills und Lernen', proposals)}
           {item('connections', 'Verbindungen')}
         </div>
         <div className="usage">
@@ -100,6 +109,8 @@ export function App(): React.JSX.Element {
         {screen.kind === 'master' && <Master onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
         {screen.kind === 'connections' && <Connections />}
         {screen.kind === 'board' && <Board />}
+        {screen.kind === 'skills' && <SkillsScreen onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
+        {screen.kind === 'motion' && <Motion onOpenTeam={(team) => setScreen({ kind: 'chat', team })} />}
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}
       </main>
     </div>

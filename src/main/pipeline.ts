@@ -35,7 +35,11 @@ export interface PipelineDeps {
   say(team: TeamId, role: ChatMessage['role'], who: string, text: string): void
   onTask(task: Task): void
   attention(item: Omit<AttentionItem, 'id' | 'at'>): void
-  saveSessionNote(team: TeamId, task: Task, note: SessionNote): void
+  saveSessionNote(team: TeamId, task: Task, note: SessionNote): string | null
+  /** Kontext für die Gedächtnis- und Skill-Pflege nach einer Freigabe. */
+  learnContext(team: TeamId): { skills: string; otherTeams: string }
+  /** Skill-Vorschläge und Hinweise für andere Teams aus der Pflege. */
+  learn(team: TeamId, task: Task, result: Record<string, unknown>, noteId: string | null): void
   getSession(team: TeamId): string | undefined
   setSession(team: TeamId, id: string | undefined): void
 }
@@ -90,6 +94,7 @@ export class Pipeline {
   private tasks = new Map<string, Task>()
   private current = new Map<TeamId, string>()
   private lastContext = new Map<TeamId, string>()
+  private defects = new Map<string, string[]>()
 
   constructor(private readonly d: PipelineDeps) {}
 
@@ -109,13 +114,21 @@ export class Pipeline {
     return r
   }
 
-  async start(team: TeamId, text: string): Promise<void> {
+  /** Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt. */
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string }): Promise<void> {
     const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, createdAt: new Date().toISOString() }
     this.tasks.set(task.id, task)
     this.current.set(team, task.id)
     this.d.onTask({ ...task })
     try {
       const m = this.d.models()
+      if (preset) {
+        const model = preset.plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
+        this.update(task, { plan: preset.plan, model, budget: BUDGET[preset.plan.komplexitaet], workflowId: preset.workflowId })
+        this.d.say(team, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}).`)
+        await this.loop(task)
+        return
+      }
       const planned = await this.step(task, {
         role: 'orchestrator',
         model: m.orchestrator,
@@ -183,6 +196,7 @@ export class Pipeline {
         })
         return
       }
+      this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...verdict.verletzt])
       this.d.say(task.team, 'note', 'Haiku', `Nachbesserung nötig:\n${verdict.verletzt.map((v) => `• ${v}`).join('\n')}`)
     }
   }
@@ -193,10 +207,11 @@ export class Pipeline {
     this.d.say(task.team, 'note', manual ? 'Master' : 'Haiku', manual ? 'Von dir freigegeben.' : `Geprüft und freigegeben${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.`)
     this.lastContext.set(task.team, `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
     try {
-      const r = await this.step(task, { role: 'consolidator', model: this.d.models().analyzer, system: CONSOLIDATOR_SYSTEM, prompt: consolidatorPrompt(task.text, task.result ?? '', this.d.noteIds()), tools: false, stream: false })
+      const r = await this.step(task, { role: 'consolidator', model: this.d.models().analyzer, system: CONSOLIDATOR_SYSTEM, prompt: consolidatorPrompt(task.text, task.result ?? '', this.d.noteIds(), { ...this.d.learnContext(task.team), defects: this.defects.get(task.id) ?? [] }), tools: false, stream: false })
       const j = extractJson<Record<string, unknown>>(r.text)
       if (j && typeof j.titel === 'string' && typeof j.zusammenfassung === 'string') {
-        this.d.saveSessionNote(task.team, task, { titel: j.titel, zusammenfassung: j.zusammenfassung, fakten: strings(j.fakten).slice(0, 5), links: strings(j.links) })
+        const noteId = this.d.saveSessionNote(task.team, task, { titel: j.titel, zusammenfassung: j.zusammenfassung, fakten: strings(j.fakten).slice(0, 5), links: strings(j.links) })
+        this.d.learn(task.team, task, j, noteId)
       }
     } catch {
       // Die Gedächtnis-Pflege ist ein Zusatz. Ein Fehler hier ändert nichts an der freigegebenen Aufgabe.

@@ -43,7 +43,32 @@ const api: BaxApi = {
     const fn = (_e: IpcRendererEvent, opened?: string): void => cb(opened)
     ipcRenderer.on('board:changed', fn)
     return () => ipcRenderer.removeListener('board:changed', fn)
-  }
+  },
+  skills: () => ipcRenderer.invoke('skills:list'),
+  skillBody: (team, slug, version) => ipcRenderer.invoke('skills:body', team, slug, version),
+  skillRollback: (team, slug, version) => ipcRenderer.invoke('skills:rollback', team, slug, version),
+  workflows: () => ipcRenderer.invoke('workflows:list'),
+  saveWorkflow: (team, name) => ipcRenderer.invoke('workflows:save', team, name),
+  runWorkflow: (id, team, input) => ipcRenderer.invoke('workflows:run', id, team, input),
+  removeWorkflow: (id) => ipcRenderer.invoke('workflows:remove', id),
+  suggestions: () => ipcRenderer.invoke('suggestions:list'),
+  decideSuggestion: (id, accept) => ipcRenderer.invoke('suggestions:decide', id, accept),
+  onLibraryChanged: (cb) => {
+    const fn = (): void => cb()
+    ipcRenderer.on('library:changed', fn)
+    return () => ipcRenderer.removeListener('library:changed', fn)
+  },
+  learnText: (team, title, text) => ipcRenderer.invoke('learn:text', team, title, text),
+  learnFile: (team) => ipcRenderer.invoke('learn:file', team),
+  onLearnStatus: (cb) => {
+    const fn = (_e: IpcRendererEvent, status: string): void => cb(status)
+    ipcRenderer.on('learn:status', fn)
+    return () => ipcRenderer.removeListener('learn:status', fn)
+  },
+  motion: () => ipcRenderer.invoke('motion:list'),
+  saveMotion: (board) => ipcRenderer.invoke('motion:save', board),
+  removeMotion: (id) => ipcRenderer.invoke('motion:remove', id),
+  runMotion: (id, team) => ipcRenderer.invoke('motion:run', id, team)
 }
 
 contextBridge.exposeInMainWorld('bax', api)

@@ -19,6 +19,7 @@ function setup(script: Partial<Record<StepRequest['role'], (string | Error)[]>>,
   const items: Omit<AttentionItem, 'id' | 'at'>[] = []
   const notes: SessionNote[] = []
   const states: string[] = []
+  const learned: { j: Record<string, unknown>; noteId: string | null }[] = []
   let session: string | undefined
   const p = new Pipeline({
     run: async (_team, req) => {
@@ -36,11 +37,16 @@ function setup(script: Partial<Record<StepRequest['role'], (string | Error)[]>>,
     say: (_t, role, who, text) => said.push(`${role}:${who}:${text}`),
     onTask: (t: Task) => states.push(t.status),
     attention: (i) => items.push(i),
-    saveSessionNote: (_t, _task, n) => notes.push(n),
+    saveSessionNote: (_t, _task, n) => {
+      notes.push(n)
+      return 'sitzung-1'
+    },
+    learnContext: () => ({ skills: '- Ad-Hook: kurze Hooks', otherTeams: 'content: Artikel' }),
+    learn: (_t, _task, j, noteId) => learned.push({ j, noteId }),
     getSession: () => session,
     setSession: (_t, id) => (session = id)
   })
-  return { p, calls, said, items, notes, states, session: () => session }
+  return { p, calls, said, items, notes, states, learned, session: () => session }
 }
 const team: TeamId = 'marketing'
 
@@ -162,6 +168,25 @@ describe('Pipeline', () => {
     expect(s.p.task(team)!.status).toBe('freigegeben')
     expect(s.notes).toEqual([])
     expect(s.items).toEqual([])
+  })
+})
+
+describe('Lernen und Workflows', () => {
+  it('gibt der Pflege Skills, andere Teams und die nachgebesserten Mängel mit', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('Hook 2 zu lang'), PASS], consolidator: [NOTE] })
+    await s.p.start(team, 'x')
+    const c = s.calls.find((x) => x.role === 'consolidator')!
+    expect(c.prompt).toContain('Hook 2 zu lang')
+    expect(c.prompt).toContain('Ad-Hook: kurze Hooks')
+    expect(c.prompt).toContain('content: Artikel')
+    expect(s.learned).toHaveLength(1)
+    expect(s.learned[0].noteId).toBe('sitzung-1')
+  })
+  it('startet einen Workflow ohne Planungsschritt', async () => {
+    const s = setup({ executor: ['v1'], analyzer: [PASS], consolidator: [NOTE] })
+    await s.p.start('content', 'Thema Nebenkosten', { workflowId: 'w1', name: 'Hooks', plan: { komplexitaet: 'S', modell: 'stark', kriterien: ['Drei Hooks'], auftrag: 'Vorlage\n\nEingabe: Thema Nebenkosten' } })
+    expect(s.calls.map((c) => `${c.role}/${c.model}`)).toEqual(['executor/opus', 'analyzer/haiku', 'consolidator/haiku'])
+    expect(s.p.task('content')).toMatchObject({ status: 'freigegeben', workflowId: 'w1', budget: BUDGET.S })
   })
 })
 

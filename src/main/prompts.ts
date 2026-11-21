@@ -24,7 +24,7 @@ export function orchestratorPrompt(task: string, index: string, lastContext: str
     .join('\n\n')
 }
 
-export function executorSystem(team: TeamDef, vaultDir: string, connectors: string[]): string {
+export function executorSystem(team: TeamDef, vaultDir: string, connectors: string[], skills = ''): string {
   return [
     `Du bist der ausführende Agent des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt: ${team.focus}.`,
     'Regeln:',
@@ -34,6 +34,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     '- Du darfst keine Dateien schreiben. Referenzen findest du mit board_search und board_get.',
     '- Ergebnisse, die Thomas ansehen oder weiterverwenden soll (Entwürfe, HTML-Seiten, längere Texte), speicherst du mit artifact_save und nennst in der Antwort nur Titel und Kernaussage. Überarbeitungen gehen mit artifact_update in dasselbe Artifact.',
     connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort brauchen die Freigabe von Thomas und können abgelehnt werden.` : '',
+    skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.'
   ]
     .filter(Boolean)
@@ -62,19 +63,41 @@ export function analyzerPrompt(plan: Plan, result: string): string {
 }
 
 export const CONSOLIDATOR_SYSTEM = [
-  'Du pflegst das Gedächtnis von BaxOS. Aus einer erledigten Aufgabe erstellst du eine kurze Sitzungsnotiz.',
+  'Du pflegst Gedächtnis und Skills von BaxOS. Aus einer erledigten Aufgabe erstellst du eine Sitzungsnotiz und prüfst, ob das Team daraus etwas Wiederverwendbares lernt.',
   'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
-  '{"titel": string, "zusammenfassung": string, "fakten": string[], "links": string[]}',
+  '{"titel": string, "zusammenfassung": string, "fakten": string[], "links": string[], "skill": null | {"name": string, "beschreibung": string, "anleitung": string}, "skillUpdate": null | {"name": string, "anleitung": string, "grund": string}, "fuerTeams": {"team": string, "grund": string}[]}',
   'Regeln:',
   '- titel: höchstens 6 Wörter.',
   '- zusammenfassung: höchstens 60 Wörter, was erledigt wurde und mit welchem Ergebnis.',
   '- fakten: höchstens 5 Aussagen, die auch in einem Monat noch nützlich sind. Keine Vermutungen. Leer, wenn es keine gibt.',
-  '- links: nur Notiz-IDs aus der Liste, die inhaltlich zur Aufgabe gehören.'
+  '- links: nur Notiz-IDs aus der Liste, die inhaltlich zur Aufgabe gehören.',
+  '- skill: nur wenn die Aufgabe ein wiederholbares Vorgehen gezeigt hat, das in den vorhandenen Skills des Teams fehlt. anleitung als nummerierte Schritte, höchstens 150 Wörter. Sonst null.',
+  '- skillUpdate: nur wenn ein vorhandener Skill des Teams zur Aufgabe gehört und die Mängel aus der Prüfung zeigen, was ihm fehlt. anleitung ist der vollständige neue Text des Skills. Sonst null.',
+  '- fuerTeams: andere Teams, denen der neue oder geänderte Skill oder diese Notiz bei ihrer Arbeit klar helfen würde, mit einem Satz Begründung. Im Zweifel leer.'
 ].join('\n')
 
-export function consolidatorPrompt(task: string, result: string, ids: string[]): string {
-  return `Aufgabe:\n${task.slice(0, 1500)}\n\nErgebnis:\n${result.slice(0, 5000)}\n\nVorhandene Notiz-IDs:\n${ids.join(', ') || '(keine)'}`
+export function consolidatorPrompt(task: string, result: string, ids: string[], ctx: { skills: string; defects: string[]; otherTeams: string }): string {
+  return [
+    `Aufgabe:\n${task.slice(0, 1500)}`,
+    `Ergebnis:\n${result.slice(0, 5000)}`,
+    ctx.defects.length ? `Mängel aus der Prüfung, die nachgebessert wurden:\n${ctx.defects.map((d) => `- ${d}`).join('\n')}` : '',
+    `Vorhandene Skills des Teams:\n${ctx.skills || '(keine)'}`,
+    `Andere Teams:\n${ctx.otherTeams}`,
+    `Vorhandene Notiz-IDs:\n${ids.join(', ') || '(keine)'}`
+  ]
+    .filter(Boolean)
+    .join('\n\n')
 }
+
+export const LEARN_SYSTEM = [
+  'Du wertest Lernmaterial für BaxOS aus, zum Beispiel das Transkript eines Videos. Du bekommst einen Abschnitt.',
+  'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
+  '{"punkte": string[], "schritte": string[]}',
+  'Regeln:',
+  '- punkte: höchstens 6 Kernaussagen des Abschnitts als eigenständige, anwendbare Sätze. Keine Werbung, keine Begrüßung.',
+  '- schritte: nur wenn der Abschnitt ein wiederholbares Vorgehen beschreibt, dann dessen Schritte in Reihenfolge. Sonst leer.',
+  '- Gib nur wieder, was im Abschnitt steht.'
+].join('\n')
 
 export const CATEGORIZER_SYSTEM = [
   'Du ordnest Karten im Referenz-Board von BaxOS ein.',

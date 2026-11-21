@@ -1,7 +1,8 @@
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font-family: var(--font); font-size: 14px; line-height: 1.45; }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
+:root { color-scheme: dark; }
 button { cursor: pointer; border: 0; background: none; }
 button:disabled { cursor: default; opacity: 0.5; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -143,3 +144,25 @@ h1, h2 { margin: 0; font-weight: 600; }
 .claude { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--space-4); }
 .claude-view { flex: 1; min-height: 0; overflow: hidden; }
 a { color: var(--focus); }
+
+.save-flow, .flow-run, .motion-bar { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.save-flow input, .flow-run input, .flow-run select, .motion-bar input, .motion-bar select, .header select, .card textarea, .inline select { min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-m); border: 1px solid var(--border-strong); background: var(--bg); }
+.save-flow input { flex: 1; min-width: 0; }
+.flow-run .grow { flex: 1; min-width: 160px; }
+.card textarea { padding: var(--space-2) var(--space-3); resize: vertical; width: 100%; }
+.row { display: flex; gap: var(--space-4); padding: var(--space-3) 0; border-top: 1px solid var(--border); align-items: flex-start; }
+.row.col { flex-direction: column; gap: var(--space-2); align-items: stretch; }
+.row-head { display: flex; gap: var(--space-3); align-items: flex-start; }
+.row .card-actions { flex: none; }
+.inline { display: flex; align-items: center; gap: var(--space-2); }
+.skill-body { margin: 0; padding: var(--space-3); border-radius: var(--radius-m); background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; color: var(--text-soft); max-height: 260px; overflow-y: auto; }
+.motion-bar .grow { flex: 1; }
+.motion-canvas { flex: 1; min-height: 0; overflow: hidden; }
+.motion-canvas .react-flow { --xy-background-color: var(--surface); --xy-edge-stroke: var(--text-muted); --xy-handle-background-color: var(--text); }
+.mnode { width: 210px; padding: var(--space-3); border-radius: 12px; background: var(--surface-raised); border: 1px solid var(--border-strong); display: flex; flex-direction: column; gap: var(--space-2); color: var(--text); font-size: 13px; }
+.mnode .chip { align-self: flex-start; color: var(--on-light); font-weight: 600; }
+.mnode-referenz .chip { background: var(--team-design); }
+.mnode-prompt .chip { background: var(--team-marketing); }
+.mnode-generierung .chip { background: var(--team-coding); }
+.mnode-ergebnis .chip { background: var(--team-content); }
+.mnode select, .mnode input, .mnode textarea { width: 100%; min-height: 32px; padding: 4px var(--space-2); border-radius: var(--radius-s); border: 1px solid var(--border-strong); background: var(--bg); font-size: 13px; resize: none; }

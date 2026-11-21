@@ -43,6 +43,15 @@ export const DEFAULT_SETTINGS: Settings = {
       autoAllow: READ_ONLY,
       hint: 'Lexware hat keinen eigenen MCP-Server. Voreingestellt ist ein inoffizielles Community-Paket, bitte vor dem Aktivieren prüfen. API-Token als Umgebungsvariable LEXWARE_API_TOKEN setzen.'
     },
+    motion: {
+      label: 'Bild- und Videogenerierung',
+      enabled: false,
+      teams: ['marketing', 'design', 'content'],
+      kind: 'mcp',
+      mcp: { type: 'http', url: '$MOTION_MCP_URL', headers: { Authorization: 'Bearer $MOTION_MCP_TOKEN' } },
+      autoAllow: READ_ONLY,
+      hint: 'MCP-Server eines Generierungsdienstes für das Motion-Board. Adresse und Token als Umgebungsvariablen MOTION_MCP_URL und MOTION_MCP_TOKEN setzen. Jede Generierung fragt vorher im Master nach.'
+    },
     chrome: {
       label: 'Chrome-Erweiterung',
       enabled: false,

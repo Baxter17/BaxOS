@@ -1,5 +1,7 @@
-import { app, BrowserWindow, ipcMain, net, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
+import { execFile } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -8,8 +10,10 @@ import { TEAMS, type AgentEvent, type Card, type ChatMessage, type RunRequest, t
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
 import { Ledger } from './ledger'
+import { Library, motionBrief } from './library'
+import { Skills, slugify } from './skills'
 import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
-import { CATEGORIZER_SYSTEM, executorSystem, orchestratorSystem } from './prompts'
+import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem } from './prompts'
 import { connectorInfos, connectorsFor, loadSettings } from './settings'
 import { ensureVault, Vault } from './vault'
 
@@ -42,6 +46,8 @@ let ledger: Ledger
 let attention: Attention
 let pipeline: Pipeline
 let board: Board
+let skills: Skills
+let library: Library
 const chats = new Map<TeamId, ChatState>()
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
@@ -174,14 +180,107 @@ function categorize(card: Card): void {
   })
 }
 
-async function send(team: TeamId, text: string): Promise<void> {
+function libraryChanged(): void {
+  win?.webContents.send('library:changed')
+}
+
+/** Nach einer Freigabe: Skill anlegen oder verbessern und passende Vorschläge für andere Teams erzeugen. */
+function learn(team: TeamId, j: Record<string, unknown>, noteId: string | null): void {
+  const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null)
+  const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+  let changed: { slug: string; name: string } | null = null
+  const fresh = obj(j.skill)
+  if (fresh && str(fresh.name) && str(fresh.anleitung)) {
+    const s = skills.create(team, str(fresh.name), str(fresh.beschreibung), str(fresh.anleitung))
+    if (s) {
+      changed = s
+      say(team, 'note', 'Master', `Skill „${s.name}“ gespeichert (Version ${s.version}).`)
+    }
+  }
+  const upd = obj(j.skillUpdate)
+  if (upd && str(upd.name) && str(upd.anleitung)) {
+    const s = skills.improve(team, slugify(str(upd.name)), str(upd.anleitung), str(upd.grund))
+    if (s) {
+      changed = s
+      say(team, 'note', 'Master', `Skill „${s.name}“ verbessert (Version ${s.version}).`)
+    }
+  }
+  for (const t of Array.isArray(j.fuerTeams) ? j.fuerTeams : []) {
+    const o = obj(t)
+    if (!o || !isTeam(o.team) || o.team === team) continue
+    if (changed) library.suggest({ kind: 'skill', title: `Skill „${changed.name}“`, fromTeam: team, toTeam: o.team, why: str(o.grund), ref: `${team}/${changed.slug}` })
+    else if (noteId) library.suggest({ kind: 'notiz', title: `Notiz „${vault.read(noteId)?.title ?? noteId}“`, fromTeam: team, toTeam: o.team, why: str(o.grund), ref: noteId })
+  }
+  vault.reload()
+  libraryChanged()
+}
+
+function learnStatus(text: string): void {
+  win?.webContents.send('learn:status', text)
+}
+
+/** Wertet Lernmaterial abschnittsweise mit Haiku aus: eine Notiz fürs Gedächtnis, bei einem Vorgehen ein Skill-Vorschlag. */
+function learnFromText(target: TeamId | 'shared', title: string, text: string, source: string): string {
+  const clean = text.replace(/^\d+\s*$|^\d\d:\d\d[:\d.,]*\s*-->.*$|^WEBVTT.*$/gm, '').replace(/\n{2,}/g, '\n').trim()
+  if (clean.length < 200) return 'Der Text ist zu kurz, um daraus zu lernen.'
+  const SIZE = 7000
+  const MAX = 10
+  const chunks: string[] = []
+  for (let i = 0; i < clean.length && chunks.length < MAX; i += SIZE) chunks.push(clean.slice(i, i + SIZE))
+  const cut = clean.length > SIZE * MAX
+  systemQueue = systemQueue.then(async () => {
+    const points: string[] = []
+    const steps: string[] = []
+    try {
+      for (const [i, chunk] of chunks.entries()) {
+        learnStatus(`„${title}“: Abschnitt ${i + 1} von ${chunks.length} wird ausgewertet …`)
+        const r = await runStep('system', { role: 'categorizer', model: loadSettings(SETTINGS_FILE).models.analyzer, system: LEARN_SYSTEM, prompt: `Titel: ${title}\n\nAbschnitt ${i + 1} von ${chunks.length}:\n${chunk}`, tools: false, stream: false })
+        const j = extractJson<Record<string, unknown>>(r.text)
+        const list = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [])
+        points.push(...list(j?.punkte).slice(0, 6))
+        steps.push(...list(j?.schritte))
+      }
+      if (!points.length) return learnStatus(`„${title}“: Es ließ sich nichts Verwertbares entnehmen.`)
+      const day = new Date().toISOString().slice(0, 10)
+      const folder = target === 'shared' ? 'shared' : `teams/${target}`
+      const body = [`---\ntype: learning\nteam: ${target}\ntags: [lernen]\nupdated: ${day}\n---`, `# ${title}`, `Quelle: ${source}`, points.map((p) => `- ${p}`).join('\n'), cut ? 'Hinweis: Das Material war länger, ausgewertet wurde nur der Anfang.' : ''].filter(Boolean).join('\n\n')
+      vault.write(folder, `lernen-${title}`, body + '\n')
+      if (steps.length >= 3) {
+        const teams = target === 'shared' ? TEAMS.map((t) => t.id) : [target]
+        for (const t of teams) {
+          library.suggest({ kind: 'skill-neu', title: `Neuer Skill aus „${title}“`, fromTeam: 'lernen', toTeam: t, why: `Das Material beschreibt ein Vorgehen in ${steps.length} Schritten.`, ref: `lernen/${slugify(title)}`, payload: { description: `Vorgehen aus „${title}“`, body: steps.slice(0, 20).map((x, i) => `${i + 1}. ${x}`).join('\n') } })
+        }
+      }
+      libraryChanged()
+      learnStatus(`„${title}“: Notiz mit ${points.length} Punkten gespeichert${steps.length >= 3 ? ', dazu ein Skill-Vorschlag' : ''}${cut ? '. Nur der Anfang wurde ausgewertet' : ''}.`)
+    } catch (err) {
+      learnStatus(`„${title}“: Auswertung fehlgeschlagen. ${err instanceof Error ? err.message : ''}`)
+    }
+  })
+  return `Auswertung gestartet (${chunks.length} Abschnitt${chunks.length === 1 ? '' : 'e'}).`
+}
+
+/** Erstellt ein Transkript mit dem lokalen Whisper-Programm, falls es installiert ist. */
+function transcribe(file: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const out = mkdtempSync(join(tmpdir(), 'baxos-whisper-'))
+    execFile('whisper', [file, '--output_format', 'txt', '--output_dir', out], { timeout: 60 * 60 * 1000 }, (err) => {
+      if (err) return reject(new Error((err as NodeJS.ErrnoException).code === 'ENOENT' ? 'Für Videos und Audio braucht BaxOS das Programm „whisper“ auf diesem Rechner. Alternativ das Transkript als Text einfügen.' : `Whisper meldet einen Fehler: ${err.message.slice(0, 200)}`))
+      const txt = readdirSync(out).find((f) => f.endsWith('.txt'))
+      if (!txt) return reject(new Error('Whisper hat kein Transkript geliefert.'))
+      resolve(readFileSync(join(out, txt), 'utf8'))
+    })
+  })
+}
+
+async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2]): Promise<void> {
   if (busy.has(team)) return
   busy.add(team)
   // Eine neue Nachricht beantwortet offene Rückfragen dieses Teams.
   attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage', 'ok')
   say(team, 'user', '', text)
   try {
-    await pipeline.start(team, text)
+    await pipeline.start(team, text, preset)
   } finally {
     release(team)
   }
@@ -238,6 +337,8 @@ void app.whenReady().then(() => {
   vault.reload()
   ledger = new Ledger(join(ROOT, 'usage.jsonl'))
   board = new Board(ROOT)
+  skills = new Skills(VAULT_DIR)
+  library = new Library(join(ROOT, 'library.json'))
   protocol.handle('bax-asset', (request) => {
     const name = basename(new URL(request.url).pathname)
     if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
@@ -265,7 +366,7 @@ void app.whenReady().then(() => {
     orchestratorSystem: (team) => orchestratorSystem(teamDef(team)),
     executorSystem: (team) => {
       const c = connectorsFor(loadSettings(SETTINGS_FILE), team, process.env)
-      return executorSystem(teamDef(team), VAULT_DIR, c.labels)
+      return executorSystem(teamDef(team), VAULT_DIR, c.labels, skills.indexText(team))
     },
     memoryIndex: (team) => vault.indexText(team),
     noteIds: () => vault.ids(),
@@ -286,8 +387,13 @@ void app.whenReady().then(() => {
       ]
         .filter(Boolean)
         .join('\n\n')
-      vault.write(`teams/${team}`, `sitzung-${day}-${note.titel}`, body + '\n')
+      return vault.write(`teams/${team}`, `sitzung-${day}-${note.titel}`, body + '\n')
     },
+    learnContext: (team) => ({
+      skills: skills.list(team).map((s) => `- ${s.name}: ${s.description}`).join('\n'),
+      otherTeams: TEAMS.filter((t) => t.id !== team).map((t) => `${t.id}: ${t.focus}`).join('\n')
+    }),
+    learn: (team, _task, j, noteId) => learn(team, j, noteId),
     getSession: (team) => chat(team).sessionId,
     setSession: (team, id) => {
       chat(team).sessionId = id
@@ -367,6 +473,94 @@ void app.whenReady().then(() => {
     boardChanged()
   })
   ipcMain.handle('artifact:get', (_e, id: unknown, version: unknown) => (typeof id === 'string' ? board.artifact(id, typeof version === 'number' ? version : undefined) : null))
+  ipcMain.handle('skills:list', () => skills.list())
+  ipcMain.handle('skills:body', (_e, team: unknown, slug: unknown, version: unknown) => (isTeam(team) && typeof slug === 'string' ? skills.body(team, slugify(slug), typeof version === 'string' ? version : undefined) : ''))
+  ipcMain.handle('skills:rollback', (_e, team: unknown, slug: unknown, version: unknown) => {
+    if (isTeam(team) && typeof slug === 'string' && typeof version === 'string' && skills.rollback(team, slugify(slug), version)) libraryChanged()
+  })
+  ipcMain.handle('workflows:list', () => library.workflows())
+  ipcMain.handle('workflows:save', (_e, team: unknown, name: unknown) => {
+    if (!isTeam(team) || typeof name !== 'string') return null
+    const task = pipeline.task(team)
+    if (!task?.plan || task.plan.rueckfrage || task.status !== 'freigegeben') return null
+    const w = library.saveWorkflow(team, name, task.plan)
+    libraryChanged()
+    return w
+  })
+  ipcMain.handle('workflows:run', (_e, id: unknown, team: unknown, input: unknown) => {
+    if (typeof id !== 'string' || !isTeam(team)) return 'Workflow nicht gefunden.'
+    if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
+    const p = library.planFor(id, typeof input === 'string' ? input : '')
+    if (!p) return 'Workflow nicht gefunden.'
+    libraryChanged()
+    void send(team, `Workflow „${p.workflow.name}“${typeof input === 'string' && input.trim() ? `: ${input.trim()}` : ''}`, { plan: p.plan, workflowId: p.workflow.id, name: p.workflow.name })
+    return ''
+  })
+  ipcMain.handle('workflows:remove', (_e, id: unknown) => {
+    if (typeof id !== 'string') return
+    library.removeWorkflow(id)
+    libraryChanged()
+  })
+  ipcMain.handle('suggestions:list', () => library.suggestions())
+  ipcMain.handle('suggestions:decide', (_e, id: unknown, accept: unknown) => {
+    if (typeof id !== 'string') return
+    const x = library.decide(id, accept === true)
+    if (x && x.status === 'angenommen') {
+      if (x.kind === 'skill') {
+        const [from, slug] = x.ref.split('/')
+        if (isTeam(from)) skills.copyTo(from, slug, x.toTeam)
+      } else if (x.kind === 'skill-neu' && x.payload) {
+        skills.create(x.toTeam, x.title.replace(/^Neuer Skill aus „|“$/g, ''), x.payload.description, x.payload.body, { derivedFrom: x.ref })
+      } else if (x.kind === 'notiz') {
+        const n = vault.read(x.ref)
+        if (n) vault.write(`teams/${x.toTeam}`, `hinweis-${n.id}`, `---\ntype: learning\nteam: ${x.toTeam}\ntags: [hinweis]\n---\n# Hinweis: ${n.title}\n\nVom ${x.fromTeam}-Team, relevant für dieses Team: ${x.why}\n\nSiehe [[${n.id}]].\n`)
+      }
+      vault.reload()
+    }
+    libraryChanged()
+  })
+  const target = (v: unknown): TeamId | 'shared' | null => (v === 'shared' ? 'shared' : isTeam(v) ? v : null)
+  ipcMain.handle('learn:text', (_e, team: unknown, title: unknown, text: unknown) => {
+    const t = target(team)
+    if (!t || typeof text !== 'string') return 'Bitte Ziel und Text angeben.'
+    return learnFromText(t, typeof title === 'string' && title.trim() ? title.trim().slice(0, 80) : 'Lernmaterial', text, 'eingefügter Text')
+  })
+  ipcMain.handle('learn:file', async (_e, team: unknown) => {
+    const t = target(team)
+    if (!t || !win) return 'Bitte ein Ziel wählen.'
+    const pick = await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: 'Transkript, Video oder Audio', extensions: ['txt', 'srt', 'vtt', 'md', 'mp4', 'mov', 'mkv', 'webm', 'mp3', 'm4a', 'wav'] }] })
+    const file = pick.filePaths[0]
+    if (pick.canceled || !file) return ''
+    const name = basename(file).replace(/\.[^.]+$/, '').slice(0, 80)
+    if (/\.(txt|srt|vtt|md)$/i.test(file)) return learnFromText(t, name, readFileSync(file, 'utf8'), basename(file))
+    learnStatus(`„${name}“: Transkript wird erstellt, das kann einige Minuten dauern …`)
+    try {
+      return learnFromText(t, name, await transcribe(file), basename(file))
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Transkript fehlgeschlagen.'
+      learnStatus(`„${name}“: ${msg}`)
+      return msg
+    }
+  })
+  ipcMain.handle('motion:list', () => library.motion())
+  ipcMain.handle('motion:save', (_e, b: unknown) => {
+    const m = b as { id?: unknown; name?: unknown; nodes?: unknown; edges?: unknown } | null
+    if (m && typeof m.id === 'string' && typeof m.name === 'string' && Array.isArray(m.nodes) && Array.isArray(m.edges)) library.saveMotion(m as Parameters<Library['saveMotion']>[0])
+  })
+  ipcMain.handle('motion:remove', (_e, id: unknown) => {
+    if (typeof id === 'string') library.removeMotion(id)
+  })
+  ipcMain.handle('motion:run', (_e, id: unknown, team: unknown) => {
+    const b = library.motion().find((x) => x.id === id)
+    if (!b || !isTeam(team)) return 'Board nicht gefunden.'
+    const c = connectorsFor(loadSettings(SETTINGS_FILE), team, process.env)
+    if (!c.labels.includes('Bild- und Videogenerierung')) return `Für das ${teamDef(team).name}-Team ist keine Bild- und Videogenerierung verbunden. Richte sie unter Verbindungen ein.`
+    if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
+    const brief = motionBrief(b, (cid) => board.card(cid)?.title ?? null)
+    if ('error' in brief) return brief.error
+    void send(team, brief.text)
+    return ''
+  })
   ipcMain.handle('connectors:list', () => connectorInfos(loadSettings(SETTINGS_FILE)))
   ipcMain.handle('settings:open', () => shell.openPath(SETTINGS_FILE))
 

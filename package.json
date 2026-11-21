@@ -1,6 +1,6 @@
 {
   "name": "baxos",
-  "version": "0.1.0",
+  "version": "0.5.0",
   "description": "BaxOS – agentisches Arbeits-OS",
   "private": true,
   "type": "module",
@@ -10,26 +10,29 @@
     "build": "electron-vite build",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "dist": "electron-vite build && electron-builder"
+    "dist": "electron-vite build && electron-builder --publish never"
   },
   "build": {
     "appId": "de.baxos.app",
     "productName": "BaxOS",
+    "asar": false,
     "files": [
-      "out/**"
-    ],
-    "asarUnpack": [
-      "node_modules/@anthropic-ai/claude-agent-sdk/**"
+      "out/**",
+      "package.json"
     ],
     "mac": {
       "target": "dmg"
     },
     "win": {
       "target": "nsis"
+    },
+    "linux": {
+      "target": "dir"
     }
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.330",
+    "@xyflow/react": "^13.0.2",
     "chokidar": "^6.0.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -46,5 +49,6 @@
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.1"
-  }
+  },
+  "author": "Thomas"
 }

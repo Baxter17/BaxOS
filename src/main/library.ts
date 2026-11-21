@@ -1,0 +1,144 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import type { MotionBoard, Plan, Suggestion, TeamId, Workflow } from '../shared/types'
+
+interface Store {
+  workflows: Workflow[]
+  suggestions: Suggestion[]
+  /** Ablehnungen je Art und Team-Paar. Ab drei kommt diese Art Vorschlag für das Paar nicht mehr. */
+  rejections: Record<string, number>
+  motion: MotionBoard[]
+}
+
+export const MAX_SUGGESTIONS_PER_DAY = 5
+export const MUTE_AFTER = 3
+
+/** Workflows, Vorschläge zwischen Teams und Motion-Boards in einer Datei. */
+export class Library {
+  private s: Store = { workflows: [], suggestions: [], rejections: {}, motion: [] }
+
+  constructor(
+    private readonly file: string,
+    private readonly now: () => Date = () => new Date()
+  ) {
+    if (existsSync(file)) {
+      try {
+        this.s = { ...this.s, ...(JSON.parse(readFileSync(file, 'utf8')) as Partial<Store>) }
+      } catch {
+        // beschädigte Datei: leer starten
+      }
+    }
+  }
+
+  private save(): void {
+    writeFileSync(this.file, JSON.stringify(this.s, null, 2), 'utf8')
+  }
+  private id(): string {
+    return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
+  }
+
+  workflows(): Workflow[] {
+    return [...this.s.workflows].reverse()
+  }
+
+  /** Speichert den Plan einer Aufgabe als team-neutralen Workflow. */
+  saveWorkflow(team: TeamId, name: string, plan: Plan): Workflow {
+    const w: Workflow = { id: this.id(), name: name.trim().slice(0, 80) || 'Workflow', team, auftrag: plan.auftrag, kriterien: plan.kriterien, komplexitaet: plan.komplexitaet, modell: plan.modell, runs: 0, createdAt: this.now().toISOString() }
+    this.s.workflows.push(w)
+    this.save()
+    return w
+  }
+
+  /** Fertiger Plan für einen Lauf: Vorlage plus neue Eingabe. Spart den Planungsschritt. */
+  planFor(id: string, input: string): { workflow: Workflow; plan: Plan } | null {
+    const w = this.s.workflows.find((x) => x.id === id)
+    if (!w) return null
+    w.runs += 1
+    this.save()
+    const extra = input.trim() ? `\n\nEingabe für diesen Lauf:\n${input.trim()}` : ''
+    return { workflow: w, plan: { komplexitaet: w.komplexitaet, modell: w.modell, kriterien: w.kriterien, auftrag: `Wende dieses bewährte Vorgehen an:\n${w.auftrag}${extra}` } }
+  }
+
+  removeWorkflow(id: string): void {
+    this.s.workflows = this.s.workflows.filter((w) => w.id !== id)
+    this.save()
+  }
+
+  suggestions(): Suggestion[] {
+    return [...this.s.suggestions].reverse()
+  }
+
+  private key(s: Pick<Suggestion, 'kind' | 'fromTeam' | 'toTeam'>): string {
+    return `${s.kind}:${s.fromTeam}>${s.toTeam}`
+  }
+
+  /** Legt einen Vorschlag an. null, wenn stummgeschaltet, schon vorhanden oder das Tageslimit erreicht ist. */
+  suggest(item: Omit<Suggestion, 'id' | 'status' | 'at'>): Suggestion | null {
+    if (item.fromTeam === item.toTeam) return null
+    if ((this.s.rejections[this.key(item)] ?? 0) >= MUTE_AFTER) return null
+    if (this.s.suggestions.some((x) => x.kind === item.kind && x.ref === item.ref && x.toTeam === item.toTeam)) return null
+    const day = this.now().toISOString().slice(0, 10)
+    if (this.s.suggestions.filter((x) => x.at.slice(0, 10) === day).length >= MAX_SUGGESTIONS_PER_DAY) return null
+    const full: Suggestion = { ...item, id: this.id(), status: 'offen', at: this.now().toISOString() }
+    this.s.suggestions.push(full)
+    this.save()
+    return full
+  }
+
+  decide(id: string, accept: boolean): Suggestion | null {
+    const x = this.s.suggestions.find((y) => y.id === id)
+    if (!x || x.status !== 'offen') return null
+    x.status = accept ? 'angenommen' : 'abgelehnt'
+    if (!accept) this.s.rejections[this.key(x)] = (this.s.rejections[this.key(x)] ?? 0) + 1
+    this.save()
+    return x
+  }
+
+  motion(): MotionBoard[] {
+    return this.s.motion
+  }
+  saveMotion(board: MotionBoard): void {
+    const i = this.s.motion.findIndex((b) => b.id === board.id)
+    if (i >= 0) this.s.motion[i] = board
+    else this.s.motion.push(board)
+    this.save()
+  }
+  removeMotion(id: string): void {
+    this.s.motion = this.s.motion.filter((b) => b.id !== id)
+    this.save()
+  }
+}
+
+/**
+ * Übersetzt ein Motion-Board in Aufträge: je Generierungs-Knoten die verbundenen Prompts und Referenzen.
+ * Gibt eine Fehlermeldung zurück, wenn dem Board etwas fehlt.
+ */
+export function motionBrief(board: MotionBoard, cardTitle: (id: string) => string | null): { text: string } | { error: string } {
+  const byId = new Map(board.nodes.map((n) => [n.id, n]))
+  const inputs = (id: string, seen = new Set<string>()): string[] => {
+    const out: string[] = []
+    for (const e of board.edges) {
+      if (e.target !== id || seen.has(e.source)) continue
+      seen.add(e.source)
+      out.push(e.source, ...inputs(e.source, seen))
+    }
+    return out
+  }
+  const gens = board.nodes.filter((n) => n.type === 'generierung')
+  if (!gens.length) return { error: 'Das Board hat keinen Generierungs-Knoten.' }
+  const jobs: string[] = []
+  for (const [i, g] of gens.entries()) {
+    const up = inputs(g.id).map((id) => byId.get(id)!).filter(Boolean)
+    const prompts = up.filter((n) => n.type === 'prompt' && n.data.text?.trim()).map((n) => n.data.text!.trim())
+    if (!prompts.length) return { error: `Generierung ${i + 1} hat keinen verbundenen Prompt mit Text.` }
+    const refs = up.filter((n) => n.type === 'referenz' && n.data.cardId).map((n) => `${n.data.cardId} (${cardTitle(n.data.cardId!) ?? 'nicht mehr im Board'})`)
+    const art = g.data.art === 'video' ? `Video${g.data.dauer ? `, ${g.data.dauer} Sekunden` : ''}` : 'Bild'
+    jobs.push([`Generierung ${i + 1}: ${art}${g.data.format ? `, Format ${g.data.format}` : ''}`, `Prompt: ${prompts.join(' ')}`, refs.length ? `Referenz-Karten im Board: ${refs.join(', ')}` : ''].filter(Boolean).join('\n'))
+  }
+  return {
+    text: [
+      `Motion-Board „${board.name}“ ausführen.`,
+      ...jobs,
+      'Vorgehen: Lies die Referenz-Karten mit board_get. Nenne vor jeder Generierung die erwarteten Kosten des Dienstes. Erzeuge dann jedes Ergebnis mit dem verbundenen Generierungsdienst und lege den Link zu jedem Ergebnis mit board_add in der Kategorie Motion ab.'
+    ].join('\n\n')
+  }
+}
