@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
-import { Disclosure, InfoTip, PageHeader, Select, Tip } from './ui'
+import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
 import { ImplementSettings } from './ImplementSettings'
 
 type GroupId = 'noetig' | 'empfohlen' | 'optional'
@@ -938,6 +938,8 @@ function RoleModelsCard(): React.JSX.Element {
   useEffect(load, [load])
   const [budget, setBudget] = useState<'knapp' | 'normal' | 'gross'>('normal')
   useEffect(() => void window.bax.budgetLevel().then(setBudget), [])
+  const [auto, setAuto] = useState(false)
+  useEffect(() => void window.bax.autoApprove().then(setAuto), [])
   return (
     <ConnRow id="modelle" title="Rollen und Modelle" tip="Jede Aufgabe läuft durch dieselben Rollen. Hier legst du fest, welches Claude-Modell welche Rolle übernimmt. Die Voreinstellung passt für fast alles.">
       <div className="secret role-row">
@@ -955,6 +957,13 @@ function RoleModelsCard(): React.JSX.Element {
           ]}
           onChange={(v) => void window.bax.setBudgetLevel(v as 'knapp' | 'normal' | 'gross').then(setBudget)}
         />
+      </div>
+      <div className="secret role-row">
+        <span className="field-label with-tip">
+          <span id="auto-label">Unriskantes automatisch freigeben</span>
+          <InfoTip label="Hinweis zur Automatik" text="BaxOS gibt Test-, Analyse- und Installationsbefehle (zum Beispiel flutter analyze oder npm test) selbst frei und schreibt es in den Chat. Alles andere fragt weiter bei dir nach: andere Befehle, Browser, Kalender, Push und Zusammenführen. Gesperrte Befehle bleiben gesperrt." />
+        </span>
+        <Switch checked={auto} label="Unriskantes automatisch freigeben" onChange={(v) => void window.bax.setAutoApprove(v).then(setAuto)} />
       </div>
       <datalist id="model-aliases">
         {MODEL_ALIASES.map((m) => (

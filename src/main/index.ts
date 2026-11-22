@@ -18,7 +18,7 @@ import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage } from './imports'
-import { agentEnv, persistableReason, projectAllows, TaskGrants } from './policy'
+import { agentEnv, autoApproves, persistableReason, projectAllows, TaskGrants } from './policy'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
@@ -280,6 +280,11 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     const proj = bash ? projectOf(pipeline.task(team)) : null
     const roots = proj ? taskRoots(pipeline.task(team), proj) : null
     if (command && proj && roots && projectAllows(command, proj.allowedCommands, roots)) return reply(true)
+    // Automatik-Modus: Test-, Analyse- und Installationsbefehle gibt BaxOS selbst frei und schreibt es in den Chat.
+    if (command && roots && loadSettings(SETTINGS_FILE).autoApprove === true && autoApproves(command, roots)) {
+      say(team, 'note', 'Master', `Automatisch freigegeben: ${command}`, pipeline.task(team)?.chatId)
+      return reply(true)
+    }
     const persist = !!(command && proj && roots && !persistableReason(command, roots))
     const item = attention.add({
       team,
@@ -644,7 +649,7 @@ async function calendarTool(team: TeamId, method: string, p: Record<string, unkn
     } else return 'Unbekanntes Kalender-Werkzeug.'
     // Immer einzeln freigeben, keine Freigabe für die ganze Aufgabe.
     const approved = await new Promise<boolean>((resolve) => {
-      const item = attention.add({ team, taskId: pipeline.task(team)?.id, kind: 'freigabe', title, detail, actions: [{ id: 'approve', label: 'Freigeben', primary: true }, { id: 'deny', label: 'Ablehnen' }] })
+      const item = attention.add({ team, taskId: pipeline.task(team)?.id, ...(pipeline.task(team)?.chatId ? { chatId: pipeline.task(team)?.chatId } : {}), kind: 'freigabe', title, detail, actions: [{ id: 'approve', label: 'Freigeben', primary: true }, { id: 'deny', label: 'Ablehnen' }] })
       approvals.set(item.id, { team, answer: resolve })
       pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
     })
@@ -688,6 +693,7 @@ function askApproval(team: TeamId, p: Record<string, unknown>, reply: (r: string
   const item = attention.add({
     team,
     taskId: pipeline.task(team)?.id,
+    ...(pipeline.task(team)?.chatId ? { chatId: pipeline.task(team)?.chatId } : {}),
     kind: 'freigabe',
     title: `Freigabe: ${aktion}`,
     detail: `Das ${teamDef(team).name}-Team fragt vor dieser Aktion:\n${inhalt || '(ohne Inhalt)'}`,

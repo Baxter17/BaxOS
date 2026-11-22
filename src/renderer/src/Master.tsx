@@ -40,7 +40,7 @@ export function useAttention(): { items: AttentionItem[] | null; reload: () => v
  * lead: dieser Eintrag trägt die eine pinke Hauptaktion der Ansicht. Alle anderen bleiben neutral,
  * damit die gefüllte Stärke des Akzents selten bleibt (docs/DESIGN.md, „Akzente in drei Stärken“).
  */
-export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { item: AttentionItem; onOpenTeam: (team: TeamId, chatId?: string) => void; compact?: boolean; lead?: boolean }): React.JSX.Element {
+export function AttentionCard({ item, onOpenTeam, compact, lead = false, inChat = false }: { item: AttentionItem; onOpenTeam: (team: TeamId, chatId?: string) => void; compact?: boolean; lead?: boolean; inChat?: boolean }): React.JSX.Element {
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState('')
   // „Ändern“ bei einem Entwurf: kurze Anweisung an das Team.
@@ -107,11 +107,13 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
             </button>
           ))}
         </div>
-        <div className="card-meta">
-        <button className="btn ghost compact" onClick={() => onOpenTeam(item.team, item.chatId)}>
-          {unassigned ? 'Zum Chat' : `Zum ${teamName(item.team)}-Chat`}
-        </button>
-        </div>
+        {!inChat && (
+          <div className="card-meta">
+            <button className="btn ghost compact" onClick={() => onOpenTeam(item.team, item.chatId)}>
+              {unassigned ? 'Zum Chat' : `Zum ${teamName(item.team)}-Chat`}
+            </button>
+          </div>
+        )}
       </div>
       {change !== null && (
         <form
@@ -265,5 +267,21 @@ function FullDetail({ text }: { text: string }): React.JSX.Element {
         </Disclosure>
       )}
     </>
+  )
+}
+
+/** Offene Entscheidungen dieses Chats, direkt über dem Eingabefeld. Dieselben Karten und Aktionen wie im Master. */
+export function ChatApprovals({ team, chatId }: { team: TeamId; chatId?: string }): React.JSX.Element | null {
+  const { items } = useAttention()
+  const mine = (items ?? []).filter(
+    (i) => !i.resolved && i.kind !== 'fehler' && i.kind !== 'neustart' && !i.actions.some((a) => a.id.startsWith('team:')) && (i.chatId ? i.chatId === chatId : i.team === team)
+  )
+  if (!mine.length) return null
+  return (
+    <div className="chat-approvals" role="region" aria-label="Wartet auf deine Entscheidung">
+      {mine.map((i, k) => (
+        <AttentionCard key={i.id} item={i} onOpenTeam={() => undefined} compact inChat lead={k === 0} />
+      ))}
+    </div>
   )
 }

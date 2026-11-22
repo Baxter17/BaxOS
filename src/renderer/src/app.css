@@ -517,3 +517,6 @@ p.studio-note { text-align: center; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* Offene Entscheidungen im Chat, über dem Eingabefeld */
+.chat-approvals { display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; }

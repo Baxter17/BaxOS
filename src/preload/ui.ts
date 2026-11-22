@@ -14,6 +14,8 @@ export const uiApi: UiApi = {
   setRoleModel: (role, model) => ipcRenderer.invoke('models:set', role, model),
   budgetLevel: () => ipcRenderer.invoke('settings:budget'),
   setBudgetLevel: (level) => ipcRenderer.invoke('settings:setBudget', level),
+  autoApprove: () => ipcRenderer.invoke('settings:autoApprove'),
+  setAutoApprove: (on) => ipcRenderer.invoke('settings:setAutoApprove', on),
   userName: () => ipcRenderer.invoke('settings:name'),
   setUserName: (name) => ipcRenderer.invoke('settings:setName', name)
 }

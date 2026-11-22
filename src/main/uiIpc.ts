@@ -91,6 +91,15 @@ export function registerUi(deps: UiDeps): void {
     saveSettings(settingsFile, st)
     return clean
   })
+  // Automatisch freigeben: nur Unriskantes, die Regeln dafür stehen in policy.ts (autoApproves).
+  ipcMain.handle('settings:autoApprove', () => loadSettings(settingsFile).autoApprove === true)
+  ipcMain.handle('settings:setAutoApprove', (_e, on: unknown) => {
+    const st = loadSettings(settingsFile)
+    if (on === true) st.autoApprove = true
+    else delete st.autoApprove
+    saveSettings(settingsFile, st)
+    return st.autoApprove === true
+  })
   // Wie BaxOS dich nennt: die eine Einstellung der Oberfläche in settings.json.
   ipcMain.handle('settings:name', () => loadSettings(settingsFile).name ?? '')
   ipcMain.handle('settings:setName', (_e, name: unknown) => {

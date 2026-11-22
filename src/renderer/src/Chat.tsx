@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
+import { ChatApprovals } from './Master'
 import { AutoTextarea, CARD_KIND, Dialog, Disclosure, fmt, IconButton, InfoTip, listDate, Menu, PageHeader, STATUS_LABEL, TeamTile, Tip, useMedia, useOutside } from './ui'
 import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
 import { splitSummary } from '../../shared/facts'
@@ -367,6 +368,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
               </ul>
             </section>
           )}
+          <ChatApprovals team={team.id} chatId={chatId} />
           <Composer
             team={team}
             inputRef={input}

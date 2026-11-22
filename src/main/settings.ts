@@ -28,6 +28,8 @@ export interface Settings {
   name?: string
   /** Budget je Aufgabe: knapp (halb), normal, großzügig (dreifach). */
   budget?: BudgetLevel
+  /** Unriskante Rückfragen (Test-, Analyse- und Installationsbefehle) gibt BaxOS selbst frei. */
+  autoApprove?: boolean
 }
 
 export type BudgetLevel = 'knapp' | 'normal' | 'gross'
@@ -104,7 +106,7 @@ export function loadSettings(file: string): Settings {
   const accounts = Object.fromEntries(ACCOUNT_IDS.map((id) => [id, { ...DEFAULT_SETTINGS.accounts[id], ...stored.accounts?.[id], label: DEFAULT_SETTINGS.accounts[id].label }])) as Settings['accounts']
   const projects = Array.isArray(stored.projects) ? stored.projects.filter((p) => p && typeof p.id === 'string' && typeof p.path === 'string' && Array.isArray(p.teams)) : []
   const name = cleanName(stored.name)
-  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}), ...(budgetLevel(stored.budget) !== 'normal' ? { budget: budgetLevel(stored.budget) } : {}) }
+  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}), ...(budgetLevel(stored.budget) !== 'normal' ? { budget: budgetLevel(stored.budget) } : {}), ...(stored.autoApprove === true ? { autoApprove: true } : {}) }
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
   for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.

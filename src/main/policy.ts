@@ -722,6 +722,15 @@ export function persistableReason(command: string, roots: Roots): string {
 }
 
 /**
+ * true, wenn BaxOS einen nachgefragten Befehl im Automatik-Modus selbst freigeben darf: nur exakt die
+ * Befehle, die auch „dauerhaft erlaubbar“ sind (Test, Analyse, Installation aus der Projektdatei), und nur,
+ * wenn bashVerdict sie nicht sperrt. Alles andere bleibt eine Frage an Thomas.
+ */
+export function autoApproves(command: string, roots: Roots): boolean {
+  return !persistableReason(command, roots) && bashVerdict(command, roots).verdict === 'ask'
+}
+
+/**
  * true, wenn ein nachgefragter Befehl dauerhaft erlaubt ist: exakt gleicher Text in der Liste des
  * Projekts, der Befehl ist weiterhin dauerhaft erlaubbar und bashVerdict sperrt ihn nicht.
  */
