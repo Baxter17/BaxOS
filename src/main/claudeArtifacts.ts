@@ -82,6 +82,7 @@ export const standalonePage = (s: Snapshot): string =>
 export interface Link {
   artifactId: string
   elementId?: string
+  elementIds?: string[]
   chatUrl: string
   at: string
 }
