@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Background, Controls, NodeResizer, ReactFlow, type Node, type NodeChangeset, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
+import { Background, Controls, NodeResizer, ReactFlow, SelectionMode, type Node, type NodeChangeset, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
 import { MessageSquarePlus, MousePointer2, Palette, Plus, Redo2, Undo2 } from 'lucide-react'
 import type { Card, TeamId } from '../../shared/types'
@@ -27,8 +27,22 @@ interface Step {
   before: Snap
   after: Snap
   label: string
-  /** Eingefügtes Element: Rückgängig entfernt es wieder. */
-  created?: boolean
+  /** Hinzugefügte oder gelöschte Elemente (Einfügen, Duplizieren, Entf) und Zustandswechsel. */
+  items?: Saved[]
+  /** true: Vorwärts ist das Hinzufügen, false: Vorwärts ist das Löschen. */
+  add?: boolean
+  states?: { id: string; from: ElementSummary['state']; to: ElementSummary['state'] }[]
+}
+interface Saved {
+  id: string
+  name: string
+  html: string
+  css: string
+  w: number
+  h: number
+  x: number
+  y: number
+  state: ElementSummary['state']
 }
 
 export interface Pick {
@@ -228,53 +242,117 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
     },
     [st]
   )
+  const snapshot = async (ids: string[]): Promise<Saved[]> => {
+    const out: Saved[] = []
+    for (const id of ids) {
+      const e = await window.bax.canvasElement(id)
+      if (!e) continue
+      const v = e.versions[e.versions.length - 1]
+      out.push({ id: e.id, name: e.name, html: v.html, css: v.css, w: v.w, h: v.h, x: e.x, y: e.y, state: e.state })
+    }
+    return out
+  }
+  /** Legt Elemente neu an (neue Kennungen) und trägt sie in die Einträge ein. */
+  const addSaved = async (items: Saved[], dx = 0, dy = 0): Promise<string[]> => {
+    const made: string[] = []
+    for (const it of items) {
+      const r = await window.bax.canvasAdd(pageId, { name: it.name, html: it.html, css: it.css, w: it.w, h: it.h, x: it.x + dx, y: it.y + dy })
+      if (typeof r === 'string') {
+        setHint(r)
+        continue
+      }
+      it.id = r.id
+      it.x += dx
+      it.y += dy
+      if (it.state !== 'entwurf') await window.bax.canvasUpdate(r.id, { state: it.state })
+      made.push(r.id)
+    }
+    return made
+  }
+  const removeSaved = async (items: Saved[]): Promise<void> => {
+    for (const it of items) await window.bax.canvasRemove(it.id)
+  }
+  const record = (s: Step): void => {
+    undo.current.push(s)
+    undo.current = undo.current.slice(-50)
+    redo.current = []
+    bump((n) => n + 1)
+  }
   const step = async (from: React.MutableRefObject<Step[]>, to: React.MutableRefObject<Step[]>, back: boolean): Promise<void> => {
     const s = from.current.pop()
     if (!s) return
-    if (s.created) {
-      if (back) {
-        await window.bax.canvasRemove(s.id)
+    if (s.items) {
+      const adding = s.add ? !back : back
+      if (adding) setSelected(await addSaved(s.items))
+      else {
+        await removeSaved(s.items)
         setSelected([])
-        setHint(`Rückgängig: ${s.label}`)
       }
-      bump((n) => n + 1)
-      return
+    } else if (s.states) {
+      for (const c of s.states) await window.bax.canvasUpdate(c.id, { state: back ? c.from : c.to })
+    } else {
+      await window.bax.canvasUpdate(s.id, { ...(back ? s.before : s.after), label: back ? 'Rückgängig' : 'Wiederholt' })
     }
-    const target = back ? s.before : s.after
-    await window.bax.canvasUpdate(s.id, { ...target, label: back ? 'Rückgängig' : 'Wiederholt' })
     to.current.push(s)
     bump((n) => n + 1)
     setHint(`${back ? 'Rückgängig' : 'Wiederholt'}: ${s.label}`)
   }
+  const none: Snap = { html: '', css: '', w: 0, h: 0 }
 
-  // Tastenkürzel wie in Figma: Strg+Z, Strg+Y / Strg+Umschalt+Z, Strg+C, Strg+X, Strg+V, Strg+D. In Eingabefeldern bleibt es beim normalen Verhalten.
-  const clip = useRef<string[]>([])
+  // Aktionen für die Auswahl: gelten für ein Element genauso wie für viele.
+  const clip = useRef<Saved[]>([])
+  const mouse = useRef<{ x: number; y: number } | null>(null)
+  const pasteItems = async (items: Saved[], atMouse: boolean): Promise<void> => {
+    if (!items.length || !pageId) return
+    const copies = items.map((x) => ({ ...x }))
+    let dx = 48
+    let dy = 48
+    const m = mouse.current
+    if (atMouse && m && flow.current) {
+      // Die Kopien landen mit ihrer linken oberen Ecke an der Maus.
+      const p = flow.current.screenToFlowPosition({ x: m.x, y: m.y })
+      dx = Math.round(p.x - Math.min(...copies.map((c) => c.x)))
+      dy = Math.round(p.y - Math.min(...copies.map((c) => c.y)))
+    }
+    const made = await addSaved(copies, dx, dy)
+    if (!made.length) return
+    setSelected(made)
+    record({ id: made[0], before: none, after: none, label: made.length === 1 ? 'Element eingefügt' : `${made.length} Elemente eingefügt`, items: copies, add: true })
+  }
+  const copySelected = async (): Promise<void> => {
+    clip.current = await snapshot(selected)
+    setHint(`${clip.current.length === 1 ? 'Element' : `${clip.current.length} Elemente`} kopiert. Strg+V fügt es an der Maus ein.`)
+  }
+  const deleteSelected = async (): Promise<void> => {
+    const items = await snapshot(selected)
+    if (!items.length) return
+    await removeSaved(items)
+    setSelected([])
+    setEntered(null)
+    record({ id: items[0].id, before: none, after: none, label: items.length === 1 ? 'Element gelöscht' : `${items.length} Elemente gelöscht`, items, add: false })
+    setHint(`${items.length === 1 ? 'Element' : `${items.length} Elemente`} gelöscht. Strg+Z holt es zurück.`)
+  }
+  const approveSelected = async (): Promise<void> => {
+    const states = onPage.filter((x) => selected.includes(x.id) && x.state === 'entwurf').map((x) => ({ id: x.id, from: x.state, to: 'freigegeben' as const }))
+    if (!states.length) return setHint('Alles Gewählte ist schon freigegeben.')
+    for (const c of states) await window.bax.canvasUpdate(c.id, { state: c.to })
+    record({ id: states[0].id, before: none, after: none, label: states.length === 1 ? 'Element freigegeben' : `${states.length} Elemente freigegeben`, states })
+    setHint(`${states.length === 1 ? 'Element' : `${states.length} Elemente`} freigegeben.`)
+  }
+
+  // Tastenkürzel wie in Figma. In Eingabefeldern bleibt es beim normalen Verhalten.
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined)
   keys.current = (e) => {
-    if (!(e.ctrlKey || e.metaKey) || e.altKey || showSystem) return
+    if (showSystem || e.altKey) return
     const t = e.target as HTMLElement | null
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
-    const k = e.key.toLowerCase()
-    const paste = async (ids: string[]): Promise<void> => {
-      const made: string[] = []
-      for (const id of ids) {
-        const src = await window.bax.canvasElement(id)
-        if (!src || !pageId) continue
-        const v = src.versions[src.versions.length - 1]
-        const r = await window.bax.canvasAdd(pageId, { name: `${src.name.replace(/ · Kopie$/, '')} · Kopie`.slice(0, 80), html: v.html, css: v.css, w: v.w, h: v.h, x: src.x + 48, y: src.y + 48 })
-        if (typeof r === 'string') setHint(r)
-        else {
-          made.push(r.id)
-          undo.current.push({ id: r.id, before: { html: '', css: '', w: 0, h: 0 }, after: { html: '', css: '', w: 0, h: 0 }, label: 'Element eingefügt', created: true })
-          undo.current = undo.current.slice(-50)
-          redo.current = []
-        }
-      }
-      if (made.length) {
-        setSelected(made)
-        bump((n) => n + 1)
-      }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && !(e.ctrlKey || e.metaKey) && selected.length && !entered) {
+      e.preventDefault()
+      void deleteSelected()
+      return
     }
+    if (!(e.ctrlKey || e.metaKey)) return
+    const k = e.key.toLowerCase()
     if (k === 'z' && !e.shiftKey) {
       e.preventDefault()
       void step(undo, redo, true)
@@ -283,17 +361,22 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
       void step(redo, undo, false)
     } else if (k === 'c' && selected.length) {
       e.preventDefault()
-      clip.current = [...selected]
-      setHint(`${selected.length === 1 ? 'Element' : `${selected.length} Elemente`} kopiert. Strg+V fügt ein.`)
+      void copySelected()
+    } else if (k === 'x' && selected.length) {
+      e.preventDefault()
+      void copySelected().then(deleteSelected)
     } else if (k === 'v' && clip.current.length) {
       e.preventDefault()
-      void paste(clip.current)
+      void pasteItems(clip.current, true)
     } else if (k === 'd' && selected.length) {
       e.preventDefault()
-      void paste(selected)
+      void snapshot(selected).then((items) => pasteItems(items, false))
     } else if (k === 'a') {
       e.preventDefault()
       setSelected(onPage.map((x) => x.id))
+    } else if (k === '0') {
+      e.preventDefault()
+      flow.current?.fitView({ padding: 0.1, maxZoom: 1, duration: 200 })
     }
   }
   useEffect(() => {
@@ -426,7 +509,7 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
         <div className="group">
           <IconButton icon={Undo2} label="Rückgängig" onClick={() => void step(undo, redo, true)} disabled={!undo.current.length || showSystem} />
           <IconButton icon={Redo2} label="Wiederholen" onClick={() => void step(redo, undo, false)} disabled={!redo.current.length || showSystem} />
-          <InfoTip label="So geht der Canvas" text="Ein Klick wählt ein Element: Ziehen verschiebt, die Ecken ändern die Größe. Ein Doppelklick geht hinein, dann wählt ein Klick einen Teil zum Anpassen. Esc, „Fertig“ oder ein Klick daneben geht wieder heraus. Mit dem Mausrad zoomst du, der Knopf links unten zeigt alles." />
+          <InfoTip label="So geht der Canvas" text="Auf freier Fläche ziehen (oder Umschalt+Klick) wählt mehrere Elemente, dann geht Alle freigeben, Duplizieren und Entf. Ein Klick wählt ein Element: Ziehen verschiebt, die Ecken ändern die Größe. Ein Doppelklick geht hinein, dann wählt ein Klick einen Teil zum Anpassen. Esc, „Fertig“ oder ein Klick daneben geht wieder heraus. Mit dem Mausrad zoomst du, der Knopf links unten zeigt alles." />
         </div>
         <span className="grow" />
         <button
@@ -461,6 +544,7 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
         <div className="cv-main">
           <div
             className="cv-stage"
+            onMouseMove={(m) => (mouse.current = { x: m.clientX, y: m.clientY })}
             onKeyDown={(k) => {
               // Enter auf einem Element öffnet das Seitenfeld, Esc hebt die Auswahl auf.
               const node = (k.target as HTMLElement).closest?.('.react-flow__node') as HTMLElement | null
@@ -471,6 +555,23 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
               }
             }}
           >
+            {selected.length > 1 && (
+              <div className="cv-bulk" role="toolbar" aria-label="Auswahl bearbeiten">
+                <span className="cv-bulk-count">{selected.length} ausgewählt</span>
+                <button type="button" className="btn compact" onClick={() => void approveSelected()}>
+                  Alle freigeben
+                </button>
+                <button type="button" className="btn compact" onClick={() => void snapshot(selected).then((items) => pasteItems(items, false))}>
+                  Duplizieren
+                </button>
+                <button type="button" className="btn danger compact" onClick={() => void deleteSelected()}>
+                  Alle löschen
+                </button>
+                <button type="button" className="btn ghost compact" onClick={() => setSelected([])}>
+                  Aufheben
+                </button>
+              </div>
+            )}
             {st && onPage.length === 0 && (
               <div className="cv-empty panel">
                 <p>Die Seite ist leer.</p>
@@ -498,8 +599,12 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
               minZoom={0.02}
               maxZoom={2}
               deleteKeyCode={null}
-              selectionKeyCode="Shift"
-              multiSelectionKeyCode={['Meta', 'Control']}
+              selectionOnDrag
+              panOnDrag={[1, 2]}
+              panActivationKeyCode="Space"
+              selectionMode={SelectionMode.Partial}
+              selectionKeyCode={null}
+              multiSelectionKeyCode={['Meta', 'Control', 'Shift']}
               proOptions={{ hideAttribution: true }}
               nodesConnectable={false}
             >
