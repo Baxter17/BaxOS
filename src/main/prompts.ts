@@ -19,6 +19,7 @@ export function orchestratorSystem(team: TeamDef): string {
     '- auftrag: präziser Arbeitsauftrag in höchstens 120 Wörtern, mit allem, was der Agent wissen muss. Nenne passende Notiz-IDs aus dem Gedächtnis-Index.',
     '- Nennt Thomas einen Skill des Teams mit /name (zum Beispiel /fehler-untersuchen), ist dieser Skill für diese Aufgabe verbindlich. Nenne ihn im auftrag ausdrücklich mit Namen, damit der Agent ihn zuerst liest und befolgt.',
     '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.',
+    '- Stehen Bausteine der Marke in der Aufgabe, nenne die passenden mit ID im auftrag, Standard-Bausteine immer. Der Agent liest sie mit baustein_get.',
     '- kritiker: nur bei komplexitaet "L", zwei bis drei verschiedene Blickwinkel, aus denen Kritiker das Ergebnis streng prüfen (zum Beispiel „Sicherheit“, „Nutzen für Thomas“). Sonst null.',
     team.id === 'baxos' ? BAXOS_PLAN_RULE : ''
   ]
@@ -69,6 +70,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     p ? '- Referenzen findest du mit board_search und board_get.' : '',
     '- Ergebnisse, die Thomas ansehen oder weiterverwenden soll (Entwürfe, HTML-Seiten, längere Texte), speicherst du mit artifact_save und nennst in der Antwort nur Titel und Kernaussage. Überarbeitungen gehen mit artifact_update in dasselbe Artifact.',
     '- Verlangt der Auftrag Bilder, erzeugst du sie mit image_generate (höchstens 4 pro Aufruf) und nennst in der Antwort die Karten-IDs.',
+    '- Die Marke hat Bausteine im Board (Erzähler-Figur, wiederkehrende Bewegungen, Stil, Vorlagen). Benutze sie, wenn sie passen, statt Neues zu erfinden: Einzelheiten mit baustein_get, für Bilder image_generate mit bausteine.',
     connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort brauchen die Freigabe von Thomas und können abgelehnt werden.` : '',
     accounts.length
       ? [
@@ -168,16 +170,18 @@ export function slashNames(text: string): string[] {
 }
 
 /**
- * Aufgabentext für die Pipeline: der Text von Thomas, dazu die angehängten Board-Karten
- * und die mit /name gewählten Skills des Teams, damit Fable und der Agent sie sicher sehen.
+ * Aufgabentext für die Pipeline: der Text von Thomas, dazu die angehängten Board-Karten,
+ * die mit /name gewählten Skills des Teams und die Bausteine der Marke (blockBrief), damit Fable und der Agent sie sicher sehen.
  */
-export function taskText(text: string, cards: { id: string; title: string }[], skills: { slug: string; name: string }[]): string {
+export function taskText(text: string, cards: { id: string; title: string }[], skills: { slug: string; name: string }[], blocks = ''): string {
   const named = slashNames(text)
   const chosen = named.map((n) => skills.find((s) => s.slug === n)).filter((s): s is { slug: string; name: string } => !!s)
   return [
     text,
     cards.length ? `Referenz-Karten im Board: ${cards.map((c) => `${c.id} (${c.title || 'ohne Titel'})`).join(', ')}. Lies sie mit board_get.` : '',
-    chosen.length ? `Verbindliche Skills für diese Aufgabe: ${chosen.map((s) => `${s.name} (/${s.slug})`).join(', ')}.` : ''
+    chosen.length ? `Verbindliche Skills für diese Aufgabe: ${chosen.map((s) => `${s.name} (/${s.slug})`).join(', ')}.` : '',
+    // Liste der Bausteine (blockBrief), nur Name, Art, wofür. Steht hier und nicht im Systemprompt, damit der Cache greift.
+    blocks
   ]
     .filter(Boolean)
     .join('\n\n')

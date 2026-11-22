@@ -116,6 +116,8 @@ export interface Task {
   missing?: string[]
   /** Entstandene Artifacts und Bilder (Karten im Board). */
   outputs?: TaskOutput[]
+  /** Bausteine der Marke, die die Aufgabe benutzt hat (baustein_get oder image_generate mit Baustein). */
+  blocksUsed?: { id: string; name: string }[]
 }
 
 /** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
@@ -174,7 +176,7 @@ export type Category = (typeof CATEGORIES)[number]
 
 export interface Card {
   id: string
-  kind: 'image' | 'url' | 'text' | 'artifact'
+  kind: 'image' | 'url' | 'text' | 'artifact' | 'video' | 'model'
   title: string
   note: string
   category: Category
@@ -190,6 +192,42 @@ export interface Card {
   review: boolean
   createdAt: string
   archived?: boolean
+  /** Herkunft eines Links: x, reddit, pinterest, mobbin oder der Seitenname. */
+  origin?: string
+  /** Vorschaubild im Asset-Ordner (Video, 3D-Modell, Link). */
+  poster?: string
+  /** Breite durch Höhe, für das Raster in Originalproportion. */
+  ratio?: number
+  /** true = liegt im Eingang und wartet aufs Einordnen. */
+  inbox?: boolean
+  /** Bewegtes Bild (GIF, animiertes WebP): spielt nur beim Überfahren. */
+  animated?: boolean
+  /** Dateigröße in Bytes (Video, 3D-Modell). */
+  size?: number
+}
+
+export const BLOCK_KINDS = ['figur', 'bewegung', 'stil', 'vorlage'] as const
+export type BlockKind = (typeof BLOCK_KINDS)[number]
+
+/** Wiederverwendbarer Baustein der Marke aus Karten des Boards (Erzähler-Figur, Bewegung, Stil, Vorlage). */
+export interface Block {
+  id: string
+  name: string
+  kind: BlockKind
+  /** Ein Satz: wofür. */
+  purpose: string
+  /** Ein Satz: so verwenden. */
+  usage: string
+  /** Längere Beschreibung, beim Stil etwa Bildsprache, Farben, Schrift, was vermeiden. */
+  details: string
+  cards: string[]
+  teams: TeamId[] | 'alle'
+  /** Wird bei passenden Aufgaben immer mitgegeben. */
+  standard: boolean
+  /** Vorschlag eines Teams, den Thomas noch bestätigt. */
+  draft?: boolean
+  createdAt: string
+  updatedAt: string
 }
 
 export type ArtifactKind = 'html' | 'markdown' | 'text'
@@ -269,10 +307,10 @@ export interface Suggestion {
 
 export interface MotionNode {
   id: string
-  type: 'referenz' | 'prompt' | 'generierung' | 'ergebnis'
+  type: 'referenz' | 'prompt' | 'generierung' | 'ergebnis' | 'baustein'
   x: number
   y: number
-  data: { cardId?: string; label?: string; text?: string; art?: 'bild' | 'video'; format?: string; dauer?: number }
+  data: { cardId?: string; blockId?: string; label?: string; text?: string; art?: 'bild' | 'video'; format?: string; dauer?: number }
 }
 
 export interface MotionBoard {
@@ -425,6 +463,8 @@ export interface ImageJob {
   error?: string
   cards: { id: string; asset: string }[]
   at: string
+  /** Bausteine, die als Vorlage mitgingen. */
+  blocks?: { id: string; name: string }[]
 }
 
 export interface ImageStatus {
@@ -539,7 +579,7 @@ export interface BaxApi extends UiApi {
   markChat(url: string, title: string, color: MarkColor): Promise<ChatMark | null>
   unmarkChat(id: string): Promise<void>
   addChatRef(ref: { url: string; title: string; text?: string; color?: MarkColor }): Promise<Card | null>
-  generateImages(req: { prompt: string; ratio: Ratio; count: number; refCards: string[]; category: Category }): Promise<string>
+  generateImages(req: { prompt: string; ratio: Ratio; count: number; refCards: string[]; category: Category; blocks?: string[] }): Promise<string>
   onImagesChanged(cb: () => void): () => void
   openSettings(): Promise<void>
   cards(query: string, category: string): Promise<Card[]>
@@ -548,6 +588,19 @@ export interface BaxApi extends UiApi {
   addImage(name: string, data: ArrayBuffer, source: Card['source']): Promise<Card | null>
   updateCard(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags'>>): Promise<void>
   removeCard(id: string): Promise<void>
+  /** Video, 3D-Modell oder Bild; die Art erkennt BaxOS am Inhalt. Gibt die Karte oder einen Fehlersatz zurück. */
+  addFile(name: string, data: ArrayBuffer, source: Card['source'], extra?: { poster?: ArrayBuffer; ratio?: number }): Promise<Card | string>
+  /** Eigenes Vorschaubild für Video, 3D-Modell oder Link. */
+  setPoster(id: string, data: ArrayBuffer): Promise<Card | string>
+  /** Mehrere Karten auf einmal: einordnen, in die Sammlung übernehmen oder verwerfen. */
+  triageCards(ids: string[], action: 'keep' | 'discard', category?: Category): Promise<void>
+  blocks(): Promise<Block[]>
+  saveBlock(block: Partial<Block> & { name: string; kind: BlockKind }): Promise<Block | string>
+  removeBlock(id: string): Promise<void>
+  /** 3D-Datei einer Karte öffnen: in Blender (oder dem Standardprogramm) oder im Ordner zeigen. Fehlersatz oder ''. */
+  openModel(id: string, how: 'open' | 'folder'): Promise<string>
+  /** Womit „Öffnen“ eine 3D-Datei öffnet. */
+  modelOpener(): Promise<'blender' | 'standard'>
   artifact(id: string, version?: number): Promise<ArtifactView | null>
   onBoardChanged(cb: (openedCardId?: string) => void): () => void
   skills(): Promise<SkillInfo[]>

@@ -201,7 +201,7 @@ export class Library {
  * Übersetzt ein Motion-Board in Aufträge: je Generierungs-Knoten die verbundenen Prompts und Referenzen.
  * Gibt eine Fehlermeldung zurück, wenn dem Board etwas fehlt.
  */
-export function motionBrief(board: MotionBoard, cardTitle: (id: string) => string | null): { text: string } | { error: string } {
+export function motionBrief(board: MotionBoard, cardTitle: (id: string) => string | null, block: (id: string) => { id: string; name: string; kind: string; usage: string } | null = () => null): { text: string } | { error: string } {
   const byId = new Map(board.nodes.map((n) => [n.id, n]))
   const inputs = (id: string, seen = new Set<string>()): string[] => {
     const out: string[] = []
@@ -220,14 +220,18 @@ export function motionBrief(board: MotionBoard, cardTitle: (id: string) => strin
     const prompts = up.filter((n) => n.type === 'prompt' && n.data.text?.trim()).map((n) => n.data.text!.trim())
     if (!prompts.length) return { error: `Generierung ${i + 1} hat keinen verbundenen Prompt mit Text.` }
     const refs = up.filter((n) => n.type === 'referenz' && n.data.cardId).map((n) => `${n.data.cardId} (${cardTitle(n.data.cardId!) ?? 'nicht mehr im Board'})`)
+    const blocks = up.filter((n) => n.type === 'baustein' && n.data.blockId).map((n) => {
+      const b = block(n.data.blockId!)
+      return b ? `${b.id} (${b.name}, ${b.kind}${b.usage ? `: ${b.usage}` : ''})` : `${n.data.blockId} (nicht mehr im Board)`
+    })
     const art = g.data.art === 'video' ? `Video${g.data.dauer ? `, ${g.data.dauer} Sekunden` : ''}` : 'Bild'
-    jobs.push([`Generierung ${i + 1}: ${art}${g.data.format ? `, Format ${g.data.format}` : ''}`, `Prompt: ${prompts.join(' ')}`, refs.length ? `Referenz-Karten im Board: ${refs.join(', ')}` : ''].filter(Boolean).join('\n'))
+    jobs.push([`Generierung ${i + 1}: ${art}${g.data.format ? `, Format ${g.data.format}` : ''}`, `Prompt: ${prompts.join(' ')}`, refs.length ? `Referenz-Karten im Board: ${refs.join(', ')}` : '', blocks.length ? `Bausteine der Marke: ${blocks.join(', ')}` : ''].filter(Boolean).join('\n'))
   }
   return {
     text: [
       `Motion-Board „${board.name}“ ausführen.`,
       ...jobs,
-      'Vorgehen: Lies die Referenz-Karten mit board_get. Nenne vor jeder Generierung die erwarteten Kosten des Dienstes. Erzeuge dann jedes Ergebnis mit dem verbundenen Generierungsdienst und lege den Link zu jedem Ergebnis mit board_add in der Kategorie Motion ab.'
+      'Vorgehen: Lies die Referenz-Karten mit board_get und die Bausteine mit baustein_get, ihre Figur, Bewegung und ihr Stil gelten für das Ergebnis. Nenne vor jeder Generierung die erwarteten Kosten des Dienstes. Erzeuge dann jedes Ergebnis mit dem verbundenen Generierungsdienst und lege den Link zu jedem Ergebnis mit board_add in der Kategorie Motion ab.'
     ].join('\n\n')
   }
 }

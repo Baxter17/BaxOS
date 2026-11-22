@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isObject, readJson, writeFileAtomic, writeJson } from './store'
-import { CATEGORIES, type Artifact, type ArtifactKind, type ArtifactView, type Card, type Category, type TeamId } from '../shared/types'
+import { CATEGORIES, type Artifact, type ArtifactKind, type ArtifactView, type Block, type Card, type Category, type TeamId } from '../shared/types'
+import { BLOCK_LABEL, blockDetail, blocksFor, isBlockKind, normalizeBlock } from './blocks'
+import { checkMedia, imageSize, isAnimated, linkOrigin, ratioOf, sniffMedia, type MediaKind } from './media'
 
-const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif'])
+/** Was Thomas selbst sammelt, landet zuerst im Eingang. */
+const INBOX_SOURCES = new Set<Card['source']>(['drop', 'paste', 'url'])
 const ARTIFACT_EXT: Record<ArtifactKind, string> = { html: 'html', markdown: 'md', text: 'txt' }
 export const ASSET_NAME = /^[a-f0-9]{16}\.[a-z0-9]{2,5}$/
 
@@ -16,6 +19,8 @@ const cleanTags = (tags: unknown): string[] =>
 interface Store {
   cards: Card[]
   artifacts: Artifact[]
+  /** Fehlt in Board-Dateien vor Version 0.13. */
+  blocks?: Block[]
 }
 
 /**
@@ -33,6 +38,9 @@ export class Board {
     mkdirSync(this.assets, { recursive: true })
     // Beschädigte Datei: wird gesichert, leer starten, die Assets bleiben liegen.
     this.store = readJson<Store>(this.file, this.store, { valid: (v): v is Store => isObject(v) && Array.isArray(v.cards) && Array.isArray(v.artifacts) })
+    // Ältere Dateien kennen keine Bausteine; Unlesbares an dieser Stelle wird verworfen, die Karten bleiben.
+    if (this.store.blocks !== undefined && !Array.isArray(this.store.blocks)) delete this.store.blocks
+    if (this.store.blocks) this.store.blocks = this.store.blocks.filter((b) => isObject(b) && typeof b.id === 'string' && typeof b.name === 'string' && isBlockKind(b.kind) && Array.isArray(b.cards))
   }
 
   private save(): void {
@@ -62,7 +70,7 @@ export class Board {
     return this.store.cards
       .filter((c) => !c.archived && (!category || (category === 'Zu prüfen' ? c.review : c.category === category)))
       .filter((c) => {
-        const hay = `${c.title} ${c.note} ${c.tags.join(' ')} ${c.text ?? ''} ${c.url ?? ''}`.toLowerCase()
+        const hay = `${c.title} ${c.note} ${c.tags.join(' ')} ${c.text ?? ''} ${c.url ?? ''} ${c.origin ?? ''}`.toLowerCase()
         return terms.every((t) => hay.includes(t))
       })
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
@@ -87,18 +95,139 @@ export class Board {
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
     const existing = this.store.cards.find((c) => !c.archived && c.url === u.href)
     if (existing) return existing
-    return this.add({ kind: 'url', title: opts.title?.trim().slice(0, 120) || u.hostname + (u.pathname.length > 1 ? u.pathname : ''), note: '', url: u.href, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category })
+    const origin = linkOrigin(u.href)
+    return this.add({ kind: 'url', title: opts.title?.trim().slice(0, 120) || u.hostname + (u.pathname.length > 1 ? u.pathname : ''), note: '', url: u.href, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category, ...(origin ? { origin } : {}), ...(INBOX_SOURCES.has(source) ? { inbox: true } : {}) })
   }
 
   /** Nimmt gängige Bildformate an. Dasselbe Bild ergibt keine zweite Karte. */
   addImage(name: string, data: Buffer, source: Card['source'], opts: { title?: string; note?: string; category?: Category; tags?: string[]; team?: TeamId } = {}): Card | null {
-    const ext = (name.split('.').pop() ?? '').toLowerCase()
-    if (!IMAGE_EXT.has(ext) || data.length === 0) return null
-    const asset = this.putAsset(data, ext)
+    const r = this.addFile(name, data, source, { ...opts, only: 'image' })
+    return typeof r === 'string' ? null : r
+  }
+
+  /**
+   * Bild, Video oder 3D-Modell. Die Art erkennt BaxOS am Inhalt, eine fremde Endung oder zu große Datei
+   * wird abgelehnt (Fehlersatz). Dieselbe Datei ergibt keine zweite Karte.
+   */
+  addFile(name: string, data: Buffer, source: Card['source'], opts: { title?: string; note?: string; category?: Category; tags?: string[]; team?: TeamId; only?: MediaKind; poster?: Buffer; ratio?: number } = {}): Card | string {
+    const m = checkMedia(name, data)
+    if ('error' in m) return m.error
+    if (opts.only && m.kind !== opts.only) return `„${name}“ ist kein Bild.`
+    const asset = this.putAsset(data, m.ext)
     const existing = this.store.cards.find((c) => !c.archived && c.asset === asset)
     if (existing) return existing
-    const title = opts.title?.trim().slice(0, 120) || name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim().slice(0, 120) || 'Bild'
-    return this.add({ kind: 'image', title, note: (opts.note ?? '').slice(0, 2000), asset, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category })
+    const fallback = m.kind === 'image' ? 'Bild' : m.kind === 'video' ? 'Video' : '3D-Modell'
+    const title = opts.title?.trim().slice(0, 120) || name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim().slice(0, 120) || fallback
+    const extra: Partial<Card> = {}
+    if (m.kind === 'image') {
+      const ratio = ratioOf(imageSize(data))
+      if (ratio) extra.ratio = ratio
+      if (isAnimated(data)) extra.animated = true
+    } else {
+      extra.size = data.length
+      const poster = opts.poster ? this.posterAsset(opts.poster) : null
+      if (poster) {
+        extra.poster = poster.asset
+        if (poster.ratio) extra.ratio = poster.ratio
+      }
+      if (typeof opts.ratio === 'number' && Number.isFinite(opts.ratio) && opts.ratio > 0) extra.ratio = ratioOf({ w: opts.ratio, h: 1 })
+    }
+    if (INBOX_SOURCES.has(source)) extra.inbox = true
+    return this.add({ kind: m.kind, title, note: (opts.note ?? '').slice(0, 2000), asset, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category, ...extra })
+  }
+
+  /** Speichert ein Vorschaubild, wenn es ein echtes Bild bis 25 MB ist. */
+  private posterAsset(data: Buffer): { asset: string; ratio?: number } | null {
+    const m = sniffMedia(data)
+    if (!m || m.kind !== 'image' || data.length > 25 * 1024 * 1024) return null
+    return { asset: this.putAsset(data, m.ext), ratio: ratioOf(imageSize(data)) }
+  }
+
+  /** Eigenes Vorschaubild für Video, 3D-Modell, Link oder Text (zum Beispiel ein Bildschirmfoto). */
+  setPoster(id: string, data: Buffer): Card | string {
+    const c = this.card(id)
+    if (!c) return 'Karte nicht gefunden.'
+    if (c.kind === 'image') return 'Bilder brauchen kein Vorschaubild.'
+    const p = this.posterAsset(data)
+    if (!p) return 'Das Vorschaubild muss ein Bild sein (PNG, JPG, WebP oder GIF bis 25 MB).'
+    c.poster = p.asset
+    if (p.ratio && (c.kind !== 'video' || !c.ratio)) c.ratio = p.ratio
+    this.save()
+    return c
+  }
+
+  /** Ergebnis der Link-Vorschau: Titel nur, solange Thomas ihn nicht selbst geändert hat, Bild nur ohne eigenes. */
+  applyPreview(id: string, preview: { title?: string; image?: { data: Buffer } }, defaultTitle: string): Card | null {
+    const c = this.card(id)
+    if (!c || c.kind !== 'url') return null
+    let changed = false
+    if (preview.title && c.title === defaultTitle) {
+      c.title = preview.title.slice(0, 120)
+      changed = true
+    }
+    if (preview.image && !c.poster) {
+      const p = this.posterAsset(preview.image.data)
+      if (p) {
+        c.poster = p.asset
+        if (p.ratio) c.ratio = p.ratio
+        changed = true
+      }
+    }
+    if (changed) this.save()
+    return changed ? c : null
+  }
+
+  /** Eingang: Karten in die Sammlung übernehmen (optional mit Kategorie) oder verwerfen. */
+  triage(ids: string[], action: 'keep' | 'discard', category?: Category): number {
+    let n = 0
+    for (const id of new Set(ids)) {
+      const c = this.card(id)
+      if (!c) continue
+      if (action === 'discard') c.archived = true
+      else {
+        delete c.inbox
+        if (category && isCategory(category)) {
+          c.category = category
+          c.review = false
+        }
+      }
+      n++
+    }
+    if (n) this.save()
+    return n
+  }
+
+  blocks(): Block[] {
+    const live = new Set(this.store.cards.filter((c) => !c.archived).map((c) => c.id))
+    return (this.store.blocks ?? []).map((b) => ({ ...b, cards: b.cards.filter((id) => live.has(id)) }))
+  }
+
+  block(id: string): Block | null {
+    return this.blocks().find((b) => b.id === id) ?? null
+  }
+
+  /** Legt an (ohne id) oder ändert. Gibt den Baustein oder einen Fehlersatz zurück. */
+  saveBlock(input: Partial<Block>): Block | string {
+    const list = (this.store.blocks ??= [])
+    const existing = typeof input.id === 'string' ? list.find((b) => b.id === input.id) : undefined
+    if (typeof input.id === 'string' && !existing) return 'Baustein nicht gefunden.'
+    const b = normalizeBlock(input, existing, { id: () => `b${this.id()}`, now: new Date().toISOString(), cardExists: (id) => !!this.card(id) })
+    if (typeof b === 'string') return b
+    if (existing) list[list.indexOf(existing)] = b
+    else list.push(b)
+    // Karten eines Bausteins verlassen den Eingang.
+    for (const id of b.cards) {
+      const c = this.card(id)
+      if (c?.inbox) delete c.inbox
+    }
+    this.save()
+    return b
+  }
+
+  removeBlock(id: string): void {
+    const before = this.store.blocks?.length ?? 0
+    this.store.blocks = (this.store.blocks ?? []).filter((b) => b.id !== id)
+    if (this.store.blocks.length !== before) this.save()
   }
 
   update(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags' | 'review'>>): Card | null {
@@ -156,7 +285,7 @@ export class Board {
   }
 
   /** Antworten für die Agent-Werkzeuge, immer als kurzer Text. */
-  tool(method: string, p: Record<string, unknown>, team: TeamId): { text: string; changed?: Card } {
+  tool(method: string, p: Record<string, unknown>, team: TeamId): { text: string; changed?: Card; used?: Block[]; blockChanged?: boolean } {
     const str = (k: string): string => (typeof p[k] === 'string' ? (p[k] as string) : '')
     const category = isCategory(p.kategorie) ? p.kategorie : undefined
     if (method === 'board_search') {
@@ -168,8 +297,11 @@ export class Board {
       const c = this.card(str('id'))
       if (!c) return { text: 'Karte nicht gefunden.' }
       const head = `Titel: ${c.title}\nArt: ${c.kind}\nKategorie: ${c.category}\nTags: ${c.tags.join(', ') || '–'}\nNotiz: ${c.note || '–'}`
+      const poster = c.poster ? `\nVorschaubild: ${join(this.assets, c.poster)}` : ''
       if (c.kind === 'image') return { text: `${head}\nBilddatei: ${join(this.assets, c.asset!)}` }
-      if (c.kind === 'url') return { text: `${head}\nLink: ${c.url}` }
+      if (c.kind === 'video') return { text: `${head}\nVideodatei: ${join(this.assets, c.asset!)}${poster}` }
+      if (c.kind === 'model') return { text: `${head}\n3D-Modell: ${join(this.assets, c.asset!)}${poster}` }
+      if (c.kind === 'url') return { text: `${head}\nLink: ${c.url}${c.origin ? `\nHerkunft: ${c.origin}` : ''}${poster}` }
       if (c.kind === 'artifact') {
         const v = this.artifact(c.artifactId!)
         return { text: `${head}\nArtifact-ID: ${c.artifactId} (Version ${v?.version})\n\n${(v?.content ?? '').slice(0, 8000)}` }
@@ -191,6 +323,23 @@ export class Board {
       const a = str('inhalt').trim() ? this.addVersion(str('id'), str('inhalt')) : null
       if (!a) return { text: 'Artifact nicht gefunden oder Inhalt leer.' }
       return { text: `Artifact ${a.id} ist jetzt bei Version ${a.versions.length}.`, changed: this.card(a.cardId) ?? undefined }
+    }
+    if (method === 'baustein_get') {
+      const id = str('id').trim()
+      if (!id) {
+        const list = blocksFor(this.blocks(), team)
+        return { text: list.length ? list.map((b) => `${b.id} | ${BLOCK_LABEL[b.kind]} | ${b.name}${b.standard ? ' | Standard' : ''} | ${b.purpose || '–'}`).join('\n') : 'Es gibt noch keine Bausteine für dein Team.' }
+      }
+      const b = this.block(id)
+      if (!b || (b.teams !== 'alle' && !b.teams.includes(team))) return { text: 'Baustein nicht gefunden.' }
+      return { text: blockDetail(b, (cid) => this.card(cid), this.assets), used: [b] }
+    }
+    if (method === 'baustein_vorschlag') {
+      const art = isBlockKind(p.art) ? p.art : 'stil'
+      const karten = Array.isArray(p.karten) ? p.karten.filter((x): x is string => typeof x === 'string') : []
+      const b = this.saveBlock({ name: str('name'), kind: art, purpose: str('wofuer'), usage: str('verwenden'), details: str('beschreibung'), cards: karten, teams: 'alle', standard: false, draft: true })
+      if (typeof b === 'string') return { text: `Nicht abgelegt: ${b}` }
+      return { text: `Als Entwurf abgelegt: Baustein ${b.id}. Thomas bestätigt ihn im Board unter Bausteine.`, blockChanged: true }
     }
     return { text: 'Unbekanntes Werkzeug.' }
   }

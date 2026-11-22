@@ -35,7 +35,7 @@ const MODELS: { id: Model; label: string; hint: string }[] = [
 
 /** Symbole für Verbindungen und Konten. Unbekanntes bekommt den Stecker. */
 const LINK_ICON: Record<string, LucideIcon> = { meta: Megaphone, lexware: Receipt, motion: Clapperboard, chrome: Globe, github: GitBranch, instagram: Camera, tiktok: Music2, youtube: Play, chatgpt: Bot, gemini: Bot }
-const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: ImageIcon, url: Link2, text: FileText, artifact: FileText }
+const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: ImageIcon, url: Link2, text: FileText, artifact: FileText, video: ImageIcon, model: FileText }
 
 const SLASH = /(^|\s)\/([a-z0-9][a-z0-9-]*)/gi
 const slashAt = (text: string, caret: number): { start: number; query: string } | null => {

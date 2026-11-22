@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowUp, LayoutGrid, Send, Sparkles, X } from 'lucide-react'
 import { AutoTextarea, IconButton, InfoTip, teamColor, teamName, Tip } from './ui'
-import { CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type Card, type Category, type ImageJob, type ImageStatus, type Ratio, type TeamId } from '../../shared/types'
+import { CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type Block, type Card, type Category, type ImageJob, type ImageStatus, type Ratio, type TeamId } from '../../shared/types'
+import { BlockChips, BlockPicker } from './BoardBlocks'
 
 const RATIO_LIST = Object.keys(RATIOS) as Ratio[]
 const aspect = (r: Ratio): string => r.replace(':', ' / ')
@@ -24,6 +25,9 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
   const [count, setCount] = useState(4)
   const [category, setCategory] = useState<Category>('Content')
   const [refs, setRefs] = useState<string[]>([])
+  const [blocks, setBlocks] = useState<Block[]>([])
+  const [allCards, setAllCards] = useState<Card[]>([])
+  const [chosen, setChosen] = useState<string[]>([])
   const [msg, setMsg] = useState('')
   const [info, setInfo] = useState('')
   const [sending, setSending] = useState(false)
@@ -35,7 +39,11 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
   }, [])
   useEffect(() => {
     load()
-    void window.bax.cards('', '').then((c) => setCards(c.filter((x) => x.kind === 'image')))
+    void window.bax.cards('', '').then((c) => {
+      setAllCards(c)
+      setCards(c.filter((x) => x.kind === 'image'))
+    })
+    void window.bax.blocks().then(setBlocks)
     return window.bax.onImagesChanged(load)
   }, [load])
 
@@ -43,7 +51,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
     if (!prompt.trim() || sending) return
     setSending(true)
     void window.bax
-      .generateImages({ prompt, ratio, count, refCards: refs, category })
+      .generateImages({ prompt, ratio, count, refCards: refs, category, blocks: chosen })
       .then(
         (err) => {
           setMsg(err)
@@ -96,7 +104,9 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
             })}
           </div>
         )}
+        <BlockChips blocks={blocks} cards={allCards} value={chosen} onChange={setChosen} />
         <div className="composer-row">
+          <BlockPicker blocks={blocks} value={chosen} onChange={setChosen} className="opt bo-opt-block" />
           <select className="opt" aria-label="Referenz aus dem Board hinzufügen" value="" disabled={refs.length >= 4 || cards.length === 0} onChange={(e) => e.target.value && setRefs((r) => (r.includes(e.target.value) ? r : [...r, e.target.value]))}>
             <option value="">{cards.length ? 'Referenz' : 'Referenz (Board leer)'}</option>
             {cards.map((c) => (
@@ -162,6 +172,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
                 </span>
                 <span className="muted">
                   {j.ratio} · {IMAGE_PROVIDERS[j.provider] ?? j.provider} · {who(j.source)}
+                  {j.blocks?.length ? ` · mit ${j.blocks.map((b) => b.name).join(', ')}` : ''}
                 </span>
               </div>
               {j.error && (
