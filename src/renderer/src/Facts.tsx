@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleSlash, CircleX, FileText, Hourglass, Image as ImageIcon, Layers, Link2, Plug, Puzzle, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleCheck, CircleSlash, CircleX, FileText, Hourglass, Image as ImageIcon, Layers, Link2, Plug, Puzzle, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type SkillInfo, type Suggestion, type Task, type TeamDef } from '../../shared/types'
 import type { RoleModels } from '../../shared/uiTypes'
 import { connectorName, openItems, parseSummary, restingAgents, teamAgents, type AgentView, type OpenItem } from '../../shared/facts'
-import { Disclosure, STATUS_LABEL, Tip } from './ui'
+import { Disclosure, ProgressBar, StatePill, STATUS_LABEL, Tip, type PillTone } from './ui'
 import { budgetUse, taskSteps } from './labels'
 import { factsFocus } from './accent'
 import './facts.css'
@@ -101,9 +101,12 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
   if (!task) {
     return (
       <aside className="panel fk" aria-label={`Team ${team.name}`}>
-        <div className="fk-head">
-          <h2>{team.name}</h2>
-          <span className="chip">in Ruhe</span>
+        <div className="fk-top">
+          <div className="fk-head">
+            <h2>{team.name}</h2>
+            <StatePill tone="idle">in Ruhe</StatePill>
+          </div>
+          <p className="fk-task">{team.focus}</p>
         </div>
         {sec(
           'team',
@@ -151,36 +154,37 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
   const chip = task.interrupted ? 'durch Neustart beendet' : task.paused ? 'wartet auf dich' : task.status === 'freigegeben' && task.approval !== 'nutzer' ? 'Prüfung bestanden' : STATUS_LABEL[task.status]
   return (
     <aside className="panel fk" aria-label="Aufgabe">
-      <div className="fk-head">
-        <h2>Aufgabe</h2>
-        <span className={`chip state-${task.interrupted ? 'fehler' : task.paused ? 'wartet' : task.status}`}>{chip}</span>
+      <div className="fk-top">
+        <div className="fk-head">
+          <h2>Aufgabe</h2>
+          <StatePill tone={pillTone(task)}>{chip}</StatePill>
+        </div>
+        <p className="fk-task" title={ownText(task.text)}>
+          {ownText(task.text)}
+        </p>
       </div>
-      <p className="fk-task" title={ownText(task.text)}>
-        {ownText(task.text)}
-      </p>
 
       {sec(
         'fortschritt',
         'Fortschritt',
         <>
-          <ol className="steps" aria-label="Ablauf der Aufgabe">
+          <ol className="steps fk-steps" aria-label="Ablauf der Aufgabe">
             {steps.map((st, i) => {
-              const Icon = st.state in STEP_ICON ? STEP_ICON[st.state as keyof typeof STEP_ICON] : null
+              const Icon = st.state === 'done' ? CircleCheck : st.state in STEP_ICON ? STEP_ICON[st.state as keyof typeof STEP_ICON] : null
               const current = st.state === 'now' || st.state === 'wait' || st.state === 'failed' || st.state === 'stopped'
               return (
                 <li key={i} className={st.state} aria-current={current ? 'step' : undefined}>
-                  {Icon && st.state !== 'done' ? (
-                    <Icon size={16} strokeWidth={1.5} aria-hidden="true" className="step-icon" />
-                  ) : (
-                    <span className="step-mark" aria-hidden="true">
-                      {st.state === 'done' ? <Check size={12} strokeWidth={2} /> : i + 1}
-                    </span>
-                  )}
+                  <span className="step-mark" aria-hidden="true">
+                    {i + 1}
+                  </span>
                   <div className="step-body">
                     {st.label}
                     {st.note && <small className="step-note">{st.note}</small>}
                   </div>
-                  <span className="step-state">{STEP_STATE[st.state] ?? ''}</span>
+                  <span className="step-state">
+                    {st.state === 'now' ? <span className="step-lamp" aria-hidden="true" /> : Icon && <Icon size={14} strokeWidth={1.75} aria-hidden="true" />}
+                    {STEP_STATE[st.state] ?? ''}
+                  </span>
                 </li>
               )
             })}
@@ -190,10 +194,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
             <dd className="num">{Math.max(1, task.attempts)}</dd>
             <dt>Budget</dt>
             <dd>
-              <span className="num">{use.share} %</span>
-              <div className="meter" role="img" aria-label={`${use.share} Prozent des Budgets verbraucht`}>
-                <div style={{ width: `${use.share}%`, background: use.share >= 80 ? 'var(--warn)' : 'var(--text-muted)' }} />
-              </div>
+              <ProgressBar value={use.share / 100} color={use.share >= 80 ? 'var(--warn)' : 'var(--accent)'} label={`${use.share} Prozent des Budgets verbraucht`} text={`${use.share} %`} />
             </dd>
           </dl>
           {!!task.plan?.kriterien.length && (
@@ -351,6 +352,15 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
       {questions.length > 0 && sec('vorschlaege', 'Vorschläge', <Questions list={questions} onDone={load} />, questions.length, undefined, 'accent')}
     </aside>
   )
+}
+
+/** Ton der Zustands-Pille im Kopf der Leiste: läuft, wartet, bestanden, Fehler. */
+function pillTone(task: Task): PillTone {
+  if (task.interrupted || task.status === 'fehler') return 'error'
+  if (task.paused || task.status === 'wartet' || task.status === 'eskaliert') return 'wait'
+  if (task.status === 'freigegeben') return 'ok'
+  if (task.status === 'verworfen') return 'idle'
+  return 'live'
 }
 
 /** Abschnitt mit Knopf zum Auf- und Zuklappen (Muster „Disclosure“). */

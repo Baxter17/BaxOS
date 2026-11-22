@@ -1,20 +1,22 @@
 /*
  * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
- * Richtung: ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Pink (#FF4696) der Akzent in drei Stärken
- * (gefüllt, Schimmer, Schrift; docs/DESIGN.md, „Akzente in drei Stärken“).
- * Kontrast auf --surface: Text 15,5:1, Text weich 11,3:1, Text gedämpft 6,2:1, Akzent 5,4:1.
+ * Richtung (0.16): eine Werkstatt bei Abendlicht. Mittleres Dunkelgrau in fünf sichtbaren Stufen, Karten mit
+ * Lichtkante und weichem Schatten, Pink (#FF4696) als Akzent in drei Stärken plus Leuchten an festen Orten
+ * (docs/DESIGN.md, „Akzente“ und „Licht“). Teamfarben als pastellene Kacheln mit dunkler Schrift.
+ * Kontrast auf --surface (#222226): Text 14,4:1, Text weich 10,7:1, Text gedämpft 6,7:1, Akzent 5,0:1.
+ * Auf --surface-raised: gedämpft 6,0:1, Akzentschrift 5,8:1. Auf --surface-active: gedämpft 5,2:1.
  * Aktive Pille der Seitenleiste: --on-light auf --text 16,0:1, --on-light-soft auf --text 7,9:1.
- * Chips und Menüs: Text weich auf --surface-raised 10,2:1, gedämpft auf --surface-raised 5,6:1, auf --surface-active 4,8:1.
+ * Dunkle Schrift (--on-tile) auf jeder Teamkachel ab 9:1. Nachgerechnet in tests/akzent.test.ts.
  */
 :root {
   color-scheme: dark;
 
   /* Eine neutrale Grauskala */
-  --bg: #111113;
-  --bg-nav: #151517;
-  --surface: #1a1a1d;
-  --surface-raised: #232327;
-  --surface-active: #2f2f35;
+  --bg: #18181b;
+  --bg-nav: #1c1c20;
+  --surface: #222226;
+  --surface-raised: #2b2b30;
+  --surface-active: #35353b;
   /* Haarlinien: Textfarbe mit geringer Deckkraft */
   --border: rgba(242, 242, 243, 0.08);
   --border-strong: rgba(242, 242, 243, 0.16);
@@ -27,9 +29,9 @@
   --selection: rgba(242, 242, 243, 0.2);
 
   /* Drei Textrollen */
-  --text: #f2f2f3;
-  --text-soft: #d0d0d5;
-  --text-muted: #9a9aa3;
+  --text: #f4f4f5;
+  --text-soft: #d4d4d8;
+  --text-muted: #a8a8b2;
 
   /* Ein Akzent in drei Stärken: gefüllt (Hauptaktion, Schalter an), Schimmer (was jetzt zählt), Schrift (Schlüsselwerte) */
   --accent: #ff4696;
@@ -47,14 +49,42 @@
   --accent-soft: rgba(255, 70, 150, 0.14);
   --accent-line: rgba(255, 70, 150, 0.36);
   /* Pinke Schrift und Marken auf Schimmer: eine Stufe heller, damit sie auch über --surface-raised 4,5:1 halten */
-  --accent-text: #ff6aab;
+  --accent-text: #ff7ab5;
   /* Neutraler Knopf auf einem Schimmer: dunkle Ebene, damit er sich vom Schimmer abhebt */
-  --btn-on-shimmer: rgba(17, 17, 19, 0.32);
+  --btn-on-shimmer: rgba(17, 17, 19, 0.36);
   /* Abdeckung über Bildern (Marken, Schließen-Knöpfe, Bildtitel) und hinter Fenstern */
   --scrim: rgba(17, 17, 19, 0.78);
   --backdrop: rgba(8, 8, 10, 0.6);
+  /*
+   * Kartenmaterial (0.16): feine Haarlinie, 1-px-Lichtkante oben, weicher Schatten. Die Lichtkante ist eine helle
+   * Innenlinie, kein Verlauf auf der Fläche. --edge-light trägt nur Form, nie Bedeutung.
+   */
+  --edge-light: rgba(255, 255, 255, 0.07);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.18);
+  /* Überfahren einer Zeile in einer Liste auf einer Karte */
+  --row-hover: rgba(244, 244, 245, 0.045);
+  /*
+   * Licht: weiches pink-malvenfarbenes Leuchten als Stimmung, nur an festen Orten (Kopf der Übersicht, „Dein Tag“,
+   * Hauptknopf, Eingabekarte bei Fokus). Immer als radialer Verlauf im Hintergrund, nie als blur-Filter.
+   * Text liegt nie direkt auf dem hellsten Punkt; geprüft wird über der Mischung mit --surface (tests/akzent.test.ts).
+   */
+  --glow-pink: rgba(255, 70, 150, 0.22);
+  --glow-mauve: rgba(176, 112, 214, 0.18);
+  --glow-faint: rgba(255, 70, 150, 0.07);
+  /* Gefüllter Hauptknopf: leichter Verlauf von oben nach unten und ein Schein in der Akzentfarbe */
+  --accent-top: #ff5ea4;
+  --accent-bottom: #f53f8d;
+  --accent-glow: 0 6px 18px -6px rgba(255, 70, 150, 0.6), 0 0 0 1px rgba(255, 70, 150, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --accent-glow-hover: 0 8px 24px -6px rgba(255, 70, 150, 0.72), 0 0 0 1px rgba(255, 106, 171, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  /* Dunkle Schrift auf hellen, gefüllten Kacheln (Teamkachel), dazu Glanzkante oben und Schatten unten */
+  --on-tile: #17171a;
+  --tile-shine: rgba(255, 255, 255, 0.35);
+  --tile-shade: rgba(0, 0, 0, 0.12);
+  /* Zustands-Pille auf der hellen aktiven Pille der Seitenleiste */
+  --on-light-fill: rgba(23, 23, 26, 0.08);
+  --on-light-line: rgba(23, 23, 26, 0.24);
   /* Weicher neutraler Schatten nur für schwebende Flächen (Menüs, Fenster) */
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.36);
+  --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.44), 0 2px 6px rgba(0, 0, 0, 0.24);
 
   /* Bedeutungsfarben als Lampe, Text, Schimmer oder kleine Zählermarke, nie als große gefüllte Fläche */
   --ok: #8fe0b0;
@@ -70,12 +100,12 @@
   /* Ruhiges Pulsieren der Lampe eines arbeitenden Agenten, steht bei „weniger Bewegung“ still */
   --pulse: 1600ms;
   --role: #ffb38a;
-  --team-coding: #9cc2ff;
-  --team-design: #cdb6ff;
-  --team-marketing: #f2d27a;
-  --team-content: #8fe0b0;
-  --team-assistenz: #9fd8e0;
-  --team-baxos: #b8bfcc;
+  --team-coding: #8fb8ff;
+  --team-design: #c6abff;
+  --team-marketing: #f7d774;
+  --team-content: #7fdcae;
+  --team-assistenz: #7dd4e3;
+  --team-baxos: #b7bfcf;
 
   /* 4-Pixel-Raster */
   /* Haarabstand: nur zwischen Zeilen einer Liste (Navigation, Menüs) und für optische Korrekturen an Symbolen */
@@ -93,6 +123,10 @@
   --radius-m: 8px;
   --radius-l: 12px;
   --radius-xl: 16px;
+  /* Karten und Flächen im Inhalt (0.16); die Seitenleiste behält --radius-xl */
+  --radius-card: 14px;
+  /* Teamkachel klein (20) und Zustands-Pille */
+  --radius-tile-s: 6px;
   /* Große Eingabekarte (Chat, Bilder, Schnellfeld) */
   --radius-2xl: 20px;
   /* Pillenform nur für Zeilen der Seitenleiste und Chips in der Leiste des Eingabefelds */
@@ -101,8 +135,8 @@
   /* Bedienelemente: normal 32, kompakt 28 (Leisten, Karten in der rechten Leiste, Prüfer-Raster) */
   --control: 32px;
   --control-s: 28px;
-  /* Schriftskala: 11 Beschriftung und Meta, 12 Zweittext, 13 Text, 15 Abschnitts- und Fenstertitel, 20 Seitentitel,
-     24 nur für die Kennzahl „Token heute“. 14 nur in Seitenleiste und Eingabefeld. */
+  /* Schriftskala (0.16): 11 Meta, 12 Beschriftung, 13 und 14 Inhalt, 15 Abschnittstitel (600), 20 Titel im leeren Chat,
+     24 Seitentitel (600), 28 Kennzahlen (600, tabular-nums) und die Begrüßung der Übersicht. */
   --text-11: 11px;
   --text-12: 12px;
   --text-13: 13px;
@@ -110,6 +144,9 @@
   --text-15: 15px;
   --text-20: 20px;
   --text-24: 24px;
+  --text-28: 28px;
+  /* Gewichte: 400 Text, 500 Bedienung und Zeilentitel, 600 Seiten- und Abschnittstitel und Kennzahlen */
+  --weight-strong: 600;
   /* Gemeinsame Höchstbreite von Kopfzeile und Inhalt der Listenansichten; breiter wird mittig gesetzt */
   --page-max: 1040px;
   --nav-width: 248px;

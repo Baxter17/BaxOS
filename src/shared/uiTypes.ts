@@ -53,6 +53,10 @@ export interface UiApi {
   roleModels(): Promise<RoleModels>
   /** Gibt '' oder einen Fehlertext zurück. */
   setRoleModel(role: keyof RoleModels, model: string): Promise<string>
+  /** Wie BaxOS dich nennt, '' ohne Namen. */
+  userName(): Promise<string>
+  /** Speichert den Namen (leer löscht ihn) und gibt den bereinigten Namen zurück. */
+  setUserName(name: string): Promise<string>
 }
 
 /** Modell je Rolle, wie in settings.json unter models. */

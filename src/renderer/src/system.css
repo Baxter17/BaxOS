@@ -267,3 +267,84 @@ summary::-webkit-details-marker, summary::marker { display: none; content: ''; }
 /* Ein stiller Knopf am Anfang einer Werkzeugzeile steht mit seinem Symbol an der Kante des Inhalts */
 .view-bar > .btn.ghost:first-child { margin-left: calc(-1 * var(--space-2)); }
 .ho-sec-head .chip, .title-row .chip, .group-title .chip { align-self: center; }
+
+/* ══ Licht (0.16): Werkstatt bei Abendlicht ═══════════════════════════════════════════════════════════
+ * Material, Schrift, Bausteine und Leuchten. Werte in tokens.css, Regeln in docs/DESIGN.md („Licht“).
+ */
+
+/* ── Schrift: kräftige Titel, klare Stufen ── */
+.title { font-size: var(--text-24); font-weight: var(--weight-strong); letter-spacing: -0.02em; line-height: 1.25; }
+.crumb { font-size: var(--text-12); color: var(--text-muted); }
+.group-title, .overview h2, .fk-head h2, .card h2, .dialog-title { font-weight: var(--weight-strong); }
+.group-title { font-size: var(--text-15); }
+
+/* ── Hauptknopf: leichter Verlauf und Schein statt flachem Pink ── */
+.btn.primary { background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom)); box-shadow: var(--accent-glow); font-weight: var(--weight-strong); }
+.btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); box-shadow: var(--accent-glow-hover); }
+.btn.primary:disabled { background: var(--surface-raised); box-shadow: none; }
+.send:not(:disabled):not(.stop) { background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom)); box-shadow: var(--accent-glow); }
+.send:not(:disabled):not(.stop):hover { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); box-shadow: var(--accent-glow-hover); }
+
+/* ── Eingabekarte: Lichtkante, bei Fokus ein weicher Schein ── */
+.composer, .composer-xl { background: var(--surface); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); transition: border-color var(--fast) var(--ease), box-shadow var(--slow) var(--ease); }
+.composer:focus-within, .composer-xl:focus-within { border-color: var(--accent-line); box-shadow: inset 0 1px 0 var(--edge-light), 0 0 0 3px var(--glow-faint), 0 12px 40px -12px var(--glow-pink); }
+
+/* ── Teamkachel: pastellene Teamfarbe, dunkles Symbol ── */
+.team-tile { flex: none; display: inline-grid; place-items: center; color: var(--on-tile); box-shadow: inset 0 1px 0 var(--tile-shine), inset 0 -1px 0 var(--tile-shade); }
+.team-tile.s { width: 20px; height: 20px; border-radius: var(--radius-tile-s); }
+.team-tile.m { width: 28px; height: 28px; border-radius: var(--radius-m); }
+.team-tile.l { width: 40px; height: 40px; border-radius: var(--radius-l); }
+.team-tile.master { background: var(--surface-active); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 1px 0 var(--edge-light); }
+.team-tile svg { display: block; }
+
+/* ── Zustands-Pille: getönt, Symbol und Wort ── */
+.state-pill { display: inline-flex; align-items: center; gap: var(--space-1); height: 24px; padding: 0 var(--space-2); border-radius: var(--radius-tile-s); font-size: var(--text-12); font-weight: 500; line-height: 1; white-space: nowrap; color: var(--text); background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-strong); flex: none; align-self: center; }
+.state-pill.small { height: 20px; padding: 0 6px; font-size: var(--text-11); gap: var(--space-1); }
+.state-pill svg { flex: none; }
+.state-pill .pill-lamp { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); flex: none; margin: 0 var(--space-0); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.state-pill.tone-live { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.state-pill.tone-accent { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.state-pill.tone-accent svg { color: var(--accent-text); }
+.state-pill.tone-wait { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.state-pill.tone-wait svg { color: var(--warn); }
+.state-pill.tone-ok { background: var(--ok-soft); box-shadow: inset 0 0 0 1px var(--ok-line); }
+.state-pill.tone-ok svg { color: var(--ok); }
+.state-pill.tone-error { background: var(--error-soft); box-shadow: inset 0 0 0 1px var(--error-line); }
+.state-pill.tone-error svg { color: var(--error); }
+.state-pill.tone-idle { color: var(--text-soft); background: transparent; box-shadow: inset 0 0 0 1px var(--border-strong); }
+.state-pill.tone-idle svg { color: var(--text-muted); }
+
+/* ── Fortschritt: Balken mit Wert rechts ── */
+.bar { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.bar-track { position: relative; flex: 1 1 auto; min-width: 48px; height: 6px; border-radius: var(--radius-pill); background: var(--surface-active); overflow: hidden; }
+.bar-fill { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--text-soft); transition: width var(--slow) var(--ease); }
+.bar-text { flex: none; min-width: 32px; font-size: var(--text-12); color: var(--text-soft); text-align: right; }
+
+/* ── Kennzahl-Kachel: große Zahl, kleine Zusatzzeile. „lit“ ist Schimmer (Stärke 2), kein Leuchten ── */
+.kpi { display: flex; flex-direction: column; align-items: stretch; gap: var(--space-1); min-width: 0; padding: var(--space-4) var(--space-4) var(--space-4) var(--space-5); text-align: left; color: var(--text); }
+button.kpi { cursor: pointer; transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+button.kpi:hover { background: var(--surface-raised); border-color: var(--border-strong); }
+button.kpi:active { transform: scale(0.99); }
+.kpi-head { display: flex; align-items: center; gap: var(--space-2); min-height: 28px; }
+.kpi-label { flex: 1; min-width: 0; font-size: var(--text-13); font-weight: 500; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi-icon { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: var(--radius-m); background: var(--surface-raised); color: var(--text-soft); box-shadow: inset 0 1px 0 var(--edge-light); }
+.kpi-value { font-size: var(--text-28); font-weight: var(--weight-strong); line-height: 1.15; letter-spacing: -0.02em; color: var(--text); }
+.kpi-sub { font-size: var(--text-12); color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kpi.lit { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface); border-color: var(--accent-line); }
+.kpi.lit .kpi-value { color: var(--accent-text); }
+.kpi.lit .kpi-icon { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.kpi.lit .kpi-sub { color: var(--text-soft); }
+button.kpi.lit:hover { background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-raised); border-color: var(--accent-line); }
+
+/* ── Leuchten: weicher radialer Verlauf als Stimmung, nur an festen Orten (siehe DESIGN.md) ── */
+.glow { position: relative; isolation: isolate; }
+.glow::before { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; pointer-events: none; background: radial-gradient(80% 120% at 85% 0%, var(--glow-pink), transparent 62%), radial-gradient(70% 100% at 10% 100%, var(--glow-mauve), transparent 70%); }
+
+/* ── Zeilen in Listen: sichtbares Überfahren ── */
+.list-row { transition: background-color var(--fast) var(--ease); }
+.list-row:hover { background: var(--row-hover); }
+
+@media (prefers-reduced-motion: reduce) {
+  .state-pill .pill-lamp { animation: none; }
+  .bar-fill, .composer, .composer-xl, button.kpi { transition: none; }
+}

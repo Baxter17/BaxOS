@@ -4,7 +4,7 @@ import type { HealthReport, MicAccess } from '../shared/uiTypes'
 import { findCode } from './editor'
 import { execFile, type ChildProcess } from 'node:child_process'
 import { checkHealth, claudeBinary, findOnPath, LOGIN_ARGS, LOGIN_TIMEOUT, readLogin } from './health'
-import { loadSettings, saveSettings } from './settings'
+import { cleanName, loadSettings, saveSettings } from './settings'
 import type { RoleModels } from '../shared/uiTypes'
 import { validModel } from '../shared/models'
 import { agentEnv } from './policy'
@@ -80,6 +80,16 @@ export function registerUi(deps: UiDeps): void {
     st.models[role as keyof RoleModels] = model.trim()
     saveSettings(settingsFile, st)
     return ''
+  })
+  // Wie BaxOS dich nennt: die eine Einstellung der Oberfläche in settings.json.
+  ipcMain.handle('settings:name', () => loadSettings(settingsFile).name ?? '')
+  ipcMain.handle('settings:setName', (_e, name: unknown) => {
+    const st = loadSettings(settingsFile)
+    const clean = cleanName(name)
+    if (clean) st.name = clean
+    else delete st.name
+    saveSettings(settingsFile, st)
+    return clean
   })
   ipcMain.handle('voice:status', () => voiceStatus(loadVoiceConfig(file), have()))
   ipcMain.handle('voice:settings', (_e, patch: unknown) => {

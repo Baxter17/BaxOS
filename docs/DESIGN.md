@@ -5,33 +5,44 @@ Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/rendere
 ## Richtung
 
 - **Produkt:** Das Arbeits-OS eines Solo-Gründers. Agent-Teams erledigen Coding, Design, Marketing und Content, er entscheidet nur, wo es ihn braucht.
-- **Charakter:** ruhig, genau, nächtlich.
-- **Welt:** ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Instrumente und Statuslampen tragen die Information.
-- **Momente:** das Gedächtnis-Netz und der Ablauf einer Aufgabe (Plan, Ausführung, Prüfung, Freigabe). Dort darf die Oberfläche reich werden. Erzeugte Bilder und Artifacts bringen ihre eigene Farbe mit.
-- **Signatur:** die Statuslampe. Ein kleiner Punkt zeigt, wer arbeitet und wo du gebraucht wirst. Sonst nichts Dekoratives.
+- **Maßstab:** Thomas will selbst damit arbeiten. Sauber reicht nicht, die Oberfläche muss einladen.
+- **Charakter:** warm, dicht, genau. Abends gern geöffnet.
+- **Welt (0.16):** eine Werkstatt bei Abendlicht. Material und Dichte wie bei Vetted (mittleres Dunkelgrau in sichtbaren Stufen, Zeilen voller Information), Licht und Akzent wie bei Helios (pink-malvenfarbenes Leuchten als Stimmung, Name in Akzentfarbe, leuchtender Hauptknopf), die Übersicht als Dashboard wie bei Tessera (Kennzahlen, Aktivität, „Dein Tag“).
+- **Momente:** die Begrüßung der Übersicht, der Ablauf einer Aufgabe (Plan, Ausführung, Prüfung, Freigabe) als Zeitleiste und das Gedächtnis-Netz. Erzeugte Bilder und Artifacts bringen ihre eigene Farbe mit.
+- **Signatur:** die Teamkachel. Jedes Team hat ein pastellenes Quadrat mit dunklem Symbol, überall, wo das Team auftaucht. Dazu die Zustands-Pille mit Symbol und Wort.
 
 ## Regeln
 
 1. **Abstände:** alles auf dem 4-Pixel-Raster. Gleiches ist gleich groß. Abstand in einer Gruppe ist kleiner als zwischen Gruppen. Navigation ist am dichtesten (Zeilen 36, Abstand 2), Karten 16 bis 24, Seitenrand 24 bis 32.
-2. **Farbe:** eine neutrale Grauskala für Hintergrund, Flächen, Linien und Text. Drei Textrollen. Ein Akzent (Pink `#FF4696`) in drei Stärken, siehe „Akzente in drei Stärken“: gefüllt für die eine Hauptaktion, Schimmer für das, was jetzt zählt, pinke Schrift für Schlüsselwerte. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent (eine Ausnahme siehe unten). Bedeutungsfarben als Lampe, Text, Schimmer oder kleine Zählermarke, nie als große gefüllte Fläche. Keine Farbverläufe, kein Leuchten, keine farbigen Schatten. Tiefe kommt aus Flächenstufen und Haarlinien.
+2. **Farbe:** eine neutrale Grauskala in fünf sichtbaren Stufen (Grund `--bg` #18181b, Navigation `--bg-nav`, Karte `--surface` #222226, erhöht `--surface-raised` #2b2b30, aktiv `--surface-active` #35353b), nie Schwarz. Drei Textrollen, mehr Text in voller Helligkeit, Grau nur für Nebensächliches. Ein Akzent (Pink `#FF4696`) in drei Stärken plus Leuchten, siehe „Akzente und Licht“. Farbe trägt Orientierung: Teamkacheln in der Teamfarbe, getönte Zustands-Pillen, farbige Fortschrittsbalken. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent (eine Ausnahme siehe unten). Bedeutungsfarben als Symbol, Text, Tönung, Balken oder kleine Zählermarke, nie als große gefüllte Fläche. Verläufe nur als Leuchten an den festen Orten und im Hauptknopf, nie als Dekoration auf beliebigen Karten, nie bunt.
 3. **Symbole:** ein Satz (Lucide), 16 Pixel, Strich 1,5, in der Farbe ihrer Textrolle. Keine Emoji.
 4. **Texte:** kurz, deutsch, Du-Form. Beschriftungen sagen, was passiert. Keine Ausrufezeichen, kein Schlusspunkt auf kurzen Beschriftungen, keine Auslassungspunkte in Platzhaltern, keine Werbewörter. Fehler sagen, was schiefging und was zu tun ist.
-5. **Schrift:** Systemschrift, Skala 11 / 12 / 13 / 15 / 20 (Tokens `--text-11` bis `--text-20`), 24 nur für die Kennzahl „Token heute“. 13 für Inhalt, 12 für Nebensächliches, 11 für Beschriftungen und Meta. 14 nur in Seitenleiste, Eingabefeldern und im Lesetext des Chats. Gewichte 400 und 500, 600 nur für den Seitentitel. Hierarchie über Größe und Farbe. Ziffern in der Systemschrift mit gleich breiten Ziffern (`tabular-nums`, Klasse `.num`), auch Zähler und Messwerte. Mono nur für Code, Befehle, Pfade und Kennungen (`code`, `.code`).
+5. **Schrift:** Systemschrift, Skala 11 / 12 / 13 / 14 / 15 / 20 / 24 / 28 (Tokens `--text-11` bis `--text-28`). Seitentitel 24/600, Begrüßung der Übersicht 28/600, Abschnittstitel 15/600, Kennzahlen 28/600 mit gleich breiten Ziffern, Inhalt 13 bis 14 in voller oder weicher Helligkeit, Beschriftungen 12 gedämpft, 11 nur für Meta in kleinen Pillen. Gewichte 400 (Text), 500 (Bedienung, Zeilentitel), 600 (`--weight-strong`: Seiten- und Abschnittstitel, Kennzahlen, Teamnamen in Tabellen, Hauptknopf). Hierarchie über Größe, Gewicht und Helligkeit. Ziffern in der Systemschrift mit gleich breiten Ziffern (`tabular-nums`, Klasse `.num`), auch Zähler und Messwerte. Mono nur für Code, Befehle, Pfade und Kennungen (`code`, `.code`).
 6. **Aufbau:** App-Proportionen. Seitenleiste 248 als freistehende Fläche (8 vom Fensterrand, Radius 16, Flächenstufe `--surface`, Haarlinie), Inhalt füllt den Rest. Fenster ab 900 × 600 benutzbar. Kopfzeile und Spalte siehe „System“.
-7. **Details:** Radien geschachtelt (innen = außen minus Abstand, nie unter 4). Bedienelemente 8, Karten 12, Flächen 16, Eingabekarten (Chat, Schnellfeld, Bilder) 20. Bedienelemente 32 hoch, nie unter 20 × 20. Jeder Zustand existiert: Hover, Fokus (sichtbarer Ring), gedrückt, deaktiviert, leer, lädt, Fehler.
-8. **Bewegung:** eine Kurve (`--ease`), kurz (`--fast`). Nur Farbe, Deckkraft und Transform. Nichts läuft in Schleife, außer es ist wirklich live. `prefers-reduced-motion` wird beachtet.
+7. **Details:** Radien geschachtelt (innen = außen minus Abstand, nie unter 4). Bedienelemente 8 (Knöpfe 8 bis 10), Pillen und kleine Kacheln 6, Karten 14 (`--radius-card`), Seitenleiste 16, Eingabekarten (Chat, Schnellfeld, Bilder) 20. Karten tragen eine feine Haarlinie, eine 1-px-Lichtkante oben (`--edge-light`, als helle Innenlinie) und einen weichen Schatten (`--shadow-card`). Zeilen in Listen zeigen beim Überfahren eine Fläche (`--row-hover`). Bedienelemente 32 hoch, nie unter 20 × 20. Jeder Zustand existiert: Hover, Fokus (sichtbarer Ring), gedrückt, deaktiviert, leer, lädt, Fehler.
+8. **Bewegung:** eine Kurve (`--ease`), kurz (`--fast`). Nur Farbe, Deckkraft und Transform. Nichts läuft in Schleife, außer es ist wirklich live (Lampe „arbeitet“). `prefers-reduced-motion` wird beachtet, auch für Leuchten bei Fokus und Balken.
 9. **Bedienung:** alles per Tastatur erreichbar, jeder Bereich hat einen Menüpunkt mit Kürzel. Nichts wird nur über Farbe vermittelt. Kontrast mindestens 4,5:1 für Text.
 10. **Schablonen-Probe:** Würde der Bildschirm mit einem anderen Produktnamen genauso passen, fehlt ihm die Richtung. Dann Moment und Signatur stärken, nicht Dekoration hinzufügen.
+11. **Dichte:** Bildschirme wirken gefüllt und nützlich. Lieber eine gut gebaute Zeile mit Kachel, Titel, Metazeile, Pille, Balken und Zahl rechtsbündig als drei Zeilen Text. Was die App nicht weiß, wird nicht gezeigt, nichts wird erfunden.
 
-## Akzente in drei Stärken
+## Akzente und Licht
 
-Die Oberfläche bleibt ruhig, aber der Blick soll das Wichtige in einer Sekunde finden. Dafür gibt es eine Rangfolge, nicht mehr Buntheit. Wenn alles leuchtet, zählt nichts.
+Der Blick soll das Wichtige in einer Sekunde finden, und der Raum soll eine Stimmung haben. Dafür gibt es eine Rangfolge aus drei Stärken des Akzents und dazu das Leuchten an festen Orten. Wenn alles leuchtet, zählt nichts.
 
 | Stärke | Token | Wofür | Beispiele |
 |---|---|---|---|
-| 1. Volles Pink | `--accent` gefüllt, Schrift `--on-accent` | die eine Hauptaktion je Ansicht | Senden, „Einmal erlauben“ im obersten Master-Eintrag, „Übernehmen“ der obersten Frage in der Leiste, eingeschalteter Schalter, aktueller Schritt (Ziffer) |
-| 2. Pinker Schimmer | Fläche `--accent-soft` (14 %), Haarlinie `--accent-line` (36 %) | das, was jetzt zählt | Ergebnis einer Aufgabe nach bestandener Prüfung, der gerade arbeitende Agent, der oberste offene Master-Eintrag, „Braucht dich“ größer null, offene Skill-Vorschläge, ein Zähler größer null in der Kopfleiste, ein wiederverwendbarer Baustein im Board |
-| 3. Pinke Schrift oder Marke | `--accent` als Text oder Symbol auf dunkler Fläche, auf Schimmer `--accent-text` | einzelne Schlüsselwerte und Zähler | Zähler neben einem Titel, Lampe „arbeitet“, Zustand eines arbeitenden Agenten |
+| 1. Volles Pink | Verlauf `--accent-top` zu `--accent-bottom` mit Schein `--accent-glow`, Schrift `--on-accent` 600 | die eine Hauptaktion je Ansicht | Senden, „Einmal erlauben“ im obersten Master-Eintrag, „Übernehmen“ der obersten Frage in der Leiste, eingeschalteter Schalter (ohne Schein), aktueller Schritt (Ziffer) |
+| 2. Pinker Schimmer | Fläche `--accent-soft` (14 %), Haarlinie `--accent-line` (36 %) | das, was jetzt zählt | Ergebnis einer Aufgabe nach bestandener Prüfung, der gerade arbeitende Agent, der oberste offene Master-Eintrag, „Braucht dich“ größer null (Block und Kennzahl), Pille „arbeitet“, offene Skill-Vorschläge, ein Zähler größer null in der Kopfleiste, ein wiederverwendbarer Baustein im Board |
+| 3. Pinke Schrift oder Marke | `--accent` als Text oder Symbol auf dunkler Fläche, auf Schimmer und erhöhten Flächen `--accent-text` | einzelne Schlüsselwerte und Zähler | Name in der Begrüßung, Zähler neben einem Titel, Lampe „arbeitet“, Zustand eines arbeitenden Agenten, Symbole der Beispiel-Chips |
+
+**Leuchten** (`--glow-pink`, `--glow-mauve`, höchstens 24 % Deckkraft) ist Stimmung, keine Stärke. Es steht nur an vier festen Orten, immer als radialer Verlauf im Hintergrund, nie als `blur`-Filter und nie auf einer rollenden Fläche:
+
+1. hinter dem Kopf der Übersicht (Begrüßung, `.main.lit-main::before`),
+2. in der Karte „Dein Tag“ (`.glow`),
+3. am gefüllten Hauptknopf (Verlauf und Schein, Stärke 1),
+4. an der Eingabekarte bei Fokus (Haarlinie `--accent-line`, weicher Schein).
+
+Sonst nirgends: keine leuchtenden Kennzahlen, Chips oder Schalter. Text liegt auch über dem hellsten Punkt des Leuchtens bei mindestens 4,5:1 (`tests/licht.test.ts`).
 
 Bedeutungsfarben haben je einen eigenen Schimmer mit Haarlinie: `--warn-soft`/`--warn-line` für Offenes (Offen in der Leiste, „Nötig“ fehlt noch, Entscheidungen im Master), `--ok-soft`/`--ok-line` für Erledigtes (gute Erfolgsquote), `--error-soft`/`--error-line` für Fehler (schwache Quote, Kritik „wichtig“). Der Zähler für Offenes ist eine kleine gefüllte Marke in der Warnfarbe mit dunkler Schrift.
 
@@ -40,7 +51,7 @@ Bedeutungsfarben haben je einen eigenen Schimmer mit Haarlinie: `--warn-soft`/`-
 - **Nie hervorgehoben:** Navigation und Seitentitel, Auswahl (bleibt Flächenstufe mit Haarlinie), Erledigtes und Bereites (ruhig, mit Häkchen), nicht gebrauchte Agenten (gedämpft), Technik unter „Details“, Hover und gesperrte Knöpfe, Dekoration.
 - **Nie nur Farbe.** Jeder Schimmer hat Text, Symbol oder Marke, die dasselbe sagen: „arbeitet“, Häkchen, Ausrufezeichen-Kreis, „gut 80 %“.
 - **Pulsieren** nur an der Lampe von etwas, das wirklich gerade arbeitet: Deckkraft, `--pulse`, steht bei „weniger Bewegung“ still.
-- **Kontrast:** Text auf jedem Schimmer über `--bg`, `--surface` und `--surface-raised` mindestens 4,5:1, Marken mindestens 3:1. Pinke Schrift auf Schimmer nimmt `--accent-text`, sonst hält sie über `--surface-raised` nicht. Die Haarlinien (1,7 bis 2,4:1) sind Kante, nicht Bedeutung. Nachgerechnet in `tests/akzent.test.ts`.
+- **Kontrast:** Text auf jedem Schimmer über `--bg`, `--surface` und `--surface-raised` mindestens 4,5:1, Marken mindestens 3:1. Pinke Schrift auf Schimmer und auf `--surface-raised` nimmt `--accent-text`, `--accent` hält nur auf `--bg` und `--surface`. Dunkle Schrift auf Teamkacheln ab 8,9:1. Die Haarlinien (1,7 bis 2,4:1) sind Kante, nicht Bedeutung. Nachgerechnet in `tests/akzent.test.ts` und `tests/licht.test.ts`.
 - **Im Code immer mit Rückfallwert**, z. B. `background: var(--accent-soft, rgba(255, 70, 150, 0.14))`. Auf einer Fläche wird der Schimmer als einfarbige Ebene über `--surface` gelegt, nicht als sichtbarer Verlauf.
 
 ## Muster
@@ -54,13 +65,13 @@ Bedeutungsfarben haben je einen eigenen Schimmer mit Haarlinie: `--warn-soft`/`-
 - **Lange Einstellungsseiten als Zeilen.** Verbindungen stehen eingeklappt als eine Zeile mit Name, Zustand und der einen Aktion, Einzelheiten erst beim Aufklappen. Fehler, laufende Vorgänge und Warnungen bleiben auch eingeklappt sichtbar. Ein Sprung aus einem anderen Bereich klappt die Zeile auf.
 - **Statuszeile über dem Eingabefeld.** Diktat, Warteschlange und Hinweise erscheinen als ruhige Zeile über der Leiste des Eingabefelds, mit Lampe und Text, nie als Dialog.
 
-## System (0.15)
+## System (0.15, Licht 0.16)
 
-Ein Satz Bausteine, der überall gilt. Komponenten in `src/renderer/src/ui.tsx`, Stile in `system.css` (wird nach allen Bereichs-Stilen und vor `akzent.css` geladen). Bereiche bringen keine eigenen Knopfgrößen, Fensterköpfe, Segmente oder Schalter mit.
+Ein Satz Bausteine, der überall gilt. Komponenten in `src/renderer/src/ui.tsx`, Stile in `system.css` (wird nach allen Bereichs-Stilen und vor `akzent.css` geladen; der Abschnitt „Licht“ enthält Material, Schrift, Kachel, Pille, Balken, Kennzahl und Leuchten). `licht.css` kommt zuletzt und trägt Seitenleiste, Kopfleiste, Übersicht, Chat, rechte Leiste und Master in der Richtung von 0.16. Bereiche bringen keine eigenen Knopfgrößen, Fensterköpfe, Segmente oder Schalter mit.
 
 ### Gerüst
 - **Nur Bereiche rollen**, nie das Fenster (`html, body { overflow: hidden }`, `.main { min-height: 0; overflow: hidden }`). Die Kopfleiste springt nicht.
-- **Kopfzeile:** Pfad 12 und Titel 20/600 links, dicht dahinter höchstens kleine Aktionen am Gegenstand selbst (`PageHeader` children, etwa „Chat-Aktionen“). Rechts steht nur die globale Leiste: Master, Vorschläge, Neuer Chat.
+- **Kopfzeile:** Pfad 12 und Titel 24/600 links (im Chat mit der Teamkachel davor, in der Übersicht die Begrüßung 28/600 mit dem Namen in `--accent-text` und ein Satz zum Stand), dicht dahinter höchstens kleine Aktionen am Gegenstand selbst (`PageHeader` children, etwa „Chat-Aktionen“). Rechts steht nur die globale Leiste: Master, Vorschläge, Neuer Chat.
 - **Werkzeugzeile:** Aktionen einer Ansicht stehen in einer eigenen Zeile unter dem Titel (`PageHeader` bar oder `.view-bar`), linksbündig mit dem Inhalt, in Gruppen (`.group`, 8 innen, 16 zwischen Gruppen). Vorbild Canvas und Motion. Die eine Aktion am rechten Ende einer Reiterzeile (`.tab-action`) ist erlaubt: „Design-System“, „Neuer Baustein“.
 - **Spalte:** Listenansichten (Übersicht, Master, Termine, Alle Chats, Skills, Verbindungen) haben eine gemeinsame Höchstbreite `--page-max` (1040) für Kopf, Werkzeugzeile und Inhalt; die globale Leiste endet an derselben rechten Kante. Ist das Fenster breiter, steht die Spalte mittig und die Leiste wandert mit (`.main.page`). Arbeitsflächen (Chat, Board, Canvas, Motion, Gedächtnis-Netz, Bilder, Claude-App) nutzen die volle Breite.
 - **Seitenleiste:** Kopf (BaxOS, Suchen) und Fuß („Token heute“) stehen fest, nur Teams und Werkzeuge rollen.
@@ -69,7 +80,12 @@ Ein Satz Bausteine, der überall gilt. Komponenten in `src/renderer/src/ui.tsx`,
 ### Komponenten
 | Baustein | Maße und Regeln |
 |---|---|
-| Knopf `.btn` | 32 hoch, kompakt `.btn.compact` 28 (Leisten, Karten, Zeilen). Radius 8. Vier Arten: Hauptaktion `.primary` (gefüllt pink, höchstens einmal je Ansicht), normal, still `.ghost` (Fläche erst beim Überfahren; nackte Textknöpfe gibt es nicht), Gefahr `.danger` (Fehlerfarbe als Schrift und Haarlinie). Symbol vorn rückt die Polsterung auf 8. Gesperrt ist neutral, der Grund steht sichtbar daneben. |
+| Teamkachel `TeamTile` | Abgerundetes Quadrat in der pastellenen Teamfarbe mit dunklem Lucide-Symbol (`TEAM_ICON`; Symbole, weil Coding und Content denselben Anfangsbuchstaben haben). `s` 20 (Seitenleiste, Menüs, Listen), `m` 28 (Tabellen, Kopf, Master), `l` 40 (leerer Chat). `master`: neutrale Kachel mit pinkem Funken. Schmückend: Name steht immer als Text daneben. Ersetzt den Team-Punkt. |
+| Zustands-Pille `StatePill` | 24 hoch (`small` 20), Radius 6, 12/500, Symbol und Wort, getönt: `live` (Schimmer, pulsierende Lampe), `wait` (Warnton, Ausrufezeichen-Kreis), `ok` (Häkchen-Kreis), `error` (Warndreieck), `idle` (nur Haarlinie, gestrichelter Kreis), `accent` (Ergebnis). Nie nur Farbe. |
+| Fortschritt `ProgressBar` | Spur 6 in `--surface-active`, Füllung in der Bedeutungsfarbe (läuft pink, wartet gelb, bestanden grün, Fehler rot), Wert rechts in 12 („2/4“, „7 %“). `role="img"` mit Satz für Vorleser. |
+| Kennzahl `Kpi` | Karte mit Beschriftung 12 bis 13, Symbol in einer 24er-Kachel, Zahl 28/600, Zusatzzeile 12 gedämpft. `lit` (Schimmer, Zahl in `--accent-text`), wenn der Wert zählt. Ganze Kachel als Knopf, wenn sie wohin führt. |
+| Leuchten `.glow` | Radialer Verlauf als `::before` hinter dem Inhalt einer Karte. Nur „Dein Tag“. |
+| Knopf `.btn` | 32 hoch, kompakt `.btn.compact` 28 (Leisten, Karten, Zeilen). Radius 8. Vier Arten: Hauptaktion `.primary` (Verlauf und Schein in Pink, 600, höchstens einmal je Ansicht), normal, still `.ghost` (Fläche erst beim Überfahren; nackte Textknöpfe gibt es nicht), Gefahr `.danger` (Fehlerfarbe als Schrift und Haarlinie). Symbol vorn rückt die Polsterung auf 8. Gesperrt ist neutral, der Grund steht sichtbar daneben. |
 | Symbolknopf `.icon-btn` | 32, kompakt 28. Entfernen-Kreuz auf Bildern `.remove-x`: rund 20 auf `--surface-raised` mit Haarlinie, erst bei Hover oder Fokus. |
 | „Neuer Chat“ | Flächenstufe `--surface-active`, Haarlinie, Schrift in voller Helligkeit, Gewicht 500, Plus. Deutlich, aber nie heller als die pinke Hauptaktion. |
 | Auswahlfeld `Select` | Ersetzt jedes native `select`. Knopf mit ChevronDown 16, Aufklappfeld im Stil des Modellmenüs (Zweittext rechts, Häkchen am gewählten Eintrag), bleibt im Fenster (Portal, kippt nach oben). Muster „select-only combobox“: Pfeile, Pos1/Ende, Bild auf/ab, Enter oder Leertaste wählen, Esc schließt, Tab übernimmt, Tippen springt zum Eintrag. `compact` 28 für Prüfer-Raster, `chip-select` als Pille in Eingabekarten. |
@@ -77,6 +93,7 @@ Ein Satz Bausteine, der überall gilt. Komponenten in `src/renderer/src/ui.tsx`,
 | Aufklappzeile `Disclosure` | Natives `details` ohne Browser-Dreieck, ChevronRight 16, das sich beim Öffnen dreht (wie `.conn-toggle`). `small` für „Details“ mit Technik (12, gedämpft). |
 | Schalter `Switch` | Genau einer, 36 × 20, für jede Wahr/falsch-Wahl, mit Beschriftung rechts (anklickbar). Keine native Checkbox, kein nativer Datei-Knopf. |
 | Segment `.segment` | Eines: 32 außen, 4 Polsterung, Knöpfe 24 mit Radius 4. |
+| Zeitleiste `.tl` | Meldungen im Chat-Verlauf: Symbolkachel 28 (Plan, Kritik, Prüfung, Master), Satz 13/500 in voller Helligkeit, Metazeile 12 mit Absender und Uhrzeit, Verbindungslinie zur nächsten Meldung. Bestanden grün, Fehler rot, Master pink getönt. Das Ergebnis der Ausführung ist eine eigene Karte (`.msg.reply.result`, Lesetext 14). |
 | Zähler `.count` | Systemschrift 12/500, steht 8 hinter seinem Titel. Zwei Töne: `.quiet` (gedämpft), `.lit` (Akzent, auf Schimmer `--accent-text`). `.open`: kleine gelbe Marke nur für Offenes. |
 | Chip `.chip` | 20 hoch, Radius 4, 12, Lampe 6 davor. |
 | Statuszeile `.statusline` | Lampe, ein Satz, Knopf rechts; `warn` oder `error` färbt nur die Lampe. Vorbild Motion („Für Motion fehlt noch ein Dienst“). Für Hinweise über einer Fläche (Canvas, Bilder, Design-System, Einwilligung). |
@@ -94,9 +111,10 @@ Ein Satz Bausteine, der überall gilt. Komponenten in `src/renderer/src/ui.tsx`,
 
 ## Ausnahmen
 
-Zwei Stellen folgen bewusst dem Aufbau der Referenzen und nicht den Regeln 2 und 7:
+Drei Stellen folgen bewusst dem Aufbau der Referenzen und nicht den Regeln 2 und 7:
 
-1. **Aktive Zeile der Seitenleiste:** eine voll gefüllte Pille in der Kontrastfarbe des dunklen Themas, helle Fläche `--text` mit dunkler Schrift `--on-light` (16,0:1), Symbole, Zähler und Status in `--on-light-soft` (7,9:1). Neutral, nie pink. Alle anderen Auswahlzustände bleiben Flächenstufe mit Haarlinie.
-2. **Pillenform** gibt es nur an zwei Stellen: Zeilen der Seitenleiste (36 hoch, `--radius-pill`) und Chips und runde Knöpfe in der Leiste eines Eingabefelds (Chat, Bilder, Schnellfeld; 32 hoch, Senden 36). Gewählter Modus und gewähltes Modell sind als Flächenstufe mit Haarlinie hervorgehoben, nicht pink. Überall sonst bleiben Bedienelemente bei Radius 8. Zähler-Marken (`.count.open`), Schalter und Rollbalken-Griffe sind rund, weil sie Marken sind, keine Bedienflächen.
+1. **Aktive Zeile der Seitenleiste:** eine voll gefüllte Pille in der Kontrastfarbe des dunklen Themas, helle Fläche `--text` mit dunkler Schrift `--on-light` (16,0:1), Symbole, Zähler und Status in `--on-light-soft` (7,9:1). Eine Zustands-Pille darauf wird dunkel getönt (`--on-light-fill`, `--on-light-line`). Neutral, nie pink. Alle anderen Auswahlzustände bleiben Flächenstufe mit Haarlinie.
+2. **Pillenform** gibt es nur an zwei Stellen: Zeilen der Seitenleiste (36 hoch, `--radius-pill`) und Chips und runde Knöpfe in der Leiste eines Eingabefelds (Chat, Bilder, Schnellfeld; 32 hoch, Senden 36). Gewählter Modus und gewähltes Modell sind als Flächenstufe mit Haarlinie hervorgehoben, nicht pink. Überall sonst bleiben Bedienelemente bei Radius 8. Zähler-Marken (`.count.open`), Schalter und Rollbalken-Griffe sind rund, weil sie Marken sind, keine Bedienflächen. Beispiel-Chips im leeren Chat sind Pillen wie die Chips der Eingabekarte, weil sie Text in sie setzen.
+3. **Marke BaxOS:** das „B“ in der Identitätszeile ist eine kleine Kachel im Verlauf des Hauptknopfs, wie das Logo-Quadrat bei Higgsfield. Es ist Marke, keine Aktion, und zählt nicht als Hauptaktion der Ansicht.
 
 Quellen der Regeln: [unslop](https://github.com/heydamir/unslop) von Damir Sokolovsky (CC BY 4.0) und der [Apple Design Skill](https://github.com/dickwu/apple-design-skill).

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { AttentionItem, AttentionKind, TeamId } from '../../shared/types'
 import { explainLines } from './labels'
 import { kindTone } from './accent'
-import { Disclosure, PageHeader, teamColor, teamName } from './ui'
+import { Disclosure, PageHeader, StatePill, TeamTile, teamName, type PillTone } from './ui'
 
 export const KIND: Record<AttentionKind, string> = { rueckfrage: 'Rückfrage', eskalation: 'Entscheidung', budget: 'Budget', freigabe: 'Freigabe', fehler: 'Fehler', ergebnis: 'Ergebnis', neustart: 'Neustart' }
 const time = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -60,20 +60,29 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
       }
     )
   }
-  // Art des Eintrags als Marke mit Text: Entscheidungen in der Warnfarbe, Ergebnisse pink, Fehler rot.
+  // Art des Eintrags als getönte Pille mit Symbol und Wort: Entscheidungen in der Warnfarbe, Ergebnisse pink, Fehler rot.
   const tone = kindTone(item.kind)
+  const pill: PillTone = tone === 'warn' ? 'wait' : tone
+  // „Welches Team?“ gehört noch keinem Team: dann trägt der Eintrag die Kachel des Masters.
+  const unassigned = item.actions.some((a) => a.id.startsWith('team:'))
+  const when = today ? clock.format(new Date(item.at)) : time.format(new Date(item.at))
   // Der oberste offene Eintrag im Master ist die hervorgehobene Karte (Schimmer); in der Übersicht trägt der Block den Schimmer.
   return (
     <article className={compact ? 'attention compact' : lead ? 'panel card attention lead' : 'panel card attention'} aria-label={`${KIND[item.kind]}: ${item.title}`}>
       <div className="card-head">
-        <span className={`dot tone-${tone}`} aria-hidden="true" />
-        <h2 className="grow">{item.title}</h2>
+        <TeamTile team={unassigned ? 'master' : item.team} />
+        <div className="att-title">
+          <h2>{item.title}</h2>
+          <span className="att-meta">
+            {unassigned ? 'Master' : teamName(item.team)} · <span className="num">{when}</span>
+          </span>
+        </div>
         {(item.count ?? 1) > 1 && (
           <span className="muted num" aria-label={`${item.count} Mal aufgetreten`}>
             {item.count} Mal
           </span>
         )}
-        <span className={`chip kind tone-${tone}`}>{KIND[item.kind]}</span>
+        <StatePill tone={pill}>{KIND[item.kind]}</StatePill>
       </div>
       {/* Freigaben zeigen den vollen Text: freigegeben wird nur, was du gesehen hast. */}
       {(() => {
@@ -100,16 +109,8 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
         </div>
         <div className="card-meta">
         <button className="btn ghost compact" onClick={() => onOpenTeam(item.team, item.chatId)}>
-          {item.actions.some((a) => a.id.startsWith('team:')) ? (
-            'Zum Chat'
-          ) : (
-            <>
-              <span className="dot" aria-hidden="true" style={{ background: teamColor(item.team) }} />
-              Zum {teamName(item.team)}-Chat
-            </>
-          )}
+          {unassigned ? 'Zum Chat' : `Zum ${teamName(item.team)}-Chat`}
         </button>
-        <span className="muted num">{today ? clock.format(new Date(item.at)) : time.format(new Date(item.at))}</span>
         </div>
       </div>
       {change !== null && (
@@ -157,7 +158,13 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId, chatId?: str
             Lädt
           </p>
         )}
-        {items && open.length === 0 && <p className="panel empty-card">Nichts offen.</p>}
+        {items && open.length === 0 && (
+          <div className="panel master-empty">
+            <StatePill tone="ok">Nichts offen</StatePill>
+            <h2>Gerade braucht dich niemand</h2>
+            <p className="muted">Freigaben, Rückfragen und Ergebnisse der Teams erscheinen hier.</p>
+          </div>
+        )}
         {GROUPS.map((g) => {
           const list = open.filter((i) => g.kinds.includes(i.kind))
           // Die pinke Hauptaktion trägt nur der oberste offene Eintrag der Seite.
@@ -181,11 +188,13 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId, chatId?: str
             <div className="rows">
               {done.map((i) => (
                 <div key={i.id} className="done-row">
-                  <span className="dot" aria-hidden="true" style={{ background: teamColor(i.team) }} />
+                  <TeamTile team={i.team} size="s" />
                   <span className="grow">
                     {teamName(i.team)} · {i.title}
                   </span>
-                  <span className="muted">{i.actions.find((a) => a.id === i.resolved)?.label ?? ENDED[i.resolved ?? ''] ?? i.resolved}</span>
+                  <StatePill tone="ok" small>
+                    {i.actions.find((a) => a.id === i.resolved)?.label ?? ENDED[i.resolved ?? ''] ?? i.resolved}
+                  </StatePill>
                 </div>
               ))}
             </div>

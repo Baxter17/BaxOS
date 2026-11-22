@@ -5,6 +5,7 @@ import './app.css'
 import { App } from './App'
 import './system.css'
 import './akzent.css'
+import './licht.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

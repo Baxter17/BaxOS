@@ -1,6 +1,6 @@
 import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, ChevronRight, Info, X, type LucideIcon } from 'lucide-react'
+import { Boxes, CalendarCheck, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CodeXml, Info, Megaphone, Newspaper, PenTool, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 
@@ -9,13 +9,14 @@ import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tool
  * Gegenstand selbst, etwa „Chat-Aktionen“), bar ist die Werkzeugzeile der Ansicht darunter. Rechts steht nur die
  * globale Leiste (Master, Vorschläge, Neuer Chat), nie eine Aktion der Ansicht.
  */
-export function PageHeader({ crumb, title, info, children, bar }: { crumb: string; title: string; info?: ReactNode; children?: ReactNode; bar?: ReactNode }): React.JSX.Element {
+export function PageHeader({ crumb, title, info, children, bar, lead }: { crumb: string; title: string; info?: ReactNode; children?: ReactNode; bar?: ReactNode; lead?: ReactNode }): React.JSX.Element {
   return (
     <>
       <header className="header">
         <div className="grow">
           <div className="crumb">{crumb}</div>
           <div className="title-row">
+            {lead}
             <h1 className="title" title={title.length > 48 ? title : undefined}>
               {title}
             </h1>
@@ -205,6 +206,87 @@ export const teamName = (id: string | undefined): string => (id ? (team(id)?.nam
 export const teamColor = (id: TeamId): string => `var(${team(id)!.colorVar})`
 
 export const fmt = new Intl.NumberFormat('de-DE')
+
+/* ── Bausteine der Richtung „Werkstatt bei Abendlicht“ (0.16, docs/DESIGN.md) ───────────────────────── */
+
+/** Symbol je Team auf seiner Kachel. Coding und Content teilen den Anfangsbuchstaben, deshalb Symbole. */
+export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: CodeXml, design: PenTool, marketing: Megaphone, content: Newspaper, assistenz: CalendarCheck, baxos: Boxes }
+
+/**
+ * Teamkachel: abgerundetes Quadrat in der pastellenen Teamfarbe mit dunklem Symbol (wie die Buchstaben-Kacheln bei
+ * Vetted). s 20 (Seitenleiste, Menüs), m 28 (Listen, Kopf), l 40 (leerer Chat). „master“ ist die neutrale Kachel
+ * des Masters. Rein schmückend: Name und Zustand stehen immer als Text daneben.
+ */
+export function TeamTile({ team: id, size = 'm', className }: { team: TeamId | 'master'; size?: 's' | 'm' | 'l'; className?: string }): React.JSX.Element {
+  const t = id === 'master' ? null : team(id)
+  const Icon = t ? TEAM_ICON[t.id] : Sparkles
+  const px = size === 's' ? 12 : size === 'm' ? 16 : 20
+  return (
+    <span className={`team-tile ${size}${t ? '' : ' master'}${className ? ` ${className}` : ''}`} aria-hidden="true" style={t ? { background: `var(${t.colorVar})` } : undefined}>
+      <Icon size={px} strokeWidth={2} />
+    </span>
+  )
+}
+
+export type PillTone = 'live' | 'wait' | 'ok' | 'error' | 'idle' | 'accent'
+const PILL_ICON: Record<Exclude<PillTone, 'live'>, LucideIcon> = { wait: CircleAlert, ok: CircleCheck, error: TriangleAlert, idle: CircleDashed, accent: Sparkles }
+
+/**
+ * Zustands-Pille: getönte Fläche mit Symbol und Wort, nie nur Farbe. live: lebendige Lampe (arbeitet),
+ * wait: wartet auf dich, ok: Prüfung bestanden oder erledigt, error: Fehler, idle: frei, accent: Ergebnis.
+ */
+export function StatePill({ tone, children, small, title }: { tone: PillTone; children: ReactNode; small?: boolean; title?: string }): React.JSX.Element {
+  const Icon = tone === 'live' ? null : PILL_ICON[tone]
+  return (
+    <span className={`state-pill tone-${tone}${small ? ' small' : ''}`} title={title}>
+      {Icon ? <Icon size={small ? 12 : 14} strokeWidth={2} aria-hidden="true" /> : <span className="pill-lamp" aria-hidden="true" />}
+      <span className="pill-text">{children}</span>
+    </span>
+  )
+}
+
+/**
+ * Fortschritt als farbiger Balken mit Wert rechts. value 0 bis 1. tone färbt den Balken: Teamfarbe (als CSS-Wert),
+ * oder eine Bedeutung. label ist der Text für Vorleser, text der sichtbare Wert („2 von 4“, „64 %“).
+ */
+export function ProgressBar({ value, color, label, text }: { value: number; color?: string; label: string; text?: string }): React.JSX.Element {
+  const v = Math.max(0, Math.min(1, value))
+  return (
+    <span className="bar" role="img" aria-label={label}>
+      <span className="bar-track">
+        <span className="bar-fill" style={{ width: `${Math.round(v * 100)}%`, background: color }} />
+      </span>
+      {text && <span className="bar-text num">{text}</span>}
+    </span>
+  )
+}
+
+/**
+ * Kennzahl-Kachel: Beschriftung, große Zahl (28/600), kleine Zusatzzeile. lit: der Wert zählt gerade (Akzent).
+ * onClick macht die ganze Kachel zum Knopf.
+ */
+export function Kpi({ label, value, sub, icon: Icon, lit, onClick }: { label: string; value: ReactNode; sub?: ReactNode; icon: LucideIcon; lit?: boolean; onClick?: () => void }): React.JSX.Element {
+  const body = (
+    <>
+      <span className="kpi-head">
+        <span className="kpi-label">{label}</span>
+        <span className="kpi-icon" aria-hidden="true">
+          <Icon size={16} strokeWidth={1.75} />
+        </span>
+      </span>
+      <span className="kpi-value num">{value}</span>
+      {sub && <span className="kpi-sub">{sub}</span>}
+    </>
+  )
+  const cls = `panel kpi${lit ? ' lit' : ''}`
+  return onClick ? (
+    <button type="button" className={cls} onClick={onClick}>
+      {body}
+    </button>
+  ) : (
+    <div className={cls}>{body}</div>
+  )
+}
 
 export const STEPS = ['Plan', 'Ausführung', 'Prüfung', 'Freigabe']
 export const STEP_OF: Record<TaskStatus, number> = { planung: 0, ausfuehrung: 1, nachbessern: 1, pruefung: 2, freigegeben: 4, wartet: 2, eskaliert: 2, verworfen: -1, fehler: -1 }
@@ -800,4 +882,32 @@ export const listDate = (input: string | number | Date, now = new Date()): strin
   const d = input instanceof Date ? input : new Date(input)
   if (Number.isNaN(d.getTime())) return String(input)
   return sameDay(d, now) ? CLOCK.format(d) : niceDate(d, false, now)
+}
+
+const NAME_EVENT = 'bax-name'
+
+/** Wie BaxOS dich nennt (Einstellung „name“), live, wenn du ihn im Menü der Identitätszeile änderst. null: lädt. */
+export function useUserName(): string | null {
+  const [name, setName] = useState<string | null>(null)
+  useEffect(() => {
+    let alive = true
+    void window.bax.userName().then(
+      (n) => alive && setName(n),
+      () => alive && setName('')
+    )
+    const on = (e: Event): void => setName((e as CustomEvent<string>).detail)
+    window.addEventListener(NAME_EVENT, on)
+    return () => {
+      alive = false
+      window.removeEventListener(NAME_EVENT, on)
+    }
+  }, [])
+  return name
+}
+
+/** Speichert den Namen und sagt allen Ansichten Bescheid. */
+export async function saveUserName(name: string): Promise<string> {
+  const clean = await window.bax.setUserName(name)
+  window.dispatchEvent(new CustomEvent(NAME_EVENT, { detail: clean }))
+  return clean
 }

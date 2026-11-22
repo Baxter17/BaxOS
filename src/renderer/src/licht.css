@@ -1,0 +1,281 @@
+/*
+ * BaxOS 0.16, „Werkstatt bei Abendlicht“: Seitenleiste, Kopfleiste, Übersicht als Dashboard, Chat und Master.
+ * Wird als letztes geladen (main.tsx). Nur Tokens aus tokens.css, Bausteine aus system.css („Licht“).
+ * Leuchten nur an den festen Orten aus docs/DESIGN.md: Kopf der Übersicht, „Dein Tag“, Hauptknopf, Eingabekarte.
+ */
+
+/* ── Teamkachel: das Symbol behält immer die dunkle Kachelschrift, auch in Zeilen, die Symbole einfärben ── */
+.team-tile svg { color: inherit !important; }
+
+/* ── Seitenleiste: Material der neuen Stufen, Kacheln, Zustände als kleine Pillen ── */
+.nav { background: var(--surface); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); }
+.nav-icon { width: 20px; }
+.nav-item { gap: var(--space-2); }
+.nav-head { font-size: var(--text-12); font-weight: var(--weight-strong); letter-spacing: 0.02em; color: var(--text-muted); }
+.brand-mark { background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom)); border-color: transparent; color: var(--on-accent); font-weight: var(--weight-strong); box-shadow: var(--accent-glow); border-radius: var(--radius-m); }
+.nav-pill { display: inline-flex; flex: none; }
+/* Auf der hellen aktiven Pille: dunkle Pille mit dunkler Schrift, Symbol und Lampe in der Kontrastfarbe der Pille */
+.nav-item[aria-current='page'] .state-pill { background: var(--on-light-fill); box-shadow: inset 0 0 0 1px var(--on-light-line); color: var(--on-light); }
+.nav-item[aria-current='page'] .state-pill svg { color: var(--on-light-soft); }
+.nav-item[aria-current='page'] .state-pill .pill-lamp { background: var(--on-light-soft); }
+.nav-item[aria-current='page'] .team-tile { box-shadow: 0 0 0 1px var(--on-light-line); }
+.usage { background: var(--surface-raised); border-color: var(--border); box-shadow: inset 0 1px 0 var(--edge-light); }
+.usage:hover { background: var(--surface-active); }
+
+/* ── Kopfleiste: dieselben Formen, Flächen mit Lichtkante ── */
+.top-chip { background: var(--surface); border-color: var(--border-strong); box-shadow: inset 0 1px 0 var(--edge-light); }
+.top-new { box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); font-weight: var(--weight-strong); }
+
+/* ── Übersicht: Licht hinter dem Kopf ── */
+.main.lit-main { isolation: isolate; }
+.main.lit-main::before { content: ''; position: absolute; z-index: -1; inset: 0 0 auto 0; height: 440px; pointer-events: none; background: radial-gradient(55% 90% at 22% 0%, var(--glow-pink), transparent 70%), radial-gradient(45% 80% at 72% 0%, var(--glow-mauve), transparent 72%); }
+.ov-hero { min-height: 104px; padding-top: var(--space-2); padding-bottom: var(--space-4); align-items: flex-end; }
+.ov-greet { font-size: var(--text-28); line-height: 1.2; letter-spacing: -0.025em; white-space: normal !important; }
+.ov-name { color: var(--accent-text); }
+.ov-stand { margin: var(--space-1) 0 0; font-size: var(--text-14); color: var(--text-soft); }
+
+/* ── Übersicht: Raster. Eingabe und „Dein Tag“ oben, Kennzahlen, was dich braucht und die Teams über die volle
+ * Breite, darunter Ereignisse und Board links, Todos und Termine rechts. Automatische Platzierung, keine leeren Zeilen. */
+.overview.dash { grid-template-columns: minmax(0, 1fr) 296px; grid-template-rows: none; grid-template-areas: none; grid-auto-flow: row; gap: var(--space-4); max-width: none; padding-bottom: var(--space-6); }
+.overview.dash > * { grid-area: auto; }
+.overview.dash > :is(.ov-start, .ov-needs, .ov-teams) { grid-column: 1 / -1; }
+.ov-compose { grid-column: 1; align-self: stretch; display: flex; min-width: 0; }
+.ov-compose > .ov-quick { flex: 1; }
+/* „Dein Tag“ steht neben Eingabe und Kennzahlen, wie die Karte rechts bei Tessera */
+.overview.dash > .ov-day { grid-column: 2; grid-row: span 2; align-self: stretch; }
+.overview.dash > .ov-kpis { grid-column: 1; }
+.ov-kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4); min-width: 0; }
+.ov-main { grid-column: 1; display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.overview.dash .ov-side { grid-column: 2; }
+.overview.dash .panel:not(.kpi) { padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.overview.dash h2 { font-size: var(--text-15); font-weight: var(--weight-strong); }
+.ov-head h2 .count.quiet { color: var(--text-muted); }
+.ov-head h2 .count { margin-left: var(--space-2); }
+.self-start { align-self: flex-start; }
+
+/* Eingabekarte der Übersicht: groß und einladend */
+.ov-quick { padding: var(--space-4); }
+.ov-quick .composer-plain { flex: 1; min-height: 72px; font-size: var(--text-15); line-height: 24px; }
+.ov-quick .composer-plain::placeholder { color: var(--text-muted); }
+
+/* Kennzahlen */
+.ov-kpis .kpi { min-height: 112px; padding: var(--space-4); }
+.ov-kpis .kpi-icon { width: 24px; height: 24px; }
+.ov-kpis .kpi-label { font-size: var(--text-12); }
+
+/* Teams als Tabelle im Stil von Vetted */
+.ov-teams { container-type: inline-size; }
+.overview.dash .ov-teams { padding: var(--space-5) var(--space-3) var(--space-3); }
+.ov-teams > .ov-head { padding: 0 var(--space-2); }
+.ov-table { display: flex; flex-direction: column; }
+.ov-trow { display: grid; grid-template-columns: minmax(112px, 0.8fr) minmax(0, 2fr) 168px minmax(88px, 0.7fr) 64px; align-items: center; column-gap: var(--space-4); padding: 0 var(--space-3); }
+.ov-thead { height: 32px; font-size: var(--text-12); font-weight: 500; color: var(--text-muted); border-bottom: 1px solid var(--border); }
+.ov-thead .r, .ov-team-spent { text-align: right; justify-self: end; }
+.overview.dash .ov-team-list { margin: 0; gap: 0; }
+.overview.dash .ov-team-list li + li .ov-team { border-top-color: var(--border); }
+.overview.dash .ov-team { min-height: 56px; padding-top: var(--space-2); padding-bottom: var(--space-2); border: 0; border-top: 1px solid transparent; border-radius: var(--radius-m); row-gap: 0; }
+.overview.dash .ov-team:hover { background: var(--row-hover); }
+.overview.dash .ov-team-name { gap: var(--space-3); font-weight: var(--weight-strong); color: var(--text); font-size: var(--text-13); }
+.overview.dash .ov-team-task { grid-column: auto; display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; color: var(--text); }
+.ov-task-title { font-size: var(--text-13); color: var(--text); }
+.ov-task-meta { font-size: var(--text-12); color: var(--text-muted); }
+.overview.dash .ov-team-state { grid-column: auto; overflow: visible; color: inherit; font-size: inherit; }
+.ov-team-bar { min-width: 0; display: flex; }
+.ov-team-bar .bar { width: 100%; }
+.ov-team-spent { font-size: var(--text-13); color: var(--text); }
+.ov-team-spent.muted { color: var(--text-muted); }
+@container (max-width: 680px) {
+  .ov-trow { grid-template-columns: minmax(104px, 0.8fr) minmax(0, 2fr) auto; }
+  .ov-trow > :nth-child(4), .ov-trow > :nth-child(5) { display: none; }
+}
+@container (max-width: 440px) {
+  .ov-trow { grid-template-columns: minmax(0, 1fr) auto; row-gap: var(--space-1); }
+  .ov-trow > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+  .ov-thead { display: none; }
+}
+
+/* Braucht dich: offene Einträge im neuen Material (Schimmer kommt aus akzent.css) */
+.overview.dash .attention.compact { padding: var(--space-3) 0; }
+.overview.dash .attention.compact h2 { font-size: var(--text-14); font-weight: var(--weight-strong); }
+.overview.dash .attention.compact .card-text { color: var(--text); font-size: var(--text-13); }
+.ov-fault-icon { flex: none; color: var(--error); }
+
+/* Zuletzt entstanden */
+.overview.dash .ov-strip { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--space-3); }
+.overview.dash .ov-item { background: var(--surface-raised); border-color: var(--border); box-shadow: inset 0 1px 0 var(--edge-light); }
+.overview.dash .ov-item:hover { background: var(--surface-active); }
+.ov-item-title { font-size: var(--text-13); font-weight: 500; color: var(--text); }
+
+/* Dein Tag: das zweite Licht der Übersicht */
+.ov-day { border-color: var(--accent-line); }
+.ov-day.glow::before { background: radial-gradient(90% 80% at 100% 0%, var(--glow-pink), transparent 65%), radial-gradient(80% 70% at 0% 100%, var(--glow-mauve), transparent 70%); }
+.ov-day-icon { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: var(--radius-m); background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.ov-day-sum { margin: 0; font-size: var(--text-14); line-height: 1.5; color: var(--text); }
+.ov-day-sum b { font-weight: var(--weight-strong); }
+.ov-day-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-13); color: var(--text); }
+.ov-day-list li { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.ov-day-ok { flex: none; color: var(--ok); }
+.ov-day-live { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+.ov-day-live::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.ov-day-actions { display: flex; gap: var(--space-2); }
+.ov-day .btn { background: var(--btn-on-shimmer); border-color: var(--accent-line); }
+.ov-day .btn:hover:not(:disabled) { background: var(--surface-raised); }
+.ov-day .btn svg { color: var(--text-soft); }
+
+/* Letzte Ereignisse */
+.ov-activity { list-style: none; margin: 0 calc(-1 * var(--space-2)); padding: 0; display: flex; flex-direction: column; }
+.ov-act { width: 100%; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border-radius: var(--radius-m); text-align: left; }
+.ov-act:disabled { cursor: default; }
+.ov-act:disabled:hover { background: transparent; }
+.ov-act-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-0); }
+.ov-act-text { font-size: var(--text-13); color: var(--text); }
+.ov-act-meta { font-size: var(--text-12); color: var(--text-muted); }
+
+/* Termine und Startliste im neuen Material */
+.overview.dash .start-steps li { background: var(--surface-raised); border-color: var(--border); box-shadow: inset 0 1px 0 var(--edge-light); }
+.overview.dash .start-steps li.done { background: transparent; box-shadow: none; }
+.overview.dash .start-steps li.now { border-color: var(--accent-line); }
+.overview.dash .start-title { font-weight: var(--weight-strong); }
+.overview.dash .ov-day-head { color: var(--text); }
+.overview.dash .ov-event-list li { font-size: var(--text-13); color: var(--text); }
+
+@media (max-width: 1180px) {
+  .overview.dash { grid-template-columns: minmax(0, 1fr); }
+  .overview.dash > *, .overview.dash > .ov-day, .overview.dash > .ov-kpis, .overview.dash .ov-side { grid-column: 1 / -1; grid-row: auto; }
+  .overview.dash > :is(.ov-day, .ov-needs, .ov-teams, .ov-main, .ov-side) { order: 1; }
+  .ov-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .overview.dash .ov-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+@media (max-width: 1000px) {
+  .overview.dash .ov-side { grid-template-columns: minmax(0, 1fr); }
+  .ov-hero { min-height: 88px; }
+  .ov-greet { font-size: var(--text-24); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-day-live::after { animation: none; }
+}
+
+/* ══ Chat ══════════════════════════════════════════════════════════════════════════════════════════════ */
+.main > .header .title-row > .team-tile { margin-right: var(--space-1); }
+
+/* Verlauf: Statuszeilen als Zeitleiste mit Symbolkacheln und Metazeile (Vorbild Vetted, Aktivität) */
+.tl { position: relative; display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
+.tl + .tl { margin-top: calc(-1 * var(--space-2)); }
+.tl:has(+ .tl)::after { content: ''; position: absolute; left: 13px; top: 32px; bottom: calc(-1 * var(--space-3) + 4px); width: 2px; border-radius: 1px; background: var(--border-strong); }
+.tl-icon { position: relative; width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: var(--radius-m); background: var(--surface-raised); color: var(--text-soft); box-shadow: inset 0 0 0 1px var(--border-strong), inset 0 1px 0 var(--edge-light); }
+.tl.ok .tl-icon { background: var(--ok-soft); color: var(--ok); box-shadow: inset 0 0 0 1px var(--ok-line); }
+.tl.error .tl-icon { background: var(--error-soft); color: var(--error); box-shadow: inset 0 0 0 1px var(--error-line); }
+.tl.accent .tl-icon { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.tl.live .tl-icon { background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.tl.wait .tl-icon { background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.tl-lamp { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.tl.wait .tl-lamp { background: var(--warn); animation: none; }
+.tl-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-0); padding-top: var(--space-1); }
+.tl-title { font-size: var(--text-13); font-weight: 500; line-height: 20px; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tl-text { font-size: var(--text-13); line-height: 20px; color: var(--text-soft); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tl-meta { font-size: var(--text-12); color: var(--text-muted); }
+.tl .tech { margin-top: var(--space-0); }
+.tl .sev { vertical-align: 0; }
+.routed-line .tl { flex: 1; min-width: 0; }
+
+/* Ergebnis der Ausführung: klar abgesetzte Karte, Lesetext 14 in voller Helligkeit */
+.msg.reply.result { padding: var(--space-4) var(--space-5) var(--space-5); border-radius: var(--radius-card); background: var(--surface); border: 1px solid var(--border-strong); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); gap: var(--space-3); }
+.msg.reply.result .md { font-size: var(--text-14); line-height: 1.65; color: var(--text); }
+.msg.reply.result .md > :is(h1, h2, h3):first-child { font-size: var(--text-15); font-weight: var(--weight-strong); }
+.msg.reply.result .msg-foot { padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.msg.reply.result.streaming { border-color: var(--accent-line); }
+.msg-who { gap: var(--space-2); font-size: var(--text-12); color: var(--text-muted); }
+.msg.reply.result .msg-who-name { font-weight: var(--weight-strong); color: var(--text); font-size: var(--text-13); }
+.msg-at { margin-left: auto; color: var(--text-muted); }
+.msg-live { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text-soft); }
+.msg-live::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.msg.mine { background: var(--surface-active); border-color: var(--border-strong); box-shadow: inset 0 1px 0 var(--edge-light); }
+
+/* Leerer Chat: einladend, mit Kachel, einem Satz und Beispielen */
+.chat-start { align-items: flex-start; gap: var(--space-3); }
+.chat-start-title { font-size: var(--text-24); font-weight: var(--weight-strong); letter-spacing: -0.02em; margin-top: var(--space-1); }
+.chat-start .chat-start-focus { padding-left: 0; margin-top: calc(-1 * var(--space-2)); font-size: var(--text-14); color: var(--text-soft); }
+.example-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-1); }
+.example-chip { min-height: 36px; display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-4) var(--space-1) var(--space-3); border-radius: var(--radius-pill); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font-size: var(--text-13); text-align: left; box-shadow: inset 0 1px 0 var(--edge-light); transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.example-chip svg { flex: none; color: var(--accent-text); }
+.example-chip:hover { background: var(--surface-raised); border-color: var(--accent-line); }
+.example-chip:active { transform: scale(0.98); }
+.chat-start .chat-start-list { margin-top: var(--space-2); width: 100%; }
+.chat-start .start-entry { background: var(--surface); box-shadow: inset 0 1px 0 var(--edge-light); }
+.start-entry-icon { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: var(--radius-m); background: var(--surface-raised); color: var(--text-soft); }
+
+/* ══ Rechte Leiste: Abschnitte als Karten (Vorbild „Vendor facts“ und „Sections“) ═════════════════════ */
+.fk.panel { width: 320px; background: transparent; border: 0; box-shadow: none; border-radius: 0; padding: 0 var(--space-1) var(--space-1) 0; gap: var(--space-3); }
+.fk-top, .fk-sec, .fk .save-flow { flex: none; padding: var(--space-3) var(--space-4); border-radius: var(--radius-card); background: var(--surface); border: 1px solid var(--border); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); }
+.fk-top { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-4); }
+.fk-head { padding: 0; }
+.fk-head h2 { font-size: var(--text-15); font-weight: var(--weight-strong); }
+.fk-task { margin: 0; padding: 0; color: var(--text); font-size: var(--text-13); }
+.fk .fk-sec { border-top: 1px solid var(--border); padding-top: var(--space-1); padding-bottom: var(--space-1); }
+.fk-sec h3 { font-weight: var(--weight-strong); }
+.fk-toggle { padding: 0; margin: 0 calc(-1 * var(--space-1)); padding: 0 var(--space-1); width: calc(100% + var(--space-2)); }
+.fk-body { padding: 0 0 var(--space-3) 0; }
+.fk-hl { margin: 0; padding: var(--space-1) var(--space-4); border: 1px solid var(--accent-line); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface); }
+.fk-hl.warn { background: linear-gradient(var(--warn-soft), var(--warn-soft)), var(--surface); border-color: var(--warn-line); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); }
+.fk-hl .fk-body { padding-right: 0; }
+.fk-hl + .fk-sec { border-top: 1px solid var(--border); }
+.fk .save-flow { padding: var(--space-3) var(--space-4); }
+/* Wert-Paare: Beschriftung links gedämpft, Wert rechts hell */
+.fk-pairs { grid-template-columns: auto minmax(0, 1fr); row-gap: var(--space-2); }
+.fk-pairs dt { font-size: var(--text-12); }
+.fk-pairs dd { color: var(--text); justify-content: flex-end; text-align: right; font-size: var(--text-13); }
+.fk-pairs dd .bar { flex: 1 1 100%; }
+.fk-pairs.stack dd { justify-content: flex-start; text-align: left; }
+/* Schritte als Zeilen mit Zustand rechts, mit Symbol */
+.fk-steps { gap: 0; color: var(--text-soft); }
+.fk-steps li { align-items: center; min-height: 32px; padding: var(--space-1) 0; border-bottom: 1px solid var(--border); }
+.fk-steps li:last-child { border-bottom: 0; }
+.fk-steps .step-mark { margin-top: 0; width: 20px; height: 20px; border-radius: var(--radius-tile-s); background: var(--surface-raised); border: 0; box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text-muted); font-size: var(--text-11); }
+.fk-steps .step-body { color: var(--text); font-size: var(--text-13); }
+.fk-steps .step-state { display: inline-flex; align-items: center; gap: var(--space-1); font-size: var(--text-12); color: var(--text-soft); }
+.fk-steps li.done .step-mark { background: var(--surface-raised); color: var(--text-muted); }
+.fk-steps li.done .step-state svg { color: var(--ok); }
+.fk-steps li.now { font-weight: 500; }
+.fk-steps li.now .step-mark { background: var(--accent); color: var(--on-accent); box-shadow: var(--accent-glow); }
+.fk-steps li.now .step-state { color: var(--accent-text); }
+.step-lamp { width: 6px; height: 6px; margin: 0 var(--space-1); border-radius: 50%; background: var(--accent); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.fk-steps li:is(.wait, .failed, .stopped) .step-mark { background: transparent; }
+.fk-steps li.wait .step-state { color: var(--warn); }
+.fk-steps li:is(.failed, .stopped) .step-state { color: var(--error); }
+
+/* ══ Master: Einträge als Karten mit Teamkachel, Art als getönte Pille mit Symbol ════════════════════ */
+.master-head { display: flex; align-items: center; gap: var(--space-3); }
+.master-group { gap: var(--space-3); }
+.master-group + .master-group { margin-top: var(--space-4); }
+.group-title { gap: var(--space-0); }
+.attention.card { padding: var(--space-4) var(--space-5) var(--space-4); gap: var(--space-3); }
+.attention .card-head { gap: var(--space-3); align-items: center; }
+.attention .card-head h2 { font-size: var(--text-15); font-weight: var(--weight-strong); line-height: 1.3; }
+.att-title { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-0); }
+.att-meta { font-size: var(--text-12); color: var(--text-muted); }
+.attention .card-text { color: var(--text); font-size: var(--text-13); line-height: 1.55; }
+.attention.card > :is(.card-text, .tech, .card-foot, form, .error-text) { margin-left: calc(28px + var(--space-3)); }
+.attention.card .card-foot { padding-top: var(--space-1); }
+.attention.compact .card-head .team-tile { width: 24px; height: 24px; }
+.attention .card-meta .muted { font-size: var(--text-12); }
+.done-row .team-tile { margin-top: var(--space-0); }
+.master-empty { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2); padding: var(--space-6); }
+.master-empty h2 { font-size: var(--text-15); font-weight: var(--weight-strong); }
+
+@media (max-width: 1099px) {
+  .attention.card > :is(.card-text, .tech, .card-foot, form, .error-text) { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tl-lamp, .msg-live::before, .step-lamp { animation: none; }
+  .example-chip { transition: none; }
+}
+
+/* Kennzahlen in schmaler Spalte (neben „Dein Tag“): Symbol klein vor die Beschriftung, damit sie ganz bleibt */
+.ov-kpis { container-type: inline-size; }
+@container (max-width: 760px) {
+  .ov-kpis { gap: var(--space-3); }
+  .ov-kpis .kpi-head { gap: var(--space-2); }
+  .ov-kpis .kpi-icon, .ov-kpis .kpi.lit .kpi-icon { order: -1; width: 16px; height: 28px; background: none; box-shadow: none; color: var(--text-muted); }
+  .ov-kpis .kpi.lit .kpi-icon { color: var(--accent-text); }
+}

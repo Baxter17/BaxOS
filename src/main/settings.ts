@@ -24,6 +24,8 @@ export interface Settings {
   projects: Project[]
   /** Konten, die Agents über die Chrome-Erweiterung im angemeldeten Browser bedienen. Ohne Zugangsdaten. */
   accounts: Record<AccountId, Account>
+  /** Wie BaxOS dich nennt („Guten Abend, Thomas“). Leer oder fehlend: nur die Begrüßung. */
+  name?: string
 }
 
 const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|insights?)([_A-Z-]|$)|_(get|list|search|read|insights)($|_)'
@@ -87,12 +89,16 @@ export const DEFAULT_SETTINGS: Settings = {
   }
 }
 
+/** Anzeigename: eine Zeile, ohne Steuerzeichen, höchstens 40 Zeichen. Sonst leer. */
+export const cleanName = (v: unknown): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) : '')
+
 export function loadSettings(file: string): Settings {
   // Eine kaputte Datei wird gesichert (settings.json.kaputt-<datum>), damit Projekte und Konten nicht verloren gehen.
   const stored = readJson<Partial<Settings>>(file, {}, { valid: (v): v is Partial<Settings> => isObject(v) })
   const accounts = Object.fromEntries(ACCOUNT_IDS.map((id) => [id, { ...DEFAULT_SETTINGS.accounts[id], ...stored.accounts?.[id], label: DEFAULT_SETTINGS.accounts[id].label }])) as Settings['accounts']
   const projects = Array.isArray(stored.projects) ? stored.projects.filter((p) => p && typeof p.id === 'string' && typeof p.path === 'string' && Array.isArray(p.teams)) : []
-  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts }
+  const name = cleanName(stored.name)
+  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}) }
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
   for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.

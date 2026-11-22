@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bell, CalendarDays, ChevronDown, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Plug, Search, Workflow, type LucideIcon } from 'lucide-react'
+import { Bell, CalendarDays, ChevronDown, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Plug, Search, UserRound, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId, type UsageSummary } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { Board } from './Board'
@@ -18,7 +18,7 @@ import { Palette, type PaletteTarget } from './Palette'
 import { SkillsScreen } from './Skills'
 import { Termine } from './Termine'
 import { ImplementDialog } from './ImplementDialog'
-import { AREA_LABEL, fmt, Menu, Tip, type Area } from './ui'
+import { AREA_LABEL, Dialog, fmt, Menu, saveUserName, StatePill, TeamTile, Tip, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
 
@@ -258,18 +258,22 @@ export function App(): React.JSX.Element {
                 <div key={t.id} className={active ? 'nav-team has-active' : 'nav-team'}>
                   <button className="nav-item" aria-current={teamCurrent ? 'page' : undefined} onClick={() => openTeam(t.id)}>
                     <span className="nav-icon" aria-hidden="true">
-                      <span className="dot lamp" style={{ background: `var(${t.colorVar})` }} />
+                      <TeamTile team={t.id} size="s" />
                     </span>
                     <span className="grow ellipsis">{t.name}</span>
                     {!expanded && <TodoMark n={(chats ?? []).reduce((k, c) => k + (c.team === t.id && !c.archived ? (c.todos ?? 0) : 0), 0)} />}
                     {waiting.has(t.id) ? (
-                      <span className="nav-status wait" role="status">
-                        wartet<span className="sr-only"> auf dich</span>
+                      <span className="nav-pill" role="status">
+                        <StatePill tone="wait" small>
+                          wartet<span className="sr-only"> auf dich</span>
+                        </StatePill>
                       </span>
                     ) : (
                       busy[t.id] && (
-                        <span className="nav-status" role="status">
-                          arbeitet
+                        <span className="nav-pill" role="status">
+                          <StatePill tone="live" small>
+                            arbeitet
+                          </StatePill>
                         </span>
                       )
                     )}
@@ -316,11 +320,11 @@ export function App(): React.JSX.Element {
           </Tip>
         </div>
       </nav>
-      <main className={PAGES.has(screen.kind) ? 'main page' : 'main'}>
+      <main className={`${PAGES.has(screen.kind) ? 'main page' : 'main'}${screen.kind === 'overview' ? ' lit-main' : ''}`}>
         <TopBar calm={screen.kind === 'overview'} newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
         {screen.kind === 'chat' && (shownTeam || shown) && <Chat key={shown?.id ?? `neu-${shownTeam?.id}`} team={shownTeam} chat={shown} busy={!!(shownTeam && busy[shownTeam.id])} onSend={markBusy} onOpenConnections={openConnections} />}
         {screen.kind === 'chats' && <ChatsScreen team={TEAMS.find((t) => t.id === screen.team)!} chats={chats} onOpen={openChat} onNew={() => setNewChat(true)} />}
-        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
+        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} chats={chats} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
         {screen.kind === 'termine' && <Termine onOpenConnections={() => openConnections('kalender')} />}
         {screen.kind === 'memory' && <Memory />}
         {screen.kind === 'master' && <Master onOpenTeam={openFromMaster} />}
@@ -340,6 +344,8 @@ export function App(): React.JSX.Element {
 /** Identitätszeile mit Menü: Verbindungen, Vault, Einstellungen, Seitenleiste. */
 function Identity({ onConnections, onHide }: { onConnections: () => void; onHide: () => void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const [naming, setNaming] = useState(false)
+  const name = useUserName()
   const trigger = useRef<HTMLButtonElement>(null)
   const close = (restore: boolean): void => {
     setOpen(false)
@@ -359,6 +365,7 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
           label="BaxOS"
           className="identity-menu"
           items={[
+            { id: 'name', label: 'Wie soll ich dich nennen?', icon: UserRound, hint: name || undefined },
             { id: 'connections', label: 'Verbindungen', icon: Plug },
             { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: FolderOpen },
             { id: 'settings', label: 'Einstellungsdatei öffnen', icon: FileCog },
@@ -366,14 +373,62 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
           ]}
           onClose={close}
           onSelect={(id) => {
-            close(id !== 'hide' && id !== 'connections')
-            if (id === 'connections') onConnections()
+            close(id !== 'hide' && id !== 'connections' && id !== 'name')
+            if (id === 'name') setNaming(true)
+            else if (id === 'connections') onConnections()
             else if (id === 'vault') void window.bax.openVault()
             else if (id === 'settings') void window.bax.openSettings()
             else onHide()
           }}
         />
       )}
+      {naming && (
+        <NameDialog
+          initial={name ?? ''}
+          onClose={() => {
+            setNaming(false)
+            trigger.current?.focus()
+          }}
+        />
+      )}
     </div>
+  )
+}
+
+/** „Wie soll ich dich nennen?“: ein Feld, gespeichert in den Einstellungen. Leer heißt nur „Guten Abend“. */
+function NameDialog({ initial, onClose }: { initial: string; onClose: () => void }): React.JSX.Element {
+  const [value, setValue] = useState(initial)
+  const [error, setError] = useState('')
+  return (
+    <Dialog
+      size="s"
+      title="Wie soll ich dich nennen?"
+      onClose={onClose}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void saveUserName(value).then(onClose, () => setError('Speichern ging nicht. Versuch es noch einmal.'))
+      }}
+      foot={
+        <>
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          <span className="grow" />
+          <button type="button" className="btn ghost" onClick={onClose}>
+            Abbrechen
+          </button>
+          <button type="submit" className="btn primary">
+            Speichern
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        Name in der Begrüßung
+        <input value={value} maxLength={40} placeholder="Thomas" onChange={(e) => setValue(e.target.value)} />
+      </label>
+    </Dialog>
   )
 }

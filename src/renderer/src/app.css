@@ -30,7 +30,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 
 /* Rahmen der App */
 .app { display: flex; height: 100%; }
-.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); }
+.panel { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); }
 
 /* Seitenleiste: freistehende Fläche, 8 vom Fensterrand. Zeilen 36 als Pillen, die aktive Zeile ist hell. */
 .nav { width: var(--nav-width); flex: none; display: flex; flex-direction: column; min-height: 0; margin: var(--frame) 0 var(--frame) var(--frame); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); }

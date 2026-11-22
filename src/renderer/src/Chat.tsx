@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
-import { AutoTextarea, CARD_KIND, Dialog, Disclosure, fmt, IconButton, InfoTip, Menu, PageHeader, STATUS_LABEL, Tip, useMedia, useOutside } from './ui'
+import { AutoTextarea, CARD_KIND, Dialog, Disclosure, fmt, IconButton, InfoTip, listDate, Menu, PageHeader, STATUS_LABEL, TeamTile, Tip, useMedia, useOutside } from './ui'
 import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
 import { splitSummary } from '../../shared/facts'
 import { useMic } from './Mic'
@@ -222,7 +222,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
   const empty = messages?.length === 0 && !live && !running
   return (
     <>
-      <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'}>
+      <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'} lead={<TeamTile team={team.id} />}>
         {renaming && chat && <RenameField chat={chat} className="rename-form header-rename" onDone={() => setRenaming(false)} />}
         <TodoChip
           n={chat?.todos}
@@ -250,7 +250,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                 items={[
                   { id: 'rename', label: 'Umbenennen', icon: Pencil },
                   { id: 'archive', label: chat.archived ? 'Aus dem Archiv holen' : 'Archivieren', icon: chat.archived ? ArchiveRestore : Archive },
-                  ...TEAMS.filter((t) => t.id !== team.id).map((t, i) => ({ id: `move:${t.id}`, label: t.name, group: i === 0 ? (chat.started ? 'Abbrechen und im anderen Team neu starten' : 'In anderes Team verschieben') : undefined, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))
+                  ...TEAMS.filter((t) => t.id !== team.id).map((t, i) => ({ id: `move:${t.id}`, label: t.name, group: i === 0 ? (chat.started ? 'Abbrechen und im anderen Team neu starten' : 'In anderes Team verschieben') : undefined, lead: <TeamTile team={t.id} size="s" /> }))
                 ]}
                 onClose={(restore) => {
                   setMenu(false)
@@ -285,13 +285,20 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                   project={project?.name}
                   onCommand={insert}
                   onDebug={() => setDebug(true)}
+                  onExample={(text) => {
+                    setDraft(text)
+                    requestAnimationFrame(() => {
+                      input.current?.focus()
+                      input.current?.setSelectionRange(text.length, text.length)
+                    })
+                  }}
                 />
               )}
               {messages?.map((m) =>
                 m.id === chat?.routed?.messageId ? (
                   <RoutedLine key={m.id} chat={chat} team={team} text={m.text} onError={setError} />
                 ) : m.role === 'note' ? (
-                  <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} />
+                  <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} at={m.at} />
                 ) : m.role === 'user' ? (
                   <div key={m.id} className="msg mine">
                     <span className="sr-only">Du: </span>
@@ -300,6 +307,8 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                 ) : (
                   <Message
                     key={m.id}
+                    at={m.at}
+                    team={team.id}
                     who={who(m)}
                     text={m.text}
                     rich={m.role === 'assistant'}
@@ -319,11 +328,16 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                   />
                 )
               )}
-              {live && <Message who={roleName('assistant')} text={live} color={color} rich />}
+              {live && <Message who={roleName('assistant')} text={live} color={color} rich team={team.id} live />}
               {running && !live && (
-                <div className="note-line" role="status">
-                  <span className="dot live" aria-hidden="true" />
-                  <span>{task?.paused ? `wartet auf dich: ${task.paused.reason}` : task ? STATUS_LABEL[task.status] : 'arbeitet'}</span>
+                <div className={task?.paused ? 'tl wait' : 'tl live'} role="status">
+                  <span className="tl-icon" aria-hidden="true">
+                    <span className="tl-lamp" />
+                  </span>
+                  <span className="tl-body">
+                    <span className="tl-title">{task?.paused ? `Wartet auf dich: ${task.paused.reason}` : task ? STATUS_LABEL[task.status].replace(/^./, (c) => c.toUpperCase()) : 'Arbeitet'}</span>
+                    <span className="tl-meta">{team.name} · jetzt</span>
+                  </span>
                 </div>
               )}
               <div ref={end} />
@@ -443,7 +457,7 @@ function RoutedLine({ chat, team, text, onError }: { chat: ChatView; team: TeamD
           <Menu
             label={chat.started ? 'Abbrechen und im anderen Team neu starten' : 'In anderes Team verschieben'}
             className={up ? 'up' : undefined}
-            items={TEAMS.filter((t) => t.id !== team.id).map((t, i) => ({ id: t.id, label: t.name, group: i === 0 ? (chat.started ? 'Abbrechen und im anderen Team neu starten' : 'Verschieben zu') : undefined, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))}
+            items={TEAMS.filter((t) => t.id !== team.id).map((t, i) => ({ id: t.id, label: t.name, group: i === 0 ? (chat.started ? 'Abbrechen und im anderen Team neu starten' : 'Verschieben zu') : undefined, lead: <TeamTile team={t.id} size="s" /> }))}
             onClose={(restore) => {
               setOpen(false)
               if (restore) btn.current?.focus()
@@ -494,7 +508,7 @@ function MasterChat({ chat }: { chat: ChatView }): React.JSX.Element {
                   <div className="target-chips" role="group" aria-labelledby={`pick-${chat.id}`}>
                     {TEAMS.map((t) => (
                       <button key={t.id} type="button" className="target-chip" onClick={() => void window.bax.moveChat(chat.id, t.id).then((e) => e && setError(e))}>
-                        <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} />
+                        <TeamTile team={t.id} size="s" />
                         {t.name}
                       </button>
                     ))}
@@ -514,25 +528,43 @@ function MasterChat({ chat }: { chat: ChatView }): React.JSX.Element {
   )
 }
 
-/** Leerer Chat: Team, Schwerpunkt und echte Einstiege, die es für dieses Team gibt. */
-function ChatStart({ team, flows, skills, project, onCommand, onDebug }: { team: TeamDef; flows: Workflow[]; skills: SkillInfo[]; project?: string; onCommand: (slug: string) => void; onDebug: () => void }): React.JSX.Element {
+/** Beispiele je Team für den leeren Chat: ein Klick setzt den Text ins Eingabefeld, gesendet wird erst mit Enter. */
+const EXAMPLES: Record<TeamId, string[]> = {
+  coding: ['Login-Maske um ein Feld für die E-Mail ergänzen', 'Fehlermeldung beim Speichern untersuchen', 'Tests für die Mietübersicht schreiben'],
+  design: ['Drei Varianten für die Startseite skizzieren', 'Leeren Zustand der Mieterliste gestalten', 'Abstände und Farben als Design-Tokens ordnen'],
+  marketing: ['Drei Hooks für Instagram-Reels zu Nebenkosten', 'Landingpage-Text für private Vermieter', 'Anzeigentext für das Mahnwesen'],
+  content: ['Newsletter für Bestandskunden im Januar', 'Blogartikel: Nebenkostenabrechnung in fünf Schritten', 'Redaktionsplan Dezember für Instagram'],
+  assistenz: ['Plane meine Woche mit drei Besichtigungen', 'Fasse die offenen Mieteranfragen zusammen', 'Recherchiere den Mietspiegel meiner Stadt'],
+  baxos: ['Ein Kürzel für die Befehlspalette ergänzen', 'Leeren Zustand im Board verbessern', 'Tests für die Übersicht ergänzen']
+}
+
+/** Leerer Chat: Teamkachel, was das Team kann, Beispiele als Chips und echte Einstiege (Workflows, Skills, Fehler untersuchen). */
+function ChatStart({ team, flows, skills, project, onCommand, onDebug, onExample }: { team: TeamDef; flows: Workflow[]; skills: SkillInfo[]; project?: string; onCommand: (slug: string) => void; onDebug: () => void; onExample: (text: string) => void }): React.JSX.Element {
   const entries: { key: string; icon: LucideIcon; title: string; hint: string; run: () => void }[] = []
   if (project) entries.push({ key: 'debug', icon: Bug, title: 'Fehler untersuchen', hint: `in ${project}`, run: onDebug })
   for (const w of [...flows].sort((a, b) => b.runs - a.runs).slice(0, 2)) entries.push({ key: w.id, icon: WorkflowIcon, title: w.name, hint: `Workflow, /${flowSlug(w)}`, run: () => onCommand(flowSlug(w)) })
   for (const s of skills.filter((s) => !(project && s.slug === 'fehler-untersuchen'))) if (entries.length < 3) entries.push({ key: s.slug, icon: Puzzle, title: s.name, hint: `Skill, /${s.slug}`, run: () => onCommand(s.slug) })
   return (
     <div className="chat-start">
-      <div className="chat-start-team">
-        <span className="dot lamp-lg" aria-hidden="true" style={{ background: `var(${team.colorVar})` }} />
-        <h2>{team.name}-Team</h2>
+      <TeamTile team={team.id} size="l" />
+      <h2 className="chat-start-title">{team.name}-Team</h2>
+      <p className="chat-start-focus">Kann für dich: {team.focus}.</p>
+      <div className="example-chips" role="group" aria-label="Beispiele, setzen den Text ins Eingabefeld">
+        {EXAMPLES[team.id].map((x) => (
+          <button key={x} type="button" className="example-chip" onClick={() => onExample(x)}>
+            <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+            {x}
+          </button>
+        ))}
       </div>
-      <p className="chat-start-focus">{team.focus}</p>
       {entries.length > 0 && (
         <ul className="chat-start-list" aria-label="Einstiege">
           {entries.map((e) => (
             <li key={e.key}>
               <button type="button" className="start-entry" onClick={e.run}>
-                <e.icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span className="start-entry-icon" aria-hidden="true">
+                  <e.icon size={16} strokeWidth={1.5} />
+                </span>
                 <span className="grow">
                   <span className="start-title">{e.title}</span>
                   <span className="start-hint ellipsis">{e.hint}</span>
@@ -1140,17 +1172,42 @@ function CritiqueText({ text }: { text: string }): React.JSX.Element {
   )
 }
 
-/** Kurze Meldung im Verlauf. Technische Angaben (Stufe, Modell, Branch) stehen aufklappbar unter „Details“. */
-function NoteLine({ who, text, master }: { who: string; text: string; master: boolean }): React.JSX.Element {
+/** Symbol und Ton je Absender einer Meldung im Verlauf (Zeitleiste wie bei Vetted). */
+function noteLook(who: string, text: string): { icon: LucideIcon; tone: string } {
+  if (who === 'Master') return { icon: Sparkles, tone: 'accent' }
+  if (who === 'Plan') return { icon: ListChecks, tone: '' }
+  if (who === 'Kritik') return { icon: MessageSquareText, tone: '' }
+  if (who === 'Prüfung') return /nicht bestanden|durchgefallen|fehlgeschlagen/i.test(text) ? { icon: ShieldAlert, tone: 'error' } : /bestanden/i.test(text) ? { icon: ShieldCheck, tone: 'ok' } : { icon: ShieldCheck, tone: '' }
+  if (who === 'Ausführung') return { icon: Play, tone: '' }
+  return { icon: CircleDot, tone: '' }
+}
+
+/**
+ * Kurze Meldung im Verlauf als Eintrag einer Zeitleiste: Symbolkachel, Satz in voller Helligkeit, Metazeile mit
+ * Absender und Uhrzeit. Technische Angaben (Stufe, Modell, Branch) stehen aufklappbar unter „Details“.
+ */
+function NoteLine({ who, text, master, at }: { who: string; text: string; master: boolean; at?: string }): React.JSX.Element {
   const { main, details } = splitDetails(text)
+  const [head, ...rest] = main.split('\n')
+  const look = noteLook(master ? 'Master' : who, main)
+  // „Plan steht“ braucht kein zweites „Plan“ davor; sonst steht der Absender in der Metazeile.
   return (
-    <div className="note-line">
-      {/* Lampen tragen nur Zustand: eine fertige Meldung ist ruhig, „läuft“ hat die lebendige Lampe. */}
-      <span className="dot" aria-hidden="true" data-who={master ? 'master' : 'rolle'} />
-      <span className="grow">
-        {/* „Plan steht“ braucht kein zweites „Plan“ davor. */}
-        {!main.toLowerCase().startsWith(who.toLowerCase()) && <strong>{who} </strong>}
-        {who === 'Kritik' ? <CritiqueText text={main} /> : main}
+    <div className={look.tone ? `tl ${look.tone}` : 'tl'}>
+      <span className="tl-icon" aria-hidden="true">
+        <look.icon size={14} strokeWidth={1.75} />
+      </span>
+      <span className="tl-body">
+        <span className="tl-title">{who === 'Kritik' ? <CritiqueText text={head} /> : head}</span>
+        {rest.length > 0 && <span className="tl-text">{who === 'Kritik' ? <CritiqueText text={rest.join('\n')} /> : rest.join('\n')}</span>}
+        <span className="tl-meta">
+          {who}
+          {at && (
+            <>
+              {' · '}
+              <span className="num">{listDate(at)}</span>
+            </>
+          )}
+        </span>
         {details.length > 0 && (
           <Disclosure small className="tech" summary="Details">
             <div className="tech-body"><span className="code">{details.join(' · ')}</span></div>
@@ -1205,7 +1262,7 @@ function LoginError({ latest, onRetry, onOpenConnections }: { latest: boolean; o
   )
 }
 
-function Message({ who, text, color, error, rich, login, onKeep }: { who: string; text: string; color: string; error?: boolean; rich?: boolean; login?: { latest: boolean; onRetry?: () => void; onOpenConnections: () => void }; onKeep?: () => Promise<unknown> }): React.JSX.Element {
+function Message({ who, text, color, error, rich, login, onKeep, team, at, live }: { who: string; text: string; color: string; error?: boolean; rich?: boolean; login?: { latest: boolean; onRetry?: () => void; onOpenConnections: () => void }; onKeep?: () => Promise<unknown>; team?: TeamId; at?: string; live?: boolean }): React.JSX.Element {
   const [kept, setKept] = useState<'' | 'ok' | 'fehler'>('')
   if (login)
     return (
@@ -1221,10 +1278,12 @@ function Message({ who, text, color, error, rich, login, onKeep }: { who: string
       </div>
     )
   return (
-    <div className={error ? 'msg reply error' : 'msg reply'} role={error ? 'alert' : undefined}>
+    <div className={error ? 'msg reply error' : rich ? `msg reply result${live ? ' streaming' : ''}` : 'msg reply'} role={error ? 'alert' : undefined}>
       <span className="msg-who">
-        <span className="dot" aria-hidden="true" style={error ? { background: 'var(--error)' } : undefined} />
-        {who}
+        {rich && team && !error ? <TeamTile team={team} size="s" /> : <span className="dot" aria-hidden="true" style={error ? { background: 'var(--error)' } : undefined} />}
+        <span className="msg-who-name">{who}</span>
+        {live && <span className="msg-live">schreibt</span>}
+        {at && !live && <span className="num msg-at">{listDate(at)}</span>}
       </span>
       {rich ? (
         <Markdown text={splitSummary(text).main} />

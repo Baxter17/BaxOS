@@ -4,7 +4,7 @@ import { TEAMS, type ChatView } from '../../shared/types'
 import { todoCount, type HandoverView, type TodoView } from '../../shared/handover'
 import type { StandKey } from '../../shared/chatStand'
 import { Markdown } from './Markdown'
-import { AutoTextarea, Dialog, Disclosure, IconButton, InfoTip, niceDate, Tip } from './ui'
+import { AutoTextarea, Dialog, Disclosure, IconButton, InfoTip, niceDate, TeamTile, Tip } from './ui'
 import { useChats } from './Chats'
 import './handover.css'
 
@@ -323,7 +323,7 @@ export function TodoWaiting({ onOpenChat }: { onOpenChat: (chatId: string) => vo
         {rows.map((r) => (
           <li key={r.team.id}>
             <button type="button" className="ov-todo" onClick={() => onOpenChat(r.own[0].id)}>
-              <span className="dot" aria-hidden="true" style={{ background: `var(${r.team.colorVar})` }} />
+              <TeamTile team={r.team.id} size="s" />
               <span className="ov-todo-team">{r.team.name}</span>
               <span className="grow ellipsis muted">{r.own.length === 1 ? `in „${r.own[0].title}“` : `in ${r.own.length} Chats, zuerst „${r.own[0].title}“`}</span>
               <span className="ov-todo-count num">{todoCount(r.total)}</span>
