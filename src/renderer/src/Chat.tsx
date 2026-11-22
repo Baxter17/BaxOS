@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Bot, Bug, Check, Camera, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
-import { MAX_SEND_CARDS, slugify, type Card, type ChatMessage, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
+import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { AutoTextarea, CARD_KIND, fmt, IconButton, InfoTip, Menu, PageHeader, STATUS_LABEL, Tip, useMedia, useOutside } from './ui'
 import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
@@ -8,10 +8,14 @@ import { splitSummary } from '../../shared/facts'
 import { useMic } from './Mic'
 import { flowFields, FlowForm } from './FlowForm'
 import { Facts } from './Facts'
+import { RenameField } from './Chats'
 
 interface Props {
-  team: TeamDef
-  hidden: boolean
+  /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
+  team: TeamDef | null
+  /** null = noch kein Chat in diesem Team: die erste Nachricht legt ihn an. */
+  chat: ChatView | null
+  /** Das Team arbeitet (an diesem oder einem anderen Chat). */
   busy: boolean
   onSend: (team: TeamId) => void
   onOpenConnections: (focus?: string) => void
@@ -59,10 +63,32 @@ const withCommands = (text: string): React.ReactNode[] => {
 /** Aufgabentext ohne die angehängten Abschnitte für Karten und Skills. */
 const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board|Verbindliche Skills für diese Aufgabe):/)[0]
 
-export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): React.JSX.Element | null {
+/** Entwürfe je Chat, damit ein Wechsel nichts verliert. */
+const drafts = new Map<string, string>()
+
+export function Chat({ team, chat, busy, onSend, onOpenConnections }: Props): React.JSX.Element | null {
+  if (!team) return chat ? <MasterChat chat={chat} /> : null
+  return <TeamChat team={team} chat={chat} busy={busy} onSend={onSend} onOpenConnections={onOpenConnections} />
+}
+
+function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { team: TeamDef }): React.JSX.Element | null {
+  const chatId = chat?.id
+  const hidden = false
   const [messages, setMessages] = useState<ChatMessage[] | null>(null)
   const [task, setTask] = useState<Task | null>(null)
-  const [draft, setDraft] = useState('')
+  const [draft, setDraftState] = useState(() => drafts.get(chatId ?? `neu-${team.id}`) ?? '')
+  const setDraft = useCallback(
+    (v: string) => {
+      drafts.set(chatId ?? `neu-${team.id}`, v)
+      setDraftState(v)
+    },
+    [chatId, team.id]
+  )
+  const [renaming, setRenaming] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const menuBtn = useRef<HTMLButtonElement>(null)
+  // Läuft gerade die Aufgabe dieses Chats? Arbeitet das Team an einem anderen Chat, wird nur eingereiht.
+  const running = chat?.state === 'arbeitet'
   const [live, setLive] = useState('')
   // In schmalen Fenstern bekommt der Chat den Platz, der Ablauf ist einen Klick entfernt.
   const narrow = useMedia('(max-width: 1099px)')
@@ -94,10 +120,14 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
   }, [team.id])
 
   useEffect(() => {
-    void window.bax.history(team.id).then(setMessages)
-    void window.bax.task(team.id).then(setTask)
+    if (chatId) {
+      void window.bax.chatHistory(chatId).then(setMessages)
+      void window.bax.chatTask(chatId).then(setTask)
+    } else setMessages([])
     return window.bax.onAgentEvent((e) => {
       if (e.team !== team.id) return
+      // Meldungen anderer Chats desselben Teams gehören nicht hierher.
+      if (e.type !== 'idle' && e.chatId !== chatId) return
       if (e.type === 'delta') setLive((l) => l + e.text)
       else if (e.type === 'message') setMessages((m) => (!m ? [e.message] : m.some((x) => x.id === e.message.id) ? m : [...m, e.message]))
       else if (e.type === 'task') {
@@ -105,7 +135,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
         if (e.task.status !== 'ausfuehrung' && e.task.status !== 'nachbessern') setLive('')
       } else setLive('')
     })
-  }, [team.id])
+  }, [team.id, chatId])
 
   // Projekt, Skills, Workflows und Verbindungen bestimmen, was das Eingabefeld anbietet.
   useEffect(() => {
@@ -140,6 +170,10 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
 
   if (hidden) return null
 
+  const send = (text: string, options?: Parameters<typeof window.bax.send>[2]): void => {
+    onSend(team.id)
+    void window.bax.send(team.id, text, options, chatId)
+  }
   const submit = (): void => {
     const text = draft.trim()
     if (!text) return
@@ -158,10 +192,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
       }
       if (busy) return setError('Das Team arbeitet gerade. Workflows starten, wenn es frei ist.')
       void window.bax.runWorkflow(flow.id, team.id, { [fields[0]]: rest + refs }).then((err) => (err ? setError(err) : onSend(team.id)))
-    } else {
-      onSend(team.id)
-      void window.bax.send(team.id, text, { model: model === 'auto' ? undefined : model, cards })
-    }
+    } else send(text, { model: model === 'auto' ? undefined : model, cards })
     setDraft('')
     setAttached([])
     input.current?.focus()
@@ -172,10 +203,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
   // „Erneut versuchen“ nach einem Fehler: die letzte eigene Nachricht noch einmal senden, ohne Neustart.
   const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user')
   const lastError = [...(messages ?? [])].reverse().find((m) => m.role === 'error')
-  const retry = lastUser && !busy ? (): void => {
-    onSend(team.id)
-    void window.bax.send(team.id, ownText(lastUser.text))
-  } : undefined
+  const retry = lastUser && !busy ? (): void => send(ownText(lastUser.text)) : undefined
   const insert = (slug: string): void => {
     const el = input.current
     const at = el ? el.selectionStart : draft.length
@@ -189,14 +217,45 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
       input.current?.setSelectionRange(caret, caret)
     })
   }
-  const empty = messages?.length === 0 && !live && !busy
+  const empty = messages?.length === 0 && !live && !running
   return (
     <>
-      <PageHeader crumb={`Teams / ${team.name}`} title={team.name}>
+      <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'}>
+        {renaming && chat && <RenameField chat={chat} className="rename-form header-rename" onDone={() => setRenaming(false)} />}
+        {chat && (
+          <div className="menu-anchor">
+            <Tip text="Umbenennen, archivieren, anderes Team">
+              <button ref={menuBtn} type="button" className="icon-btn" aria-label="Chat-Aktionen" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
+                <MoreHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tip>
+            {menu && (
+              <Menu
+                label="Chat-Aktionen"
+                className="down-right"
+                items={[
+                  { id: 'rename', label: 'Umbenennen', icon: Pencil },
+                  { id: 'archive', label: chat.archived ? 'Aus dem Archiv holen' : 'Archivieren', icon: chat.archived ? ArchiveRestore : Archive },
+                  ...TEAMS.filter((t) => t.id !== team.id).map((t, i) => ({ id: `move:${t.id}`, label: t.name, group: i === 0 ? (chat.started ? 'Abbrechen und im anderen Team neu starten' : 'In anderes Team verschieben') : undefined, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))
+                ]}
+                onClose={(restore) => {
+                  setMenu(false)
+                  if (restore) menuBtn.current?.focus()
+                }}
+                onSelect={(id) => {
+                  setMenu(false)
+                  if (id === 'rename') setRenaming(true)
+                  else if (id === 'archive') void window.bax.archiveChat(chat.id, !chat.archived)
+                  else if (id.startsWith('move:')) void window.bax.moveChat(chat.id, id.slice(5) as TeamId).then((err) => err && setError(err))
+                }}
+              />
+            )}
+          </div>
+        )}
         <IconButton icon={PanelRight} label={panel ? 'Leiste ausblenden' : 'Leiste einblenden'} aria-pressed={panel} onClick={() => setChoice(!panel)} />
       </PageHeader>
       <div className="chat-layout">
-        <section className="chat" aria-label={`Chat ${team.name}`}>
+        <section className="chat" aria-label={`Chat ${chat?.title ?? team.name}, ${team.name}`}>
           <div className="thread" aria-live="polite">
             <div className={empty ? 'thread-col start' : 'thread-col'}>
               {!messages && (
@@ -215,7 +274,9 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
                 />
               )}
               {messages?.map((m) =>
-                m.role === 'note' ? (
+                m.id === chat?.routed?.messageId ? (
+                  <RoutedLine key={m.id} chat={chat} team={team} text={m.text} onError={setError} />
+                ) : m.role === 'note' ? (
                   <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} />
                 ) : m.role === 'user' ? (
                   <div key={m.id} className="msg mine">
@@ -245,7 +306,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
                 )
               )}
               {live && <Message who={roleName('assistant')} text={live} color={color} rich />}
-              {busy && !live && (
+              {running && !live && (
                 <div className="note-line" role="status">
                   <span className="dot live" aria-hidden="true" />
                   <span>{task?.paused ? `wartet auf dich: ${task.paused.reason}` : task ? STATUS_LABEL[task.status] : 'arbeitet'}</span>
@@ -254,13 +315,17 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
               <div ref={end} />
             </div>
           </div>
-          {task?.queued && task.queued.length > 0 && (
+          {chat && chat.queued.length > 0 && (
             <section className="queue" aria-label="Warteschlange">
               <div className="muted">
-                {task.queued.length === 1 ? 'Wartet, startet nach der laufenden Aufgabe' : `${task.queued.length} Nachrichten warten, sie starten nacheinander`}
+                {chat.behind
+                  ? `${chat.queued.length === 1 ? 'Wartet' : `${chat.queued.length} Nachrichten warten`}, ${team.name} arbeitet erst an „${chat.behind}“`
+                  : chat.queued.length === 1
+                    ? 'Wartet, startet nach der laufenden Aufgabe'
+                    : `${chat.queued.length} Nachrichten warten, sie starten nacheinander`}
               </div>
               <ul>
-                {task.queued.map((q) => (
+                {chat.queued.map((q) => (
                   <li key={q.id}>
                     <span className="dot" aria-hidden="true" />
                     <span className="grow ellipsis" title={q.text}>
@@ -280,6 +345,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
             draft={draft}
             setDraft={setDraft}
             busy={busy}
+            canCancel={running}
             commands={commands}
             skills={skills}
             attached={attached}
@@ -290,7 +356,7 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
             project={project?.name}
             error={error}
             onSubmit={submit}
-            onCancel={() => void window.bax.cancel(team.id)}
+            onCancel={() => void window.bax.cancel(team.id, chatId)}
             onInsert={insert}
             onDebug={() => setDebug(true)}
             onOpenConnections={onOpenConnections}
@@ -337,6 +403,103 @@ export function Chat({ team, hidden, busy, onSend, onOpenConnections }: Props): 
   )
 }
 
+/**
+ * Erste Zeile im verteilten Chat: wer verteilt hat und warum, mit „Anderes Team“. Vor Beginn der Ausführung
+ * wandern Chat und Aufgabe, danach heißt es „Abbrechen und im anderen Team neu starten“.
+ */
+function RoutedLine({ chat, team, text, onError }: { chat: ChatView; team: TeamDef; text: string; onError: (e: string) => void }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [up, setUp] = useState(false)
+  const btn = useRef<HTMLButtonElement>(null)
+  // Nach oben öffnen, wenn unter der Zeile im Verlauf zu wenig Platz ist.
+  const toggle = (): void => {
+    const b = btn.current?.getBoundingClientRect()
+    const box = btn.current?.closest('.thread')?.getBoundingClientRect()
+    setUp(!!b && !!box && box.bottom - b.bottom < 240)
+    setOpen((o) => !o)
+  }
+  return (
+    <div className="routed-line">
+      <NoteLine who="Master" text={text} master />
+      <div className="routed-move">
+        <button ref={btn} type="button" className="btn ghost queue-remove" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
+          Anderes Team
+        </button>
+        {open && (
+          <Menu
+            label={chat.started ? 'Abbrechen und im anderen Team neu starten' : 'In anderes Team verschieben'}
+            className={up ? 'up' : undefined}
+            items={TEAMS.filter((t) => t.id !== team.id).map((t, i) => ({ id: t.id, label: t.name, group: i === 0 ? (chat.started ? 'Abbrechen und im anderen Team neu starten' : 'Verschieben zu') : undefined, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))}
+            onClose={(restore) => {
+              setOpen(false)
+              if (restore) btn.current?.focus()
+            }}
+            onSelect={(id) => {
+              setOpen(false)
+              void window.bax.moveChat(chat.id, id as TeamId).then((err) => err && onError(err))
+            }}
+          />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Chat ohne Team: der Auftrag wartet, der Master wählt gerade oder fragt mit Team-Chips. */
+function MasterChat({ chat }: { chat: ChatView }): React.JSX.Element {
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [error, setError] = useState('')
+  useEffect(() => {
+    const load = (): void => void window.bax.chatHistory(chat.id).then(setMessages)
+    load()
+    return window.bax.onChatsChanged(load)
+  }, [chat.id])
+  return (
+    <>
+      <PageHeader crumb="Master" title={chat.title} />
+      <div className="chat-layout">
+        <section className="chat" aria-label={`Chat ${chat.title}, beim Master`}>
+          <div className="thread" aria-live="polite">
+            <div className="thread-col">
+              {chat.pending && (
+                <div className="msg mine pending-msg">
+                  <span className="sr-only">Du: </span>
+                  <div className="msg-text">{chat.pending}</div>
+                </div>
+              )}
+              {messages.map((m) => (m.role === 'note' && !(chat.pending && !chat.routing && m.text === 'Welches Team soll das machen?') ? <NoteLine key={m.id} who={roleName(m.role, m.who)} text={m.text} master={m.who === 'Master'} /> : null))}
+              {chat.routing && (
+                <div className="note-line" role="status">
+                  <span className="dot live" aria-hidden="true" />
+                  <span>Der Master wählt das Team</span>
+                </div>
+              )}
+              {!chat.routing && chat.pending && (
+                <section className="pick-team" aria-labelledby={`pick-${chat.id}`}>
+                  <h2 id={`pick-${chat.id}`}>Welches Team soll das machen?</h2>
+                  <div className="target-chips" role="group" aria-labelledby={`pick-${chat.id}`}>
+                    {TEAMS.map((t) => (
+                      <button key={t.id} type="button" className="target-chip" onClick={() => void window.bax.moveChat(chat.id, t.id).then((e) => e && setError(e))}>
+                        <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} />
+                        {t.name}
+                      </button>
+                    ))}
+                  </div>
+                  {error && (
+                    <p className="error-text" role="alert">
+                      {error}
+                    </p>
+                  )}
+                </section>
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
+    </>
+  )
+}
+
 /** Leerer Chat: Team, Schwerpunkt und echte Einstiege, die es für dieses Team gibt. */
 function ChatStart({ team, flows, skills, project, onCommand, onDebug }: { team: TeamDef; flows: Workflow[]; skills: SkillInfo[]; project?: string; onCommand: (slug: string) => void; onDebug: () => void }): React.JSX.Element {
   const entries: { key: string; icon: LucideIcon; title: string; hint: string; run: () => void }[] = []
@@ -377,6 +540,8 @@ interface ComposerProps {
   draft: string
   setDraft: (v: string) => void
   busy: boolean
+  /** Die Aufgabe dieses Chats läuft und lässt sich abbrechen. */
+  canCancel: boolean
   commands: Command[]
   skills: SkillInfo[]
   attached: Card[]
@@ -660,7 +825,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           </span>
         )}
         {mic.button}
-        {p.busy && (
+        {p.busy && p.canCancel && (
           <Tip text="Laufende Aufgabe abbrechen">
             <button type="button" className="send stop" aria-label="Laufende Aufgabe abbrechen" onClick={p.onCancel}>
               <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
@@ -780,7 +945,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [working, setWorking] = useState('')
   const [error, setError] = useState('')
-  const load = (): void => void window.bax.taskChanges(task.team).then(setC)
+  const load = (): void => void window.bax.taskChanges(task.team, task.id).then(setC)
   // Neu laden, wenn sich Status oder Versuch der Aufgabe ändern (nach jeder Ausführung).
   useEffect(load, [task.id, task.status, task.attempts, task.team])
   const act = (label: string, job: () => Promise<string>): void => {
@@ -837,17 +1002,17 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
           </button>
         )}
         {editor && c.path && !c.removed && (
-          <button className="btn" onClick={() => act('VS Code wird geöffnet', () => window.bax.openTaskInEditor(task.team))}>
+          <button className="btn" onClick={() => act('VS Code wird geöffnet', () => window.bax.openTaskInEditor(task.team, undefined, undefined, task.id))}>
             {c.worktree ? 'Arbeitskopie in VS Code öffnen' : 'In VS Code öffnen'}
           </button>
         )}
         {c.approved && !c.pushed && c.files.length > 0 && (
-          <button className="btn primary" disabled={!!working} onClick={() => act('Wird gepusht', () => window.bax.pushTask(task.team))}>
+          <button className="btn primary" disabled={!!working} onClick={() => act('Wird gepusht', () => window.bax.pushTask(task.team, task.id))}>
             Zu GitHub pushen
           </button>
         )}
         {c.pushed && (
-          <button className={c.prUrl ? 'btn' : 'btn primary'} disabled={!!working || !c.repo || (!c.tokenSet && !c.prUrl)} onClick={() => act('Pull Request wird erstellt', () => window.bax.pullRequest(task.team))}>
+          <button className={c.prUrl ? 'btn' : 'btn primary'} disabled={!!working || !c.repo || (!c.tokenSet && !c.prUrl)} onClick={() => act('Pull Request wird erstellt', () => window.bax.pullRequest(task.team, task.id))}>
             {c.prUrl ? 'Pull Request öffnen' : 'Pull Request erstellen'}
           </button>
         )}
@@ -870,7 +1035,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
               className="btn danger"
               onClick={() => {
                 setRemoving(false)
-                act('Arbeitskopie wird entfernt', () => window.bax.removeWorktree(task.team, (c.unpushed ?? 0) > 0 || c.uncommitted > 0))
+                act('Arbeitskopie wird entfernt', () => window.bax.removeWorktree(task.team, (c.unpushed ?? 0) > 0 || c.uncommitted > 0, task.id))
               }}
             >
               {(c.unpushed ?? 0) > 0 || c.uncommitted > 0 ? 'Trotzdem entfernen' : 'Entfernen'}
@@ -895,7 +1060,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
           {error}
         </p>
       )}
-      {open && <DiffView title={`${c.project} · ${c.branch}`} diff={c.diff} truncated={c.truncated} onClose={() => setOpen(false)} onOpenFile={editor && c.path && !c.removed ? (file, line) => void window.bax.openTaskInEditor(task.team, file, line).then((err) => err && setError(err)) : undefined} />}
+      {open && <DiffView title={`${c.project} · ${c.branch}`} diff={c.diff} truncated={c.truncated} onClose={() => setOpen(false)} onOpenFile={editor && c.path && !c.removed ? (file, line) => void window.bax.openTaskInEditor(task.team, file, line, task.id).then((err) => err && setError(err)) : undefined} />}
     </section>
   )
 }

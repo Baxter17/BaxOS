@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUp, Check, ChevronDown, X } from 'lucide-react'
-import { TEAMS, type AttentionItem, type Card, type Task, type TeamId, type UsageSummary } from '../../shared/types'
+import { ArrowUp, Check, ChevronDown, Sparkles, X } from 'lucide-react'
+import { TEAMS, type AttentionItem, type Card, type ChatTarget, type Task, type TeamId, type UsageSummary } from '../../shared/types'
 import type { CheckState } from '../../shared/uiTypes'
 import { failedStep, isLoginError } from './labels'
 import { AttentionCard, needsYou, useAttention } from './Master'
@@ -12,6 +12,8 @@ interface Props {
   busy: Record<string, boolean>
   usage: UsageSummary | null
   onOpenTeam: (team: TeamId) => void
+  /** Den neuen Chat aus dem Schnellfeld öffnen. */
+  onOpenChat?: (chatId: string) => void
   onOpenCard: (id: string) => void
   onOpenMaster: () => void
   onOpenBoard: () => void
@@ -26,7 +28,7 @@ const short = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit
 const WAITING = new Set(['wartet', 'eskaliert'])
 
 /** Startbildschirm: was dich braucht, was die Teams tun, was entstanden ist. */
-export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, onOpenBoard, onOpenTermine, onOpenConnections, onSent }: Props): React.JSX.Element {
+export function Overview({ busy, usage, onOpenTeam, onOpenChat, onOpenCard, onOpenMaster, onOpenBoard, onOpenTermine, onOpenConnections, onSent }: Props): React.JSX.Element {
   const { items } = useAttention()
   const [tasks, setTasks] = useState<Partial<Record<TeamId, Task | null>>>({})
   const [recent, setRecent] = useState<Card[] | null>(null)
@@ -106,7 +108,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
         </section>
 
         <div className="ov-side">
-          <QuickTask busy={busy} onSent={onSent} area={quick} onOpenConnections={() => onOpenConnections('diktat')} />
+          <QuickTask busy={busy} onSent={onSent} area={quick} onOpenChat={onOpenChat} onOpenConnections={() => onOpenConnections('diktat')} />
           <TodayEvents onOpen={onOpenTermine} onConnect={() => onOpenConnections('kalender')} />
           <section className="panel ov-usage" aria-labelledby="ov-usage">
             <h2 id="ov-usage" className="with-tip">
@@ -205,20 +207,26 @@ export function Overview({ busy, usage, onOpenTeam, onOpenCard, onOpenMaster, on
   )
 }
 
-function QuickTask({ busy, onSent, area, onOpenConnections }: { busy: Record<string, boolean>; onSent: (team: TeamId) => void; area: React.RefObject<HTMLTextAreaElement | null>; onOpenConnections: () => void }): React.JSX.Element {
-  const [team, setTeam] = useState<TeamId>('coding')
+function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy: Record<string, boolean>; onSent: (team: TeamId) => void; area: React.RefObject<HTMLTextAreaElement | null>; onOpenChat?: (chatId: string) => void; onOpenConnections: () => void }): React.JSX.Element {
+  // Wie „Neuer Chat“: der Master wählt das Team (vorgewählt) oder du wählst es selbst. Jede Aufgabe bekommt einen neuen Chat.
+  const [team, setTeam] = useState<ChatTarget>('master')
   const [text, setText] = useState('')
-  const [sent, setSent] = useState('')
+  const [sent, setSent] = useState<{ text: string; chatId?: string; error?: boolean }>({ text: '' })
   const [pick, setPick] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
-  const mic = useMic({ target: area, value: text, setValue: (v) => (setText(v), setSent('')), onOpenConnections })
+  const mic = useMic({ target: area, value: text, setValue: (v) => (setText(v), setSent({ text: '' })), onOpenConnections })
+  const label = team === 'master' ? 'Master entscheidet' : teamName(team)
   const submit = (): void => {
     const t = text.trim()
     if (!t) return
-    onSent(team)
-    void window.bax.send(team, t)
+    if (team !== 'master') onSent(team)
+    const queued = team !== 'master' && busy[team]
+    void window.bax.newChat(t, team).then((r) => {
+      if (r.error || !r.chatId) return setSent({ text: r.error || 'Der Chat ließ sich nicht anlegen.', error: true })
+      if (r.team) onSent(r.team)
+      setSent({ text: r.routing ? 'Neuer Chat, der Master wählt das Team' : `Neuer Chat bei ${teamName(r.team)}${queued || (r.team && busy[r.team]) ? ', eingereiht' : ''}`, chatId: r.chatId })
+    })
     setText('')
-    setSent(busy[team] ? `Bei ${teamName(team)} eingereiht, startet danach` : `An ${teamName(team)} gesendet`)
     area.current?.focus()
   }
   return (
@@ -233,47 +241,55 @@ function QuickTask({ busy, onSent, area, onOpenConnections }: { busy: Record<str
       <AutoTextarea
         ref={area}
         className="composer-plain"
-        aria-label={`Aufgabe an das ${teamName(team)}-Team`}
-        placeholder={`Was soll ${teamName(team)} tun`}
+        aria-label={team === 'master' ? 'Aufgabe an den Master' : `Aufgabe an das ${teamName(team)}-Team`}
+        placeholder={team === 'master' ? 'Was soll passieren' : `Was soll ${teamName(team)} tun`}
         rows={2}
         value={text}
         onChange={(e) => {
           setText(e.target.value)
-          setSent('')
+          setSent({ text: '' })
         }}
         onEnter={submit}
       />
       {mic.status}
       <div className="composer-bar">
         <div className="chip-wrap">
-          <button ref={trigger} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={pick} aria-label={`Team ${teamName(team)}, ändern`} onClick={() => setPick((x) => !x)}>
-            <span className="dot" aria-hidden="true" style={{ background: teamColor(team) }} />
-            {teamName(team)}
+          <button ref={trigger} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={pick} aria-label={`${team === 'master' ? 'Master entscheidet' : `Team ${label}`}, ändern`} onClick={() => setPick((x) => !x)}>
+            {team === 'master' ? <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" /> : <span className="dot" aria-hidden="true" style={{ background: teamColor(team) }} />}
+            {label}
             <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
           {pick && (
             <Menu
               label="Team"
               className="up"
-              items={TEAMS.map((t) => ({ id: t.id, label: t.name, checked: t.id === team, hint: busy[t.id] ? 'arbeitet' : undefined, lead: <span className="dot" aria-hidden="true" style={{ background: teamColor(t.id) }} /> }))}
+              items={[
+                { id: 'master', label: 'Master entscheidet', checked: team === 'master', lead: <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" /> },
+                ...TEAMS.map((t) => ({ id: t.id, label: t.name, checked: t.id === team, hint: busy[t.id] ? 'arbeitet' : undefined, lead: <span className="dot" aria-hidden="true" style={{ background: teamColor(t.id) }} /> }))
+              ]}
               onClose={(restore) => {
                 setPick(false)
                 if (restore) trigger.current?.focus()
               }}
               onSelect={(id) => {
-                setTeam(id as TeamId)
+                setTeam(id as ChatTarget)
                 setPick(false)
                 area.current?.focus()
               }}
             />
           )}
         </div>
-        <span className="muted grow ov-quick-hint" role="status">
-          {sent || (busy[team] ? `${teamName(team)} arbeitet, wird eingereiht` : '')}
+        <span className={sent.error ? 'error-text grow ov-quick-hint' : 'muted grow ov-quick-hint'} role="status">
+          {sent.text || (team !== 'master' && busy[team] ? `${teamName(team)} arbeitet, wird eingereiht` : '')}
         </span>
+        {sent.chatId && onOpenChat && (
+          <button type="button" className="keep" onClick={() => onOpenChat(sent.chatId!)}>
+            Öffnen
+          </button>
+        )}
         {mic.button}
-        <Tip text={busy[team] ? 'Einreihen (Enter)' : 'Senden (Enter)'}>
-          <button className="send" type="submit" aria-label={busy[team] ? 'Einreihen' : 'Senden'} disabled={!text.trim() || mic.recording}>
+        <Tip text={team !== 'master' && busy[team] ? 'Neuer Chat, eingereiht (Enter)' : 'Neuer Chat (Enter)'}>
+          <button className="send" type="submit" aria-label={team !== 'master' && busy[team] ? 'Einreihen' : 'Senden'} disabled={!text.trim() || mic.recording}>
             <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
           </button>
         </Tip>

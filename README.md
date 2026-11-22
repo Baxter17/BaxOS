@@ -27,6 +27,7 @@ npm run dist       # Installer für das eigene System
 - Sechs Team-Chats (Coding, Design, Marketing, Content, Assistenz und BaxOS), je ein eigener Agent-Prozess mit dem Claude Agent SDK. Das Team BaxOS arbeitet am Quelltext von BaxOS selbst, in einer eigenen Arbeitskopie. Assistenz übernimmt Termine, Planung, Organisation und Recherche in normaler Sprache und kennt heutiges Datum, Wochentag und Zeitzone.
 - Ablauf jeder Aufgabe in vier Schritten: Plan (legt fest, was geprüft wird), Ausführung, Prüfung und Kritik, Freigabe. Ab Stufe M sieht ein Kritiker das Ergebnis aus einem eigenen Blickwinkel an, bei großen Aufgaben zwei bis drei; ein wichtiger Befund löst eine Nachbesserung aus. Höchstens zwei Nachbesserungen. Schritt 4 heißt „Prüfung bestanden“, bis du selbst freigibst. Welches Modell welche Rolle übernimmt (Plan, Ausführung, schwere Ausführung, Prüfung, Kritik), stellst du unter Verbindungen, „Rollen und Modelle“, ein.
 - Budget je Aufgabe in Kosten (Stufe S 0,50 $, M 2 $, L 6 $, geschätzt vom SDK inklusive Cache). Bei 80 Prozent ohne bestandene Prüfung pausiert die Aufgabe; das Aufgabenpanel zeigt den Anteil am Budget, Betrag und Token unter „Details“.
+- Mehrere Chats je Team: „Neuer Chat“ oben rechts (Strg/⌘+N, Menü, Befehlspalette) mit Team oder „Master entscheidet“. Der Master wählt das Team erst ohne Modell (Schwerpunkt, Skills und Chat-Titel, `src/main/router.ts`), im Zweifel mit genau einem Aufruf des kleinen Modells, sonst fragt er dich „Welches Team soll das machen?“. Die erste Zeile im Chat sagt, wer verteilt hat und warum, mit „Anderes Team“. Titel entstehen aus der ersten Nachricht, Chats lassen sich umbenennen und archivieren. Ein Team arbeitet an einer Aufgabe zur Zeit, Aufgaben aus mehreren Chats reihen sich ein. Daneben in der Kopfleiste: was den Master braucht und offene Vorschläge.
 - Warteschlange: schreibst du einem Team, das gerade arbeitet, wird die Nachricht sichtbar eingereiht und startet danach von selbst. Über dem Eingabefeld steht, was wartet, mit „Entfernen“.
 - Aufgaben überstehen einen Neustart: sie liegen in `tasks.json`. Was beim Beenden lief, steht im Master als „Durch Neustart beendet“ mit „Aufgabe neu starten“; Arbeitskopien mit ungepushten Änderungen bleiben mit Push und Pull Request erreichbar. Wartet eine Aufgabe auf dich, heißt sie „pausiert, wartet auf dich“ und geht nicht verloren.
 - Befehle wie Tests, Analyse oder Installation lassen sich je Projekt „Für dieses Projekt immer erlauben“. Unter Verbindungen beim Projekt stehen sie mit „Entziehen“.
@@ -95,7 +96,7 @@ Der Gestaltungsdurchgang folgt den Regeln von [unslop](https://github.com/heydam
 Alles liegt lokal unter `~/BaxOS/`:
 
 - `vault/` Markdown-Notizen (`core/`, `shared/`, `teams/<team>/`), direkt in Obsidian nutzbar
-- `chats/` Verlauf pro Team
+- `chats.json` Liste der Chats, `chats/` Verlauf je Chat (der erste Chat eines Teams aus 0.12 heißt wie das Team)
 - `usage.jsonl` Verbrauchs-Protokoll
 - `attention.json` Einträge des Masters
 - `board.json` und `assets/` Referenz-Board, Bilder und Artifact-Versionen

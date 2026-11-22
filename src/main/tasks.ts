@@ -20,6 +20,8 @@ export function stepOf(task: Task): TaskStep {
 export interface QueueEntry extends QueuedMessage {
   team: TeamId
   options?: SendOptions
+  /** Chat, aus dem die Nachricht kam. Ältere Einträge ohne Angabe gehören zum ersten Chat des Teams. */
+  chatId?: string
 }
 
 interface Stored {
@@ -113,7 +115,7 @@ export function reconcile(tasks: Task[], items: AttentionItem[]): Reconciled {
     ended.add(t.id)
     const where = { planung: 'beim Planen', ausfuehrung: 'bei der Ausführung', pruefung: 'bei der Prüfung', kritik: 'bei der Kritik', freigabe: 'bei der Freigabe' }[step]
     const ws = t.workspace ? `\nDie Arbeitskopie mit dem Branch ${t.workspace.branch} bleibt erhalten.` : ''
-    out.add.push({ team: t.team, taskId: t.id, kind: 'neustart', title: 'Durch Neustart beendet', detail: `„${t.text.slice(0, 120)}“\nBaxOS wurde ${where} beendet. Dabei ging nichts an Dateien verloren.${ws}`, actions: restartActions(t) })
+    out.add.push({ team: t.team, taskId: t.id, ...(t.chatId ? { chatId: t.chatId } : {}), kind: 'neustart', title: 'Durch Neustart beendet', detail: `„${t.text.slice(0, 120)}“\nBaxOS wurde ${where} beendet. Dabei ging nichts an Dateien verloren.${ws}`, actions: restartActions(t) })
   }
   for (const i of items) {
     if (i.resolved) continue
@@ -136,8 +138,8 @@ export class TaskQueue {
     this.items = [...initial]
   }
 
-  add(team: TeamId, text: string, options?: SendOptions): QueueEntry {
-    const e: QueueEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, options, at: new Date().toISOString() }
+  add(team: TeamId, text: string, options?: SendOptions, chatId?: string): QueueEntry {
+    const e: QueueEntry = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, options, at: new Date().toISOString(), ...(chatId ? { chatId } : {}) }
     this.items.push(e)
     this.onChange(this.all())
     return e
@@ -150,6 +152,27 @@ export class TaskQueue {
     const [e] = this.items.splice(i, 1)
     this.onChange(this.all())
     return e
+  }
+
+  /** Eintrag aus der Schlange nehmen und zurückgeben (zum Verschieben in ein anderes Team). */
+  take(id: string): QueueEntry | null {
+    const i = this.items.findIndex((x) => x.id === id)
+    if (i < 0) return null
+    const [e] = this.items.splice(i, 1)
+    this.onChange(this.all())
+    return e
+  }
+
+  /** Alte Einträge ohne Chat dem ersten Chat ihres Teams zuordnen. */
+  assignChats(chatIds: Set<string>): boolean {
+    let changed = false
+    for (const e of this.items)
+      if (!e.chatId && chatIds.has(e.team)) {
+        e.chatId = e.team
+        changed = true
+      }
+    if (changed) this.onChange(this.all())
+    return changed
   }
 
   remove(team: TeamId, id: string): boolean {

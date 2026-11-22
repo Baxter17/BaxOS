@@ -179,7 +179,10 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
 
   // Tastenkürzel, Esc während der Aufnahme und der Befehl aus der Palette.
   useEffect(() => {
+    // Ist ein Fenster mit eigenem Eingabefeld offen (Neuer Chat), gilt das Diktat nur dort.
+    const elsewhere = (): boolean => !!document.querySelector('[data-mic-scope]') && !document.querySelector('[data-mic-scope]')?.contains(target.current)
     const onKey = (e: KeyboardEvent): void => {
+      if (elsewhere()) return
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'm') {
         e.preventDefault()
         toggle()
@@ -189,14 +192,14 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
         cancel()
       }
     }
-    const onCmd = (): void => toggle()
+    const onCmd = (): void => void (elsewhere() || toggle())
     window.addEventListener('keydown', onKey, true)
     window.addEventListener(DICTATE_EVENT, onCmd)
     return () => {
       window.removeEventListener('keydown', onKey, true)
       window.removeEventListener(DICTATE_EVENT, onCmd)
     }
-  }, [toggle, cancel])
+  }, [toggle, cancel, target])
 
   const recording = state.kind === 'rec'
   const seconds = state.kind === 'rec' || state.kind === 'busy' ? Math.max(0, (now - state.since) / 1000) : 0

@@ -61,7 +61,8 @@ export interface PipelineDeps {
   /** Gedächtnis-Übersicht für den Plan, mit Aufgabe nach Relevanz sortiert. */
   memoryIndex(team: TeamId, task?: string): string
   noteIds(): string[]
-  say(team: TeamId, role: ChatMessage['role'], who: string, text: string): void
+  /** chatId: Chat der Aufgabe. Fehlt er, gilt der zuletzt benutzte Chat des Teams. */
+  say(team: TeamId, role: ChatMessage['role'], who: string, text: string, chatId?: string): void
   onTask(task: Task): void
   attention(item: Omit<AttentionItem, 'id' | 'at'>): void
   saveSessionNote(team: TeamId, task: Task, note: SessionNote): string | null
@@ -169,13 +170,15 @@ export function namedSkills(texts: string[], skills: { slug: string; name: strin
 export class Pipeline {
   private tasks = new Map<string, Task>()
   private current = new Map<TeamId, string>()
-  private lastContext = new Map<TeamId, string>()
+  private lastContext = new Map<string, string>()
   private defects = new Map<string, string[]>()
   private stage = new Map<string, TaskStep>()
   private web = new Set<string>()
   private outcomes = new Set<string>()
   /** Status vor einer Pause, um danach dort weiterzumachen. */
   private beforePause = new Map<string, Task['status']>()
+  /** Abgebrochene Aufgaben: kein weiterer Schritt. */
+  private aborted = new Set<string>()
 
   constructor(private readonly d: PipelineDeps) {}
 
@@ -203,7 +206,38 @@ export class Pipeline {
     this.d.onTask({ ...task })
   }
 
+  /** Zeile im Chat der Aufgabe. */
+  private note(task: Task, role: ChatMessage['role'], who: string, text: string): void {
+    this.d.say(task.team, role, who, text, task.chatId)
+  }
+
+  /** Master-Eintrag, der in den Chat der Aufgabe führt. */
+  private ask(task: Task, item: Omit<AttentionItem, 'id' | 'at' | 'chatId'>): void {
+    this.d.attention(task.chatId ? { ...item, chatId: task.chatId } : item)
+  }
+
+  /** Vorheriger Stand für den Plan: je Chat, ältere Aufgaben ohne Chat je Team. */
+  private contextKey(task: Task): string {
+    return task.chatId ?? task.team
+  }
+
+  /** Jüngste Aufgabe eines Chats. */
+  byChat(chatId: string): Task | null {
+    let best: Task | null = null
+    for (const t of this.tasks.values()) if (t.chatId === chatId && (!best || t.createdAt >= best.createdAt)) best = t
+    return best
+  }
+
+  /**
+   * Bricht eine Aufgabe nach dem laufenden Schritt ab (Chat in ein anderes Team verschoben). Der laufende
+   * Schritt selbst wird über den Agent-Prozess abgebrochen; kommt seine Antwort trotzdem, geht es nicht weiter.
+   */
+  abort(taskId: string): void {
+    if (this.tasks.has(taskId)) this.aborted.add(taskId)
+  }
+
   private async step(task: Task, req: StepRequest): Promise<StepResult> {
+    if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
     const s = STEP_OF_ROLE[req.role]
     if (s) this.stage.set(task.id, s)
     const role = AGENT_OF_ROLE[req.role]
@@ -216,6 +250,7 @@ export class Pipeline {
       if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'fehler' }), req.model) })
       throw err
     }
+    if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
     task.tokens += r.tokens
     task.costUsd = (task.costUsd ?? 0) + (r.costUsd ?? 0)
     if (r.webContent) {
@@ -257,8 +292,8 @@ export class Pipeline {
    * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string }, choice: { modell?: Plan['modell'] } = {}): Promise<void> {
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString() }
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string }, choice: { modell?: Plan['modell'] } = {}, chatId?: string): Promise<void> {
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(chatId ? { chatId } : {}) }
     const previous = this.task(team)
     this.tasks.set(task.id, task)
     this.current.set(team, task.id)
@@ -273,7 +308,7 @@ export class Pipeline {
         const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
         this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: BUDGET_USD[plan.komplexitaet], workflowId: preset.workflowId })
         this.update(task, this.planned(task, plan))
-        this.d.say(team, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}${choice.modell ? ', von dir gewählt' : ''}).`)
+        this.note(task, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}${choice.modell ? ', von dir gewählt' : ''}).`)
         await this.loop(task)
         return
       }
@@ -291,17 +326,17 @@ export class Pipeline {
       role: 'orchestrator',
       model: m.orchestrator,
       system: this.d.orchestratorSystem(team),
-      prompt: orchestratorPrompt(task.text, this.d.memoryIndex(team, task.text), this.lastContext.get(team) ?? '', this.d.today?.() ?? ''),
+      prompt: orchestratorPrompt(task.text, this.d.memoryIndex(team, task.text), this.lastContext.get(this.contextKey(task)) ?? '', this.d.today?.() ?? ''),
       tools: false,
       stream: false
     })
     const parsed = parsePlan(planned.text, task.text)
     const plan = parsed.rueckfrage || !choice.modell ? parsed : { ...parsed, modell: choice.modell }
     if (plan.rueckfrage) {
-      this.lastContext.set(team, `Thomas: ${task.text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
+      this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
       this.update(task, { plan, status: 'wartet' })
-      this.d.say(team, 'assistant', 'Fable', plan.rueckfrage)
-      this.d.attention({ team, taskId: task.id, kind: 'rueckfrage', title: 'Rückfrage von Fable', detail: plan.rueckfrage, actions: [{ id: 'ok', label: 'Gelesen', primary: true }] })
+      this.note(task, 'assistant', 'Fable', plan.rueckfrage)
+      this.ask(task, { team, taskId: task.id, kind: 'rueckfrage', title: 'Rückfrage von Fable', detail: plan.rueckfrage, actions: [{ id: 'ok', label: 'Gelesen', primary: true }] })
       return
     }
     const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
@@ -309,7 +344,7 @@ export class Pipeline {
     this.update(task, this.planned(task, plan))
     const c = criticsFor(plan, team)
     const critics = c.combined ? '' : `\nKritik: ${c.angles.map((a) => `„${a}“`).join(', ')}.`
-    this.d.say(team, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${choice.modell ? ', von dir gewählt' : ''}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}${critics}`)
+    this.note(task, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${choice.modell ? ', von dir gewählt' : ''}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}${critics}`)
     await this.loop(task)
   }
 
@@ -320,7 +355,7 @@ export class Pipeline {
       const ws = await this.d.prepare(task)
       if (ws) {
         this.update(task, { workspace: ws })
-        this.d.say(task.team, 'note', 'Master', ws.note ? ws.note : `Arbeits-Branch ${ws.branch} im Projekt ${ws.project}.`)
+        this.note(task, 'note', 'Master', ws.note ? ws.note : `Arbeits-Branch ${ws.branch} im Projekt ${ws.project}.`)
       }
     }
     for (;;) {
@@ -357,7 +392,7 @@ export class Pipeline {
       if (task.attempts >= MAX_ATTEMPTS) return this.escalate(task, `Zwei Nachbesserungen haben nicht gereicht.${reasonOf ? ` ${reasonOf}` : ''}`)
       if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) return this.budgetPause(task, defects)
       this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...defects])
-      this.d.say(task.team, 'note', verdict.pass ? 'Kritik' : 'Haiku', `Nachbesserung nötig:\n${defects.map((v) => `• ${v}`).join('\n')}`)
+      this.note(task, 'note', verdict.pass ? 'Kritik' : 'Haiku', `Nachbesserung nötig:\n${defects.map((v) => `• ${v}`).join('\n')}`)
     }
   }
 
@@ -390,15 +425,15 @@ export class Pipeline {
       }
     }
     const several = angles.length > 1
-    for (const c of critiques) if (c.punkte.length) this.d.say(task.team, 'note', 'Kritik', critiqueNote(c, several))
-    if (unreadable.length && (verdict.pass || !combined)) this.d.say(task.team, 'note', 'Kritik', `Die Antwort des Kritikers${several ? ` (${unreadable.join(', ')})` : ''} war nicht lesbar. Die Aufgabe läuft ohne diese Kritik weiter.`)
+    for (const c of critiques) if (c.punkte.length) this.note(task, 'note', 'Kritik', critiqueNote(c, several))
+    if (unreadable.length && (verdict.pass || !combined)) this.note(task, 'note', 'Kritik', `Die Antwort des Kritikers${several ? ` (${unreadable.join(', ')})` : ''} war nicht lesbar. Die Aufgabe läuft ohne diese Kritik weiter.`)
     return { verdict, critiques }
   }
 
   private budgetPause(task: Task, open: string[]): void {
     this.update(task, { status: 'wartet' })
     const usd = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD' })
-    this.d.attention({
+    this.ask(task, {
       team: task.team,
       taskId: task.id,
       kind: 'budget',
@@ -418,10 +453,10 @@ export class Pipeline {
 
   private async approve(task: Task, manual: boolean): Promise<void> {
     this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined })
-    this.d.say(task.team, 'assistant', '', task.result ?? '')
-    this.d.say(task.team, 'note', manual ? 'Master' : 'Haiku', manual ? 'Von dir freigegeben.' : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
+    this.note(task, 'assistant', '', task.result ?? '')
+    this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? 'Von dir freigegeben.' : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
     if (task.workspace) {
-      this.d.attention({
+      this.ask(task, {
         team: task.team,
         taskId: task.id,
         kind: 'ergebnis',
@@ -435,8 +470,8 @@ export class Pipeline {
         ]
       })
     }
-    if (task.team === 'baxos' && task.workspace) this.d.say(task.team, 'note', 'Master', BAXOS_DONE_NOTE)
-    this.lastContext.set(task.team, `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
+    if (task.team === 'baxos' && task.workspace) this.note(task, 'note', 'Master', BAXOS_DONE_NOTE)
+    this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
     if (this.consolidateNeeded(task)) {
       try {
         const r = await this.step(task, {
@@ -473,8 +508,8 @@ export class Pipeline {
 
   private escalate(task: Task, reason: string): void {
     this.update(task, { status: 'eskaliert' })
-    this.d.say(task.team, 'note', 'Master', `${reason} Die Aufgabe wartet auf deine Entscheidung.`)
-    this.d.attention({
+    this.note(task, 'note', 'Master', `${reason} Die Aufgabe wartet auf deine Entscheidung.`)
+    this.ask(task, {
       team: task.team,
       taskId: task.id,
       kind: 'eskalation',
@@ -489,13 +524,14 @@ export class Pipeline {
   }
 
   private fail(task: Task, err: unknown): void {
-    const message = err instanceof Error ? err.message : String(err)
-    const cancelled = message === 'Abgebrochen.'
+    const moved = this.aborted.has(task.id)
+    const message = moved ? 'Abgebrochen, der Chat ist in ein anderes Team umgezogen.' : err instanceof Error ? err.message : String(err)
+    const cancelled = moved || message === 'Abgebrochen.'
     this.beforePause.delete(task.id)
     this.update(task, { status: cancelled ? 'verworfen' : 'fehler', failedStep: cancelled ? undefined : (this.stage.get(task.id) ?? 'planung'), paused: undefined })
-    this.d.say(task.team, cancelled ? 'note' : 'error', cancelled ? 'Master' : '', message)
+    this.note(task, cancelled ? 'note' : 'error', cancelled ? 'Master' : '', message)
     if (cancelled) return this.finish(task, false)
-    this.d.attention({
+    this.ask(task, {
       team: task.team,
       taskId: task.id,
       kind: 'fehler',
@@ -547,7 +583,7 @@ export class Pipeline {
     if (!task || task.status !== 'freigegeben') return false
     if (task.approval !== 'nutzer') {
       this.update(task, { approval: 'nutzer' })
-      this.d.say(task.team, 'note', 'Master', 'Von dir freigegeben.')
+      this.note(task, 'note', 'Master', 'Von dir freigegeben.')
     }
     return true
   }
@@ -558,7 +594,7 @@ export class Pipeline {
     if (!task || task.status === 'verworfen') return
     const interrupted = !!task.interrupted
     this.update(task, { status: 'verworfen', paused: undefined })
-    this.d.say(task.team, 'note', 'Master', note)
+    this.note(task, 'note', 'Master', note)
     if (interrupted) this.outcomes.add(task.id)
     this.finish(task, false)
   }
@@ -575,7 +611,7 @@ export class Pipeline {
     try {
       if (retry) {
         // Erneut versuchen: ohne Plan neu planen, sonst ab der Ausführung, mit frischer Mängelzählung.
-        this.d.say(task.team, 'note', 'Master', 'Neuer Versuch.')
+        this.note(task, 'note', 'Master', 'Neuer Versuch.')
         if (!task.plan || task.plan.rueckfrage) return await this.plan(task)
         Object.assign(task, { attempts: Math.min(task.attempts, MAX_ATTEMPTS - 1), lastFingerprint: undefined })
         if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) task.budgetUsd = this.budgetUsd(task) * 2
@@ -586,13 +622,13 @@ export class Pipeline {
       else if (action === 'continue') {
         task.budgetUsd = this.budgetUsd(task) * 2
         task.budget *= 2
-        this.d.say(task.team, 'note', 'Master', 'Budget verdoppelt, es geht weiter.')
+        this.note(task, 'note', 'Master', 'Budget verdoppelt, es geht weiter.')
         await this.loop(task)
       } else if (action === 'retry-strong') {
         // Ein zusätzlicher Versuch mit dem starken Modell und frischer Mängelzählung.
         Object.assign(task, { model: this.d.models().executorHeavy, attempts: MAX_ATTEMPTS - 1, lastFingerprint: undefined })
         if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) task.budgetUsd = this.budgetUsd(task) * 2
-        this.d.say(task.team, 'note', 'Master', `Neuer Versuch mit ${task.model}.`)
+        this.note(task, 'note', 'Master', `Neuer Versuch mit ${task.model}.`)
         await this.loop(task)
       }
     } catch (err) {
