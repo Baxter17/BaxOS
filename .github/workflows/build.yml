@@ -60,11 +60,13 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           TAG="v$VERSION"
-          FILES="dist/baxos-code.json.gz dist/update.json"
-          for f in installer/*.dmg installer/*.exe; do [ -f "$f" ] && FILES="$FILES $f"; done
+          # Namen der Installer enthalten Leerzeichen: als Liste führen, nicht als Text.
+          FILES=(dist/baxos-code.json.gz dist/update.json)
+          shopt -s nullglob
+          for f in installer/*.dmg installer/*.exe; do FILES+=("$f"); done
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" $FILES --clobber
+            gh release upload "$TAG" "${FILES[@]}" --clobber
           else
-            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --title "BaxOS $VERSION" --notes "Installer für macOS (.dmg) und Windows (.exe). In der App: Seitenleiste unten, Update laden."
+            gh release create "$TAG" "${FILES[@]}" --target "$GITHUB_SHA" --title "BaxOS $VERSION" --notes "Installer für macOS (.dmg) und Windows (.exe). In der App: Seitenleiste unten, Update laden."
           fi
 
