@@ -1,21 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { addEdge, Background, Controls, Handle, Position, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Plus } from 'lucide-react'
-import { TEAMS, type Card, type ConnectorInfo, type MotionBoard, type MotionNode, type TeamId } from '../../shared/types'
+import { Layers, Plus } from 'lucide-react'
+import { BLOCK_KINDS, TEAMS, type Block, type Card, type ConnectorInfo, type MotionBoard, type MotionNode, type TeamId } from '../../shared/types'
+import { BLOCK_LABEL } from '../../shared/boardShared'
 import { Menu, PageHeader, teamName } from './ui'
+import { Thumb } from './boardMedia'
+import './board.css'
 
-type Data = MotionNode['data'] & { kind: MotionNode['type']; cards: Card[]; set: (patch: MotionNode['data']) => void }
-const LABEL: Record<MotionNode['type'], string> = { referenz: 'Referenz', prompt: 'Prompt', generierung: 'Generierung', ergebnis: 'Ergebnis' }
+type Data = MotionNode['data'] & { kind: MotionNode['type']; cards: Card[]; blocks: Block[]; set: (patch: MotionNode['data']) => void }
+const LABEL: Record<MotionNode['type'], string> = { referenz: 'Referenz', prompt: 'Prompt', generierung: 'Generierung', ergebnis: 'Ergebnis', baustein: 'Baustein der Marke' }
 const newId = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
 function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
   const k = data.kind
   return (
     <div className={`mnode mnode-${k}`}>
-      {k !== 'referenz' && k !== 'prompt' && <Handle type="target" position={Position.Left} />}
+      {k !== 'referenz' && k !== 'prompt' && k !== 'baustein' && <Handle type="target" position={Position.Left} />}
       {k === 'prompt' && <Handle type="target" position={Position.Left} />}
-      <span className="chip">{LABEL[k]}</span>
+      <span className={k === 'baustein' ? 'chip bo-chip-block' : 'chip'}>
+        {k === 'baustein' && <Layers size={12} strokeWidth={1.5} aria-hidden="true" />}
+        {LABEL[k]}
+      </span>
+      {k === 'baustein' && <BlockNode data={data} />}
       {k === 'referenz' && (
         <select className="nodrag" aria-label="Karte aus dem Board" value={data.cardId ?? ''} onChange={(e) => data.set({ cardId: e.target.value })}>
           <option value="">Karte wählen</option>
@@ -40,6 +47,47 @@ function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
       {k === 'ergebnis' && <span className="muted">Karte im Board</span>}
       {k !== 'ergebnis' && <Handle type="source" position={Position.Right} />}
     </div>
+  )
+}
+/** Eingang „Baustein der Marke“: Figur, Bewegung oder Stil mit Vorschau. */
+function BlockNode({ data }: { data: Data }): React.JSX.Element {
+  const b = data.blocks.find((x) => x.id === data.blockId)
+  const shown = (b?.cards ?? []).map((id) => data.cards.find((c) => c.id === id)).filter((c): c is Card => !!c).slice(0, 3)
+  const usable = data.blocks.filter((x) => !x.draft)
+  return (
+    <>
+      <select className="nodrag" aria-label="Baustein wählen" value={data.blockId ?? ''} onChange={(e) => data.set({ blockId: e.target.value || undefined })}>
+        <option value="">{usable.length ? 'Baustein wählen' : 'Noch keine Bausteine'}</option>
+        {BLOCK_KINDS.map((k) => {
+          const list = usable.filter((x) => x.kind === k)
+          return list.length ? (
+            <optgroup key={k} label={BLOCK_LABEL[k]}>
+              {list.map((x) => (
+                <option key={x.id} value={x.id}>
+                  {x.name}
+                </option>
+              ))}
+            </optgroup>
+          ) : null
+        })}
+      </select>
+      {b && (
+        <>
+          {shown.length > 0 && (
+            <span className="mnode-thumbs">
+              {shown.map((c) => (
+                <Thumb key={c.id} card={c} />
+              ))}
+            </span>
+          )}
+          <span className="muted mnode-sub">
+            {BLOCK_LABEL[b.kind]}
+            {b.usage ? ` · ${b.usage}` : ''}
+          </span>
+        </>
+      )}
+      {data.blockId && !b && <span className="error-text">Nicht mehr im Board</span>}
+    </>
   )
 }
 const nodeTypes = { box: Box }
@@ -75,7 +123,8 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([])
 
   const patch = useCallback((nodeId: string, p: MotionNode['data']) => setNodes((ns) => ns.map((n) => (n.id === nodeId ? { ...n, data: { ...n.data, ...p } } : n))), [setNodes])
-  const toFlow = useCallback((n: MotionNode, cs: Card[]): Node<Data> => ({ id: n.id, type: 'box', position: { x: n.x, y: n.y }, data: { ...n.data, kind: n.type, cards: cs, set: (p) => patch(n.id, p) } }), [patch])
+  const blocksRef = useRef<Block[]>([])
+  const toFlow = useCallback((n: MotionNode, cs: Card[]): Node<Data> => ({ id: n.id, type: 'box', position: { x: n.x, y: n.y }, data: { ...n.data, kind: n.type, cards: cs, blocks: blocksRef.current, set: (p) => patch(n.id, p) } }), [patch])
 
   const show = useCallback(
     (b: MotionBoard, cs: Card[]) => {
@@ -98,7 +147,8 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
       : `Der Dienst ist für das ${teamName(team)}-Team nicht freigegeben.`
 
   useEffect(() => {
-    void Promise.all([window.bax.motion(), window.bax.cards('', '')]).then(([bs, cs]) => {
+    void Promise.all([window.bax.motion(), window.bax.cards('', ''), window.bax.blocks()]).then(([bs, cs, bl]) => {
+      blocksRef.current = bl
       setCards(cs)
       const list = bs.length ? bs : [starter()]
       setBoards(list)
@@ -112,7 +162,7 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
       id,
       name: name.trim() || 'Motion-Board',
       nodes: nodes.map((n) => {
-        const { kind, cards: _c, set: _s, ...data } = n.data
+        const { kind, cards: _c, blocks: _b, set: _s, ...data } = n.data
         return { id: n.id, type: kind, x: Math.round(n.position.x), y: Math.round(n.position.y), data }
       }),
       edges: edges.map((e) => ({ id: e.id, source: e.source, target: e.target }))
@@ -158,13 +208,13 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
         <div className="chip-wrap">
           <button ref={addBtn} className="btn with-icon" aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding((a) => !a)}>
             <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-            Baustein
+            Element
           </button>
           {adding && (
             <Menu
-              label="Baustein hinzufügen"
+              label="Element hinzufügen"
               className="down"
-              items={(['referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => ({ id: t, label: LABEL[t] }))}
+              items={(['baustein', 'referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => ({ id: t, label: LABEL[t] }))}
               onClose={(restore) => {
                 setAdding(false)
                 if (restore) addBtn.current?.focus()

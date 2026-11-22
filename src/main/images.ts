@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { RATIOS, type Category, type ImageJob, type ImageProviderId, type Ratio, type TeamId } from '../shared/types'
 import type { Board } from './board'
+import { blockRefs } from './blocks'
 import { sniffImage } from './imports'
 import { readJson, writeJson } from './store'
 
@@ -15,6 +16,19 @@ export interface GenRequest {
   refs: string[]
 }
 export type Provider = (req: GenRequest) => Promise<Buffer[]>
+
+/**
+ * Wie viele Referenzbilder ein Weg mitnimmt. 0 = keine; dann sagt der Auftrag das, statt still ohne sie
+ * zu erzeugen. OpenAI-Bearbeiten nimmt bis zu 16 Bilder, Gemini laut Doku bis zu 3 in guter Qualität,
+ * Codex bekommt die Dateien im Arbeitsordner (begrenzt, damit der Auftrag übersichtlich bleibt).
+ */
+export const REF_LIMIT: Record<ImageProviderId, number> = { openai: 16, gemini: 3, chatgpt: 6, 'chatgpt-browser': 0, 'gemini-browser': 0 }
+
+/** Modelle, deren Weg keine Referenzbilder kennt (OpenAI dall-e-3 hat keinen Bearbeiten-Endpunkt). */
+export function refLimit(provider: ImageProviderId, model = ''): number {
+  if (provider === 'openai' && /^dall-e-3/i.test(model)) return 0
+  return REF_LIMIT[provider]
+}
 
 const IMAGE_FILE = /\.(png|jpe?g|webp)$/i
 const MIME: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' }
@@ -94,31 +108,40 @@ function newestSince(dir: string, since: number, depth = 3): string | null {
  * Jedes Bild läuft als eigener Aufruf in einem leeren Arbeitsordner. Der Prompt steht in einer Datei,
  * damit keine Nutzereingabe auf der Kommandozeile landet.
  */
+/**
+ * Arbeitsordner für einen Codex-Aufruf: Referenzbilder als ref-1.png … hineinkopieren, im Auftrag nennen
+ * und mit -i anhängen. Gibt Ordner und Argumentliste zurück.
+ */
+export function codexWorkdir(req: GenRequest): { dir: string; refs: string[]; args: string[] } {
+  const dir = mkdtempSync(join(tmpdir(), 'baxos-bild-'))
+  const refs = req.refs.map((r, i) => {
+    const name = `ref-${i + 1}${extname(r).toLowerCase() || '.png'}`
+    copyFileSync(r, join(dir, name))
+    return name
+  })
+  const orient = req.ratio === '1:1' ? 'square' : ['9:16', '4:5'].includes(req.ratio) ? 'portrait' : 'landscape'
+  writeFileSync(
+    join(dir, 'AUFTRAG.md'),
+    [
+      'Use the $imagegen image generation tool to generate exactly one image.',
+      `Prompt:\n${req.prompt}`,
+      `Aspect ratio: ${req.ratio} (${orient}).`,
+      refs.length ? `Use these attached files as visual references: ${refs.map((r) => `./${r}`).join(', ')}.` : '',
+      'Save the result as ./bild.png in the current directory. Do not create or change any other file. Do not write code.'
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    'utf8'
+  )
+  const args = ['exec', '-C', dir, '-s', 'workspace-write', '--skip-git-repo-check', ...refs.flatMap((r) => ['-i', r]), 'Read the file AUFTRAG.md and follow it exactly.']
+  return { dir, refs, args }
+}
+
 export function codexProvider(bin = 'codex', timeoutMs = 6 * 60 * 1000): Provider {
   const one = (req: GenRequest): Promise<Buffer> =>
     new Promise((resolve, reject) => {
-      const dir = mkdtempSync(join(tmpdir(), 'baxos-bild-'))
       const started = Date.now() - 1000
-      const refs = req.refs.map((r, i) => {
-        const name = `ref-${i + 1}${extname(r).toLowerCase() || '.png'}`
-        copyFileSync(r, join(dir, name))
-        return name
-      })
-      const orient = req.ratio === '1:1' ? 'square' : ['9:16', '4:5'].includes(req.ratio) ? 'portrait' : 'landscape'
-      writeFileSync(
-        join(dir, 'AUFTRAG.md'),
-        [
-          'Use the $imagegen image generation tool to generate exactly one image.',
-          `Prompt:\n${req.prompt}`,
-          `Aspect ratio: ${req.ratio} (${orient}).`,
-          refs.length ? `Use these attached files as visual references: ${refs.map((r) => `./${r}`).join(', ')}.` : '',
-          'Save the result as ./bild.png in the current directory. Do not create or change any other file. Do not write code.'
-        ]
-          .filter(Boolean)
-          .join('\n\n'),
-        'utf8'
-      )
-      const args = ['exec', '-C', dir, '-s', 'workspace-write', '--skip-git-repo-check', ...refs.flatMap((r) => ['-i', r]), 'Read the file AUFTRAG.md and follow it exactly.']
+      const { dir, args } = codexWorkdir(req)
       // Unter Windows ist codex ein .cmd-Skript und braucht die Shell. Alle Argumente sind feste Texte oder selbst erzeugte Pfade.
       const win = process.platform === 'win32'
       const child = win ? spawn([bin, ...args.map((a) => (/[\s]/.test(a) ? `"${a}"` : a))].join(' '), { cwd: dir, shell: true, windowsHide: true }) : spawn(bin, args, { cwd: dir })
@@ -157,6 +180,8 @@ export interface ImageOrder {
   refCards: string[]
   category?: Category
   team?: TeamId
+  /** Bausteine der Marke als Vorlage: ihre Bilder gehen als Referenz mit, ihre Beschreibung in den Prompt. */
+  blocks?: string[]
 }
 
 /** Aufträge für die Bildgenerierung: Verlauf, Tageslimit und Ablage der Ergebnisse im Referenz-Board. */
@@ -166,7 +191,7 @@ export class Images {
   constructor(
     private readonly file: string,
     private readonly board: Board,
-    private readonly provider: () => { id: ImageProviderId; run: Provider } | string,
+    private readonly provider: () => { id: ImageProviderId; run: Provider; model?: string } | string,
     private readonly dailyLimit: () => number,
     private readonly onChange: () => void,
     private readonly now: () => Date = () => new Date()
@@ -208,22 +233,35 @@ export class Images {
     if (this.usedToday() + count > limit) throw new Error(`Das Tageslimit von ${limit} Bildern ist erreicht. Du kannst es unter Verbindungen ändern.`)
     const p = this.provider()
     if (typeof p === 'string') throw new Error(p)
-    const refs = order.refCards.flatMap((id) => {
+    const cardRefs = order.refCards.flatMap((id) => {
       const c = this.board.card(id)
       return c?.kind === 'image' && c.asset ? [join(this.board.assets, c.asset)] : []
     })
-    const job: ImageJob = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, prompt, ratio: order.ratio, count, provider: p.id, source, status: 'laeuft', cards: [], at: this.now().toISOString() }
+    const blocks = (order.blocks ?? []).map((id) => this.board.block(id)).filter((b): b is NonNullable<typeof b> => !!b)
+    if (order.blocks?.length && !blocks.length) throw new Error('Der gewählte Baustein ist nicht mehr im Board.')
+    const fromBlocks = blockRefs(blocks, (id) => this.board.card(id), this.board.assets)
+    const refMax = refLimit(p.id, p.model)
+    const wanted = [...new Set([...cardRefs, ...fromBlocks.files])]
+    // Ein Weg ohne Referenzbilder: klar sagen statt still ohne sie erzeugen.
+    if (wanted.length && refMax === 0) throw new Error(`${p.model && /^dall-e-3/i.test(p.model) ? `Das OpenAI-Modell ${p.model}` : 'Dieser Bildweg'} kann keine Referenzbilder verwenden. Wähle unter Verbindungen einen anderen Weg oder erzeuge ohne Vorlage.`)
+    const refs = wanted.slice(0, refMax)
+    const notes: string[] = []
+    if (wanted.length > refs.length) notes.push(`Nur ${refs.length} von ${wanted.length} Referenzbildern gingen mit, mehr nimmt dieser Weg nicht.`)
+    if (fromBlocks.skipped) notes.push(`${fromBlocks.skipped} ${fromBlocks.skipped === 1 ? 'Karte' : 'Karten'} der Bausteine ohne Bild gingen nur als Beschreibung mit.`)
+    const fullPrompt = fromBlocks.prompt ? `${prompt}\n\nVorgaben der Marke:\n${fromBlocks.prompt}`.slice(0, 6000) : prompt
+    const job: ImageJob = { id: `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, prompt, ratio: order.ratio, count, provider: p.id, source, status: 'laeuft', cards: [], at: this.now().toISOString(), ...(blocks.length ? { blocks: blocks.map((b) => ({ id: b.id, name: b.name })) } : {}) }
     this.list.push(job)
     this.save()
     try {
-      const images = await p.run({ prompt, ratio: order.ratio, count, refs })
+      const images = await p.run({ prompt: fullPrompt, ratio: order.ratio, count, refs })
       for (const [i, data] of images.slice(0, count).entries()) {
         const card = this.board.addImage(`bild-${job.id}-${i + 1}.${sniffImage(data) ?? 'png'}`, data, 'generiert', { title: `${prompt.slice(0, 70)}${images.length > 1 ? ` (${i + 1})` : ''}`, note: prompt, category: order.category, tags: ['generiert', order.ratio], team: order.team })
         if (card?.asset) job.cards.push({ id: card.id, asset: card.asset })
       }
       if (!job.cards.length) throw new Error('Der Dienst hat keine verwertbaren Bilddateien geliefert.')
       job.status = 'fertig'
-      if (job.cards.length < count) job.error = `${count - job.cards.length} von ${count} Bildern sind fehlgeschlagen.`
+      if (job.cards.length < count) notes.unshift(`${count - job.cards.length} von ${count} Bildern sind fehlgeschlagen.`)
+      if (notes.length) job.error = notes.join(' ')
     } catch (err) {
       job.status = 'fehler'
       job.error = err instanceof Error ? err.message : String(err)

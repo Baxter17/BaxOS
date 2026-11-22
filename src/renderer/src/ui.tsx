@@ -215,7 +215,7 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   fehler: 'Fehler'
 }
 
-export const CARD_KIND: Record<Card['kind'], string> = { image: 'Bild', url: 'Link', text: 'Text', artifact: 'Artifact' }
+export const CARD_KIND: Record<Card['kind'], string> = { image: 'Bild', url: 'Link', text: 'Text', artifact: 'Artifact', video: 'Video', model: '3D-Modell' }
 export const CARD_SOURCE: Record<Card['source'], string> = { drop: 'hineingezogen', paste: 'eingefügt', url: 'Link', chat: 'aus dem Chat', agent: 'von einem Team', claude: 'aus der Claude-App', generiert: 'erzeugt' }
 
 /** Bereiche der App, in der Reihenfolge der Navigation. */

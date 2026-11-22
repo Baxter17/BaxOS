@@ -60,6 +60,14 @@ const api: BaxApi = {
   addImage: (name, data, source) => ipcRenderer.invoke('board:addImage', name, data, source),
   updateCard: (id, patch) => ipcRenderer.invoke('board:update', id, patch),
   removeCard: (id) => ipcRenderer.invoke('board:remove', id),
+  addFile: (name, data, source, extra) => ipcRenderer.invoke('board:addFile', name, data, source, extra),
+  setPoster: (id, data) => ipcRenderer.invoke('board:setPoster', id, data),
+  triageCards: (ids, action, category) => ipcRenderer.invoke('board:triage', ids, action, category),
+  blocks: () => ipcRenderer.invoke('blocks:list'),
+  saveBlock: (block) => ipcRenderer.invoke('blocks:save', block),
+  removeBlock: (id) => ipcRenderer.invoke('blocks:remove', id),
+  openModel: (id, how) => ipcRenderer.invoke('board:openModel', id, how),
+  modelOpener: () => ipcRenderer.invoke('board:modelOpener'),
   artifact: (id, version) => ipcRenderer.invoke('artifact:get', id, version),
   onBoardChanged: (cb) => {
     const fn = (_e: IpcRendererEvent, opened?: string): void => cb(opened)

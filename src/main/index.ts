@@ -11,6 +11,10 @@ import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chat
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
 import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
+import { assetResponse } from './assetProtocol'
+import { noteBlocksUsed } from './blocks'
+import { blenderArgs, findBlender, insideAssets } from './blender'
+import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage } from './imports'
@@ -79,7 +83,8 @@ function debugPlan(project: string, fehler: string, schritte: string, erwartet: 
 }
 
 // Bilder aus dem Asset-Ordner laufen über ein eigenes Schema, damit das Fenster keinen Dateizugriff braucht.
-protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true } }])
+// stream: Videos spielen über Teilabrufe.
+protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true, stream: true } }])
 
 interface ChatState {
   sessionId?: string
@@ -224,6 +229,8 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     }
     const r = board.tool(ev.method, ev.params, team)
     reply(r.text)
+    if (r.used) noteBlocksUsed(pipeline.task(team), r.used)
+    if (r.blockChanged) boardChanged()
     if (r.changed) {
       if (r.changed.kind === 'artifact') remember(team, r.changed.id)
       boardChanged(r.changed.kind === 'artifact' ? r.changed.id : undefined)
@@ -481,12 +488,13 @@ function addProject(p: Awaited<ReturnType<Projects['connectFolder']>>): string {
 }
 
 /** Bildauftrag für einen Browser-Anbieter: das Design-Team bedient den Dienst über Chrome. */
-function browserImageTask(provider: 'chatgpt-browser' | 'gemini-browser', r: { prompt: string; ratio: string; count: number; refCards: string[]; category: string }): string {
+function browserImageTask(provider: 'chatgpt-browser' | 'gemini-browser', r: { prompt: string; ratio: string; count: number; refCards: string[]; category: string; blocks?: string[] }): string {
   const service = provider === 'chatgpt-browser' ? 'ChatGPT (https://chatgpt.com)' : 'Gemini (https://gemini.google.com)'
   return [
     `Bildauftrag aus dem Bereich Bilder: Erzeuge ${r.count} ${r.count === 1 ? 'Bild' : 'Bilder'} im Format ${r.ratio} mit ${service} im angemeldeten Browser über die Chrome-Erweiterung.`,
     `Prompt:\n${r.prompt}`,
     r.refCards.length ? `Referenzbilder aus dem Board: ${r.refCards.join(', ')}. Sieh sie mit board_get an und beschreibe sie im Prompt mit.` : '',
+    r.blocks?.length ? `Bausteine der Marke als Vorlage: ${r.blocks.join(', ')}. Lies sie mit baustein_get, lade ihre Bilder im Browser hoch, wenn der Dienst das erlaubt, sonst beschreibe sie im Prompt.` : '',
     `Lege jedes Ergebnis mit image_import in der Kategorie ${r.category} ab und nenne die Karten-IDs. Kein Text dazu, keine weiteren Aktionen im Konto.`
   ]
     .filter(Boolean)
@@ -681,9 +689,16 @@ async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<st
     const label = IMAGE_PROVIDERS[st.images.provider]
     const id = st.images.provider === 'chatgpt-browser' ? 'chatgpt' : 'gemini'
     return accountsFor(st, team).some((a) => a.id === id)
-      ? `Eingestellt ist ${label}. Erzeuge die Bilder selbst im Browser über die Chrome-Erweiterung und lege sie mit image_import im Board ab.`
+      ? `Eingestellt ist ${label}. Erzeuge die Bilder selbst im Browser über die Chrome-Erweiterung und lege sie mit image_import im Board ab.${Array.isArray(p.bausteine) && p.bausteine.length ? ' Dieser Weg nimmt Bausteine nicht als Referenzbilder an: lies sie mit baustein_get und lade ihre Bilder im Browser selbst hoch oder beschreibe sie im Prompt.' : ''}`
       : `Eingestellt ist ${label}, das Konto ist für dein Team aber nicht verbunden. Sag Thomas, dass er unter Verbindungen das Konto und Chrome für dein Team anschalten muss.`
   }
+  // Bausteine als Vorlage: nur die, die das Team sehen darf.
+  const usedBlocks = (Array.isArray(p.bausteine) ? p.bausteine : []).flatMap((id) => {
+    const b = typeof id === 'string' ? board.block(id) : null
+    return b && !b.draft && (b.teams === 'alle' || b.teams.includes(team)) ? [b] : []
+  })
+  if (Array.isArray(p.bausteine) && p.bausteine.length && !usedBlocks.length) return 'Nicht gestartet: Baustein nicht gefunden. Die Kennungen liefert baustein_get ohne id.'
+  noteBlocksUsed(pipeline.task(team), usedBlocks)
   try {
     const job = await images.generate(
       {
@@ -692,7 +707,8 @@ async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<st
         count: typeof p.anzahl === 'number' ? p.anzahl : 1,
         refCards: Array.isArray(p.referenzKarten) ? p.referenzKarten.filter((x): x is string => typeof x === 'string').slice(0, 4) : [],
         category: isCategory(p.kategorie) ? p.kategorie : 'Content',
-        team
+        team,
+        blocks: usedBlocks.map((b) => b.id)
       },
       team
     )
@@ -1055,7 +1071,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const cfg = loadSettings(SETTINGS_FILE).images
       if (cfg.provider === 'openai') {
         const key = secrets.get('OPENAI_API_KEY')
-        return key ? { id: 'openai', run: openaiProvider(key, cfg.openaiModel, (url, init) => net.fetch(String(url), init as RequestInit)) } : 'Für OpenAI fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
+        return key ? { id: 'openai', model: cfg.openaiModel, run: openaiProvider(key, cfg.openaiModel, (url, init) => net.fetch(String(url), init as RequestInit)) } : 'Für OpenAI fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
       }
       if (cfg.provider === 'gemini') {
         const key = secrets.get('GEMINI_API_KEY')
@@ -1090,7 +1106,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   protocol.handle('bax-asset', (request) => {
     const name = basename(new URL(request.url).pathname)
     if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
-    return net.fetch(pathToFileURL(join(board.assets, name)).toString())
+    return assetResponse(join(board.assets, name), request.headers.get('range'))
   })
 
   attention = new Attention(join(ROOT, 'attention.json'), (open, added) => {
@@ -1327,7 +1343,71 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (typeof url !== 'string') return null
     const before = board.cards().length
     const card = board.addUrl(url, 'url')
-    return added(card, board.cards().length > before)
+    const fresh = board.cards().length > before
+    // Titel und Vorschaubild der Seite im Hintergrund, über den sicheren Abruf. Liefert die Seite nichts, bleibt die Karte ein Link.
+    if (card && fresh) {
+      const title = card.title
+      void fetchLinkPreview(card.url!).then((pv) => {
+        if (board.applyPreview(card.id, pv, title)) boardChanged()
+      })
+    }
+    return added(card, fresh)
+  })
+  ipcMain.handle('board:addFile', (_e, name: unknown, data: unknown, source: unknown, extra: unknown) => {
+    if (typeof name !== 'string' || !(data instanceof ArrayBuffer)) return 'Die Datei ließ sich nicht lesen.'
+    if (data.byteLength > MEDIA_MAX.video) return `„${name}“ ist zu groß.`
+    const x = extra as { poster?: unknown; ratio?: unknown } | null
+    const r = board.addFile(name, Buffer.from(data), source === 'paste' ? 'paste' : source === 'claude' ? 'claude' : 'drop', {
+      poster: x?.poster instanceof ArrayBuffer && x.poster.byteLength <= MEDIA_MAX.image ? Buffer.from(x.poster) : undefined,
+      ratio: typeof x?.ratio === 'number' ? x.ratio : undefined
+    })
+    if (typeof r === 'string') return r
+    boardChanged()
+    return r
+  })
+  ipcMain.handle('board:setPoster', (_e, id: unknown, data: unknown) => {
+    if (typeof id !== 'string' || !(data instanceof ArrayBuffer) || data.byteLength > MEDIA_MAX.image) return 'Das Vorschaubild muss ein Bild bis 25 MB sein.'
+    const r = board.setPoster(id, Buffer.from(data))
+    if (typeof r !== 'string') boardChanged()
+    return r
+  })
+  ipcMain.handle('board:triage', (_e, ids: unknown, action: unknown, category: unknown) => {
+    if (!Array.isArray(ids) || (action !== 'keep' && action !== 'discard')) return
+    if (board.triage(ids.filter((x): x is string => typeof x === 'string').slice(0, 500), action, isCategory(category) ? category : undefined)) boardChanged()
+  })
+  ipcMain.handle('blocks:list', () => board.blocks())
+  ipcMain.handle('blocks:save', (_e, b: unknown) => {
+    if (!b || typeof b !== 'object') return 'Der Baustein ist leer.'
+    const r = board.saveBlock(b as Parameters<Board['saveBlock']>[0])
+    if (typeof r !== 'string') boardChanged()
+    return r
+  })
+  ipcMain.handle('blocks:remove', (_e, id: unknown) => {
+    if (typeof id !== 'string') return
+    board.removeBlock(id)
+    boardChanged()
+  })
+  // 3D-Dateien: Blender oder Standardprogramm, oder im Ordner zeigen. Der Pfad kommt nur aus der Karte.
+  ipcMain.handle('board:modelOpener', () => (findBlender() ? 'blender' : 'standard'))
+  ipcMain.handle('board:openModel', async (_e, id: unknown, how: unknown) => {
+    const card = typeof id === 'string' ? board.card(id) : null
+    if (!card || card.kind !== 'model' || !card.asset || !ASSET_NAME.test(card.asset)) return 'Die 3D-Datei wurde nicht gefunden.'
+    const file = join(board.assets, card.asset)
+    if (!insideAssets(board.assets, file) || !existsSync(file)) return 'Die 3D-Datei wurde nicht gefunden.'
+    if (how === 'folder') {
+      shell.showItemInFolder(file)
+      return ''
+    }
+    const blender = findBlender()
+    if (!blender) return shell.openPath(file)
+    return new Promise<string>((resolve) => {
+      const child = execFile(blender, blenderArgs(file), { windowsHide: false }, () => {})
+      child.once('error', (err) => resolve(`Blender ließ sich nicht starten: ${err.message.slice(0, 160)}`))
+      child.once('spawn', () => {
+        child.unref()
+        resolve('')
+      })
+    })
   })
   ipcMain.handle('board:addImage', (_e, name: unknown, data: unknown, source: unknown) => {
     if (typeof name !== 'string' || !(data instanceof ArrayBuffer) || data.byteLength > 25 * 1024 * 1024) return null
@@ -1449,7 +1529,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const c = connectorsFor(loadSettings(SETTINGS_FILE), team, env())
     if (!c.labels.includes('Bild- und Videogenerierung')) return `Für das ${teamDef(team).name}-Team ist keine Bild- und Videogenerierung verbunden. Richte sie unter Verbindungen ein.`
     if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
-    const brief = motionBrief(b, (cid) => board.card(cid)?.title ?? null)
+    const brief = motionBrief(b, (cid) => board.card(cid)?.title ?? null, (bid) => board.block(bid))
     if ('error' in brief) return brief.error
     void send(team, brief.text)
     return ''
@@ -1521,8 +1601,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     win?.webContents.send('images:changed')
   })
   ipcMain.handle('images:generate', (_e, req: unknown) => {
-    const r = req as { prompt?: unknown; ratio?: unknown; count?: unknown; refCards?: unknown; category?: unknown } | null
+    const r = req as { prompt?: unknown; ratio?: unknown; count?: unknown; refCards?: unknown; category?: unknown; blocks?: unknown } | null
     if (!r || typeof r.prompt !== 'string' || !r.prompt.trim()) return 'Bitte beschreibe, was entstehen soll.'
+    const blockIds = Array.isArray(r.blocks) ? r.blocks.filter((x): x is string => typeof x === 'string' && !!board.block(x)).slice(0, 3) : []
     const st = loadSettings(SETTINGS_FILE)
     const provider = st.images.provider
     if (provider === 'openai' && !secrets.has('OPENAI_API_KEY')) return 'Für OpenAI fehlt der API-Schlüssel. Trage ihn unter Verbindungen ein.'
@@ -1533,12 +1614,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (busy.has('design')) return 'Das Design-Team arbeitet gerade an einer anderen Aufgabe. Versuch es gleich noch einmal.'
       const refCards = Array.isArray(r.refCards) ? r.refCards.filter((x): x is string => typeof x === 'string' && !!board.card(x)).slice(0, 4) : []
       const count = typeof r.count === 'number' ? Math.min(4, Math.max(1, Math.round(r.count))) : 1
-      void send('design', browserImageTask(provider, { prompt: r.prompt.trim().slice(0, 4000), ratio: typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1', count, refCards, category: CATEGORIES.find((c) => c === r.category) ?? 'Content' }))
+      void send('design', browserImageTask(provider, { prompt: r.prompt.trim().slice(0, 4000), ratio: typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1', count, refCards, category: CATEGORIES.find((c) => c === r.category) ?? 'Content', blocks: blockIds }))
       return ''
     }
     if (images.usedToday() + (typeof r.count === 'number' ? r.count : 1) > loadSettings(SETTINGS_FILE).images.dailyLimit) return 'Das Tageslimit ist erreicht. Du kannst es unter Verbindungen ändern.'
     void images
-      .generate({ prompt: r.prompt, ratio: (typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1') as Ratio, count: typeof r.count === 'number' ? r.count : 1, refCards: Array.isArray(r.refCards) ? r.refCards.filter((x): x is string => typeof x === 'string').slice(0, 4) : [], category: CATEGORIES.find((c) => c === r.category) ?? 'Content' }, 'du')
+      .generate({ prompt: r.prompt, ratio: (typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1') as Ratio, count: typeof r.count === 'number' ? r.count : 1, refCards: Array.isArray(r.refCards) ? r.refCards.filter((x): x is string => typeof x === 'string').slice(0, 4) : [], category: CATEGORIES.find((c) => c === r.category) ?? 'Content', blocks: blockIds }, 'du')
       .then(() => boardChanged())
       .catch(() => {})
     return ''
