@@ -301,8 +301,8 @@ export function createCanvasHub(d: HubDeps) {
       canvas.updatePage(id, { name: str(name, 80), ...(systemId === null || typeof systemId === 'string' ? { systemId: systemId as string | null } : {}) })
       changed()
     })
-    ipc.handle('canvas:removePage', (_e, id: unknown) => {
-      const r = typeof id === 'string' ? canvas.removePage(id) : 'Seite nicht gefunden.'
+    ipc.handle('canvas:removePage', (_e, id: unknown, force: unknown) => {
+      const r = typeof id === 'string' ? canvas.removePage(id, force === true) : 'Seite nicht gefunden.'
       if (!r) changed()
       return r
     })

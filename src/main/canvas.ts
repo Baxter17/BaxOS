@@ -111,10 +111,13 @@ export class Canvas {
     return p
   }
 
-  /** Nur leere Seiten lassen sich löschen. Gibt einen Fehlersatz oder '' zurück. */
-  removePage(id: string): string {
+  /** Löscht die Seite. Mit force gehen die Elemente darauf mit. Gibt einen Fehlersatz oder '' zurück. */
+  removePage(id: string, force = false): string {
     if (!this.page(id)) return 'Seite nicht gefunden.'
-    if (this.list(id).length) return 'Auf der Seite liegen noch Elemente. Lösche oder verschiebe sie zuerst.'
+    if (this.list(id).length) {
+      if (!force) return 'Auf der Seite liegen noch Elemente. Lösche oder verschiebe sie zuerst.'
+      for (const e of this.list(id)) this.remove(e.id)
+    }
     this.pageList = this.pageList.filter((p) => p.id !== id)
     this.savePages()
     return ''

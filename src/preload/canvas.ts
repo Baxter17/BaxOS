@@ -7,7 +7,7 @@ export const canvasApi: CanvasApi = {
   canvasElement: (id) => ipcRenderer.invoke('canvas:element', id),
   canvasAddPage: (name) => ipcRenderer.invoke('canvas:addPage', name),
   canvasRenamePage: (id, name, systemId) => ipcRenderer.invoke('canvas:renamePage', id, name, systemId),
-  canvasRemovePage: (id) => ipcRenderer.invoke('canvas:removePage', id),
+  canvasRemovePage: (id, force) => ipcRenderer.invoke('canvas:removePage', id, force === true),
   canvasAdd: (pageId, input) => ipcRenderer.invoke('canvas:add', pageId, input),
   canvasUpdate: (id, patch) => ipcRenderer.invoke('canvas:update', id, patch),
   canvasDuplicate: (id) => ipcRenderer.invoke('canvas:duplicate', id),

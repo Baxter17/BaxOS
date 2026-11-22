@@ -189,7 +189,7 @@ export interface CanvasApi {
   canvasElement(id: string): Promise<CanvasElement | null>
   canvasAddPage(name: string): Promise<CanvasPage | string>
   canvasRenamePage(id: string, name: string, systemId?: string | null): Promise<void>
-  canvasRemovePage(id: string): Promise<string>
+  canvasRemovePage(id: string, force?: boolean): Promise<string>
   canvasAdd(pageId: string, input: { name: string; html: string; css: string; w: number; h: number; x?: number; y?: number; systemId?: string }): Promise<CanvasElement | string>
   canvasUpdate(id: string, patch: ElementPatch): Promise<CanvasElement | string>
   canvasDuplicate(id: string): Promise<CanvasElement | string>

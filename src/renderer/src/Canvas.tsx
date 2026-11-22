@@ -477,6 +477,18 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
     setSelected([r.id])
     setTimeout(() => flow.current?.fitView({ nodes: [{ id: r.id }], padding: 0.4, maxZoom: 1, duration: 0 }), 150)
   }
+  const [confirmPage, setConfirmPage] = useState(false)
+  const removePage = async (): Promise<void> => {
+    if (!page) return
+    if (!confirmPage && onPage.length) return setConfirmPage(true)
+    const rest = st?.pages.find((p) => p.id !== page.id)
+    const r = await window.bax.canvasRemovePage(page.id, true)
+    setConfirmPage(false)
+    if (r) return setHint(r)
+    setSelected([])
+    if (rest) setPageId(rest.id)
+    setHint(`Seite „${page.name}“ gelöscht.`)
+  }
   const addPage = async (): Promise<void> => {
     const r = await window.bax.canvasAddPage(`Seite ${(st?.pages.length ?? 0) + 1}`)
     if (typeof r !== 'string') setPageId(r.id)
@@ -490,6 +502,16 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
         <div className="group">
           <Select label="Canvas-Seite" value={pageId} onChange={setPageId} disabled={showSystem} className="cv-page-select" options={(st?.pages ?? []).map((p) => ({ value: p.id, label: p.name }))} />
           <IconButton icon={Plus} label="Neue Seite" onClick={() => void addPage()} disabled={showSystem} />
+          <button
+            type="button"
+            className={confirmPage ? 'btn danger compact' : 'btn ghost compact'}
+            disabled={showSystem || !page || (st?.pages.length ?? 0) < 2}
+            title={(st?.pages.length ?? 0) < 2 ? 'Die letzte Seite bleibt.' : 'Löscht die Seite mit allen Elementen darauf'}
+            onClick={() => void removePage()}
+            onBlur={() => setConfirmPage(false)}
+          >
+            {confirmPage ? `Seite mit ${onPage.length} Elementen wirklich löschen` : 'Seite löschen'}
+          </button>
         </div>
         <div className="group">
           <MenuButton text="Neues Element" label="Neues Element" icon={Plus} disabled={showSystem} items={TEMPLATES.map((t) => ({ id: t.id, label: t.label }))} onSelect={(id) => void addElement(id)} />
@@ -563,6 +585,9 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
                 </button>
                 <button type="button" className="btn compact" onClick={() => void snapshot(selected).then((items) => pasteItems(items, false))}>
                   Duplizieren
+                </button>
+                <button type="button" className="btn compact" title="Legt jedes gewählte Element als Vorlage unter Bausteine ab" onClick={() => void Promise.all(selected.map((id) => window.bax.canvasAsTemplate(id))).then(() => setHint(`${selected.length} Vorlagen unter Bausteine abgelegt.`))}>
+                  Als Vorlage
                 </button>
                 <button type="button" className="btn danger compact" onClick={() => void deleteSelected()}>
                   Alle löschen

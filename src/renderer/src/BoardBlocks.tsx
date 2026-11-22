@@ -50,7 +50,11 @@ export function BlocksView({ blocks, cards, onEdit, onNew }: { blocks: Block[]; 
   if (!blocks.length)
     return (
       <div className="panel empty-card bo-blocks-empty">
-        <p>Noch keine Bausteine. Wähl in der Sammlung Karten aus und leg daraus einen an.</p>
+        <p>
+          Bausteine sind feste Vorgaben für deine Marke, zum Beispiel Stil, Farben oder Schrift. Die Teams halten sich bei jeder passenden Aufgabe daran.
+          <br />
+          So legst du einen an: In der Sammlung Karten wählen und „Baustein anlegen“, oder im Canvas ein Element wählen und „Als Vorlage“ klicken.
+        </p>
         <button className="btn primary with-icon" onClick={onNew}>
           <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
           Neuer Baustein

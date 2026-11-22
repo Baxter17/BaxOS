@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -1930,6 +1931,56 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!wc || wc.isDestroyed() || !/^https:\/\/claude\.ai\//.test(wc.getURL())) return []
     return wc.mainFrame.framesInSubtree.filter((f) => isArtifactFrameUrl(f.url))
   }
+  // Lage eines Rahmens im Fenster: durch alle verschachtelten Rahmen nach oben, die Abstände zählen zusammen.
+  const rectIn = async (parent: Electron.WebFrameMain, child: Electron.WebFrameMain): Promise<{ x: number; y: number; w: number; h: number } | null> => {
+    const raw = String(await parent.executeJavaScript(`JSON.stringify([...document.querySelectorAll('iframe')].map((f) => { const r = f.getBoundingClientRect(); return { src: f.src, x: r.x, y: r.y, w: r.width, h: r.height } }))`))
+    const list = JSON.parse(raw) as { src: string; x: number; y: number; w: number; h: number }[]
+    const base = child.url.split(/[?#]/)[0]
+    const hit = list.find((r) => r.src === child.url) ?? list.find((r) => r.src.split(/[?#]/)[0] === base) ?? (list.length === 1 ? list[0] : undefined)
+    return hit ?? null
+  }
+  /** Bild dessen, was du im Claude-Tab siehst: erst nur der Artifact-Rahmen, sonst der ganze sichtbare Tab. */
+  const captureFrame = async (wcId: unknown, frame: Electron.WebFrameMain): Promise<{ png: Buffer; whole: boolean } | null> => {
+    const wc = typeof wcId === 'number' ? webContents.fromId(wcId) : null
+    if (!wc || wc.isDestroyed()) return null
+    try {
+      const vp = JSON.parse(String(await wc.mainFrame.executeJavaScript('JSON.stringify({ vw: innerWidth, vh: innerHeight })'))) as { vw: number; vh: number }
+      let x = 0
+      let y = 0
+      let w = 0
+      let h = 0
+      let ok = true
+      let cur: Electron.WebFrameMain = frame
+      while (cur.parent) {
+        const r = await rectIn(cur.parent, cur).catch(() => null)
+        if (!r) {
+          ok = false
+          break
+        }
+        if (cur === frame) {
+          w = r.w
+          h = r.h
+        }
+        x += r.x
+        y += r.y
+        cur = cur.parent
+      }
+      if (ok && w >= 40 && h >= 40) {
+        const cx = Math.max(0, Math.round(x))
+        const cy = Math.max(0, Math.round(y))
+        const cw = Math.min(Math.round(x + w), vp.vw) - cx
+        const ch = Math.min(Math.round(y + h), vp.vh) - cy
+        if (cw >= 40 && ch >= 40) {
+          const img = await wc.capturePage({ x: cx, y: cy, width: cw, height: ch })
+          if (!img.isEmpty()) return { png: img.toPNG(), whole: false }
+        }
+      }
+      const all = await wc.capturePage()
+      return all.isEmpty() ? null : { png: all.toPNG(), whole: true }
+    } catch {
+      return null
+    }
+  }
   ipcMain.handle('claude:artifacts', async (_e, wcId: unknown, urlRaw: unknown) => {
     const url = typeof urlRaw === 'string' ? urlRaw : ''
     const scope = scopeOf(url, chatIdFromUrl(url))
@@ -1979,10 +2030,20 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       } catch {
         /* Rahmen leer oder nicht lesbar */
       }
-      if (boards.length >= 24) break
+      if (boards.length >= 200) break
     }
     if (!boards.length) boards.push(s)
     const many = boards.length > 1
+    const shot = await captureFrame(wcId, snaps[at].frame)
+    // Identität eines Artboards: sein Text. Claude Design lädt nur Artboards im Bild, deshalb dürfen die Teilmengen wechseln.
+    const seenKey = new Map<string, number>()
+    const idOf = (b: (typeof boards)[number]): string => {
+      const text = b.html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300) || `leer-${b.w}x${b.h}`
+      const base = createHash('sha1').update(text).digest('hex').slice(0, 12)
+      const n = (seenKey.get(base) ?? 0) + 1
+      seenKey.set(base, n)
+      return n > 1 ? `${base}#${n}` : base
+    }
     const esc = (x: string): string => x.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
     const page = many
       ? `<!doctype html>\n<html><head><meta charset="utf-8"><title>${title.replace(/[<>&]/g, '')}</title><style>body{margin:0;padding:24px;background:#18181b;display:flex;flex-wrap:wrap;gap:24px}iframe{border:0;background:#fff}</style></head><body>${boards.map((b) => `<iframe sandbox="" style="width:${Math.max(240, Math.min(b.w || 800, 1920))}px;height:${Math.max(160, Math.min(b.h || 600, 2400))}px" srcdoc="${esc(standalonePage(b))}"></iframe>`).join('')}</body></html>`
@@ -1995,6 +2056,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       board.update(saved.card.id, { note: `Aus Claude: ${from}`, tags: ['claude'] })
       artifactId = saved.artifact.id
     }
+    if (shot) {
+      const cardOf = board.cards().find((c) => c.artifactId === artifactId)
+      if (cardOf) board.setPoster(cardOf.id, shot.png)
+    }
     // Canvas: ein Element je Artboard, mit dem echten HTML. Beim Neuladen bekommt jedes Element eine neue Fassung, die alten bleiben im Verlauf.
     const cv = canvasHub.canvas
     const ids: string[] = []
@@ -2005,30 +2070,43 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const x0 = cx
     let cy = 0
     let rowH = 0
+    const keyMap: Record<string, string> = { ...(known?.boardKeys ?? {}) }
+    let fresh = 0
+    let updated = 0
     boards.forEach((b, i) => {
-      const name = many ? `${title} · ${i + 1}` : title
+      const bid = idOf(b)
       const size = { w: Math.max(240, Math.min(b.w || 800, 1920)), h: Math.max(160, Math.min(b.h || 600, 2400)) }
-      const oldId = known?.elementIds?.[i] ?? (i === 0 ? known?.elementId : undefined)
+      const oldId = keyMap[bid] ?? (known?.boardKeys ? undefined : (known?.elementIds?.[i] ?? (i === 0 ? known?.elementId : undefined)))
       const existing = oldId ? cv.get(oldId) : null
-      const r = existing ? cv.update(existing.id, { html: b.html, css: b.css, ...size, label: 'Von Claude neu geladen' }, 'du') : (() => {
-            if (cx > x0 && cx - x0 + size.w > 5000) {
-              cx = x0
-              cy += rowH + 64
-              rowH = 0
-            }
-            const at = { x: cx, y: cy }
-            cx += size.w + 64
-            rowH = Math.max(rowH, size.h + 40)
-            return cv.add(pid, { name, html: b.html, css: b.css, ...size, ...at, note: `Aus Claude: ${from}` }, 'du')
-          })()
+      let r: ReturnType<typeof cv.add>
+      if (existing) {
+        r = cv.update(existing.id, { html: b.html, css: b.css, ...size, label: 'Von Claude neu geladen' }, 'du')
+        updated++
+      } else {
+        if (cx > x0 && cx - x0 + size.w > 5000) {
+          cx = x0
+          cy += rowH + 64
+          rowH = 0
+        }
+        const at = { x: cx, y: cy }
+        cx += size.w + 64
+        rowH = Math.max(rowH, size.h + 40)
+        const name = many ? `${title} · ${Object.keys(keyMap).length + 1}` : title
+        r = cv.add(pid, { name, html: b.html, css: b.css, ...size, ...at, note: `Aus Claude: ${from}` }, 'du')
+        fresh++
+      }
       if (typeof r === 'string') failed = r
-      else ids.push(r.id)
+      else {
+        ids.push(r.id)
+        keyMap[bid] = r.id
+      }
     })
-    artifactLinks.set(key, { artifactId, ...(ids[0] ? { elementId: ids[0], elementIds: ids } : {}), chatUrl: from, at: new Date().toISOString() })
+    artifactLinks.set(key, { artifactId, ...(ids[0] ? { elementId: ids[0], elementIds: Object.values(keyMap), boardKeys: keyMap } : {}), chatUrl: from, at: new Date().toISOString() })
     boardChanged()
     win?.webContents.send('canvas:changed')
-    const n = many ? `${ids.length} Artboards als HTML` : 'als HTML'
-    return (ids.length ? `${known ? 'Neue Fassung' : 'Liegt jetzt'} im Board und im Canvas (${n}).` : `Im Board gespeichert. Im Canvas ging es nicht: ${failed}`) + (failed && ids.length ? ` Ein Teil ging nicht: ${failed}` : '')
+    const total = Object.keys(keyMap).length
+    const lazy = many ? ` Claude Design lädt nur Artboards, die im Bild sind. Zoome im Claude-Tab heran oder scrolle durch, dann klick noch einmal auf „Neu laden“: die fehlenden kommen dazu, nichts doppelt.` : ''
+    return (ids.length ? `${known ? 'Neue Fassung' : 'Liegt jetzt'} im Board und im Canvas: ${fresh} neu, ${updated} aktualisiert, ${total} insgesamt.${lazy}` : `Im Board gespeichert. Im Canvas ging es nicht: ${failed}`) + (failed && ids.length ? ` Ein Teil ging nicht: ${failed}` : '')
   })
   ipcMain.handle('board:addChatRef', (_e, ref: unknown) => {
     const r = ref as { url?: unknown; title?: unknown; text?: unknown; color?: unknown } | null

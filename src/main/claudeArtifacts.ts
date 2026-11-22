@@ -83,6 +83,8 @@ export interface Link {
   artifactId: string
   elementId?: string
   elementIds?: string[]
+  /** Artboard-Identität (Text) → Canvas-Element, damit „Neu laden“ nichts doppelt anlegt. */
+  boardKeys?: Record<string, string>
   chatUrl: string
   at: string
 }

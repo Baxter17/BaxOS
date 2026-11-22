@@ -498,7 +498,7 @@ function Tile({
 }): React.JSX.Element {
   const [hot, setHot] = useState(false)
   const [dropping, setDropping] = useState(false)
-  const media = card.kind === 'image' || ((card.kind === 'video' || card.kind === 'model' || card.kind === 'url') && !!card.poster)
+  const media = card.kind === 'image' || ((card.kind === 'video' || card.kind === 'model' || card.kind === 'url' || card.kind === 'artifact') && !!card.poster)
   const mark = card.origin ? originLabel(card.origin) : ''
   const kindMark = card.animated ? 'GIF' : KIND_MARK[card.kind]
   const label = [card.title, CARD_KIND[card.kind], mark, blocks.length ? `Baustein ${blocks.map((b) => b.name).join(', ')}` : '', selected ? 'ausgewählt' : ''].filter(Boolean).join(', ')
