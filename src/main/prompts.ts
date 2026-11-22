@@ -103,8 +103,10 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     .join('\n')
 }
 
-export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace'], ui?: string): string {
+export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace'], ui?: string, original?: string): string {
   const parts = [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
+  // Der Auftrag ist eine Kurzfassung. Eingefügte Listen und Texte von Thomas gehen sonst verloren, darum geht der Originaltext mit.
+  if (original?.trim()) parts.push(`Originaltext von Thomas, vollständig. Bei Abweichung vom Auftrag oben gilt dieser Text:\n<material>\n${original.trim()}\n</material>`)
   if (plan.umsetzung) parts.push(IMPLEMENT_RULES)
   if (ui) parts.push(ui)
   if (workspace) parts.push(`Projekt: ${workspace.project}\nArbeits-Branch: ${workspace.branch}${workspace.path ? `\nOrdner: ${workspace.path}${workspace.worktree ? ' (eigene Arbeitskopie, der Ordner von Thomas bleibt unberührt)' : ''}` : ''}${workspace.note ? `\nHinweis: ${workspace.note}` : ''}`)

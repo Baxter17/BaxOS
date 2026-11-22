@@ -423,7 +423,7 @@ export class Pipeline {
         role: 'executor',
         model: task.model!,
         system: this.d.executorSystem(task.team),
-        prompt: [executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined), this.safe(() => this.d.executorContext?.(task))].filter(Boolean).join('\n\n'),
+        prompt: [executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : task.text), this.safe(() => this.d.executorContext?.(task))].filter(Boolean).join('\n\n'),
         tools: true,
         // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
         resume: task.attempts > 1 ? task.sessionId : undefined,

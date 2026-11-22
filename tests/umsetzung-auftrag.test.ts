@@ -234,3 +234,12 @@ describe('VS Code', () => {
     expect(await openFolderIfFound(dir, e, async () => Promise.reject(new Error('kaputt')))).toBe('fehlt')
   })
 })
+
+describe('Originaltext im Ausführer-Prompt', () => {
+  it('reicht eingefügte Listen von Thomas ungekürzt weiter', () => {
+    const p = executorPrompt(plan, undefined, undefined, undefined, 'Punkt A\nPunkt B: Apple Build 9')
+    expect(p).toContain('Punkt B: Apple Build 9')
+    expect(p).toContain('<material>')
+    expect(executorPrompt(plan)).not.toContain('Originaltext')
+  })
+})
