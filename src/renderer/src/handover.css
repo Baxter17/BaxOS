@@ -9,7 +9,7 @@
 .ho-todos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
 .ho-todo { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
 .ho-todo-icon { flex: none; margin-top: var(--space-0); color: var(--text-muted); }
-.ho-todo.s-offen .ho-todo-icon { color: var(--accent); }
+.ho-todo.s-offen .ho-todo-icon { color: var(--accent-text); }
 .ho-todo.s-arbeit .ho-todo-icon { color: var(--text-soft); }
 .ho-todo.s-erledigt .ho-todo-icon { color: var(--ok); }
 .ho-todo-body { min-width: 0; display: flex; flex-direction: column; gap: var(--space-0); }
@@ -18,7 +18,7 @@
 .ho-todo-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-1); font-size: var(--text-12); color: var(--text-muted); }
 .ho-todo-meta .fk-link { font-size: var(--text-12); color: var(--text-muted); text-align: left; }
 .ho-todo-meta .fk-link:hover { color: var(--text); }
-.ho-todo.s-offen .ho-state { color: var(--accent); }
+.ho-todo.s-offen .ho-state { color: var(--accent-text); }
 .ho-result { font-size: var(--text-12); color: var(--text-soft); overflow-wrap: anywhere; }
 
 /* Ganze Stand-Datei */
@@ -42,8 +42,8 @@
 .nav-chat[aria-current='page'] .todo-mark, .nav-item[aria-current='page'] .todo-mark { color: var(--on-light-soft); }
 
 /* Chip im Kopf des Chats: Schimmer, weil es jetzt zählt */
-.todo-chip { height: var(--control-s); display: inline-flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border-radius: var(--radius-m); background: var(--accent-soft, rgba(255, 70, 150, 0.14)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(255, 70, 150, 0.36)); color: var(--text); font-size: var(--text-12); white-space: nowrap; transition: background-color var(--fast) var(--ease); }
-.todo-chip svg { color: var(--accent-text, #ff6aab); }
+.todo-chip { height: var(--control-s); display: inline-flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border-radius: var(--radius-m); background: var(--accent-soft, rgba(205, 60, 95, 0.16)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(217, 80, 110, 0.4)); color: var(--text); font-size: var(--text-12); white-space: nowrap; transition: background-color var(--fast) var(--ease); }
+.todo-chip svg { color: var(--accent-text, #ec8a9d); }
 .todo-chip:hover { background: var(--surface-active); }
 
 /* Übersicht: eine Zeile je Team mit neuen Todos */
@@ -51,7 +51,7 @@
 .ov-todo { width: 100%; min-height: var(--control); display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--radius-m); text-align: left; color: var(--text-soft); transition: background-color var(--fast) var(--ease); }
 .ov-todo:hover { background: var(--surface-raised); color: var(--text); }
 .ov-todo-team { color: var(--text); flex: none; }
-.ov-todo-count { flex: none; color: var(--accent); font-size: var(--text-12); }
+.ov-todo-count { flex: none; color: var(--accent-text); font-size: var(--text-12); }
 
 @media (prefers-reduced-motion: reduce) {
   .todo-chip, .ov-todo { transition: none; }

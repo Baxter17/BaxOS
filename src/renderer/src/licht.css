@@ -237,7 +237,7 @@
 .fk-steps li.done .step-mark { background: var(--surface-raised); color: var(--text-muted); }
 .fk-steps li.done .step-state svg { color: var(--ok); }
 .fk-steps li.now { font-weight: 500; }
-.fk-steps li.now .step-mark { background: var(--accent); color: var(--on-accent); box-shadow: var(--accent-glow); }
+.fk-steps li.now .step-mark { background: var(--accent-fill); color: var(--on-accent); box-shadow: var(--accent-glow); }
 .fk-steps li.now .step-state { color: var(--accent-text); }
 .step-lamp { width: 6px; height: 6px; margin: 0 var(--space-1); border-radius: 50%; background: var(--accent); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
 .fk-steps li:is(.wait, .failed, .stopped) .step-mark { background: transparent; }

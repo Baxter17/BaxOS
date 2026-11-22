@@ -7,8 +7,8 @@
 
 /* ── Diktat ─────────────────────────────────────────────────────────────── */
 /* Während der Aufnahme ist der Knopf der eine Ort, an dem Pink leuchtet. */
-.round-btn.mic.rec { background: var(--accent); border-color: transparent; color: var(--on-accent); }
-.round-btn.mic.rec:hover { background: var(--accent-hover); color: var(--on-accent); }
+.round-btn.mic.rec { background: var(--accent-fill); border-color: transparent; color: var(--on-accent); }
+.round-btn.mic.rec:hover { background: var(--accent-fill-hover); color: var(--on-accent); }
 .round-btn.mic:disabled { opacity: 0.45; cursor: default; }
 .mic-status { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-height: 32px; padding: var(--space-1) var(--space-2); border-radius: var(--radius-m); background: var(--surface-raised); border: 1px solid var(--border); font-size: var(--text-12); color: var(--text-soft); }
 .mic-status.error { color: var(--text); }

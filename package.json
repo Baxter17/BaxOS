@@ -1,6 +1,6 @@
 {
   "name": "baxos",
-  "version": "0.16.0",
+  "version": "0.16.1",
   "description": "BaxOS – agentisches Arbeits-OS",
   "private": true,
   "type": "module",

@@ -103,8 +103,8 @@ const FRAME_SCRIPT = `(() => {
 /** Die Hülle des Rahmens mit frischem Einmal-Schlüssel. */
 export function frameDocument(nonce = randomBytes(18).toString('base64')): { html: string; csp: string; nonce: string } {
   const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${frameCsp(nonce)}"><style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;width:100%;height:100%}#bx-root{width:100%;height:100%}
-html[data-mode=edit] [data-bx-hover]{outline:1px dashed rgba(255,70,150,.7);outline-offset:1px;cursor:pointer}
-[data-bx-sel]{outline:2px solid #ff4696!important;outline-offset:1px}
+html[data-mode=edit] [data-bx-hover]{outline:1px dashed rgba(224,95,122,.8);outline-offset:1px;cursor:pointer}
+[data-bx-sel]{outline:2px solid #e05f7a!important;outline-offset:1px}
 html[data-mode=pin]{cursor:crosshair}</style><style id="bx-style"></style></head><body><div id="bx-root"></div><script nonce="${nonce}">${FRAME_SCRIPT}</script></body></html>`
   return { html, csp: frameCsp(nonce), nonce }
 }

@@ -15,15 +15,15 @@
 .chip.kind::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; }
 .chip.kind.tone-warn { background: var(--warn-soft, rgba(242, 210, 122, 0.08)); box-shadow: inset 0 0 0 1px var(--warn-line, rgba(242, 210, 122, 0.32)); color: var(--text); }
 .chip.kind.tone-warn::before { background: var(--warn); }
-.chip.kind.tone-accent { background: var(--accent-soft, rgba(255, 70, 150, 0.14)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(255, 70, 150, 0.36)); color: var(--text); }
-.chip.kind.tone-accent::before { background: var(--accent-text, #ff6aab); }
-.chip.kind.tone-error { background: var(--error-soft, rgba(255, 154, 154, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 154, 154, 0.32)); color: var(--text); }
+.chip.kind.tone-accent { background: var(--accent-soft, rgba(205, 60, 95, 0.16)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(217, 80, 110, 0.4)); color: var(--text); }
+.chip.kind.tone-accent::before { background: var(--accent-text, #ec8a9d); }
+.chip.kind.tone-error { background: var(--error-soft, rgba(255, 148, 102, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 148, 102, 0.32)); color: var(--text); }
 .chip.kind.tone-error::before { background: var(--error); }
 
 /* ── Master: der oberste offene Eintrag als hervorgehobene Karte ──────── */
 .attention.lead {
-  background: linear-gradient(var(--accent-soft, rgba(255, 70, 150, 0.14)), var(--accent-soft, rgba(255, 70, 150, 0.14))) var(--surface);
-  border-color: var(--accent-line, rgba(255, 70, 150, 0.36));
+  background: linear-gradient(var(--accent-soft, rgba(205, 60, 95, 0.16)), var(--accent-soft, rgba(205, 60, 95, 0.16))) var(--surface);
+  border-color: var(--accent-line, rgba(217, 80, 110, 0.4));
 }
 .attention.lead .card-text { color: var(--text); }
 .attention.lead .btn:not(.primary):not(.ghost) { background: var(--btn-on-shimmer); }
@@ -32,12 +32,12 @@
 
 /* ── Übersicht: „Braucht dich“ größer null als Block mit Schimmer ──────── */
 .ov-needs:has(> .ov-head .count) {
-  background: linear-gradient(var(--accent-soft, rgba(255, 70, 150, 0.14)), var(--accent-soft, rgba(255, 70, 150, 0.14))) var(--surface);
-  border-color: var(--accent-line, rgba(255, 70, 150, 0.36));
+  background: linear-gradient(var(--accent-soft, rgba(205, 60, 95, 0.16)), var(--accent-soft, rgba(205, 60, 95, 0.16))) var(--surface);
+  border-color: var(--accent-line, rgba(217, 80, 110, 0.4));
 }
-.ov-needs:has(> .ov-head .count) > .ov-head .count { color: var(--accent-text, #ff6aab); }
+.ov-needs:has(> .ov-head .count) > .ov-head .count { color: var(--accent-text, #ec8a9d); }
 .ov-head h2 { display: flex; align-items: center; }
-.ov-needs:has(> .ov-head .count) .attention.compact { border-color: var(--accent-line, rgba(255, 70, 150, 0.36)); }
+.ov-needs:has(> .ov-head .count) .attention.compact { border-color: var(--accent-line, rgba(217, 80, 110, 0.4)); }
 .ov-needs:has(> .ov-head .count) .btn:not(.primary):not(.ghost) { background: var(--btn-on-shimmer); }
 .ov-needs:has(> .ov-head .count) .btn:not(.primary):not(.ghost):hover:not(:disabled) { background: var(--surface-raised); }
 .ov-needs:has(> .ov-head .count) .btn.ghost:hover:not(:disabled) { background: var(--hover); }
@@ -61,17 +61,17 @@
 .msg.reply .md > :is(h1, h2, h3):first-child { font-size: var(--text-15); color: var(--text); }
 /* Schwere einer Kritik als Marke mit Text (zum Verdrahten im Chat: <span class="sev hoch">wichtig</span>) */
 .sev { display: inline-flex; align-items: center; gap: var(--space-1); height: 20px; padding: 0 var(--space-2); border-radius: var(--radius-s); font-size: var(--text-11); font-weight: 500; color: var(--text-soft); background: var(--surface-raised); vertical-align: 1px; }
-.sev.hoch { color: var(--text); background: var(--error-soft, rgba(255, 154, 154, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 154, 154, 0.32)); }
+.sev.hoch { color: var(--text); background: var(--error-soft, rgba(255, 148, 102, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 148, 102, 0.32)); }
 .sev.hoch::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
 .sev.niedrig { color: var(--text-muted); background: transparent; }
 
 /* ── Skills und Lernen ──────────────────────────────────────────────────── */
 .skill-sugs {
-  background: linear-gradient(var(--accent-soft, rgba(255, 70, 150, 0.14)), var(--accent-soft, rgba(255, 70, 150, 0.14))) var(--surface);
-  border-color: var(--accent-line, rgba(255, 70, 150, 0.36));
+  background: linear-gradient(var(--accent-soft, rgba(205, 60, 95, 0.16)), var(--accent-soft, rgba(205, 60, 95, 0.16))) var(--surface);
+  border-color: var(--accent-line, rgba(217, 80, 110, 0.4));
 }
-.skill-sugs .count { color: var(--accent-text, #ff6aab); }
-.skill-sugs .row { border-top-color: var(--accent-line, rgba(255, 70, 150, 0.36)); }
+.skill-sugs .count { color: var(--accent-text, #ec8a9d); }
+.skill-sugs .row { border-top-color: var(--accent-line, rgba(217, 80, 110, 0.4)); }
 .skill-sugs .row strong { font-weight: 500; }
 .skill-sugs .btn:not(.primary):not(.ghost) { background: var(--btn-on-shimmer); }
 .skill-sugs .btn:not(.primary):not(.ghost):hover:not(:disabled) { background: var(--surface-raised); }
@@ -81,7 +81,7 @@
 .rate .mono { font-family: var(--font); font-weight: 400; }
 .rate.gut { color: var(--ok); background: var(--ok-soft, rgba(143, 224, 176, 0.08)); box-shadow: inset 0 0 0 1px var(--ok-line, rgba(143, 224, 176, 0.28)); }
 .rate.mittel { color: var(--warn); background: var(--warn-soft, rgba(242, 210, 122, 0.08)); box-shadow: inset 0 0 0 1px var(--warn-line, rgba(242, 210, 122, 0.32)); }
-.rate.schwach { color: var(--error); background: var(--error-soft, rgba(255, 154, 154, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 154, 154, 0.32)); }
+.rate.schwach { color: var(--error); background: var(--error-soft, rgba(255, 148, 102, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 148, 102, 0.32)); }
 
 /* ── Verbindungen: „fehlt noch“ in „Nötig“ deutlich, Bereites ruhig ──── */
 .conn-need {

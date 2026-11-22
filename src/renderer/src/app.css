@@ -167,7 +167,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 .chip-btn .mono { font-size: var(--text-12); }
 .link-icons { display: inline-flex; gap: var(--space-1); }
 .link-icons svg { color: var(--text-soft); }
-.send { width: 36px; height: 36px; background: var(--accent); color: var(--on-accent); }
+.send { width: 36px; height: 36px; background: var(--accent-fill); color: var(--on-accent); }
 .send:hover:not(:disabled) { background: var(--accent-hover); }
 .round-btn:active, .send:active:not(:disabled) { transform: scale(0.96); }
 .send:disabled { opacity: 1; background: var(--surface-raised); border: 1px solid var(--border); color: var(--text-muted); }
@@ -372,7 +372,7 @@ textarea.tall { min-height: 120px; max-height: 360px; }
 .composer-row { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .composer-row .chip-btn { flex: none; }
 .composer-row .chip-btn .grow, .composer-row > .grow { flex: 1; }
-.go { width: 36px; height: 36px; flex: none; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; transition: background-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.go { width: 36px; height: 36px; flex: none; border-radius: 50%; background: var(--accent-fill); color: var(--on-accent); display: grid; place-items: center; transition: background-color var(--fast) var(--ease), transform var(--fast) var(--ease); }
 .go:hover:not(:disabled) { background: var(--accent-hover); }
 .go:active:not(:disabled) { transform: scale(0.96); }
 .ref-row { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-2); }

@@ -71,7 +71,7 @@ describe('Leser für tokens.css', () => {
     const css = readFileSync(join(__dirname, '..', 'src', 'renderer', 'src', 'tokens.css'), 'utf8')
     const t = parseCssTokens(css)
     const by = Object.fromEntries(t.map((x) => [x.name, x]))
-    expect(by.accent).toMatchObject({ type: 'farbe', value: '#ff4696' })
+    expect(by.accent).toMatchObject({ type: 'farbe', value: '#e05f7a' })
     expect(by['accent-soft'].type).toBe('farbe')
     expect(by['space-4']).toMatchObject({ type: 'abstand', value: '16px' })
     expect(by['radius-l']).toMatchObject({ type: 'radius', value: '12px' })

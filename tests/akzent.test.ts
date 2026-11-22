@@ -75,8 +75,9 @@ describe('Akzent-Tokens', () => {
     for (const base of BASES) expect(ratio(parse(token('accent-text')), parse(token(base)))).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('gefüllte Marken tragen dunkle Schrift mit mindestens 4,5:1', () => {
-    for (const fill of ['accent', 'warn', 'ok', 'error']) expect(ratio(parse(token('on-accent')), parse(token(fill)))).toBeGreaterThanOrEqual(4.5)
+  it('gefüllte Marken: dunkle Schrift auf Bedeutungsfarben, helle Schrift auf Weinrot, je mindestens 4,5:1', () => {
+    for (const fill of ['warn', 'ok', 'error']) expect(ratio(parse(token('on-light')), parse(token(fill)))).toBeGreaterThanOrEqual(4.5)
+    for (const fill of ['accent-fill', 'accent-fill-hover', 'accent-top', 'accent-bottom']) expect(ratio(parse(token('on-accent')), parse(token(fill)))).toBeGreaterThanOrEqual(4.5)
   })
 
   it('der Schimmer bleibt zurückhaltend: Fläche höchstens 16 % Deckkraft, Haarlinie höchstens 40 %', () => {

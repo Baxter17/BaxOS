@@ -58,7 +58,7 @@ const PAIRS: [string, string[], number][] = [
   ['accent-text', ['surface', 'accent-soft'], 4.5],
   ['text-soft', ['surface', 'accent-soft'], 4.5],
   ['accent-text', ['surface-raised', 'accent-soft'], 4.5],
-  // Hauptknopf mit Verlauf: dunkle Schrift an beiden Enden
+  // Hauptknopf mit Verlauf: helle Schrift an beiden Enden
   ['on-accent', ['accent-top'], 4.5],
   ['on-accent', ['accent-bottom'], 4.5],
   // Zustands-Pillen: Text auf ihrer Tönung über der Karte und der erhöhten Fläche

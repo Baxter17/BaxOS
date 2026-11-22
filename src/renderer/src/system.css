@@ -38,7 +38,7 @@ input:hover, textarea:hover { border-color: var(--border-hover); }
 .btn:disabled svg { color: var(--text-muted); }
 .btn.with-icon, .btn:has(> svg:first-child) { padding-left: var(--space-2); }
 /* Hauptaktion: gefüllt pink, höchstens einmal je Ansicht */
-.btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); }
+.btn.primary { border-color: transparent; background: var(--accent-fill); color: var(--on-accent); }
 .btn.primary svg { color: var(--on-accent); }
 .btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
 /* Gesperrt ist neutral: der Akzent gehört nur der Aktion, die gerade möglich ist */
@@ -114,7 +114,7 @@ summary::-webkit-details-marker, summary::marker { display: none; content: ''; }
 .switch { position: relative; width: 36px; height: 20px; min-height: 0; flex: none; padding: 0; border-radius: var(--radius-pill); background: var(--surface-active); border: 1px solid var(--border-strong); transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease); }
 .switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-soft); transition: transform var(--fast) var(--ease), background-color var(--fast) var(--ease); }
 .switch:hover:not(:disabled) { border-color: var(--border-hover); }
-.switch[aria-checked='true'] { background: var(--accent); border-color: transparent; }
+.switch[aria-checked='true'] { background: var(--accent-fill); border-color: transparent; }
 .switch[aria-checked='true']::after { transform: translateX(16px); background: var(--on-accent); }
 .switch:disabled { opacity: 0.45; cursor: default; }
 .switch-field { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control-s); color: var(--text-soft); font-size: var(--text-13); cursor: pointer; }
@@ -131,11 +131,11 @@ summary::-webkit-details-marker, summary::marker { display: none; content: ''; }
 
 /* ── Zähler und Marken ───────────────────────────────────────────────── */
 /* Ein Zähler in zwei Tönen, 8 hinter seinem Titel. Systemschrift, gleich breite Ziffern. */
-.count { display: inline-flex; align-items: center; font-family: var(--font); font-size: var(--text-12); font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; color: var(--accent); }
-.count.lit { color: var(--accent); }
+.count { display: inline-flex; align-items: center; font-family: var(--font); font-size: var(--text-12); font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; color: var(--accent-text); }
+.count.lit { color: var(--accent-text); }
 .count.quiet { color: var(--text-muted); }
 /* Gelbe Marke nur für Offenes: kleine gefüllte Pille mit dunkler Schrift */
-.count.open { min-width: 18px; height: 18px; padding: 0 var(--space-1); justify-content: center; border-radius: var(--radius-pill); background: var(--warn); color: var(--on-accent); }
+.count.open { min-width: 18px; height: 18px; padding: 0 var(--space-1); justify-content: center; border-radius: var(--radius-pill); background: var(--warn); color: var(--on-light); }
 :is(h1, h2, h3, h4, .tab, .nav-head, .ov-head) > .count { margin-left: var(--space-2); }
 
 /* Chip: ruhige Marke mit Lampe; Radius und Abstände aus dem Raster */
@@ -224,8 +224,8 @@ summary::-webkit-details-marker, summary::marker { display: none; content: ''; }
 .steps li.done { color: var(--text-soft); }
 .steps li.done .step-mark { background: var(--surface-active); border-color: transparent; color: var(--ok); }
 .steps li.now { color: var(--text); font-weight: 500; }
-.steps li.now .step-state { color: var(--accent); font-weight: 400; }
-.steps li.now .step-mark { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.steps li.now .step-state { color: var(--accent-text); font-weight: 400; }
+.steps li.now .step-mark { background: var(--accent-fill); border-color: transparent; color: var(--on-accent); }
 /* Läuft in der Umsetzung: Lampe statt gefülltem Pink, damit neben dem Fortschritt nichts gleich stark leuchtet */
 .steps li.now .step-mark.lamp { background: transparent; border-color: var(--border-strong); }
 .steps li.now .step-mark.lamp::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
@@ -280,10 +280,10 @@ summary::-webkit-details-marker, summary::marker { display: none; content: ''; }
 
 /* ── Hauptknopf: leichter Verlauf und Schein statt flachem Pink ── */
 .btn.primary { background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom)); box-shadow: var(--accent-glow); font-weight: var(--weight-strong); }
-.btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); box-shadow: var(--accent-glow-hover); }
+.btn.primary:hover:not(:disabled) { background: linear-gradient(180deg, var(--accent-fill-hover), var(--accent-top)); box-shadow: var(--accent-glow-hover); }
 .btn.primary:disabled { background: var(--surface-raised); box-shadow: none; }
 .send:not(:disabled):not(.stop) { background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom)); box-shadow: var(--accent-glow); }
-.send:not(:disabled):not(.stop):hover { background: linear-gradient(180deg, var(--accent-hover), var(--accent)); box-shadow: var(--accent-glow-hover); }
+.send:not(:disabled):not(.stop):hover { background: linear-gradient(180deg, var(--accent-fill-hover), var(--accent-top)); box-shadow: var(--accent-glow-hover); }
 
 /* ── Eingabekarte: Lichtkante, bei Fokus ein weicher Schein ── */
 .composer, .composer-xl { background: var(--surface); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); transition: border-color var(--fast) var(--ease), box-shadow var(--slow) var(--ease); }

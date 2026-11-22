@@ -1,7 +1,7 @@
 /*
  * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
  * Richtung (0.16): eine Werkstatt bei Abendlicht. Mittleres Dunkelgrau in fünf sichtbaren Stufen, Karten mit
- * Lichtkante und weichem Schatten, Pink (#FF4696) als Akzent in drei Stärken plus Leuchten an festen Orten
+ * Lichtkante und weichem Schatten, Weinrot als Akzent in drei Stärken plus Leuchten an festen Orten
  * (docs/DESIGN.md, „Akzente“ und „Licht“). Teamfarben als pastellene Kacheln mit dunkler Schrift.
  * Kontrast auf --surface (#222226): Text 14,4:1, Text weich 10,7:1, Text gedämpft 6,7:1, Akzent 5,0:1.
  * Auf --surface-raised: gedämpft 6,0:1, Akzentschrift 5,8:1. Auf --surface-active: gedämpft 5,2:1.
@@ -34,22 +34,29 @@
   --text-muted: #a8a8b2;
 
   /* Ein Akzent in drei Stärken: gefüllt (Hauptaktion, Schalter an), Schimmer (was jetzt zählt), Schrift (Schlüsselwerte) */
-  --accent: #ff4696;
-  --accent-hover: #ff6aab;
-  --on-accent: #17171a;
+  /*
+   * Weinrot. Drei Töne einer Farbe, weil dunkles Weinrot auf dunklem Grund als Schrift nicht lesbar wäre:
+   * --accent-fill (Flächen: Hauptknopf, Schalter, Marke), --accent (Lampen, Balken, Linien, ab 3:1 auf den Flächen),
+   * --accent-text (Schrift und Zähler, ab 4,5:1). Schrift auf der Fläche ist hell (--on-accent).
+   */
+  --accent: #e05f7a;
+  --accent-hover: #e87590;
+  --accent-fill: #9a2140;
+  --accent-fill-hover: #c23659;
+  --on-accent: #fff4f6;
   --on-light: #17171a;
   --on-light-soft: #4a4a52;
-  --focus: #ff4696;
+  --focus: #ec8a9d;
   /*
    * Schimmer: Fläche für das, was jetzt zählt, mit Haarlinie. Über --bg, --surface und --surface-raised gelegt.
    * Text auf jedem Schimmer über der schlechtesten Grundfläche (--surface-raised): --text ab 11,5:1, --text-soft ab 8,4:1,
    * --text-muted ab 4,6:1, --accent-text 5,0:1, Bedeutungsfarbe ab 6,3:1. Die Haarlinien (1,7 bis 2,4:1) sind Kante,
    * nicht Bedeutung: die tragen Fläche, Marke und Text. Nachgerechnet in tests/akzent.test.ts.
    */
-  --accent-soft: rgba(255, 70, 150, 0.14);
-  --accent-line: rgba(255, 70, 150, 0.36);
+  --accent-soft: rgba(205, 60, 95, 0.16);
+  --accent-line: rgba(217, 80, 110, 0.4);
   /* Pinke Schrift und Marken auf Schimmer: eine Stufe heller, damit sie auch über --surface-raised 4,5:1 halten */
-  --accent-text: #ff7ab5;
+  --accent-text: #ec8a9d;
   /* Neutraler Knopf auf einem Schimmer: dunkle Ebene, damit er sich vom Schimmer abhebt */
   --btn-on-shimmer: rgba(17, 17, 19, 0.36);
   /* Abdeckung über Bildern (Marken, Schließen-Knöpfe, Bildtitel) und hinter Fenstern */
@@ -68,14 +75,14 @@
    * Hauptknopf, Eingabekarte bei Fokus). Immer als radialer Verlauf im Hintergrund, nie als blur-Filter.
    * Text liegt nie direkt auf dem hellsten Punkt; geprüft wird über der Mischung mit --surface (tests/akzent.test.ts).
    */
-  --glow-pink: rgba(255, 70, 150, 0.22);
-  --glow-mauve: rgba(176, 112, 214, 0.18);
-  --glow-faint: rgba(255, 70, 150, 0.07);
+  --glow-pink: rgba(200, 45, 80, 0.24);
+  --glow-mauve: rgba(110, 35, 60, 0.22);
+  --glow-faint: rgba(190, 40, 75, 0.08);
   /* Gefüllter Hauptknopf: leichter Verlauf von oben nach unten und ein Schein in der Akzentfarbe */
-  --accent-top: #ff5ea4;
-  --accent-bottom: #f53f8d;
-  --accent-glow: 0 6px 18px -6px rgba(255, 70, 150, 0.6), 0 0 0 1px rgba(255, 70, 150, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.22);
-  --accent-glow-hover: 0 8px 24px -6px rgba(255, 70, 150, 0.72), 0 0 0 1px rgba(255, 106, 171, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  --accent-top: #b02a4c;
+  --accent-bottom: #8a1c38;
+  --accent-glow: 0 6px 18px -6px rgba(170, 30, 65, 0.6), 0 0 0 1px rgba(217, 80, 110, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --accent-glow-hover: 0 8px 24px -6px rgba(170, 30, 65, 0.72), 0 0 0 1px rgba(226, 100, 127, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.24);
   /* Dunkle Schrift auf hellen, gefüllten Kacheln (Teamkachel), dazu Glanzkante oben und Schatten unten */
   --on-tile: #17171a;
   --tile-shine: rgba(255, 255, 255, 0.35);
@@ -89,14 +96,15 @@
   /* Bedeutungsfarben als Lampe, Text, Schimmer oder kleine Zählermarke, nie als große gefüllte Fläche */
   --ok: #8fe0b0;
   --warn: #f2d27a;
-  --error: #ff9a9a;
+  /* Fehler ist Orange-Rot, damit er sich vom weinroten Akzent unterscheidet (dazu immer Symbol und Wort) */
+  --error: #ff9466;
   /* Schimmer der Bedeutungsfarben: Offenes, Erledigtes, Fehler */
   --warn-soft: rgba(242, 210, 122, 0.08);
   --warn-line: rgba(242, 210, 122, 0.32);
   --ok-soft: rgba(143, 224, 176, 0.08);
   --ok-line: rgba(143, 224, 176, 0.28);
-  --error-soft: rgba(255, 154, 154, 0.1);
-  --error-line: rgba(255, 154, 154, 0.32);
+  --error-soft: rgba(255, 148, 102, 0.1);
+  --error-line: rgba(255, 148, 102, 0.32);
   /* Ruhiges Pulsieren der Lampe eines arbeitenden Agenten, steht bei „weniger Bewegung“ still */
   --pulse: 1600ms;
   --role: #ffb38a;

@@ -34,7 +34,7 @@ const PLACEHOLDER: Record<BlockKind, { name: string; purpose: string; usage: str
   stil: {
     name: 'Ruhige Nacht',
     purpose: 'Anzeigen und Social Posts',
-    usage: 'Dunkles Grau, ein pinker Akzent, viel Luft'
+    usage: 'Dunkles Grau, ein weinroter Akzent, viel Luft'
   },
   vorlage: {
     name: 'Reel in drei Schritten',
@@ -227,7 +227,7 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
               <AutoTextarea
                 rows={3}
                 value={b.details ?? ''}
-                placeholder={b.kind === 'stil' ? 'Farben #1A1A1D, #FF4696. Schrift: Systemschrift. Vermeiden: Verläufe' : 'Was ein Team noch wissen muss'}
+                placeholder={b.kind === 'stil' ? 'Farben #1A1A1D, #9A2140. Schrift: Systemschrift. Vermeiden: Verläufe' : 'Was ein Team noch wissen muss'}
                 onChange={(e) => set({ details: e.target.value })}
               />
             </label>
