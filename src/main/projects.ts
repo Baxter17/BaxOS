@@ -170,6 +170,24 @@ export class Projects {
     return { id: id(), name, repo, path, teams: ['coding'], defaultBranch: await this.defaultBranch(path) }
   }
 
+  /**
+   * Hat die Arbeit Spuren im Projekt hinterlassen: ungespeicherte Änderungen oder Commits gegenüber dem Standard-Branch?
+   * Im Zweifel (kein Vergleichs-Branch, Git-Fehler) true, damit nie eine echte Änderung übersehen wird.
+   */
+  async hasChanges(path: string, defaultBranch?: string): Promise<boolean> {
+    try {
+      const st = await this.status(path)
+      if (!st.clean) return true
+      if (!defaultBranch) return true
+      const base = await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${defaultBranch}`], path)
+      if (base.code !== 0) return true
+      const n = await this.must(['rev-list', '--count', `${defaultBranch}..HEAD`], path)
+      return Number(n.trim()) > 0
+    } catch {
+      return true
+    }
+  }
+
   async status(path: string): Promise<Status> {
     const out = await this.must(['status', '--porcelain=v1', '--branch', '--untracked-files=normal'], path)
     const lines = out.split('\n').filter(Boolean)

@@ -239,6 +239,24 @@ describe('Aufgaben in einem Projekt', () => {
     expect(s.p.task(team)?.status).toBe('fehler')
     expect(s.items[0].detail).toContain('Projektordner /x fehlt')
   })
+  it('fragt nicht nach Push und Pull Request, wenn nichts geändert wurde', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['nur gelesen'], analyzer: [PASS], consolidator: [NOTE] }, 1000, {
+      prepare: async () => ({ projectId: 'p1', project: 'app', branch: 'baxos/x' }),
+      hasChanges: async () => false
+    })
+    await s.p.start(team, 'Offene Punkte prüfen')
+    expect(s.p.task(team)?.status).toBe('freigegeben')
+    expect(s.items.some((i) => i.kind === 'ergebnis')).toBe(false)
+    expect(s.said.some((x) => x.includes('nichts geändert'))).toBe(true)
+  })
+  it('fragt nach Push und Pull Request, wenn etwas geändert wurde', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['gebaut'], analyzer: [PASS], consolidator: [NOTE] }, 1000, {
+      prepare: async () => ({ projectId: 'p1', project: 'app', branch: 'baxos/x' }),
+      hasChanges: async () => true
+    })
+    await s.p.start(team, 'Login bauen')
+    expect(s.items.some((i) => i.kind === 'ergebnis')).toBe(true)
+  })
   it('lässt den Analyzer prüfen, auch wenn die Änderungen nicht lesbar sind', async () => {
     const s = setup({ orchestrator: [PLAN], executor: ['ok'], analyzer: [PASS], consolidator: [NOTE] }, 1000, {
       prepare: async () => ({ projectId: 'p1', project: 'app', branch: 'baxos/x' }),

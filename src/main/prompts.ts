@@ -68,6 +68,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
           '- Befehle mit Umleitungen, $( ), Variablen oder mehreren Programmen werden nachgefragt. Nutze einfache Einzelbefehle.',
           '- .env-Dateien, Schlüssel und alles unter .git sind gesperrt. Versuch nicht, das zu umgehen.',
           p.flutter ? '- Farben im Flutter-Projekt nur aus der vorhandenen DesignTokens.dart. Keine neuen Farbwerte im Code.' : '',
+          '- Deploy nur, wenn der Auftrag es ausdrücklich verlangt. Frontend: bauen (zum Beispiel flutter build web), dann firebase deploy --only hosting. Backend: gcloud run deploy. Immer Backend vor App. Vorher müssen Tests und Analyse grün sein und der Stand gemergt. Jeder Deploy-Befehl wird von Thomas einzeln freigegeben: nenne in der Antwort Ziel, Projekt und Dienst. Prüfe danach mit einem lesenden Befehl, ob Seite oder Dienst läuft. Meldet gcloud oder firebase eine abgelaufene Anmeldung (Reauthentication), sag das und hör auf: Thomas meldet sich selbst an.',
           '- Nenne am Ende die geänderten Dateien und die Commits.'
         ]
           .filter(Boolean)

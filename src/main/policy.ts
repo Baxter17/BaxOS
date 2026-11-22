@@ -721,13 +721,18 @@ export function persistableReason(command: string, roots: Roots): string {
   return ''
 }
 
+/** true bei Befehlen, die etwas live schalten (firebase deploy, gcloud … deploy). Sie werden immer einzeln von Thomas freigegeben. */
+export function isDeploy(command: string): boolean {
+  return /(^|[\s;&|(])(firebase(\.cmd)?\s+(?:\S+\s+)*deploy|gcloud(\.cmd)?\s+(?:\S+\s+)*deploy)\b/i.test(command)
+}
+
 /**
  * true, wenn BaxOS einen nachgefragten Befehl im Automatik-Modus selbst freigeben darf: nur exakt die
  * Befehle, die auch „dauerhaft erlaubbar“ sind (Test, Analyse, Installation aus der Projektdatei), und nur,
  * wenn bashVerdict sie nicht sperrt. Alles andere bleibt eine Frage an Thomas.
  */
 export function autoApproves(command: string, roots: Roots): boolean {
-  return !persistableReason(command, roots) && bashVerdict(command, roots).verdict === 'ask'
+  return !isDeploy(command) && !persistableReason(command, roots) && bashVerdict(command, roots).verdict === 'ask'
 }
 
 /**

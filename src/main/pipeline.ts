@@ -103,6 +103,8 @@ export interface PipelineDeps {
   gate?(task: Task): Promise<string[]>
   /** UMSETZUNG: Nach bestandener Prüfung. true = der Ablauf übernimmt Push und Zusammenführen, kein „Ergebnis prüfen“. */
   handOff?(task: Task): boolean
+  /** Hat die Aufgabe etwas im Projekt verändert? Ohne Änderung gibt es nichts zu pushen und keine Freigabe. */
+  hasChanges?(task: Task): Promise<boolean>
   /** Oberflächen-Aufgaben: Design-System, Handänderungen und feste Schritte für den Ausführer. */
   uiBrief?(task: Task): string
 }
@@ -526,13 +528,16 @@ export class Pipeline {
   private async approve(task: Task, manual: boolean): Promise<void> {
     this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined, unchecked: manual && !task.verdict?.pass ? true : undefined })
     // UMSETZUNG: Mit Einwilligung übernimmt der Ablauf Push und Zusammenführen (er startet erst nach diesen Zeilen).
-    const handed = !manual && !!task.workspace && !!this.d.handOff?.(task)
+    // Ohne Änderung im Projekt (Frage, Prüfung, Recherche) gibt es nichts zu pushen: keine Freigabe, kein Pull Request.
+    const changed = task.workspace && this.d.hasChanges ? await this.d.hasChanges(task).catch(() => true) : true
+    const handed = !manual && !!task.workspace && changed && !!this.d.handOff?.(task)
     if (task.result?.trim()) {
       // Steht dieser Stand schon im Verlauf (nach einer Eskalation), wird er nicht doppelt gezeigt.
       if (task.shown !== task.result) this.note(task, 'assistant', '', task.result)
     } else this.note(task, 'note', 'Master', 'Die Ausführung hat keinen Ergebnistext geliefert.')
     this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
-    if (task.workspace && !handed) {
+    if (task.workspace && !changed) this.note(task, 'note', 'Master', 'Im Projekt hat sich nichts geändert. Es gibt nichts zu pushen.')
+    if (task.workspace && changed && !handed) {
       this.ask(task, {
         team: task.team,
         taskId: task.id,

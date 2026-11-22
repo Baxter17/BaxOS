@@ -18,7 +18,7 @@ import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage } from './imports'
-import { agentEnv, autoApproves, persistableReason, projectAllows, TaskGrants } from './policy'
+import { agentEnv, autoApproves, isDeploy, persistableReason, projectAllows, TaskGrants } from './policy'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
@@ -291,12 +291,17 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       taskId,
       ...(pipeline.task(team)?.chatId ? { chatId: pipeline.task(team)?.chatId } : {}),
       kind: 'freigabe',
-      title: bash ? 'Freigabe für einen Befehl' : chrome ? 'Freigabe im Browser' : 'Freigabe für eine Aktion',
+      title: bash && isDeploy(ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input) ? 'Freigabe für einen Deploy (live)' : bash ? 'Freigabe für einen Befehl' : chrome ? 'Freigabe im Browser' : 'Freigabe für eine Aktion',
       detail: bash
         ? `Das ${name}-Team möchte im Projekt ausführen:\n${ev.input}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}`
         : `Das ${name}-Team möchte ${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`,
       actions:
-        bash || chrome
+        bash && isDeploy(ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input)
+          ? [
+              { id: 'allow', label: 'Deploy freigeben', primary: true },
+              { id: 'deny', label: 'Ablehnen' }
+            ]
+          : bash || chrome
           ? [
               { id: 'allow', label: 'Einmal erlauben', primary: true },
               { id: 'allow-task', label: bash ? 'Für diese Aufgabe erlauben' : 'Browser für diese Aufgabe erlauben' },
@@ -1412,6 +1417,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     say,
     gate: (task) => implementer.gate(task),
     handOff: (task) => implementer.handOff(task),
+    hasChanges: async (task) => {
+      const p = projectOf(task)
+      const dir = p ? workPath(task, p) : null
+      return !p || !dir || !existsSync(dir) ? true : projects.hasChanges(dir, p.defaultBranch)
+    },
     onTask: (task) => {
       implementer?.onTask(task)
       // Mit dem Ende der Aufgabe verfallen ihre Freigaben.
