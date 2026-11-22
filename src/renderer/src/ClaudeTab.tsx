@@ -20,6 +20,34 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
   const [page, setPage] = useState<'laedt' | 'bereit' | 'fehler'>('laedt')
 
   const chatId = chatIdFromUrl(url)
+  // Artifacts im offenen Chat: erkannt, ob schon als Referenz gespeichert, und was du abgelehnt hast.
+  const [found, setFound] = useState<{ key: string; title: string; saved: boolean }[]>([])
+  const [skipped, setSkipped] = useState<string[]>([])
+  const [saving, setSaving] = useState('')
+  useEffect(() => {
+    if (hidden || !chatId || page !== 'bereit') return void setFound([])
+    let stop = false
+    const look = (): void => {
+      const w = view.current
+      if (!w || !ready.current) return
+      void window.bax.claudeArtifacts(w.getWebContentsId(), url).then((list) => !stop && setFound((old) => (JSON.stringify(old) === JSON.stringify(list) ? old : list)), () => undefined)
+    }
+    look()
+    const t = setInterval(look, 4000)
+    return () => {
+      stop = true
+      clearInterval(t)
+    }
+  }, [hidden, chatId, page, url])
+  const saveArtifact = async (key: string): Promise<void> => {
+    const w = view.current
+    if (!w) return
+    setSaving(key)
+    setHint(await window.bax.claudeArtifactSave(w.getWebContentsId(), url, key))
+    setSaving('')
+    setFound((l) => l.map((a) => (a.key === key ? { ...a, saved: true } : a)))
+  }
+  const offer = found.find((a) => !a.saved && !skipped.includes(a.key))
   const current = marks.find((m) => m.id === chatId)
   const load = useCallback(() => void window.bax.chatMarks().then(setMarks), [])
   useEffect(() => {
@@ -158,6 +186,34 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
           Markierte Chats <span className="count quiet">{marks.length}</span>
         </button>
       </div>
+      {(offer || found.some((a) => a.saved)) && (
+        <div className="statusline claude-artifact" role="status">
+          {offer ? (
+            <>
+              <span className="statusline-text">
+                Artifact „{offer.title || 'ohne Titel'}“ erkannt. Als Referenz ins Board und ins Canvas speichern?
+              </span>
+              <button className="btn primary" disabled={!!saving} onClick={() => void saveArtifact(offer.key)}>
+                Speichern
+              </button>
+              <button className="btn ghost" onClick={() => setSkipped((s) => [...s, offer.key])}>
+                Nicht jetzt
+              </button>
+            </>
+          ) : (
+            found
+              .filter((a) => a.saved)
+              .map((a) => (
+                <span key={a.key} className="statusline-text">
+                  „{a.title || 'Artifact'}“ liegt im Board.{' '}
+                  <button className="btn ghost compact" disabled={!!saving} onClick={() => void saveArtifact(a.key)}>
+                    Neu laden (neue Fassung)
+                  </button>
+                </span>
+              ))
+          )}
+        </div>
+      )}
       {onLogin && (
         <div className="statusline claude-login" role="note">
           <Info size={16} strokeWidth={1.5} aria-hidden="true" />

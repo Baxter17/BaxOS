@@ -671,6 +671,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   markChat(url: string, title: string, color: MarkColor): Promise<ChatMark | null>
   unmarkChat(id: string): Promise<void>
   addChatRef(ref: { url: string; title: string; text?: string; color?: MarkColor }): Promise<Card | null>
+  claudeArtifacts(wcId: number, chatUrl: string): Promise<{ key: string; title: string; saved: boolean }[]>
+  claudeArtifactSave(wcId: number, chatUrl: string, key: string): Promise<string>
   generateImages(req: { prompt: string; ratio: Ratio; count: number; refCards: string[]; category: Category; blocks?: string[] }): Promise<string>
   onImagesChanged(cb: () => void): () => void
   openSettings(): Promise<void>
