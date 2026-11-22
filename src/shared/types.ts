@@ -103,6 +103,8 @@ export interface Task {
   critiques?: Critique[]
   /** Schritt, in dem die Aufgabe gescheitert ist (für die Anzeige im Aufgabenpanel). */
   failedStep?: TaskStep
+  /** Ergebnistext, der schon im Verlauf steht (nach einer Eskalation), damit er nicht doppelt erscheint. */
+  shown?: string
   /** Von Thomas übernommen, ohne dass die Prüfung bestanden war (etwa nach erreichter Kostengrenze). */
   unchecked?: boolean
   /** Im Lauf wurden Webinhalte gelesen. Gelerntes daraus wird nur ein Vorschlag. */

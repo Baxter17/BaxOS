@@ -527,8 +527,10 @@ export class Pipeline {
     this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined, unchecked: manual && !task.verdict?.pass ? true : undefined })
     // UMSETZUNG: Mit Einwilligung übernimmt der Ablauf Push und Zusammenführen (er startet erst nach diesen Zeilen).
     const handed = !manual && !!task.workspace && !!this.d.handOff?.(task)
-    if (task.result?.trim()) this.note(task, 'assistant', '', task.result)
-    else this.note(task, 'note', 'Master', 'Die Ausführung hat keinen Ergebnistext geliefert.')
+    if (task.result?.trim()) {
+      // Steht dieser Stand schon im Verlauf (nach einer Eskalation), wird er nicht doppelt gezeigt.
+      if (task.shown !== task.result) this.note(task, 'assistant', '', task.result)
+    } else this.note(task, 'note', 'Master', 'Die Ausführung hat keinen Ergebnistext geliefert.')
     this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
     if (task.workspace && !handed) {
       this.ask(task, {
@@ -598,6 +600,12 @@ export class Pipeline {
   private escalate(task: Task, reason: string): void {
     this.update(task, { status: 'eskaliert' })
     this.chatDone(task)
+    // Thomas soll nicht blind entscheiden: der letzte Stand steht im Verlauf, auch wenn die Prüfung ihn nicht durchließ.
+    if (task.result?.trim() && task.shown !== task.result) {
+      this.note(task, 'note', 'Master', 'Letzter Stand der Ausführung, von der Prüfung nicht durchgelassen:')
+      this.note(task, 'assistant', '', task.result)
+      this.update(task, { shown: task.result })
+    }
     this.note(task, 'note', 'Master', `${reason} Die Aufgabe wartet auf deine Entscheidung.`)
     this.ask(task, {
       team: task.team,

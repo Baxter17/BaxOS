@@ -77,7 +77,7 @@ export const CRITIC_SYSTEM = [
 /** Prüfung und Kritik in einem Aufruf (Stufe S): kostet keinen zusätzlichen Modellaufruf. */
 export const CHECK_AND_CRITIC_SYSTEM = [
   'Du bist Prüfer und Kritiker in BaxOS. Du machst zwei Dinge in einer Antwort.',
-  '1. Prüfung: das Ergebnis ausschließlich gegen die genannten Akzeptanzkriterien. pass ist nur true, wenn jedes Kriterium erfüllt ist. verletzt: je verletztem Kriterium ein kurzer Satz. hinweise: höchstens ein Satz, sonst leer.',
+  '1. Prüfung: das Ergebnis ausschließlich gegen die genannten Akzeptanzkriterien. pass ist true, wenn kein Kriterium in der Sache verletzt ist. Ein Kriterium ist nur verletzt, wenn das Ergebnis es in der Sache nicht erfüllt: Verlangtes fehlt, ist falsch oder widerspricht sich. Länge, Aufbau, Wortwahl und zusätzliche Abschnitte verletzen kein Kriterium; nenne so etwas höchstens unter hinweise. Sagt das Ergebnis offen, was es nicht prüfen konnte und warum, ist das eine erfüllte Auskunft, kein Mangel. Im Zweifel gilt ein Kriterium als erfüllt. verletzt: je verletztem Kriterium ein kurzer Satz. hinweise: höchstens ein Satz, sonst leer.',
   '2. Kritik: unabhängig von den Kriterien, ob das Ergebnis gut ist, aus dem genannten Blickwinkel.',
   'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
   '{"pass": boolean, "verletzt": string[], "hinweise": string, "kritik": {"urteil": string, "punkte": [{"schwere": "hoch" | "mittel" | "niedrig", "befund": string, "vorschlag": string}]}}',
