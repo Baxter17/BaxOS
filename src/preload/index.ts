@@ -4,12 +4,21 @@ import { uiApi } from './ui'
 import { handoverApi } from './handover'
 import { implementApi } from './implement'
 import { canvasApi } from './canvas'
+import type { UpdateApi } from '../shared/updateTypes'
+
+const updateApi: UpdateApi = {
+  updateCheck: () => ipcRenderer.invoke('update:check'),
+  updateDownload: () => ipcRenderer.invoke('update:download'),
+  updateRestart: () => ipcRenderer.invoke('update:restart'),
+  updateOpenPage: () => ipcRenderer.invoke('update:page')
+}
 
 const api: BaxApi = {
   ...uiApi,
   ...handoverApi,
   ...implementApi,
   ...canvasApi,
+  ...updateApi,
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),

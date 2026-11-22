@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bell, CalendarDays, ChevronDown, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Plug, Search, UserRound, Workflow, type LucideIcon } from 'lucide-react'
+import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Plug, Search, UserRound, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId, type UsageSummary } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { Board } from './Board'
@@ -18,6 +18,7 @@ import { Palette, type PaletteTarget } from './Palette'
 import { SkillsScreen } from './Skills'
 import { Termine } from './Termine'
 import { ImplementDialog } from './ImplementDialog'
+import { checkNow, UpdateButton } from './UpdateButton'
 import { AREA_LABEL, Dialog, fmt, Menu, saveUserName, StatePill, TeamTile, Tip, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
@@ -312,6 +313,7 @@ export function App(): React.JSX.Element {
           </div>
         </div>
         <div className="nav-foot">
+          <UpdateButton />
           <Tip text={usage ? `${fmt.format(usage.runs)} Modell-Läufe, ${fmt.format(usage.cacheReadTokens)} Token aus dem Cache. Klick öffnet die Übersicht.` : 'Klick öffnet die Übersicht.'}>
             <button className="usage" onClick={() => setScreen({ kind: 'overview' })}>
               <span className="usage-num">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</span>
@@ -345,6 +347,8 @@ export function App(): React.JSX.Element {
 function Identity({ onConnections, onHide }: { onConnections: () => void; onHide: () => void }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [naming, setNaming] = useState(false)
+  /** Ergebnis von „Nach Updates suchen“, steht als Hinweis im Menü. */
+  const [updateNote, setUpdateNote] = useState('')
   const name = useUserName()
   const trigger = useRef<HTMLButtonElement>(null)
   const close = (restore: boolean): void => {
@@ -367,12 +371,18 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
           items={[
             { id: 'name', label: 'Wie soll ich dich nennen?', icon: UserRound, hint: name || undefined },
             { id: 'connections', label: 'Verbindungen', icon: Plug },
+            { id: 'update', label: 'Nach Updates suchen', icon: ArrowDownToLine, hint: updateNote || undefined },
             { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: FolderOpen },
             { id: 'settings', label: 'Einstellungsdatei öffnen', icon: FileCog },
             { id: 'hide', label: 'Seitenleiste ausblenden', icon: PanelLeftClose, hint: `${mod}B` }
           ]}
           onClose={close}
           onSelect={(id) => {
+            if (id === 'update') {
+              setUpdateNote('sucht')
+              void checkNow().then(setUpdateNote)
+              return
+            }
             close(id !== 'hide' && id !== 'connections' && id !== 'name')
             if (id === 'name') setNaming(true)
             else if (id === 'connections') onConnections()

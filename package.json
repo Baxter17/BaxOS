@@ -1,10 +1,10 @@
 {
   "name": "baxos",
-  "version": "0.16.3",
+  "version": "0.17.0",
   "description": "BaxOS – agentisches Arbeits-OS",
   "private": true,
   "type": "module",
-  "main": "./out/main/index.js",
+  "main": "./boot.mjs",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
@@ -17,6 +17,8 @@
     "productName": "BaxOS",
     "asar": false,
     "files": [
+      "boot.mjs",
+      "updater/**",
       "out/**",
       "resources/**",
       "package.json"

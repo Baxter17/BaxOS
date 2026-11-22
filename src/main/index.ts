@@ -47,6 +47,7 @@ import { route, ruleRoute, type Route, type TeamProfile } from './router'
 import { Handover } from './handover'
 import { isStandKey } from '../shared/chatStand'
 import { Implementer } from './implement'
+import { Updater, UPDATE_REPO } from './updater'
 import { registerImplement } from './implementIpc'
 import { execCheck, runChecks, scanProject } from './projectChecks'
 import { openFolderIfFound } from './editor'
@@ -492,6 +493,7 @@ function projectOf(task: Task | null): ReturnType<typeof projectFor> {
 }
 
 const githubToken = (): string | undefined => secrets.get('GITHUB_TOKEN') ?? process.env.GITHUB_TOKEN
+let updater: Updater | null = null
 
 async function projectInfos(): Promise<ProjectInfo[]> {
   const list = loadSettings(SETTINGS_FILE).projects
@@ -1177,6 +1179,8 @@ function createWindow(): void {
   })
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  // Das Fenster ist geladen: ein gerade eingesetztes Update gilt (sonst nimmt der nächste Start es zurück).
+  win.webContents.once('did-finish-load', () => updater?.confirm())
   win.on('closed', () => (win = null))
 }
 
@@ -2130,6 +2134,25 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     win?.webContents.send('images:changed')
   })
 
+  // Kleine Updates ohne Installer: nur in der installierten App, sonst gibt es keinen Programmordner zum Tauschen.
+  const appRoot = process.env.BAXOS_UPDATE_ROOT ?? app.getAppPath()
+  // Die Version steht nach einem eingesetzten Update in package.json, app.getVersion() kennt sie erst beim nächsten Start.
+  const installedVersion = (): string => {
+    try {
+      return String(JSON.parse(readFileSync(join(appRoot, 'package.json'), 'utf8')).version)
+    } catch {
+      return app.getVersion()
+    }
+  }
+  updater = new Updater({ root: appRoot, version: installedVersion, electron: process.versions.electron, token: githubToken, fetch: (u, init) => net.fetch(u, init) })
+  const canUpdate = app.isPackaged || !!process.env.BAXOS_UPDATE_ROOT
+  ipcMain.handle('update:check', () => (canUpdate ? updater!.check() : { current: installedVersion(), state: 'aktuell' }))
+  ipcMain.handle('update:download', () => (canUpdate ? updater!.download() : { current: installedVersion(), state: 'aktuell' }))
+  ipcMain.handle('update:restart', () => {
+    app.relaunch()
+    app.exit(0)
+  })
+  ipcMain.handle('update:page', () => void shell.openExternal(`https://github.com/${UPDATE_REPO}/releases/latest`))
   registerUi({ root: ROOT, window: () => win, openaiKey: () => secrets.get('OPENAI_API_KEY'), fetch: (u, init) => net.fetch(u, init), path: loginPath })
   buildMenu()
   createWindow()

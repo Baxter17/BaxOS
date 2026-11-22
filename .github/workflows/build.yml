@@ -34,3 +34,37 @@ jobs:
             dist/*.dmg
             dist/*.exe
           if-no-files-found: error
+
+  # Veröffentlicht je Version ein Release: das kleine Update-Paket für den Knopf in der App und die Installer.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/pack-update.mjs
+      - uses: actions/download-artifact@v4
+        with:
+          path: installer
+          merge-multiple: true
+      - name: Release anlegen oder ergänzen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          TAG="v$VERSION"
+          FILES="dist/baxos-code.json.gz dist/update.json"
+          for f in installer/*.dmg installer/*.exe; do [ -f "$f" ] && FILES="$FILES $f"; done
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $FILES --clobber
+          else
+            gh release create "$TAG" $FILES --target "$GITHUB_SHA" --title "BaxOS $VERSION" --notes "Installer für macOS (.dmg) und Windows (.exe). In der App: Seitenleiste unten, Update laden."
+          fi
+

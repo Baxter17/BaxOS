@@ -1,5 +1,6 @@
 import type { ChatMark, MarkColor } from './chatmarks'
 import type { UiApi } from './uiTypes'
+import type { UpdateApi } from './updateTypes'
 import type { Handoff, HandoverApi } from './handover'
 import type { ImplementApi, ImplementState, ProjectImplement } from './implementTypes'
 import type { CanvasApi } from './canvasTypes'
@@ -624,7 +625,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>
