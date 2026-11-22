@@ -84,6 +84,8 @@ export interface PipelineDeps {
   skillsOf?(team: TeamId): { slug: string; name: string }[]
   /** Genau ein Aufruf je beendeter Aufgabe. */
   outcome?: (o: TaskOutcome) => void
+  /** Faktor auf das Budget je Aufgabe aus den Einstellungen (knapp 0,5, normal 1, großzügig 3). */
+  budgetFactor?: () => number
   /** Verbindungen, die die Aufgabe dem Text nach braucht und die dem Team fehlen. */
   missing?(team: TeamId, text: string): string[]
   // ── Stand-Datei und Todos je Chat (handover.ts) ──
@@ -112,11 +114,11 @@ export const BUDGET = { S: 60_000, M: 200_000, L: 500_000 } as const
  * Cache-Lesen und -Schreiben). Grob: ein kurzer Sonnet-Lauf mit Prüfung kostet einige Cent, ein
  * Projektlauf mit vielen Zügen einen Dollar und mehr.
  */
-export const BUDGET_USD = { S: 0.5, M: 2, L: 6 } as const
+export const BUDGET_USD = { S: 1.5, M: 5, L: 15 } as const
+/** Der Plan zählt nicht ins Budget: es gilt für Ausführung, Prüfung und Kritik. Der Ausführung bleibt mindestens dieser Anteil. */
+export const EXEC_FLOOR = 0.5
 /** Pause, wenn so viel vom Budget verbraucht ist und die Prüfung noch nicht bestanden ist. */
 export const PAUSE_SHARE = 0.8
-/** Untergrenze für die Kostengrenze eines einzelnen Laufs. */
-const MIN_RUN_USD = 0.05
 /** Erster Versuch plus höchstens zwei Nachbesserungen. */
 export const MAX_ATTEMPTS = 3
 
@@ -346,7 +348,7 @@ export class Pipeline {
         const m = this.d.models()
         const plan = choice.modell ? { ...preset.plan, modell: choice.modell } : preset.plan
         const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
-        this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: BUDGET_USD[plan.komplexitaet], workflowId: preset.workflowId })
+        this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: this.sized(task, plan.komplexitaet), workflowId: preset.workflowId })
         this.update(task, this.planned(task, plan))
         this.note(task, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}${choice.modell ? ', von dir gewählt' : ''}).`)
         await this.loop(task)
@@ -390,7 +392,7 @@ export class Pipeline {
       return
     }
     const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
-    this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: BUDGET_USD[plan.komplexitaet] })
+    this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: this.sized(task, plan.komplexitaet) })
     this.update(task, this.planned(task, plan))
     try {
       this.d.planned?.(task, plan)
@@ -416,6 +418,7 @@ export class Pipeline {
     for (;;) {
       this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1, failedStep: undefined })
       const left = this.budgetUsd(task) - (task.costUsd ?? 0)
+      const planCost = (task.agents ?? []).filter((x) => x.role === 'plan').reduce((sum, x) => sum + x.costUsd, 0)
       const exec = await this.step(task, {
         role: 'executor',
         model: task.model!,
@@ -425,10 +428,14 @@ export class Pipeline {
         // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
         resume: task.attempts > 1 ? task.sessionId : undefined,
         stream: true,
-        maxBudgetUsd: Math.max(MIN_RUN_USD, left)
+        // Auch wenn frühere Schritte viel verbraucht haben, bekommt die Ausführung genug Raum für ein Ergebnis.
+        maxBudgetUsd: Math.max(left, (this.budgetUsd(task) - planCost) * EXEC_FLOOR)
       })
       this.update(task, { result: exec.text || task.result, sessionId: exec.sessionId ?? task.sessionId, status: 'pruefung' })
-      if (exec.stopped === 'budget') return this.budgetPause(task, ['Die Kostengrenze wurde während der Ausführung erreicht, das Ergebnis ist eventuell unvollständig.'])
+      if (exec.stopped === 'budget') {
+        const empty = !task.result?.trim() && !task.outputs?.length
+        return this.budgetPause(task, [empty ? 'Die Kostengrenze war erreicht, bevor ein Ergebnis da war.' : 'Die Kostengrenze wurde während der Ausführung erreicht, das Ergebnis ist eventuell unvollständig.'], empty)
+      }
 
       // Bei Projekt-Aufgaben sehen Prüfung und Kritik, was sich im Code wirklich geändert hat.
       const changes = task.workspace && this.d.review ? await this.d.review(task).catch((e: unknown) => `Änderungen konnten nicht gelesen werden: ${e instanceof Error ? e.message : String(e)}`) : ''
@@ -487,20 +494,28 @@ export class Pipeline {
     return { verdict, critiques }
   }
 
-  private budgetPause(task: Task, open: string[]): void {
+  /** Budget der Aufgabe: Stufe mal Einstellung, plus was der Plan schon gekostet hat (der Plan zählt nicht mit). */
+  private sized(task: Task, k: 'S' | 'M' | 'L'): number {
+    return BUDGET_USD[k] * (this.d.budgetFactor?.() ?? 1) + (task.costUsd ?? 0)
+  }
+
+  private budgetPause(task: Task, open: string[], empty = false): void {
     this.update(task, { status: 'wartet' })
     const usd = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD' })
+    // Wohin der Verbrauch ging, je Rolle: so sieht man, ob der Plan oder die Ausführung teuer war.
+    const ROLE: Record<string, string> = { plan: 'Plan', ausfuehrung: 'Ausführung', pruefung: 'Prüfung', kritik: 'Kritik', gedaechtnis: 'Gedächtnis' }
+    const spent = (task.agents ?? [])
+      .filter((a) => a.costUsd > 0)
+      .map((a) => `${ROLE[a.role] ?? a.role} ${usd.format(a.costUsd)}`)
+      .join(', ')
     this.ask(task, {
       team: task.team,
       taskId: task.id,
       kind: 'budget',
       title: 'Budget fast aufgebraucht',
-      detail: `„${task.text.slice(0, 120)}“ hat etwa ${usd.format(task.costUsd ?? 0)} von ${usd.format(this.budgetUsd(task))} verbraucht und die Prüfung noch nicht bestanden.\nOffen: ${open.join(' ')}`,
-      actions: [
-        { id: 'continue', label: 'Budget verdoppeln und weiter', primary: true },
-        { id: 'approve', label: 'Ergebnis so übernehmen' },
-        { id: 'discard', label: 'Verwerfen' }
-      ]
+      detail: `„${task.text.slice(0, 120)}“ hat etwa ${usd.format(task.costUsd ?? 0)} von ${usd.format(this.budgetUsd(task))} verbraucht und die Prüfung noch nicht bestanden.\nOffen: ${open.join(' ')}${spent ? `\nVerbrauch: ${spent}` : ''}`,
+      // Ohne Ergebnis gibt es nichts zu übernehmen.
+      actions: [{ id: 'continue', label: 'Budget verdoppeln und weiter', primary: true }, ...(empty ? [] : [{ id: 'approve', label: 'Ergebnis so übernehmen' }]), { id: 'discard', label: 'Verwerfen' }]
     })
   }
 
@@ -509,11 +524,12 @@ export class Pipeline {
   }
 
   private async approve(task: Task, manual: boolean): Promise<void> {
-    this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined })
+    this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined, unchecked: manual && !task.verdict?.pass ? true : undefined })
     // UMSETZUNG: Mit Einwilligung übernimmt der Ablauf Push und Zusammenführen (er startet erst nach diesen Zeilen).
     const handed = !manual && !!task.workspace && !!this.d.handOff?.(task)
-    this.note(task, 'assistant', '', task.result ?? '')
-    this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? 'Von dir freigegeben.' : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
+    if (task.result?.trim()) this.note(task, 'assistant', '', task.result)
+    else this.note(task, 'note', 'Master', 'Die Ausführung hat keinen Ergebnistext geliefert.')
+    this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
     if (task.workspace && !handed) {
       this.ask(task, {
         team: task.team,

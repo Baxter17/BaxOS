@@ -4,7 +4,7 @@ import type { HealthReport, MicAccess } from '../shared/uiTypes'
 import { findCode } from './editor'
 import { execFile, type ChildProcess } from 'node:child_process'
 import { checkHealth, claudeBinary, findOnPath, LOGIN_ARGS, LOGIN_TIMEOUT, readLogin } from './health'
-import { cleanName, loadSettings, saveSettings } from './settings'
+import { budgetLevel, cleanName, loadSettings, saveSettings } from './settings'
 import type { RoleModels } from '../shared/uiTypes'
 import { validModel } from '../shared/models'
 import { agentEnv } from './policy'
@@ -80,6 +80,16 @@ export function registerUi(deps: UiDeps): void {
     st.models[role as keyof RoleModels] = model.trim()
     saveSettings(settingsFile, st)
     return ''
+  })
+  // Budget je Aufgabe: knapp, normal oder großzügig.
+  ipcMain.handle('settings:budget', () => budgetLevel(loadSettings(settingsFile).budget))
+  ipcMain.handle('settings:setBudget', (_e, level: unknown) => {
+    const st = loadSettings(settingsFile)
+    const clean = budgetLevel(level)
+    if (clean === 'normal') delete st.budget
+    else st.budget = clean
+    saveSettings(settingsFile, st)
+    return clean
   })
   // Wie BaxOS dich nennt: die eine Einstellung der Oberfläche in settings.json.
   ipcMain.handle('settings:name', () => loadSettings(settingsFile).name ?? '')

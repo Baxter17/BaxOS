@@ -32,7 +32,7 @@ import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
 import { autoApplySkill, Skills, slugify } from './skills'
 import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
 import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
-import { accountInfos, accountsFor, allowedSecrets, browserImageBlocker, connectorInfos, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
+import { accountInfos, accountsFor, allowedSecrets, browserImageBlocker, connectorInfos, BUDGET_FACTOR, budgetLevel, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
 import { fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
 import { compactDue, compactTeam, type CompactState } from './compact'
@@ -1358,6 +1358,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   pipeline = new Pipeline({
     run: runStep,
     models: () => loadSettings(SETTINGS_FILE).models,
+    budgetFactor: () => BUDGET_FACTOR[budgetLevel(loadSettings(SETTINGS_FILE).budget)],
     orchestratorSystem: (team) => orchestratorSystem(teamDef(team)),
     executorSystem: (team) => {
       const st = loadSettings(SETTINGS_FILE)

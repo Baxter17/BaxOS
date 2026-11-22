@@ -113,6 +113,16 @@ export const hasCritics = (t: Task): boolean => !!(t.critiques?.length || t.plan
 export function taskSteps(t: Task): StepView[] {
   const labels = ['Plan', 'Ausführung', hasCritics(t) ? 'Prüfung und Kritik' : 'Prüfung', t.approval === 'nutzer' ? 'Freigegeben' : t.status === 'freigegeben' ? 'Prüfung bestanden' : 'Abschluss']
   const failed = failedStep(t)
+  if (t.status === 'freigegeben' && t.unchecked) {
+    // Von Thomas übernommen, ohne dass die Prüfung bestanden war (etwa nach erreichter Kostengrenze).
+    const noResult = !t.result?.trim() && !t.outputs?.length
+    return [
+      { label: labels[0], state: 'done' },
+      noResult ? { label: labels[1], state: 'stopped', note: 'ohne Ergebnis angehalten' } : { label: labels[1], state: 'done' },
+      { label: labels[2], state: 'stopped', note: 'nicht bestanden oder übersprungen' },
+      { label: 'Von dir übernommen', state: 'done' }
+    ]
+  }
   if (t.status === 'freigegeben') {
     // Eine Freigabe durch Thomas gibt es nur bei Projekt-Aufgaben (Master „Ergebnis prüfen“), sonst endet der Ablauf mit der Prüfung.
     return labels.map((label, i) => (i < 3 || t.approval === 'nutzer' || !t.workspace ? { label, state: 'done' } : { label, state: 'wait', note: 'Freigabe durch dich offen' }))

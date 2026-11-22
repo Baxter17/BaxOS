@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
-import { Disclosure, InfoTip, PageHeader, Tip } from './ui'
+import { Disclosure, InfoTip, PageHeader, Select, Tip } from './ui'
 import { ImplementSettings } from './ImplementSettings'
 
 type GroupId = 'noetig' | 'empfohlen' | 'optional'
@@ -936,8 +936,26 @@ function RoleModelsCard(): React.JSX.Element {
   const [msg, setMsg] = useState<Partial<Record<keyof RoleModels, string>>>({})
   const load = useCallback(() => void window.bax.roleModels().then(setModels), [])
   useEffect(load, [load])
+  const [budget, setBudget] = useState<'knapp' | 'normal' | 'gross'>('normal')
+  useEffect(() => void window.bax.budgetLevel().then(setBudget), [])
   return (
     <ConnRow id="modelle" title="Rollen und Modelle" tip="Jede Aufgabe läuft durch dieselben Rollen. Hier legst du fest, welches Claude-Modell welche Rolle übernimmt. Die Voreinstellung passt für fast alles.">
+      <div className="secret role-row">
+        <span className="field-label with-tip">
+          <span id="budget-label">Budget je Aufgabe</span>
+          <InfoTip label="Hinweis zum Budget" text="Bremse je Aufgabe, gemessen an den Kosten, die Claude für die Läufe meldet. Der Plan zählt nicht mit. Ist die Grenze erreicht, fragt der Master, ob es weitergehen soll. Normal: klein 1,50 $, mittel 5 $, groß 15 $." />
+        </span>
+        <Select
+          label="Budget je Aufgabe"
+          value={budget}
+          options={[
+            { value: 'knapp', label: 'Knapp (halb)' },
+            { value: 'normal', label: 'Normal' },
+            { value: 'gross', label: 'Großzügig (dreifach)' }
+          ]}
+          onChange={(v) => void window.bax.setBudgetLevel(v as 'knapp' | 'normal' | 'gross').then(setBudget)}
+        />
+      </div>
       <datalist id="model-aliases">
         {MODEL_ALIASES.map((m) => (
           <option key={m} value={m} />

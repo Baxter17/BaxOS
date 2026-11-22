@@ -26,7 +26,13 @@ export interface Settings {
   accounts: Record<AccountId, Account>
   /** Wie BaxOS dich nennt („Guten Abend, Thomas“). Leer oder fehlend: nur die Begrüßung. */
   name?: string
+  /** Budget je Aufgabe: knapp (halb), normal, großzügig (dreifach). */
+  budget?: BudgetLevel
 }
+
+export type BudgetLevel = 'knapp' | 'normal' | 'gross'
+export const BUDGET_FACTOR: Record<BudgetLevel, number> = { knapp: 0.5, normal: 1, gross: 3 }
+export const budgetLevel = (v: unknown): BudgetLevel => (v === 'knapp' || v === 'gross' ? v : 'normal')
 
 const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|insights?)([_A-Z-]|$)|_(get|list|search|read|insights)($|_)'
 
@@ -98,7 +104,7 @@ export function loadSettings(file: string): Settings {
   const accounts = Object.fromEntries(ACCOUNT_IDS.map((id) => [id, { ...DEFAULT_SETTINGS.accounts[id], ...stored.accounts?.[id], label: DEFAULT_SETTINGS.accounts[id].label }])) as Settings['accounts']
   const projects = Array.isArray(stored.projects) ? stored.projects.filter((p) => p && typeof p.id === 'string' && typeof p.path === 'string' && Array.isArray(p.teams)) : []
   const name = cleanName(stored.name)
-  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}) }
+  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}), ...(budgetLevel(stored.budget) !== 'normal' ? { budget: budgetLevel(stored.budget) } : {}) }
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
   for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.

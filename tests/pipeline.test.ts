@@ -28,7 +28,7 @@ describe('Pipeline', () => {
     const s = setup({ orchestrator: [PLAN], executor: ['Hook 1, 2, 3'], analyzer: [PASS], consolidator: [NOTE] })
     await s.p.start(team, 'Drei Hooks bitte')
     expect(s.calls.map((c) => `${c.role}/${c.model}`)).toEqual(['orchestrator/fable', 'executor/sonnet', 'analyzer/haiku'])
-    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', approval: 'pruefung', attempts: 1, tokens: 3000, budgetUsd: BUDGET_USD.S, result: 'Hook 1, 2, 3', sessionId: 'sess-1' })
+    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', approval: 'pruefung', attempts: 1, tokens: 3000, budgetUsd: BUDGET_USD.S + 0.001, result: 'Hook 1, 2, 3', sessionId: 'sess-1' })
     expect(s.said).toContain('assistant::Hook 1, 2, 3')
     expect(s.notes).toEqual([])
     expect(s.items).toEqual([])
@@ -73,14 +73,14 @@ describe('Pipeline', () => {
   })
 
   it('pausiert bei 80 Prozent der Kosten und läuft nach Freigabe weiter', async () => {
-    const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('a'), PASS], consolidator: [NOTE] }, 10, {}, 0.15)
+    const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('a'), PASS], consolidator: [NOTE] }, 10, {}, 0.6)
     await s.p.start(team, 'x')
     const task = s.p.task(team)!
     expect(task).toMatchObject({ status: 'wartet', attempts: 1 })
-    expect(task.costUsd).toBeCloseTo(0.45)
+    expect(task.costUsd).toBeCloseTo(1.8)
     expect(s.items[0].kind).toBe('budget')
     await s.p.resolve(task.id, 'continue')
-    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 2, budgetUsd: BUDGET_USD.S * 2 })
+    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 2, budgetUsd: (BUDGET_USD.S + 0.6) * 2 })
   })
 
   it('Master: nochmal mit Opus, übernehmen, verwerfen', async () => {
@@ -96,7 +96,8 @@ describe('Pipeline', () => {
     await b.p.resolve(b.p.task(team)!.id, 'approve')
     expect(b.p.task(team)!.status).toBe('freigegeben')
     expect(b.said).toContain('assistant::v3')
-    expect(b.said).toContain('note:Master:Von dir freigegeben.')
+    expect(b.said).toContain('note:Master:Von dir ohne bestandene Prüfung übernommen.')
+    expect(b.p.task(team)?.unchecked).toBe(true)
 
     const c = setup(script())
     await c.p.start(team, 'x')

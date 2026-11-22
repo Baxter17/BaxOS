@@ -12,6 +12,8 @@ export const uiApi: UiApi = {
   claudeLoginCancel: () => ipcRenderer.invoke('health:loginCancel'),
   roleModels: () => ipcRenderer.invoke('models:get'),
   setRoleModel: (role, model) => ipcRenderer.invoke('models:set', role, model),
+  budgetLevel: () => ipcRenderer.invoke('settings:budget'),
+  setBudgetLevel: (level) => ipcRenderer.invoke('settings:setBudget', level),
   userName: () => ipcRenderer.invoke('settings:name'),
   setUserName: (name) => ipcRenderer.invoke('settings:setName', name)
 }

@@ -167,10 +167,39 @@ describe('Sitzungen und Budget', () => {
       }
     })
     await s.p.start(team, 'x')
-    expect(calls[1]).toEqual({ role: 'executor', max: BUDGET_USD.M - 0.5 })
+    // Der Plan (0,50) zählt nicht ins Budget: der Ausführung bleibt die volle Stufe.
+    expect(calls[1]).toEqual({ role: 'executor', max: BUDGET_USD.M })
     expect(s.p.task(team)?.status).toBe('wartet')
     expect(s.items[0].kind).toBe('budget')
     expect(calls).toHaveLength(2)
+  })
+})
+
+describe('Kostengrenze ohne Ergebnis', () => {
+  it('bietet kein „Ergebnis so übernehmen“ an, nennt den Verbrauch je Rolle und lässt der Ausführung Raum', async () => {
+    const calls: { role: string; max?: number }[] = []
+    const s = setup({}, 1, {
+      budgetFactor: () => 1,
+      run: async (_t, req) => {
+        calls.push({ role: req.role, max: req.maxBudgetUsd })
+        // Ein teurer Plan darf die Ausführung nicht aushungern.
+        if (req.role === 'orchestrator') return { text: PLAN, tokens: 1, costUsd: 3 }
+        return { text: '', tokens: 1, costUsd: 1.5, stopped: 'budget' as const }
+      }
+    })
+    await s.p.start(team, 'x')
+    expect(calls[1].max).toBeCloseTo(BUDGET_USD.S)
+    const item = s.items[0]
+    expect(item.kind).toBe('budget')
+    expect(item.actions.map((a) => a.id)).toEqual(['continue', 'discard'])
+    expect(item.detail).toContain('bevor ein Ergebnis da war')
+    expect(item.detail).toMatch(/Verbrauch: Plan .*Ausführung/)
+  })
+
+  it('rechnet die Einstellung „großzügig“ ins Budget', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['v1'], analyzer: [PASS] }, 1, { budgetFactor: () => 3 })
+    await s.p.start(team, 'x')
+    expect(s.p.task(team)?.budgetUsd).toBeCloseTo(BUDGET_USD.S * 3 + 0.001)
   })
 })
 
