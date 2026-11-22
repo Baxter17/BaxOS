@@ -3,11 +3,13 @@ import type { AgentEvent, BaxApi } from '../shared/types'
 import { uiApi } from './ui'
 import { handoverApi } from './handover'
 import { implementApi } from './implement'
+import { canvasApi } from './canvas'
 
 const api: BaxApi = {
   ...uiApi,
   ...handoverApi,
   ...implementApi,
+  ...canvasApi,
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),

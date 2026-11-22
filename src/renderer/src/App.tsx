@@ -17,6 +17,7 @@ import { Overview } from './Overview'
 import { Palette, type PaletteTarget } from './Palette'
 import { SkillsScreen } from './Skills'
 import { Termine } from './Termine'
+import { ImplementDialog } from './ImplementDialog'
 import { AREA_LABEL, fmt, Menu, Tip, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
@@ -40,6 +41,13 @@ const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
 export function App(): React.JSX.Element {
   const [screen, setScreen] = useState<Screen>({ kind: 'overview' })
   const [palette, setPalette] = useState(false)
+  /** Canvas-Elemente, deren Umsetzung gerade beauftragt wird (Fenster für Projekt und Einwilligung). */
+  const [implIds, setImplIds] = useState<string[] | null>(null)
+  useEffect(() => {
+    const on = (e: Event): void => setImplIds((e as CustomEvent<string[]>).detail)
+    window.addEventListener('bax-umsetzen', on)
+    return () => window.removeEventListener('bax-umsetzen', on)
+  }, [])
   const [boardFocus, setBoardFocus] = useState<{ id: string; at: number } | undefined>(undefined)
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [usage, setUsage] = useState<UsageSummary | null>(null)
@@ -319,6 +327,7 @@ export function App(): React.JSX.Element {
         {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} onOpenConnections={() => openConnections('motion')} />}
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}
       </main>
+      {implIds && <ImplementDialog elementIds={implIds} onClose={() => setImplIds(null)} onStarted={openChat} />}
       {palette && <Palette busy={busy} chats={chats ?? []} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
     </div>
   )

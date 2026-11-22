@@ -4,6 +4,7 @@ import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type Con
 import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { InfoTip, PageHeader, Tip } from './ui'
+import { ImplementSettings } from './ImplementSettings'
 
 type GroupId = 'noetig' | 'empfohlen' | 'optional'
 const GROUP_LABEL: Record<GroupId, string> = { noetig: 'Nötig', empfohlen: 'Empfohlen', optional: 'Optional' }
@@ -658,6 +659,7 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
           Wechselt deinen Branch und geht nur, wenn im Ordner nichts offen ist.
         </p>
       )}
+      <ImplementSettings projectId={p.id} name={p.name} />
       <TeamPills label={`Teams für ${p.name}`} teams={p.teams} onToggle={(id) => void window.bax.updateProject(p.id, { teams: toggled(p.teams, id) }).then(onChange)} />
       {p.allowedCommands && p.allowedCommands.length > 0 && (
         <div className="allowed">

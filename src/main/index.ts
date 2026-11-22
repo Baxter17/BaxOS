@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -19,6 +19,9 @@ import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs,
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage } from './imports'
 import { agentEnv, persistableReason, projectAllows, TaskGrants } from './policy'
+import { createCanvasHub, type CanvasHub } from './canvasHub'
+import { CANVAS_METHODS } from './canvasTools'
+import { FRAME_SCHEME, frameResponse } from './canvasFrame'
 import { gitRunner, projectFor, Projects, pullRequest } from './projects'
 import { Ledger, SessionTotals, usageCost } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
@@ -43,7 +46,7 @@ import { chatViews, isChatId } from '../shared/chats'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
 import { Handover } from './handover'
 import { isStandKey } from '../shared/chatStand'
-import { Implementer, unwiredCanvas } from './implement'
+import { Implementer } from './implement'
 import { registerImplement } from './implementIpc'
 import { execCheck, runChecks, scanProject } from './projectChecks'
 import { openFolderIfFound } from './editor'
@@ -93,7 +96,7 @@ function debugPlan(project: string, fehler: string, schritte: string, erwartet: 
 
 // Bilder aus dem Asset-Ordner laufen über ein eigenes Schema, damit das Fenster keinen Dateizugriff braucht.
 // stream: Videos spielen über Teilabrufe.
-protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true, stream: true } }])
+protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true, stream: true } }, { scheme: FRAME_SCHEME, privileges: { standard: true, secure: true } }])
 
 interface ActiveRun {
   runId: string
@@ -111,6 +114,8 @@ let ledger: Ledger
 let attention: Attention
 let pipeline: Pipeline
 let board: Board
+/** Canvas, Design-Systeme und „erst Entwurf, dann Code“ (canvasHub.ts). */
+let canvasHub: CanvasHub
 let skills: Skills
 let library: Library
 let secrets: Secrets
@@ -229,7 +234,9 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       void agentImages(team, ev.params).then(reply)
       return
     }
+    if (CANVAS_METHODS.has(ev.method)) return reply(canvasHub.rpc(team, ev.method, ev.params))
     if (ev.method === 'ask_approval') {
+      if (canvasHub.askDraft(team, ev.params, reply)) return
       askApproval(team, ev.params, reply)
       return
     }
@@ -427,6 +434,7 @@ function closeStalePermissions(team: TeamId): void {
     a.answer(false)
     attention.close(id, 'abgelaufen')
   }
+  canvasHub.closeStale(team)
   pipeline.unpause(team)
 }
 
@@ -986,7 +994,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     }
     // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
     const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
-    const task = taskText(text, cards, skills.list(team), blockBrief(board.blocks(), team))
+    const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'))
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
     await pipeline.start(team, task, preset, { modell: options.model }, chatIdResolved)
@@ -1245,6 +1253,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     (slug) => skills.list(BAXOS_TEAM).some((x) => x.slug === slug),
     (x) => void skills.create(BAXOS_TEAM, x.name, x.description, x.body)
   )
+  protocol.handle(FRAME_SCHEME, (request) => frameResponse(request.url))
   protocol.handle('bax-asset', (request) => {
     const name = basename(new URL(request.url).pathname)
     if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
@@ -1266,6 +1275,41 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     }
   })
   app.setBadgeCount(attention.openCount())
+  canvasHub = createCanvasHub({
+    root: ROOT,
+    board,
+    attention,
+    task: (team) => pipeline.task(team),
+    taskById: (id) => pipeline.byId(id),
+    pause: (team, reason) => pipeline.pause(team, reason),
+    unpauseIfIdle: (team) => {
+      if (![...permissions.values()].some((x) => x.team === team) && ![...approvals.values()].some((x) => x.team === team) && !canvasHub.hasPending(team)) pipeline.unpause(team)
+    },
+    say: (team, role, who, text, chatId) => void say(team, role, who, text, chatId),
+    emit: (channel, ...args) => win?.webContents.send(channel, ...args),
+    projectFor: (team) => {
+      const p = activeProject(team)
+      return p ? { id: p.id, name: p.name, path: p.path, flutter: existsSync(join(p.path, 'pubspec.yaml')) } : null
+    },
+    projects: () => loadSettings(SETTINGS_FILE).projects.map((p) => ({ id: p.id, name: p.name, path: p.path })),
+    pickFile: async () => {
+      const r = await dialog.showOpenDialog({ title: 'Token-Datei wählen', properties: ['openFile'], filters: [{ name: 'Tokens', extensions: ['dart', 'css', 'scss'] }] })
+      return r.canceled ? null : (r.filePaths[0] ?? null)
+    },
+    copy: (text) => void clipboard.writeText(text),
+    copyImage: async (rect) => {
+      if (!win) return 'Kein Fenster.'
+      const img = await win.webContents.capturePage(rect)
+      if (img.isEmpty()) return 'Das Bild ließ sich nicht aufnehmen.'
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(img.toPNG())], { type: 'image/png' }) })])
+      return ''
+    },
+    generatedProvider: (cardId) => {
+      const job = images.jobs().find((j) => j.cards.some((c) => c.id === cardId))
+      return job ? IMAGE_PROVIDERS[job.provider] : undefined
+    }
+  })
+  canvasHub.register(ipcMain)
   // Kaputte Dateien werden gesichert und hier einmal gemeldet, auch die, die beim Start schon gefunden wurden.
   onCorrupt((c) => {
     const chatTeam = TEAMS.find((t) => c.file === chatFile(t.id))
@@ -1353,6 +1397,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       return neededConnections(text).filter((n) => !have.includes(n))
     },
     noteIds: () => vault.ids(),
+    uiBrief: (task) => canvasHub.uiBrief(task),
     say,
     gate: (task) => implementer.gate(task),
     handOff: (task) => implementer.handOff(task),
@@ -1360,6 +1405,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       implementer?.onTask(task)
       // Mit dem Ende der Aufgabe verfallen ihre Freigaben.
       if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') grants.end(task.team, task.id)
+      canvasHub.onTask(task)
       store.put(task)
       if (task.status === 'verworfen') outputs.delete(task.id)
       emit({ team: task.team, chatId: task.chatId, type: 'task', task })
@@ -1422,7 +1468,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     attention: (item) => void attention.add(item),
     token: githubToken,
     fetch: (u, init) => net.fetch(u, init),
-    canvas: unwiredCanvas,
+    canvas: {
+      elements: async (ids) => ids.map((id) => canvasHub.canvas.get(id)).filter((e): e is NonNullable<typeof e> => !!e).map((e) => ({ id: e.id, name: e.name, state: e.state })),
+      markImplemented: async (ids) => {
+        canvasHub.canvas.finishImplementing(ids)
+        win?.webContents.send('canvas:changed')
+      }
+    },
     openEditor: (path) => openFolderIfFound(path),
     openUrl: (url) => void (/^https:\/\/github\.com\//.test(url) && shell.openExternal(url)),
     runChecks: (dir, cmds) => runChecks(dir, cmds, { exec: execCheck, env: agentEnv(process.env), platform: process.platform, exists: existsSync }),
@@ -1521,6 +1573,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const item = attention.resolve(id, action)
     if (!item) return
     if (action.startsWith('umsetzung:')) return implementer.resolve(item, action)
+    if (canvasHub.resolveFromMaster(item, action)) return
     if (action === 'open-connections') {
       win?.webContents.send('menu:command', 'connections')
       return
@@ -1554,7 +1607,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         workers.get(p.team)?.postMessage({ type: 'permission-reply', permId: p.permId, allow } satisfies WorkerRequest)
       }
       // Gibt es keine weitere offene Freigabe des Teams, läuft die Aufgabe sichtbar weiter.
-      if (![...permissions.values()].some((x) => x.team === item.team) && ![...approvals.values()].some((x) => x.team === item.team)) pipeline.unpause(item.team)
+      if (![...permissions.values()].some((x) => x.team === item.team) && ![...approvals.values()].some((x) => x.team === item.team) && !canvasHub.hasPending(item.team)) pipeline.unpause(item.team)
       return
     }
     if (!item.taskId) return

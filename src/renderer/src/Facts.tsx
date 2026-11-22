@@ -7,6 +7,7 @@ import { STATUS_LABEL, Tip } from './ui'
 import { budgetUse, taskSteps } from './labels'
 import { factsFocus } from './accent'
 import './facts.css'
+import { ImplementFlow } from './ImplementFlow'
 import { StandBody, StandDialog, TodosBody, UsedChats, useHandover } from './Handover'
 
 /*
@@ -30,7 +31,7 @@ interface Props {
   onWorkTodos?: () => void
 }
 
-type SectionId = 'fortschritt' | 'ergebnis' | 'offen' | 'stand' | 'todos' | 'benutzt' | 'team' | 'vorschlaege'
+type SectionId = 'umsetzung' | 'fortschritt' | 'ergebnis' | 'offen' | 'stand' | 'todos' | 'benutzt' | 'team' | 'vorschlaege'
 
 const storeKey = (team: string): string => `baxos.facts.${team}`
 function loadClosed(team: string): Set<SectionId> {
@@ -204,6 +205,8 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
         </>
       )}
 
+      {task.implement && sec('umsetzung', 'Umsetzung', <ImplementFlow task={task} />)}
+
       {sec(
         'ergebnis',
         'Ergebnis',
@@ -289,6 +292,19 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
                   </button>
                 ))}
           </dd>
+          {!!task.canvasUsed?.length && (
+            <>
+              <dt>Canvas</dt>
+              <dd>
+                {task.canvasUsed.map((c) => (
+                  <span key={c.id} className="fk-chip">
+                    <Layers size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <span className="fk-chip-text">{c.name}</span>
+                  </span>
+                ))}
+              </dd>
+            </>
+          )}
           {!!task.blocksUsed?.length && (
             <>
               <dt>Bausteine</dt>

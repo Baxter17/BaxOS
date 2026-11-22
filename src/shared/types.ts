@@ -2,6 +2,7 @@ import type { ChatMark, MarkColor } from './chatmarks'
 import type { UiApi } from './uiTypes'
 import type { Handoff, HandoverApi } from './handover'
 import type { ImplementApi, ImplementState, ProjectImplement } from './implementTypes'
+import type { CanvasApi } from './canvasTypes'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
 
@@ -46,6 +47,8 @@ export interface Plan {
   uebergaben?: Handoff[]
   /** UMSETZUNG: fester Plan einer Umsetzung; der Ausführer bekommt die Regeln aus implementPrompt.ts. */
   umsetzung?: boolean
+  /** Baut neue Oberfläche oder ändert sie sichtbar: erst Entwurf auf dem Canvas, Freigabe, dann Code. */
+  oberflaeche?: boolean
 }
 
 /** Ein Punkt des Kritikers. „hoch“ löst eine Nachbesserung aus. */
@@ -130,6 +133,8 @@ export interface Task {
   chatsUsed?: string[]
   /** UMSETZUNG: Canvas-Elemente dieser Aufgabe und Ablauf von Projektprüfung, Push und Zusammenführen. */
   implement?: ImplementState
+  /** Canvas-Elemente, die die Aufgabe gelesen oder geschrieben hat. */
+  canvasUsed?: { id: string; name: string }[]
 }
 
 /** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
@@ -617,7 +622,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>
