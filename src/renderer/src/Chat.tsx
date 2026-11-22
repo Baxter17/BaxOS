@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, Square, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
-import { AutoTextarea, CARD_KIND, fmt, IconButton, InfoTip, Menu, PageHeader, STATUS_LABEL, Tip, useMedia, useOutside } from './ui'
+import { AutoTextarea, CARD_KIND, Dialog, Disclosure, fmt, IconButton, InfoTip, Menu, PageHeader, STATUS_LABEL, Tip, useMedia, useOutside } from './ui'
 import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
 import { splitSummary } from '../../shared/facts'
 import { useMic } from './Mic'
@@ -345,7 +345,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                     <span className="grow ellipsis" title={q.text}>
                       {ownText(q.text)}
                     </span>
-                    <button type="button" className="btn ghost queue-remove" onClick={() => void window.bax.unqueue(team.id, q.id)}>
+                    <button type="button" className="btn ghost compact" onClick={() => void window.bax.unqueue(team.id, q.id)}>
                       Entfernen
                     </button>
                   </li>
@@ -436,7 +436,7 @@ function RoutedLine({ chat, team, text, onError }: { chat: ChatView; team: TeamD
     <div className="routed-line">
       <NoteLine who="Master" text={text} master />
       <div className="routed-move">
-        <button ref={btn} type="button" className="btn ghost queue-remove" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
+        <button ref={btn} type="button" className="btn ghost compact" aria-haspopup="menu" aria-expanded={open} onClick={toggle}>
           Anderes Team
         </button>
         {open && (
@@ -736,7 +736,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           <button
             ref={(el) => void (triggers.current.links = el)}
             type="button"
-            className={p.links.length ? 'chip-btn' : 'chip-btn quiet'}
+            className="chip-btn"
             aria-haspopup="menu"
             aria-expanded={open === 'links'}
             aria-label={p.links.length ? `${p.links.length} aktive Verbindungen` : 'Keine Verbindung'}
@@ -750,10 +750,13 @@ function Composer(p: ComposerProps): React.JSX.Element {
                     return <I key={l.id} size={16} strokeWidth={1.5} />
                   })}
                 </span>
-                <span className="mono">{p.links.length}</span>
+                <span className="num">{p.links.length}</span>
               </>
             ) : (
-              'Keine Verbindung'
+              <>
+                <span className="dot lamp-off" aria-hidden="true" />
+                <span className="chip-quiet-text">Keine Verbindung</span>
+              </>
             )}
           </button>
           {open === 'links' && (
@@ -774,7 +777,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
             <Tip text="Skill wählen, oder / im Text tippen">
               <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${p.skills.length} Skills des Teams`} onClick={() => toggle('skills')}>
                 <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
-                <span className="mono">{p.skills.length}</span>
+                <span className="num">{p.skills.length}</span>
               </button>
             </Tip>
             {open === 'skills' && (
@@ -942,7 +945,7 @@ function CardPicker({ attached, onToggle, onClose }: { attached: Card[]; onToggl
         })}
       </div>
       <div className="picker-foot">
-        <span className="mono">{attached.length}</span> von <span className="mono">{MAX_SEND_CARDS}</span> Karten{full ? ', mehr gehen nicht' : ''}
+        <span className="num">{attached.length}</span> von <span className="num">{MAX_SEND_CARDS}</span> Karten{full ? ', mehr gehen nicht' : ''}
       </div>
     </div>
   )
@@ -988,7 +991,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
       {!c.error && c.files.length === 0 && <p className="muted">Noch keine Änderungen gegenüber {c.base}.</p>}
       {c.files.length > 0 && (
         <>
-          <div className="muted mono">
+          <div className="muted num">
             {c.files.length} {c.files.length === 1 ? 'Datei' : 'Dateien'} · <span className="plus-text">+{plus}</span> <span className="minus-text">−{minus}</span>
           </div>
           <ul className="files">
@@ -1086,15 +1089,7 @@ function DiffView({ title, diff, truncated, onClose, onOpenFile }: { title: stri
   const lines = diff.split('\n')
   const cls = (l: string): string => (l.startsWith('diff --git') ? 'file' : l.startsWith('+++') || l.startsWith('---') || l.startsWith('index ') ? 'hunk' : l.startsWith('@@') ? 'hunk' : l.startsWith('+') ? 'add' : l.startsWith('-') ? 'del' : '')
   return (
-    <div className="diff-backdrop" onClick={onClose}>
-      <div className="diff-dialog panel" role="dialog" aria-modal="true" aria-label={`Diff ${title}`} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-        <div className="diff-head">
-          <h2>{title}</h2>
-          {truncated && <span className="chip state-wartet">gekürzt</span>}
-          <button ref={close} type="button" className="icon-btn" aria-label="Diff schließen" title="Schließen (Esc)" onClick={onClose}>
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
-          </button>
-        </div>
+    <Dialog size="l" className="diff-dialog" label={`Diff ${title}`} title={title} titleExtra={truncated ? <span className="chip state-wartet">gekürzt</span> : undefined} closeLabel="Diff schließen" initialFocus={close} onClose={onClose} flush>
         <div className="diff" tabIndex={0} role="document">
           {lines.map((l, i) => {
             // Dateikopf und Abschnittskopf öffnen die Datei in VS Code, an der Zeile des Abschnitts.
@@ -1116,8 +1111,7 @@ function DiffView({ title, diff, truncated, onClose, onOpenFile }: { title: stri
             )
           })}
         </div>
-      </div>
-    </div>
+    </Dialog>
   )
 }
 
@@ -1151,16 +1145,16 @@ function NoteLine({ who, text, master }: { who: string; text: string; master: bo
   const { main, details } = splitDetails(text)
   return (
     <div className="note-line">
-      <span className="dot" aria-hidden="true" style={{ background: master ? 'var(--text-muted)' : 'var(--role)' }} />
+      {/* Lampen tragen nur Zustand: eine fertige Meldung ist ruhig, „läuft“ hat die lebendige Lampe. */}
+      <span className="dot" aria-hidden="true" data-who={master ? 'master' : 'rolle'} />
       <span className="grow">
         {/* „Plan steht“ braucht kein zweites „Plan“ davor. */}
         {!main.toLowerCase().startsWith(who.toLowerCase()) && <strong>{who} </strong>}
         {who === 'Kritik' ? <CritiqueText text={main} /> : main}
         {details.length > 0 && (
-          <details className="tech">
-            <summary>Details</summary>
-            <span className="mono">{details.join(' · ')}</span>
-          </details>
+          <Disclosure small className="tech" summary="Details">
+            <div className="tech-body"><span className="code">{details.join(' · ')}</span></div>
+          </Disclosure>
         )}
       </span>
     </div>
@@ -1221,52 +1215,53 @@ function Message({ who, text, color, error, rich, login, onKeep }: { who: string
           Anmeldung fehlt
         </span>
         <LoginError {...login} />
-        <details className="tech">
-          <summary>Details</summary>
-          <span className="mono">{text}</span>
-        </details>
+        <Disclosure small className="tech" summary="Details">
+          <div className="tech-body"><span className="code">{text}</span></div>
+        </Disclosure>
       </div>
     )
   return (
     <div className={error ? 'msg reply error' : 'msg reply'} role={error ? 'alert' : undefined}>
       <span className="msg-who">
-        <span className="dot" aria-hidden="true" style={{ background: error ? 'var(--error)' : color }} />
+        <span className="dot" aria-hidden="true" style={error ? { background: 'var(--error)' } : undefined} />
         {who}
       </span>
       {rich ? (
-        <>
-          <Markdown text={splitSummary(text).main} />
-          {splitSummary(text).summary && (
-            <details className="tech">
-              <summary>Erledigt und offen</summary>
-              <Markdown text={splitSummary(text).summary} />
-            </details>
-          )}
-        </>
+        <Markdown text={splitSummary(text).main} />
       ) : error && explainError(text).details ? (
         <>
           <div className="msg-text">{explainError(text).main}</div>
-          <details className="tech">
-            <summary>Details</summary>
-            <span className="mono">{text}</span>
-          </details>
+          <Disclosure small className="tech" summary="Details">
+            <div className="tech-body"><span className="code">{text}</span></div>
+          </Disclosure>
         </>
       ) : (
         <div className="msg-text">{text}</div>
       )}
-      {onKeep && (
-        <button
-          className="keep"
-          disabled={kept === 'ok'}
-          onClick={() =>
-            void onKeep().then(
-              () => setKept('ok'),
-              () => setKept('fehler')
-            )
-          }
-        >
-          {kept === 'ok' ? 'Im Board abgelegt' : kept === 'fehler' ? 'Ablegen fehlgeschlagen, noch einmal' : 'Zum Board'}
-        </button>
+      {(onKeep || (rich && splitSummary(text).summary)) && (
+        <div className="msg-foot">
+          {onKeep && (
+            <button
+              className="btn compact"
+              disabled={kept === 'ok'}
+              onClick={() =>
+                void onKeep().then(
+                  () => setKept('ok'),
+                  () => setKept('fehler')
+                )
+              }
+            >
+              {kept === 'ok' ? 'Im Board abgelegt' : kept === 'fehler' ? 'Ablegen fehlgeschlagen, noch einmal' : 'Zum Board'}
+            </button>
+          )}
+          {rich && splitSummary(text).summary && (
+            <Disclosure small className="msg-summary" summary="Erledigt und offen">
+              <div className="md-small">
+                <Markdown text={splitSummary(text).summary} />
+              </div>
+            </Disclosure>
+          )}
+        </div>
       )}
     </div>
   )
@@ -1280,56 +1275,48 @@ function DebugForm({ project, onClose, onSubmit }: { project: string; onClose: (
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   return (
-    <div className="diff-backdrop" onClick={onClose}>
-      <form
-        className="panel debug-form"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="debug-title"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!fehler.trim() || sending) return
-          setSending(true)
-          void onSubmit({ fehler, schritte, erwartet })
-            .then(setError, () => setError('Die Aufgabe ließ sich nicht starten.'))
-            .finally(() => setSending(false))
-        }}
-      >
-        <div className="diff-head flush">
-          <h2 id="debug-title" className="grow with-tip">
-            Fehler untersuchen in {project}
-            <InfoTip label="Hinweis zu Fehler untersuchen" text="Das Coding-Team sucht die Ursache, stellt den Fehler mit einem Test nach, behebt ihn und lässt Tests und Analyse laufen. Es arbeitet in einer eigenen Arbeitskopie." />
-          </h2>
-          <IconButton icon={X} label="Schließen" tip="Schließen (Esc)" onClick={onClose} />
-        </div>
-        <label>
-          Fehlermeldung oder Stacktrace
-          <textarea className="mono" autoFocus value={fehler} onChange={(e) => setFehler(e.target.value)} placeholder="TypeError: Cannot read properties of undefined" />
-        </label>
-        <label>
-          Schritte zum Nachstellen
-          <textarea value={schritte} onChange={(e) => setSchritte(e.target.value)} placeholder="Login öffnen, Passwort leer lassen, Absenden" />
-        </label>
-        <label>
-          Erwartetes Verhalten
-          <textarea value={erwartet} onChange={(e) => setErwartet(e.target.value)} placeholder="Hinweis „Passwort fehlt“ erscheint" />
-        </label>
-        {error && (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="change-actions">
-          <button className="btn primary" type="submit" disabled={!fehler.trim() || sending}>
-            Untersuchung starten
-          </button>
+    <Dialog
+      size="m"
+      className="debug-form"
+      title={`Fehler untersuchen in ${project}`}
+      titleExtra={<InfoTip label="Hinweis zu Fehler untersuchen" text="Das Coding-Team sucht die Ursache, stellt den Fehler mit einem Test nach, behebt ihn und lässt Tests und Analyse laufen. Es arbeitet in einer eigenen Arbeitskopie." />}
+      onClose={onClose}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!fehler.trim() || sending) return
+        setSending(true)
+        void onSubmit({ fehler, schritte, erwartet })
+          .then(setError, () => setError('Die Aufgabe ließ sich nicht starten.'))
+          .finally(() => setSending(false))
+      }}
+      foot={
+        <>
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
           <button className="btn ghost" type="button" onClick={onClose}>
             Abbrechen
           </button>
-        </div>
-      </form>
-    </div>
+          <button className="btn primary" type="submit" disabled={!fehler.trim() || sending}>
+            Untersuchung starten
+          </button>
+        </>
+      }
+    >
+      <label className="field">
+        Fehlermeldung oder Stacktrace
+        <AutoTextarea className="code" autoFocus value={fehler} onChange={(e) => setFehler(e.target.value)} placeholder="TypeError: Cannot read properties of undefined" />
+      </label>
+      <label className="field">
+        Schritte zum Nachstellen
+        <AutoTextarea value={schritte} onChange={(e) => setSchritte(e.target.value)} placeholder="Login öffnen, Passwort leer lassen, Absenden" />
+      </label>
+      <label className="field">
+        Erwartetes Verhalten
+        <AutoTextarea value={erwartet} onChange={(e) => setErwartet(e.target.value)} placeholder="Hinweis „Passwort fehlt“ erscheint" />
+      </label>
+    </Dialog>
   )
 }

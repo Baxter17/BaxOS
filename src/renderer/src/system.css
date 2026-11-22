@@ -1,0 +1,269 @@
+/*
+ * Das System von BaxOS (0.15): ein Satz Bausteine, der überall gilt. Wird nach allen Bereichs-Stilen und vor
+ * akzent.css geladen (main.tsx), damit Bereiche keine eigenen Knopfgrößen, Fensterköpfe oder Segmente mehr
+ * mitbringen. Regeln und Maße stehen in docs/DESIGN.md, „System“. Nur Tokens aus tokens.css.
+ */
+
+/* ── Grundlagen: nur Bereiche rollen, nie das Fenster ─────────────────── */
+html, body { overflow: hidden; }
+::selection { background: var(--selection); }
+
+/* Rollbalken: schmal, ohne Pfeilknöpfe, Griff in --surface-active, überall gleich */
+* { scrollbar-width: auto; scrollbar-color: auto; }
+::-webkit-scrollbar { width: 8px; height: 8px; background: transparent; }
+::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--surface-active); border-radius: var(--radius-pill); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background-color: var(--border-hover); }
+
+/* Ein Fokusring überall */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Ziffern im Satz: Systemschrift mit gleich breiten Ziffern. Mono nur für Code, Pfade, Befehle, Kennungen. */
+.num { font-variant-numeric: tabular-nums; }
+code, kbd, .code { font-family: var(--mono); }
+code { font-size: var(--text-12); padding: 0 var(--space-1); border-radius: var(--radius-s); background: var(--surface-raised); border: 1px solid var(--border); color: var(--text-soft); }
+
+/* Textfelder wachsen mit dem Inhalt (AutoTextarea) oder haben eine feste Höhe; kein Greifer */
+textarea { resize: none; }
+input:hover, textarea:hover { border-color: var(--border-hover); }
+
+/* ── Knöpfe: zwei Größen, eine Rundung, vier Arten ────────────────────── */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); height: var(--control); min-height: var(--control); padding: 0 var(--space-3); border-radius: var(--radius-m); border: 1px solid var(--border-strong); background: var(--surface-raised); color: var(--text); font-size: var(--text-13); font-weight: 500; line-height: 1; white-space: nowrap; text-decoration: none; transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.btn:hover:not(:disabled) { background: var(--surface-active); }
+.btn:active:not(:disabled) { transform: scale(0.98); }
+.btn:disabled { cursor: default; opacity: 1; background: transparent; border-color: var(--border); color: var(--text-muted); }
+.btn[aria-pressed='true'] { background: var(--surface-active); border-color: var(--border-hover); }
+.btn svg { flex: none; color: var(--text-soft); }
+.btn:disabled svg { color: var(--text-muted); }
+.btn.with-icon, .btn:has(> svg:first-child) { padding-left: var(--space-2); }
+/* Hauptaktion: gefüllt pink, höchstens einmal je Ansicht */
+.btn.primary { border-color: transparent; background: var(--accent); color: var(--on-accent); }
+.btn.primary svg { color: var(--on-accent); }
+.btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+/* Gesperrt ist neutral: der Akzent gehört nur der Aktion, die gerade möglich ist */
+.btn.primary:disabled { background: var(--surface-raised); border-color: var(--border); color: var(--text-muted); }
+.btn.primary:disabled svg { color: var(--text-muted); }
+/* Still: Text mit Fläche beim Überfahren. Nackte Textknöpfe gibt es nicht. */
+.btn.ghost { background: transparent; border-color: transparent; color: var(--text-soft); }
+.btn.ghost:hover:not(:disabled) { background: var(--surface-raised); color: var(--text); }
+.btn.ghost:disabled { background: transparent; border-color: transparent; }
+.btn.ghost[aria-pressed='true'] { background: var(--surface-raised); color: var(--text); }
+/* Gefahr: Fehlerfarbe als Schrift und Haarlinie, nie als Fläche */
+.btn.danger { background: transparent; color: var(--error); border-color: var(--error-line); }
+.btn.danger svg { color: var(--error); }
+.btn.danger:hover:not(:disabled) { background: var(--error-soft); }
+.btn.danger.ghost { border-color: transparent; }
+/* Kompakt: Leisten, Karten in der rechten Leiste, Zeilen in Listen */
+.btn.compact { height: var(--control-s); min-height: var(--control-s); padding: 0 var(--space-3); font-size: var(--text-12); }
+.btn.compact:has(> svg:first-child) { padding-left: var(--space-2); }
+.btn.block { width: 100%; }
+.btn .count { margin-left: calc(-1 * var(--space-1)); }
+
+.icon-btn { width: var(--control); height: var(--control); flex: none; display: inline-grid; place-items: center; border-radius: var(--radius-m); color: var(--text-muted); transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.icon-btn:hover:not(:disabled) { background: var(--surface-raised); color: var(--text); }
+.icon-btn:active:not(:disabled) { transform: scale(0.96); }
+.icon-btn[aria-pressed='true'], .icon-btn[aria-expanded='true'] { background: var(--surface-raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--border); }
+.icon-btn.compact { width: var(--control-s); height: var(--control-s); }
+.icon-btn:disabled { opacity: 0.45; cursor: default; }
+/* Entfernen-Kreuz auf Bildern: runder 20er-Knopf auf --surface-raised mit Haarlinie, sichtbar bei Hover oder Fokus */
+.remove-x { position: absolute; top: var(--space-1); right: var(--space-1); width: 20px; height: 20px; display: grid; place-items: center; border-radius: 50%; background: var(--surface-raised); border: 1px solid var(--border-strong); color: var(--text-soft); opacity: 0; transition: opacity var(--fast) var(--ease), background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
+.remove-x svg { width: 12px; height: 12px; }
+.remove-x:hover { background: var(--surface-active); color: var(--text); }
+:hover > .remove-x, :focus-within > .remove-x, .remove-x:focus-visible { opacity: 1; }
+
+/* ── Auswahlfeld und Aufklappfelder ───────────────────────────────────── */
+.select { position: relative; display: inline-flex; align-items: center; gap: var(--space-2); height: var(--control); min-width: 0; max-width: 100%; padding: 0 var(--space-2) 0 var(--space-3); border-radius: var(--radius-m); border: 1px solid var(--border-strong); background: var(--bg); color: var(--text); font-size: var(--text-13); text-align: left; transition: border-color var(--fast) var(--ease), background-color var(--fast) var(--ease); }
+.select:hover:not(:disabled) { border-color: var(--border-hover); }
+.select[aria-expanded='true'] { border-color: var(--border-focus-soft); background: var(--surface); }
+.select:disabled { cursor: default; color: var(--text-muted); border-color: var(--border); }
+.select-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.select-value.placeholder { color: var(--text-muted); }
+.select-chev { flex: none; color: var(--text-muted); transition: transform var(--fast) var(--ease); }
+.select[aria-expanded='true'] .select-chev { transform: rotate(180deg); }
+.select.compact { height: var(--control-s); font-size: var(--text-12); padding-left: var(--space-2); }
+/* Als Pillen-Chip in der Leiste eines Eingabefelds (Bilder, Chat) */
+.select.chip-select { border-radius: var(--radius-pill); background: transparent; color: var(--text-soft); padding: 0 var(--space-2) 0 var(--space-3); }
+.select.chip-select:hover:not(:disabled) { background: var(--surface-raised); color: var(--text); border-color: var(--border-strong); }
+.select.full { width: 100%; }
+/* Das Aufklappfeld liegt fest im Fenster (Portal), nicht im rollenden Bereich */
+.pop { position: fixed; z-index: 60; }
+.menu.pop, .pop > .menu { position: fixed; overflow-y: auto; overscroll-behavior: contain; }
+.pop > .menu { position: static; max-height: inherit; }
+.menu.select-pop { min-width: 160px; }
+.menu-item[role='option'] { cursor: pointer; }
+.menu-item[aria-disabled='true'] { opacity: 0.45; cursor: default; }
+.select-pop .menu-item.active { background: var(--surface-active); color: var(--text); }
+
+/* ── Aufklappzeile: ChevronRight, der sich dreht ──────────────────────── */
+summary { list-style: none; }
+summary::-webkit-details-marker, summary::marker { display: none; content: ''; }
+.disclosure > summary { display: flex; align-items: center; gap: var(--space-2); min-height: var(--control); width: fit-content; max-width: 100%; padding: 0 var(--space-2) 0 var(--space-1); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-m); color: var(--text); font-weight: 500; cursor: pointer; user-select: none; transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
+.disclosure > summary:hover { background: var(--surface-raised); }
+.disclosure-chev { flex: none; color: var(--text-muted); transition: transform var(--fast) var(--ease); }
+.disclosure[open] > summary .disclosure-chev { transform: rotate(90deg); }
+.disclosure-label { min-width: 0; display: inline-flex; align-items: center; gap: var(--space-2); }
+.disclosure[open] > summary { margin-bottom: var(--space-2); }
+/* Klein: „Details“ mit Technik, ruhig */
+.disclosure.small > summary { min-height: 24px; font-size: var(--text-12); font-weight: 400; color: var(--text-muted); padding-right: var(--space-2); }
+.disclosure.small > summary:hover { color: var(--text-soft); }
+.disclosure.small[open] > summary { margin-bottom: var(--space-1); }
+.disclosure.small .tech-body { display: flex; flex-direction: column; gap: var(--space-1); padding-left: var(--space-6); font-size: var(--text-12); color: var(--text-muted); overflow-wrap: anywhere; }
+
+/* ── Schalter: genau einer, 36 × 20 ──────────────────────────────────── */
+.switch { position: relative; width: 36px; height: 20px; min-height: 0; flex: none; padding: 0; border-radius: var(--radius-pill); background: var(--surface-active); border: 1px solid var(--border-strong); transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--text-soft); transition: transform var(--fast) var(--ease), background-color var(--fast) var(--ease); }
+.switch:hover:not(:disabled) { border-color: var(--border-hover); }
+.switch[aria-checked='true'] { background: var(--accent); border-color: transparent; }
+.switch[aria-checked='true']::after { transform: translateX(16px); background: var(--on-accent); }
+.switch:disabled { opacity: 0.45; cursor: default; }
+.switch-field { display: inline-flex; align-items: center; gap: var(--space-2); min-height: var(--control-s); color: var(--text-soft); font-size: var(--text-13); cursor: pointer; }
+.switch-field.off { cursor: default; color: var(--text-muted); }
+
+/* ── Segment: eines. 32 außen, 4 Polsterung, Knöpfe 24 mit Radius 4 ───── */
+.segment { display: inline-flex; align-items: center; gap: var(--space-0); height: var(--control); padding: calc(var(--space-1) - 1px); border-radius: var(--radius-m); background: var(--bg); border: 1px solid var(--border); flex: none; max-width: 100%; }
+.segment button { display: inline-flex; align-items: center; gap: var(--space-2); height: 24px; padding: 0 var(--space-3); border-radius: var(--radius-s); color: var(--text-muted); font-size: var(--text-13); font-weight: 500; white-space: nowrap; transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
+.segment button:hover:not(:disabled) { color: var(--text); }
+.segment button[aria-pressed='true'], .segment button[aria-checked='true'], .segment button[aria-selected='true'] { background: var(--surface-active); color: var(--text); }
+.segment button:disabled { opacity: 0.45; cursor: default; }
+.segment button svg { flex: none; }
+.segment.wrap { flex-wrap: wrap; height: auto; }
+
+/* ── Zähler und Marken ───────────────────────────────────────────────── */
+/* Ein Zähler in zwei Tönen, 8 hinter seinem Titel. Systemschrift, gleich breite Ziffern. */
+.count { display: inline-flex; align-items: center; font-family: var(--font); font-size: var(--text-12); font-weight: 500; font-variant-numeric: tabular-nums; line-height: 1; color: var(--accent); }
+.count.lit { color: var(--accent); }
+.count.quiet { color: var(--text-muted); }
+/* Gelbe Marke nur für Offenes: kleine gefüllte Pille mit dunkler Schrift */
+.count.open { min-width: 18px; height: 18px; padding: 0 var(--space-1); justify-content: center; border-radius: var(--radius-pill); background: var(--warn); color: var(--on-accent); }
+:is(h1, h2, h3, h4, .tab, .nav-head, .ov-head) > .count { margin-left: var(--space-2); }
+
+/* Chip: ruhige Marke mit Lampe; Radius und Abstände aus dem Raster */
+.chip { display: inline-flex; align-items: center; gap: 0; height: 20px; padding: 0 var(--space-2); border-radius: var(--radius-s); background: var(--surface-raised); font-size: var(--text-12); line-height: 1; color: var(--text-soft); white-space: nowrap; align-self: flex-start; }
+/* Lampen der Zustände kommen aus app.css (.chip.state-…); hier nur die Lampe für .chip.lamp */
+.chip.lamp::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--text-muted); }
+/* Abstand nur zwischen Lampe oder Symbol und Text; Text mit Ziffern darin bleibt ein Satz */
+.chip::before, .chip > svg { margin-right: var(--space-2); }
+.chip > svg { flex: none; }
+.chip { white-space: pre; }
+.chip.lamp.warn::before { background: var(--warn); }
+.chip.lamp.off::before { background: transparent; box-shadow: inset 0 0 0 1px var(--text-muted); }
+
+/* ── Statuszeile: Lampe, Satz, Knopf rechts (Vorbild Motion) ──────────── */
+.statusline { display: flex; align-items: center; gap: var(--space-3); min-height: 44px; padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-radius: var(--radius-l); background: var(--surface); border: 1px solid var(--border); color: var(--text-soft); flex: none; }
+.statusline > .dot { flex: none; }
+.statusline > .statusline-text { flex: 1; min-width: 0; }
+.statusline.warn > .dot { background: var(--warn); }
+.statusline.error > .dot { background: var(--error); }
+.statusline .btn { flex: none; }
+
+/* ── Fenster: ein Rahmen ─────────────────────────────────────────────── */
+.dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; padding: var(--space-8); background: var(--backdrop); animation: fade var(--fast) var(--ease); }
+.dialog { width: 100%; max-height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--surface); border-color: var(--border-strong); box-shadow: var(--shadow-pop); outline: none; }
+.dialog.size-s { max-width: 560px; }
+.dialog.size-m { max-width: 760px; }
+.dialog.size-l { max-width: 1100px; }
+.dialog-head { flex: none; height: 56px; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 var(--space-5); border-bottom: 1px solid var(--border); }
+.dialog-title { min-width: 0; font-size: var(--text-15); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: flex; align-items: center; gap: var(--space-2); }
+.dialog-body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-5); display: flex; flex-direction: column; gap: var(--space-4); }
+.dialog-body.flush { padding: 0; gap: 0; }
+.dialog-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-5); border-top: 1px solid var(--border); }
+.dialog-foot .error-text { flex: 1 1 100%; order: -1; }
+/* Felder im Fenster: Beschriftung 12 gedämpft über dem Feld */
+.field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-12); color: var(--text-muted); }
+.field > input, .field > textarea, .field > .select { font-size: var(--text-13); color: var(--text); width: 100%; }
+.field > textarea { min-height: 64px; padding: var(--space-2) var(--space-3); }
+/* Raster für Einstellungen: feste Beschriftungsspalte, alles an einer Kante */
+.form-grid { display: grid; grid-template-columns: 136px minmax(0, 1fr); align-items: center; gap: var(--space-3) var(--space-4); }
+.form-grid > .form-label { font-size: var(--text-13); color: var(--text-soft); display: inline-flex; align-items: center; gap: var(--space-1); min-height: var(--control); }
+.form-grid > .form-label.top { align-self: start; }
+.form-grid > .form-value { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+
+/* ── Gerüst: Kopfzeile und Inhalt teilen sich eine Spalte ─────────────── */
+.main { --pad-x: var(--space-6); --tb-right: var(--pad-x); min-height: 0; overflow: hidden; padding-left: var(--pad-x); padding-right: var(--pad-x); }
+@media (max-width: 1180px) { .main { --pad-x: var(--space-5); } }
+.title-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.title-row .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.title-actions { display: flex; align-items: center; gap: var(--space-1); flex: none; }
+/* Werkzeugzeile der Ansicht: unter dem Titel, linksbündig mit dem Inhalt, wie in Canvas und Motion */
+.view-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); flex: none; min-height: var(--control); }
+.view-bar > .grow { flex: 1; }
+.view-bar .group { display: flex; align-items: center; gap: var(--space-2); }
+.view-bar .group + .group { margin-left: var(--space-2); }
+/*
+ * Listenansichten (Übersicht, Master, Termine, Alle Chats, Skills, Verbindungen): Kopf, Werkzeugzeile und Inhalt
+ * stehen in einer Spalte von höchstens --page-max und enden an der rechten Kante der globalen Leiste. Ist das
+ * Fenster breiter, steht die Spalte mittig und die Leiste wandert mit. Arbeitsflächen nutzen die volle Breite.
+ */
+.main.page { --tb-right: max(var(--pad-x), calc(50% - var(--page-max) / 2)); }
+.main.page > :not(.topbar) { margin-inline: max(0px, calc((100% - var(--page-max)) / 2)); }
+/* Rollende Flächen lassen Fokusringen 4 Platz und stehen trotzdem an derselben Kante */
+.main.page > :is(.scroll, .overview) { max-width: none; margin-inline: max(-4px, calc((100% - var(--page-max)) / 2 - 4px)); }
+
+/* Bewegung: kurz (--fast, --slow), nur Farbe, Deckkraft, Transform; „weniger Bewegung“ schaltet alles ab (app.css). */
+
+/* Fuß einer Antwort im Chat: „Zum Board“ und „Erledigt und offen“ in einer Zeile */
+.msg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.msg-foot > .disclosure[open] { flex-basis: 100%; }
+.md-small { padding-left: var(--space-6); font-size: var(--text-12); color: var(--text-soft); }
+.msg .md-small .md { font-size: inherit; line-height: 1.5; color: inherit; }
+
+/* Lampe „aus“: hohler Ring, wie „Master entscheidet“ ohne Auftrag */
+.dot.lamp-off { width: 8px; height: 8px; background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-muted); }
+.chip-quiet-text { color: var(--text-muted); font-size: var(--text-12); }
+.num { font-family: var(--font); font-variant-numeric: tabular-nums; }
+
+/* ── Schrittliste: eine für Fortschritt und Umsetzung. Kreis 16 mit Ziffer oder Häkchen, Zustand rechts in 12 ── */
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); color: var(--text-muted); }
+.steps li { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+.step-mark, .steps .step-icon { width: 16px; height: 16px; flex: none; margin-top: var(--space-0); }
+.step-mark { display: grid; place-items: center; border-radius: 50%; border: 1px solid var(--border-strong); font-size: var(--text-11); line-height: 1; font-variant-numeric: tabular-nums; }
+.step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-0); overflow-wrap: anywhere; }
+.step-note { font-size: var(--text-12); color: var(--text-muted); overflow-wrap: anywhere; }
+.step-state { flex: none; font-size: var(--text-12); color: var(--text-muted); }
+.steps li.done { color: var(--text-soft); }
+.steps li.done .step-mark { background: var(--surface-active); border-color: transparent; color: var(--ok); }
+.steps li.now { color: var(--text); font-weight: 500; }
+.steps li.now .step-state { color: var(--accent); font-weight: 400; }
+.steps li.now .step-mark { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+/* Läuft in der Umsetzung: Lampe statt gefülltem Pink, damit neben dem Fortschritt nichts gleich stark leuchtet */
+.steps li.now .step-mark.lamp { background: transparent; border-color: var(--border-strong); }
+.steps li.now .step-mark.lamp::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.steps li:is(.wait, .failed, .stopped) { color: var(--text); }
+.steps li.wait :is(.step-icon, .step-state, .step-note) { color: var(--warn); }
+.steps li:is(.failed, .stopped) :is(.step-icon, .step-state, .step-note) { color: var(--error); }
+.steps li.off { opacity: 0.72; }
+
+/* ── Karten: Fußzeile mit Knöpfen links, Sprung und Uhrzeit rechts ───── */
+.card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.card-foot > .card-actions { flex: 1 1 auto; min-width: 0; }
+.card-meta { display: flex; align-items: center; gap: var(--space-2); flex: none; margin-left: auto; }
+.card-meta .btn.ghost.compact { padding: 0 var(--space-2); }
+.card-text.full-detail { white-space: normal; display: flex; flex-direction: column; }
+.card-text .line { white-space: pre-wrap; }
+.cmd-block { margin: var(--space-1) 0 var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); background: var(--bg); border: 1px solid var(--border); overflow-x: auto; }
+.cmd-block code { padding: 0; border: 0; background: none; color: var(--text); font-size: var(--text-12); white-space: pre; }
+/* Gruppentitel mit Zähler 8 dahinter */
+.group-title { display: flex; align-items: center; font-size: var(--text-15); font-weight: 500; }
+.master-group { display: flex; flex-direction: column; gap: var(--space-3); }
+.master-group + .master-group { margin-top: var(--space-2); }
+.msg-foot > .disclosure { flex: none; max-width: 100%; }
+.msg-foot > .disclosure > summary { white-space: nowrap; }
+
+/* Reiterzeile mit einer Aktion am rechten Ende (wie „Design-System“ im Canvas, „Neuer Baustein“) */
+.tabs { align-items: center; }
+.tab-action { margin: 0 0 var(--space-1) var(--space-2); flex: none; }
+
+/* Senden in der Bilder-Karte: gesperrt neutral, wie Senden im Chat */
+.go:disabled { opacity: 1; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border); color: var(--text-muted); }
+.composer-row .select { flex: none; }
+@media (max-width: 1000px) { .composer-row .select { flex: 0 1 auto; } }
+.detail-list { margin: var(--space-1) 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-0); }
+.detail-list li::marker { color: var(--text-muted); }
+
+/* Einwilligung: die beiden Wahlen untereinander, gleich breit */
+.form-value.im-choices { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+.allowed-list code { flex: 0 1 auto; }
+/* Ein stiller Knopf am Anfang einer Werkzeugzeile steht mit seinem Symbol an der Kante des Inhalts */
+.view-bar > .btn.ghost:first-child { margin-left: calc(-1 * var(--space-2)); }
+.ho-sec-head .chip, .title-row .chip, .group-title .chip { align-self: center; }

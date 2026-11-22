@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUp, LayoutGrid, Send, Sparkles, X } from 'lucide-react'
-import { AutoTextarea, IconButton, InfoTip, teamColor, teamName, Tip } from './ui'
+import { ArrowUp, Image as ImageIcon, LayoutGrid, Send, Sparkles, X } from 'lucide-react'
+import { AutoTextarea, Dialog, IconButton, InfoTip, MenuButton, PageHeader, Select, teamColor, teamName, Tip } from './ui'
 import { CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type Block, type Card, type Category, type ImageJob, type ImageStatus, type Ratio, type TeamId } from '../../shared/types'
 import { BlockChips, BlockPicker } from './BoardBlocks'
 
@@ -81,8 +81,9 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
   const notReady = !!notReadyText
 
   return (
+    <>
+    <PageHeader crumb="Werkzeuge / Bilder" title="Bilder" />
     <div className={jobs.length ? 'studio' : 'studio empty'}>
-      <h1 className="studio-brand">Bilder</h1>
       <form
         className="composer-xl"
         onSubmit={(e) => {
@@ -106,35 +107,25 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
         )}
         <BlockChips blocks={blocks} cards={allCards} value={chosen} onChange={setChosen} />
         <div className="composer-row">
-          <BlockPicker blocks={blocks} value={chosen} onChange={setChosen} className="opt bo-opt-block" />
-          <select className="opt" aria-label="Referenz aus dem Board hinzufügen" value="" disabled={refs.length >= 4 || cards.length === 0} onChange={(e) => e.target.value && setRefs((r) => (r.includes(e.target.value) ? r : [...r, e.target.value]))}>
-            <option value="">{cards.length ? 'Referenz' : 'Referenz (Board leer)'}</option>
-            {cards.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.title}
-              </option>
-            ))}
-          </select>
-          <button type="button" className="opt" onClick={onOpenConnections} aria-label={`Anbieter ${provider}, ändern unter Verbindungen`}>
-            {provider}
-          </button>
-          <select className="opt" aria-label="Format" value={ratio} onChange={(e) => setRatio(e.target.value as Ratio)}>
-            {RATIO_LIST.map((r) => (
-              <option key={r}>{r}</option>
-            ))}
-          </select>
-          <select className="opt" aria-label="Anzahl" value={count} onChange={(e) => setCount(Number(e.target.value))}>
-            {[1, 2, 3, 4].map((n) => (
-              <option key={n} value={n}>
-                {n} {n === 1 ? 'Bild' : 'Bilder'}
-              </option>
-            ))}
-          </select>
-          <select className="opt" aria-label="Kategorie im Board" value={category} onChange={(e) => setCategory(e.target.value as Category)}>
-            {CATEGORIES.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
+          <BlockPicker blocks={blocks} value={chosen} onChange={setChosen} className="chip-btn" />
+          <MenuButton
+            className="chip-btn"
+            text={cards.length ? 'Referenz' : 'Board leer'}
+            label="Referenz aus dem Board hinzufügen"
+            icon={ImageIcon}
+            disabled={refs.length >= 4 || cards.length === 0}
+            items={cards.filter((c) => !refs.includes(c.id)).map((c) => ({ id: c.id, label: c.title }))}
+            empty="Alle angehängt"
+            onSelect={(id) => setRefs((r) => (r.includes(id) ? r : [...r, id]))}
+          />
+          <Tip text="Anbieter, ändern unter Verbindungen">
+            <button type="button" className="chip-btn" onClick={onOpenConnections} aria-label={`Anbieter ${provider}, ändern unter Verbindungen`}>
+              {provider}
+            </button>
+          </Tip>
+          <Select className="chip-select" label="Format" value={ratio} onChange={(v) => setRatio(v as Ratio)} options={RATIO_LIST.map((r) => ({ value: r, label: r }))} />
+          <Select className="chip-select" label="Anzahl" value={String(count)} onChange={(v) => setCount(Number(v))} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: `${n} ${n === 1 ? 'Bild' : 'Bilder'}` }))} />
+          <Select className="chip-select" label="Kategorie im Board" value={category} onChange={(v) => setCategory(v as Category)} options={CATEGORIES.map((c) => ({ value: c, label: c }))} />
           <span className="grow" />
           <Tip text="Bilder erzeugen (Enter)">
             <button className="go" type="submit" aria-label="Bilder erzeugen" disabled={!prompt.trim() || sending}>
@@ -144,12 +135,13 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
         </div>
       </form>
       {(msg || notReady) && (
-        <p className="studio-note error-text" role="alert">
-          {msg || notReadyText}{' '}
-          <button className="keep" onClick={onOpenConnections}>
+        <div className="statusline error studio-note" role="alert">
+          <span className="dot" aria-hidden="true" />
+          <span className="statusline-text">{msg || notReadyText}</span>
+          <button className="btn compact" onClick={onOpenConnections}>
             Zu den Verbindungen
           </button>
-        </p>
+        </div>
       )}
       {info && !msg && (
         <p className="studio-note muted" role="status">
@@ -157,8 +149,8 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
         </p>
       )}
       {status && (
-        <div className="muted with-tip">
-          Heute <span className="mono">{status.usedToday}</span> von <span className="mono">{status.dailyLimit}</span> Bildern
+        <div className="muted with-tip studio-count">
+          Heute <span className="num">{status.usedToday}</span> von <span className="num">{status.dailyLimit}</span> Bildern
           <InfoTip label="Hinweis zu Ergebnissen" text="Ergebnisse landen im Referenz-Board." />
         </div>
       )}
@@ -220,6 +212,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
         />
       )}
     </div>
+    </>
   )
 }
 
@@ -228,63 +221,55 @@ function Lightbox({ job, card, onClose, onOpenCard, onVariant, onGive }: { job: 
   const [give, setGive] = useState(false)
   const [team, setTeam] = useState<TeamId>(TEAMS.find((t) => t.id === 'design')?.id ?? TEAMS[0].id)
   const [text, setText] = useState('')
-  const close = useRef<HTMLButtonElement>(null)
-  useEffect(() => close.current?.focus(), [])
   return (
-    <div className="diff-backdrop" onClick={onClose}>
-      <div className="panel lightbox" role="dialog" aria-modal="true" aria-label="Bild groß" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-        <div className="diff-head">
-          <h2 title={job.prompt}>{job.prompt}</h2>
-          <span className="muted">
-            {job.ratio} · {IMAGE_PROVIDERS[job.provider] ?? job.provider}
-          </span>
-          <Tip text="Schließen (Esc)">
-            <button ref={close} type="button" className="icon-btn" aria-label="Schließen" onClick={onClose}>
-              <X size={16} strokeWidth={1.5} aria-hidden="true" />
-            </button>
-          </Tip>
-        </div>
-        <div className="lightbox-img">
-          <img src={`bax-asset://a/${card.asset}`} alt={job.prompt.slice(0, 120)} />
-        </div>
-        <div className="lightbox-actions">
-          <button className="btn with-icon" onClick={onOpenCard}>
+    <Dialog
+      size="l"
+      className="lightbox"
+      label="Bild groß"
+      title={<span title={job.prompt}>{job.prompt}</span>}
+      titleExtra={
+        <span className="muted lightbox-meta">
+          {job.ratio} · {IMAGE_PROVIDERS[job.provider] ?? job.provider}
+        </span>
+      }
+      flush
+      onClose={onClose}
+      foot={
+        <>
+          <button className="btn" onClick={onOpenCard}>
             <LayoutGrid size={16} strokeWidth={1.5} aria-hidden="true" />
             Im Board öffnen
           </button>
-          <button className="btn with-icon" onClick={onVariant}>
+          <button className="btn" onClick={onVariant}>
             <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />
             Variante erzeugen
           </button>
-          <button className="btn with-icon" aria-expanded={give} onClick={() => setGive((g) => !g)}>
+          <button className="btn" aria-expanded={give} onClick={() => setGive((g) => !g)}>
             <Send size={16} strokeWidth={1.5} aria-hidden="true" />
             An Team geben
           </button>
-        </div>
-        {give && (
-          <form
-            className="lightbox-give"
-            onSubmit={(e) => {
-              e.preventDefault()
-              const t = text.trim()
-              void onGive(team, t ? `${t}\n\nDas Bild hängt als Karte an. Ursprüngliche Beschreibung: ${job.prompt}` : `Arbeite mit diesem Bild weiter. Es hängt als Karte an. Ursprüngliche Beschreibung: ${job.prompt}`)
-            }}
-          >
-            <select aria-label="Team" value={team} onChange={(e) => setTeam(e.target.value as TeamId)}>
-              {TEAMS.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-            <span className="dot" aria-hidden="true" style={{ background: teamColor(team) }} />
-            <input className="grow" autoFocus aria-label="Was soll das Team damit tun" placeholder="Als Banner für Instagram zuschneiden" value={text} onChange={(e) => setText(e.target.value)} />
-            <button className="btn primary" type="submit">
-              Senden
-            </button>
-          </form>
-        )}
+        </>
+      }
+    >
+      <div className="lightbox-img">
+        <img src={`bax-asset://a/${card.asset}`} alt={job.prompt.slice(0, 120)} />
       </div>
-    </div>
+      {give && (
+        <form
+          className="lightbox-give"
+          onSubmit={(e) => {
+            e.preventDefault()
+            const t = text.trim()
+            void onGive(team, t ? `${t}\n\nDas Bild hängt als Karte an. Ursprüngliche Beschreibung: ${job.prompt}` : `Arbeite mit diesem Bild weiter. Es hängt als Karte an. Ursprüngliche Beschreibung: ${job.prompt}`)
+          }}
+        >
+          <Select label="Team" value={team} onChange={(v) => setTeam(v as TeamId)} options={TEAMS.map((t) => ({ value: t.id, label: t.name, lead: <span className="dot" aria-hidden="true" style={{ background: teamColor(t.id) }} /> }))} />
+          <input className="grow" autoFocus aria-label="Was soll das Team damit tun" placeholder="Als Banner für Instagram zuschneiden" value={text} onChange={(e) => setText(e.target.value)} />
+          <button className="btn primary" type="submit">
+            Senden
+          </button>
+        </form>
+      )}
+    </Dialog>
   )
 }

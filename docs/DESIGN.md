@@ -16,8 +16,8 @@ Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/rendere
 2. **Farbe:** eine neutrale Grauskala für Hintergrund, Flächen, Linien und Text. Drei Textrollen. Ein Akzent (Pink `#FF4696`) in drei Stärken, siehe „Akzente in drei Stärken“: gefüllt für die eine Hauptaktion, Schimmer für das, was jetzt zählt, pinke Schrift für Schlüsselwerte. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent (eine Ausnahme siehe unten). Bedeutungsfarben als Lampe, Text, Schimmer oder kleine Zählermarke, nie als große gefüllte Fläche. Keine Farbverläufe, kein Leuchten, keine farbigen Schatten. Tiefe kommt aus Flächenstufen und Haarlinien.
 3. **Symbole:** ein Satz (Lucide), 16 Pixel, Strich 1,5, in der Farbe ihrer Textrolle. Keine Emoji.
 4. **Texte:** kurz, deutsch, Du-Form. Beschriftungen sagen, was passiert. Keine Ausrufezeichen, kein Schlusspunkt auf kurzen Beschriftungen, keine Auslassungspunkte in Platzhaltern, keine Werbewörter. Fehler sagen, was schiefging und was zu tun ist.
-5. **Schrift:** Systemschrift, 13 Pixel Grundgröße, nichts unter 11. Gewichte 400 und 500, 600 nur für den Seitentitel. Hierarchie über Größe und Farbe. Zahlen tabellarisch, Zähler und Messwerte in Mono.
-6. **Aufbau:** App-Proportionen. Seitenleiste 248 als freistehende Fläche (8 vom Fensterrand, Radius 16, Flächenstufe `--surface`, Haarlinie), Inhalt füllt den Rest, Lesespalten höchstens 840 breit. Fenster ab 900 × 600 benutzbar.
+5. **Schrift:** Systemschrift, Skala 11 / 12 / 13 / 15 / 20 (Tokens `--text-11` bis `--text-20`), 24 nur für die Kennzahl „Token heute“. 13 für Inhalt, 12 für Nebensächliches, 11 für Beschriftungen und Meta. 14 nur in Seitenleiste, Eingabefeldern und im Lesetext des Chats. Gewichte 400 und 500, 600 nur für den Seitentitel. Hierarchie über Größe und Farbe. Ziffern in der Systemschrift mit gleich breiten Ziffern (`tabular-nums`, Klasse `.num`), auch Zähler und Messwerte. Mono nur für Code, Befehle, Pfade und Kennungen (`code`, `.code`).
+6. **Aufbau:** App-Proportionen. Seitenleiste 248 als freistehende Fläche (8 vom Fensterrand, Radius 16, Flächenstufe `--surface`, Haarlinie), Inhalt füllt den Rest. Fenster ab 900 × 600 benutzbar. Kopfzeile und Spalte siehe „System“.
 7. **Details:** Radien geschachtelt (innen = außen minus Abstand, nie unter 4). Bedienelemente 8, Karten 12, Flächen 16, Eingabekarten (Chat, Schnellfeld, Bilder) 20. Bedienelemente 32 hoch, nie unter 20 × 20. Jeder Zustand existiert: Hover, Fokus (sichtbarer Ring), gedrückt, deaktiviert, leer, lädt, Fehler.
 8. **Bewegung:** eine Kurve (`--ease`), kurz (`--fast`). Nur Farbe, Deckkraft und Transform. Nichts läuft in Schleife, außer es ist wirklich live. `prefers-reduced-motion` wird beachtet.
 9. **Bedienung:** alles per Tastatur erreichbar, jeder Bereich hat einen Menüpunkt mit Kürzel. Nichts wird nur über Farbe vermittelt. Kontrast mindestens 4,5:1 für Text.
@@ -54,11 +54,49 @@ Bedeutungsfarben haben je einen eigenen Schimmer mit Haarlinie: `--warn-soft`/`-
 - **Lange Einstellungsseiten als Zeilen.** Verbindungen stehen eingeklappt als eine Zeile mit Name, Zustand und der einen Aktion, Einzelheiten erst beim Aufklappen. Fehler, laufende Vorgänge und Warnungen bleiben auch eingeklappt sichtbar. Ein Sprung aus einem anderen Bereich klappt die Zeile auf.
 - **Statuszeile über dem Eingabefeld.** Diktat, Warteschlange und Hinweise erscheinen als ruhige Zeile über der Leiste des Eingabefelds, mit Lampe und Text, nie als Dialog.
 
+## System (0.15)
+
+Ein Satz Bausteine, der überall gilt. Komponenten in `src/renderer/src/ui.tsx`, Stile in `system.css` (wird nach allen Bereichs-Stilen und vor `akzent.css` geladen). Bereiche bringen keine eigenen Knopfgrößen, Fensterköpfe, Segmente oder Schalter mit.
+
+### Gerüst
+- **Nur Bereiche rollen**, nie das Fenster (`html, body { overflow: hidden }`, `.main { min-height: 0; overflow: hidden }`). Die Kopfleiste springt nicht.
+- **Kopfzeile:** Pfad 12 und Titel 20/600 links, dicht dahinter höchstens kleine Aktionen am Gegenstand selbst (`PageHeader` children, etwa „Chat-Aktionen“). Rechts steht nur die globale Leiste: Master, Vorschläge, Neuer Chat.
+- **Werkzeugzeile:** Aktionen einer Ansicht stehen in einer eigenen Zeile unter dem Titel (`PageHeader` bar oder `.view-bar`), linksbündig mit dem Inhalt, in Gruppen (`.group`, 8 innen, 16 zwischen Gruppen). Vorbild Canvas und Motion. Die eine Aktion am rechten Ende einer Reiterzeile (`.tab-action`) ist erlaubt: „Design-System“, „Neuer Baustein“.
+- **Spalte:** Listenansichten (Übersicht, Master, Termine, Alle Chats, Skills, Verbindungen) haben eine gemeinsame Höchstbreite `--page-max` (1040) für Kopf, Werkzeugzeile und Inhalt; die globale Leiste endet an derselben rechten Kante. Ist das Fenster breiter, steht die Spalte mittig und die Leiste wandert mit (`.main.page`). Arbeitsflächen (Chat, Board, Canvas, Motion, Gedächtnis-Netz, Bilder, Claude-App) nutzen die volle Breite.
+- **Seitenleiste:** Kopf (BaxOS, Suchen) und Fuß („Token heute“) stehen fest, nur Teams und Werkzeuge rollen.
+- **Rollbalken:** 8 breit, ohne Pfeilknöpfe, Griff `--surface-active` als Pille, überall gleich.
+
+### Komponenten
+| Baustein | Maße und Regeln |
+|---|---|
+| Knopf `.btn` | 32 hoch, kompakt `.btn.compact` 28 (Leisten, Karten, Zeilen). Radius 8. Vier Arten: Hauptaktion `.primary` (gefüllt pink, höchstens einmal je Ansicht), normal, still `.ghost` (Fläche erst beim Überfahren; nackte Textknöpfe gibt es nicht), Gefahr `.danger` (Fehlerfarbe als Schrift und Haarlinie). Symbol vorn rückt die Polsterung auf 8. Gesperrt ist neutral, der Grund steht sichtbar daneben. |
+| Symbolknopf `.icon-btn` | 32, kompakt 28. Entfernen-Kreuz auf Bildern `.remove-x`: rund 20 auf `--surface-raised` mit Haarlinie, erst bei Hover oder Fokus. |
+| „Neuer Chat“ | Flächenstufe `--surface-active`, Haarlinie, Schrift in voller Helligkeit, Gewicht 500, Plus. Deutlich, aber nie heller als die pinke Hauptaktion. |
+| Auswahlfeld `Select` | Ersetzt jedes native `select`. Knopf mit ChevronDown 16, Aufklappfeld im Stil des Modellmenüs (Zweittext rechts, Häkchen am gewählten Eintrag), bleibt im Fenster (Portal, kippt nach oben). Muster „select-only combobox“: Pfeile, Pos1/Ende, Bild auf/ab, Enter oder Leertaste wählen, Esc schließt, Tab übernimmt, Tippen springt zum Eintrag. `compact` 28 für Prüfer-Raster, `chip-select` als Pille in Eingabekarten. |
+| Menüknopf `MenuButton` | Wo eine Auswahl eigentlich eine Aktion ist („Neues Element“, „Einordnen in“, „Mit Baustein“, „Referenz“): Knopf mit Symbol und das gemeinsame `Menu`. |
+| Aufklappzeile `Disclosure` | Natives `details` ohne Browser-Dreieck, ChevronRight 16, das sich beim Öffnen dreht (wie `.conn-toggle`). `small` für „Details“ mit Technik (12, gedämpft). |
+| Schalter `Switch` | Genau einer, 36 × 20, für jede Wahr/falsch-Wahl, mit Beschriftung rechts (anklickbar). Keine native Checkbox, kein nativer Datei-Knopf. |
+| Segment `.segment` | Eines: 32 außen, 4 Polsterung, Knöpfe 24 mit Radius 4. |
+| Zähler `.count` | Systemschrift 12/500, steht 8 hinter seinem Titel. Zwei Töne: `.quiet` (gedämpft), `.lit` (Akzent, auf Schimmer `--accent-text`). `.open`: kleine gelbe Marke nur für Offenes. |
+| Chip `.chip` | 20 hoch, Radius 4, 12, Lampe 6 davor. |
+| Statuszeile `.statusline` | Lampe, ein Satz, Knopf rechts; `warn` oder `error` färbt nur die Lampe. Vorbild Motion („Für Motion fehlt noch ein Dienst“). Für Hinweise über einer Fläche (Canvas, Bilder, Design-System, Einwilligung). |
+| Fenster `Dialog` | Ein Rahmen: Kopf 56 (Titel 15/500, Schließen rechts), Inhalt mit 20 Polsterung (`flush` ohne), Fuß mit Haarlinie, Knöpfe rechts, Hauptaktion ganz rechts, Löschen links als Gefahr. Drei Breiten: `s` 560, `m` 760, `l` 1100. Fokus bleibt im Fenster, Esc schließt, der Fokus kehrt zum Auslöser zurück. |
+| Schrittliste `.steps` | Eine für Fortschritt und Umsetzung: Kreis 16 mit Ziffer oder Häkchen, Zustand rechts in 12. Läuft: pinke Ziffer, in der Umsetzung eine Lampe. |
+| Felder | Beschriftung 12 gedämpft über dem Feld (`.field`). Einstellungen als Raster mit fester Beschriftungsspalte 136 (`.form-grid`), Prüfer im Canvas mit 88. Textfelder wachsen mit dem Inhalt (`AutoTextarea`), nie ein Greifer. |
+| Datum | „22. Nov.“, mit Uhrzeit „22. Nov., 14:47“, in Listen heute nur „14:47“ (`niceDate`, `listDate`). Nie ISO im sichtbaren Text. |
+
+### Werte
+- Abstände nur aus dem Raster (`--space-1` bis `--space-8`); `--space-0` (2) nur zwischen Zeilen einer Liste und für optische Korrekturen an Symbolen.
+- Radien nur über `--radius-*`, rund nur für Lampen, Kreise und Pillen.
+- Farben nur über Tokens: `--hover`, `--border-hover`, `--border-focus-soft`, `--selection`, `--btn-on-shimmer`, `--scrim`, `--backdrop`, `--shadow-pop` statt `rgba(...)` von Hand.
+- Zustände überall gleich: ein Fokusring (2, `--focus`, 2 Abstand), Überfahren als Flächenstufe, gedrückt `scale(0.98)`, gesperrt neutral. Übergänge 120 bis 160 ms, nur Farbe, Deckkraft und Transform; bei „weniger Bewegung“ aus.
+- Technik im sichtbaren Text gehört unter „Details“: Kennungen, Dateinamen, Modelle. Befehle als Code. Ausformulierte Ein- und Mehrzahl statt „(e)“.
+
 ## Ausnahmen
 
 Zwei Stellen folgen bewusst dem Aufbau der Referenzen und nicht den Regeln 2 und 7:
 
 1. **Aktive Zeile der Seitenleiste:** eine voll gefüllte Pille in der Kontrastfarbe des dunklen Themas, helle Fläche `--text` mit dunkler Schrift `--on-light` (16,0:1), Symbole, Zähler und Status in `--on-light-soft` (7,9:1). Neutral, nie pink. Alle anderen Auswahlzustände bleiben Flächenstufe mit Haarlinie.
-2. **Pillenform** gibt es nur an zwei Stellen: Zeilen der Seitenleiste (36 hoch, `--radius-pill`) und Chips und runde Knöpfe in der Leiste des Eingabefelds (32 hoch, Senden 36). Gewählter Modus und gewähltes Modell sind als Flächenstufe mit Haarlinie hervorgehoben, nicht pink. Überall sonst bleiben Bedienelemente bei Radius 8.
+2. **Pillenform** gibt es nur an zwei Stellen: Zeilen der Seitenleiste (36 hoch, `--radius-pill`) und Chips und runde Knöpfe in der Leiste eines Eingabefelds (Chat, Bilder, Schnellfeld; 32 hoch, Senden 36). Gewählter Modus und gewähltes Modell sind als Flächenstufe mit Haarlinie hervorgehoben, nicht pink. Überall sonst bleiben Bedienelemente bei Radius 8. Zähler-Marken (`.count.open`), Schalter und Rollbalken-Griffe sind rund, weil sie Marken sind, keine Bedienflächen.
 
 Quellen der Regeln: [unslop](https://github.com/heydamir/unslop) von Damir Sokolovsky (CC BY 4.0) und der [Apple Design Skill](https://github.com/dickwu/apple-design-skill).

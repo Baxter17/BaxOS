@@ -1,12 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import { AlertCircle, FileUp, Plus } from 'lucide-react'
+import { FileUp, FolderOpen, Plus } from 'lucide-react'
 import type { ProjectInfo } from '../../shared/types'
 import { STATE_LABEL, TOKEN_LABEL, type DesignSystemView, type DesignToken, type ElementSummary, type TokenType } from '../../shared/canvasTypes'
 import { toPx } from '../../shared/designCheck'
-import { InfoTip } from './ui'
+import { AutoTextarea, InfoTip, niceDate, Select, Switch } from './ui'
 
 const ORDER: TokenType[] = ['farbe', 'abstand', 'radius', 'schriftgroesse', 'schriftgewicht', 'schrift', 'schatten', 'sonstiges']
-const when = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 
 function Swatches({ type, tokens }: { type: TokenType; tokens: DesignToken[] }): React.JSX.Element {
   if (type === 'farbe')
@@ -115,52 +114,54 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
               <button className="ds-item" aria-current={x.id === id} onClick={() => setId(x.id)}>
                 <span className="grow">{x.name}</span>
                 {x.standard && <span className="muted">Standard</span>}
-                <span className="mono muted">{x.tokens.length}</span>
+                <span className="count quiet">{x.tokens.length}</span>
               </button>
             </li>
           ))}
         </ul>
         {!systems.length && <p className="muted">Noch keins. Übernimm die Tokens aus deinem Projekt.</p>}
-        <div className="ds-new">
-          <label className="muted" htmlFor="ds-project">
-            Aus Projekt übernehmen
-          </label>
-          <select id="ds-project" value={project} onChange={(e) => setProject(e.target.value)} disabled={!projects.length}>
-            {!projects.length && <option value="">Kein Projekt verbunden</option>}
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <div className="cv-row">
-            <button className={systems.length ? 'btn' : 'btn primary'} disabled={!project} onClick={() => void importFrom()}>
-              <FileUp size={16} strokeWidth={1.5} aria-hidden="true" /> Übernehmen
-            </button>
-            <button className="btn ghost" onClick={async () => {
+        <div className="ds-new" role="group" aria-labelledby="ds-from">
+          <h3 id="ds-from" className="ds-sub">
+            Aus Projekt
+            <InfoTip label="Was übernommen wird" text="BaxOS liest DesignTokens.dart oder tokens.css und schreibt die Datei nie. Ändert sie sich, steht hier ein Hinweis." />
+          </h3>
+          <Select id="ds-project" label="Projekt" compact className="full" value={project} onChange={setProject} disabled={!projects.length} placeholder="Kein Projekt verbunden" options={projects.map((p) => ({ value: p.id, label: p.name }))} />
+          <button className={systems.length ? 'btn compact block' : 'btn primary compact block'} disabled={!project} onClick={() => void importFrom()}>
+            <FileUp size={16} strokeWidth={1.5} aria-hidden="true" />
+            Tokens übernehmen
+          </button>
+          <button
+            className="btn compact block"
+            onClick={async () => {
               const f = await window.bax.designPickFile()
               if (f) await importFrom(f)
-            }}>
-              Datei wählen
-            </button>
-            <InfoTip label="Was übernommen wird" text="BaxOS liest DesignTokens.dart oder tokens.css und schreibt die Datei nie. Ändert sie sich, steht hier ein Hinweis." />
-          </div>
-          <form
-            className="cv-row"
-            onSubmit={(e) => {
-              e.preventDefault()
-              void window.bax.designSave({ name }).then((r) => {
-                result(r, 'Angelegt')
-                setName('')
-              })
             }}
           >
-            <input aria-label="Name des neuen Systems" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
-            <button className="btn" type="submit" disabled={!name.trim()} aria-label="System anlegen">
-              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-            </button>
-          </form>
+            <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+            Aus Datei übernehmen
+          </button>
         </div>
+        <form
+          className="ds-new"
+          aria-labelledby="ds-neu"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!name.trim()) return
+            void window.bax.designSave({ name }).then((r) => {
+              result(r, 'Angelegt')
+              setName('')
+            })
+          }}
+        >
+          <h3 id="ds-neu" className="ds-sub">
+            Neu
+          </h3>
+          <input className="ds-name-input" aria-label="Name des neuen Systems" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
+          <button className="btn compact block" type="submit" disabled={!name.trim()}>
+            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            System anlegen
+          </button>
+        </form>
         {msg && (
           <p className={msg.error ? 'error-text' : 'muted'} role={msg.error ? 'alert' : 'status'}>
             {msg.text}
@@ -173,21 +174,20 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
             <h2>{s.name}</h2>
             {s.source && (
               <span className="muted">
-                aus <span className="mono">{s.source.path.split(/[\\/]/).slice(-2).join('/')}</span> · {when.format(new Date(s.source.at))}
+                aus <span className="code">{s.source.path.split(/[\\/]/).slice(-2).join('/')}</span> · {niceDate(s.source.at, true)}
               </span>
             )}
             <span className="grow" />
-            <label className="cv-check">
-              <input type="checkbox" checked={!!s.standard} disabled={!s.projectId} onChange={(e) => void window.bax.designSave({ id: s.id, name: s.name, standard: e.target.checked })} />
+            <Switch checked={!!s.standard} disabled={!s.projectId} onChange={(on) => void window.bax.designSave({ id: s.id, name: s.name, standard: on })}>
               Standard fürs Projekt
-            </label>
+            </Switch>
           </div>
           {s.stale && (
-            <div className="ds-stale" role="status">
-              <AlertCircle size={16} strokeWidth={1.5} aria-hidden="true" />
-              <span className="grow">{s.stale === 'geaendert' ? 'Die Datei im Projekt hat sich seit der Übernahme geändert.' : 'Die Datei im Projekt fehlt.'}</span>
+            <div className="statusline warn ds-stale" role="status">
+              <span className="dot" aria-hidden="true" />
+              <span className="statusline-text">{s.stale === 'geaendert' ? 'Die Datei im Projekt hat sich seit der Übernahme geändert.' : 'Die Datei im Projekt fehlt.'}</span>
               {s.stale === 'geaendert' && (
-                <button className="btn" onClick={() => void window.bax.designImport({ file: s.source!.path, systemId: s.id }).then((r) => result(r, 'Neu eingelesen'))}>
+                <button className="btn compact" onClick={() => void window.bax.designImport({ file: s.source!.path, systemId: s.id }).then((r) => result(r, 'Neu eingelesen'))}>
                   Neu einlesen
                 </button>
               )}
@@ -199,7 +199,7 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
               {groups.map((g) => (
                 <section key={g.type} className="ds-group">
                   <h3>
-                    {TOKEN_LABEL[g.type]} <span className="mono muted">{g.list.length}</span>
+                    {TOKEN_LABEL[g.type]} <span className="count quiet">{g.list.length}</span>
                   </h3>
                   <Swatches type={g.type} tokens={g.list} />
                 </section>
@@ -208,11 +208,11 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
             <div className="ds-aside">
               <section className="ds-group">
                 <h3>Regeln</h3>
-                <textarea aria-label="Regeln" rows={6} value={rules} onChange={(e) => setRules(e.target.value)} onBlur={() => rules !== s.rules && void window.bax.designSave({ id: s.id, name: s.name, rules })} />
+                <AutoTextarea aria-label="Regeln" rows={4} value={rules} onChange={(e) => setRules(e.target.value)} onBlur={() => rules !== s.rules && void window.bax.designSave({ id: s.id, name: s.name, rules })} />
               </section>
               <section className="ds-group">
                 <h3>
-                  Komponenten <span className="mono muted">{s.components.length}</span>
+                  Komponenten <span className="count quiet">{s.components.length}</span>
                 </h3>
                 {s.components.length === 0 ? (
                   <p className="muted">Freigegebene Elemente werden Komponenten, wenn du sie im Seitenfeld als Teil des Systems markierst.</p>

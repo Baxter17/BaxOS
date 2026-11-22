@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Archive, ArchiveRestore, Pencil, Plus } from 'lucide-react'
 import { LAMP_LABEL } from '../../shared/chats'
 import type { ChatLamp, ChatView, TeamDef } from '../../shared/types'
-import { IconButton, PageHeader } from './ui'
+import { IconButton, listDate, PageHeader } from './ui'
 
 /** Alle Chats mit Zustand, live über das Ereignis „chats:changed“. */
 export function useChats(): ChatView[] | null {
@@ -30,8 +30,6 @@ export function ChatLampDot({ state, speak = true }: { state: ChatLamp; speak?: 
   )
 }
 
-const when = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
-
 /** „Alle“: alle Chats eines Teams, mit Umbenennen, Archiv und Archiv-Ansicht. */
 export function ChatsScreen({ team, chats, onOpen, onNew }: { team: TeamDef; chats: ChatView[] | null; onOpen: (id: string) => void; onNew: () => void }): React.JSX.Element {
   const [archive, setArchive] = useState(false)
@@ -41,12 +39,22 @@ export function ChatsScreen({ team, chats, onOpen, onNew }: { team: TeamDef; cha
   const archived = own.filter((c) => c.archived).length
   return (
     <>
-      <PageHeader crumb={`Teams / ${team.name}`} title="Alle Chats">
-        <button type="button" className="btn" aria-pressed={archive} onClick={() => setArchive((a) => !a)}>
-          <Archive size={16} strokeWidth={1.5} aria-hidden="true" />
-          {archive ? 'Archiv ausblenden' : `Archiv einblenden${archived ? ` (${archived})` : ''}`}
-        </button>
-      </PageHeader>
+      <PageHeader
+        crumb={`Teams / ${team.name}`}
+        title="Alle Chats"
+        bar={
+          <div className="segment" role="group" aria-label="Welche Chats">
+            <button type="button" aria-pressed={!archive} onClick={() => setArchive(false)}>
+              Aktuell
+            </button>
+            <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>
+              <Archive size={16} strokeWidth={1.5} aria-hidden="true" />
+              Archiv
+              {archived > 0 && <span className="count quiet">{archived}</span>}
+            </button>
+          </div>
+        }
+      />
       <div className="scroll">
         {!chats && (
           <p className="muted" role="status">
@@ -75,11 +83,13 @@ export function ChatsScreen({ team, chats, onOpen, onNew }: { team: TeamDef; cha
                     <ChatLampDot state={c.state} speak={false} />
                     <span className="grow ellipsis">{c.title}</span>
                     {c.state !== 'ruhig' && <span className="chats-state">{LAMP_LABEL[c.state]}</span>}
-                    <span className="muted mono">{when.format(new Date(c.updatedAt))}</span>
+                    <span className="chats-when">{listDate(c.updatedAt)}</span>
                   </button>
                 )}
-                {editing !== c.id && <IconButton icon={Pencil} label={`„${c.title}“ umbenennen`} onClick={() => setEditing(c.id)} />}
-                <IconButton icon={c.archived ? ArchiveRestore : Archive} label={c.archived ? `„${c.title}“ aus dem Archiv holen` : `„${c.title}“ archivieren`} onClick={() => void window.bax.archiveChat(c.id, !c.archived)} />
+                <span className="row-tools">
+                  {editing !== c.id && <IconButton icon={Pencil} className="icon-btn compact" label={`„${c.title}“ umbenennen`} onClick={() => setEditing(c.id)} />}
+                  <IconButton icon={c.archived ? ArchiveRestore : Archive} className="icon-btn compact" label={c.archived ? `„${c.title}“ aus dem Archiv holen` : `„${c.title}“ archivieren`} onClick={() => void window.bax.archiveChat(c.id, !c.archived)} />
+                </span>
               </li>
             ))}
           </ul>

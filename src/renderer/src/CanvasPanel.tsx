@@ -1,15 +1,14 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Copy, Image as ImageIcon } from 'lucide-react'
+import { Check, Code2, Copy, Image as ImageIcon } from 'lucide-react'
 import { TEAMS, type Card, type TeamId } from '../../shared/types'
 import { ELEMENT_STATES, STATE_LABEL, type AssetSource, type CanvasElement, type CanvasPage, type DesignSystemView, type DesignToken, type ElementPatch, type ElementState, type ElementSummary, type TokenType } from '../../shared/canvasTypes'
 import { applyToken, offSystem, plainText, usedFonts, usedTokens } from '../../shared/designCheck'
 import { originLabel } from '../../shared/boardShared'
 import { editPart, partLabel, partStyle } from './canvas/edit'
 import { requestImplementation } from './canvas/implement'
-import { CARD_SOURCE, teamName } from './ui'
+import { AutoTextarea, CARD_SOURCE, Disclosure, niceDate, Select, Switch, teamName } from './ui'
 import type { Pick } from './Canvas'
 
-const when = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 const who = (a: string): string => (a === 'du' ? 'dir' : `${teamName(a)}`)
 const whoNom = (a: string): string => (a === 'du' ? 'du' : `${teamName(a)}`)
 const UI_TEAMS: TeamId[] = ['design', 'coding', 'baxos']
@@ -43,7 +42,7 @@ function CopyButton({ label, get, image }: { label: string; get: () => Promise<s
   }, [state])
   return (
     <button
-      className="btn cv-copy"
+      className="btn compact cv-copy"
       onClick={async () => {
         const r = await get()
         setState(r === '' ? 'ok' : r)
@@ -63,16 +62,17 @@ function TokenField({ label, prop, kinds, tokens, current, inline, onSet }: { la
   const [free, setFree] = useState(false)
   const [val, setVal] = useState('')
   const id = `cv-f-${prop}`
+  const color = list.some((t) => t.type === 'farbe')
   return (
     <div className="cv-field">
       <label htmlFor={id}>{label}</label>
       <div className="cv-field-row">
-        {list.some((t) => t.type === 'farbe') && <span className="cv-swatch" style={{ background: list.find((t) => t.name === usedVar)?.value ?? current }} aria-hidden="true" />}
-        <select
+        <Select
           id={id}
+          compact
+          className="full"
           value={free ? '__frei' : usedVar ? `var(--${usedVar})` : ''}
-          onChange={(e) => {
-            const v = e.target.value
+          onChange={(v) => {
             if (v === '__frei') {
               setFree(true)
               setVal(inline || current)
@@ -81,15 +81,12 @@ function TokenField({ label, prop, kinds, tokens, current, inline, onSet }: { la
             setFree(false)
             onSet(v || null)
           }}
-        >
-          <option value="">{inline ? 'Ohne eigenen Wert' : `Wie bisher (${current || '–'})`}</option>
-          {list.map((t) => (
-            <option key={t.name} value={`var(--${t.name})`}>
-              {t.name} · {t.value}
-            </option>
-          ))}
-          <option value="__frei">Freier Wert</option>
-        </select>
+          options={[
+            { value: '', label: inline ? 'Ohne eigenen Wert' : current || 'Wie bisher', hint: inline ? undefined : 'wie bisher', lead: color ? <span className="cv-swatch" style={{ background: current }} aria-hidden="true" /> : undefined },
+            ...list.map((t) => ({ value: `var(--${t.name})`, label: t.name, hint: t.value, lead: t.type === 'farbe' ? <span className="cv-swatch" style={{ background: t.value }} aria-hidden="true" /> : undefined })),
+            { value: '__frei', label: 'Freier Wert' }
+          ]}
+        />
       </div>
       {free && (
         <form
@@ -100,8 +97,8 @@ function TokenField({ label, prop, kinds, tokens, current, inline, onSet }: { la
             setFree(false)
           }}
         >
-          <input aria-label={`${label}, freier Wert`} value={val} onChange={(e) => setVal(e.target.value)} placeholder="z. B. 14px oder #1e5eff" />
-          <button className="btn" type="submit">
+          <input aria-label={`${label}, freier Wert`} value={val} onChange={(e) => setVal(e.target.value)} placeholder="14px oder #1e5eff" />
+          <button className="btn compact" type="submit">
             Setzen
           </button>
         </form>
@@ -182,14 +179,7 @@ export function CanvasPanel(p: Props): React.JSX.Element {
             </div>
             <div className="cv-field">
               <label htmlFor="cv-page-sys">Design-System der Seite</label>
-              <select id="cv-page-sys" value={pg.systemId ?? ''} onChange={(e) => void window.bax.canvasRenamePage(pg.id, pg.name, e.target.value || null)}>
-                <option value="">Ohne Design-System</option>
-                {p.systems.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+              <Select id="cv-page-sys" compact className="full" value={pg.systemId ?? ''} onChange={(v) => void window.bax.canvasRenamePage(pg.id, pg.name, v || null)} options={[{ value: '', label: 'Ohne Design-System' }, ...p.systems.map((s) => ({ value: s.id, label: s.name }))]} />
             </div>
           </>
         )}
@@ -197,12 +187,14 @@ export function CanvasPanel(p: Props): React.JSX.Element {
       </div>
     )
   }
+  // Kompakt, nie als breiter Block: gesperrt ist er ruhig, der Grund steht daneben.
   const action = (
     <div className="cv-act">
-      <button className="btn primary" disabled={notReady.length > 0 || busy === 'Wird beauftragt'} onClick={() => void implement()}>
+      <button className={notReady.length > 0 ? 'btn compact' : 'btn primary compact'} disabled={notReady.length > 0 || busy === 'Wird beauftragt'} onClick={() => void implement()}>
+        <Code2 size={16} strokeWidth={1.5} aria-hidden="true" />
         In VS Code umsetzen{els.length > 1 ? ` (${els.length})` : ''}
       </button>
-      {notReady.length > 0 && <p className="muted">Erst freigeben: {notReady.map((e) => e.name).join(', ')}</p>}
+      {notReady.length > 0 && <p className="muted cv-act-why">Erst freigeben: {notReady.map((e) => e.name).join(', ')}</p>}
       {busy && notReady.length === 0 && (
         <p className="muted" role="status">
           {busy}
@@ -277,12 +269,11 @@ export function CanvasPanel(p: Props): React.JSX.Element {
         </form>
       )}
 
-      <details className="cv-sec" open>
-        <summary>Anpassen</summary>
+      <Disclosure className="cv-sec" open summary="Anpassen">
         {pick ? (
           <div id="cv-part" className="cv-part">
             <div className="cv-row">
-              <span className="mono cv-partname">{partLabel(v.html, pick.path)}</span>
+              <span className="code cv-partname">{partLabel(v.html, pick.path)}</span>
               <span className="grow" />
               <button className="btn ghost" onClick={p.onClearPick}>
                 Fertig
@@ -314,8 +305,7 @@ export function CanvasPanel(p: Props): React.JSX.Element {
         ) : (
           <p className="muted">Klick im Element auf einen Teil, um Text, Farbe, Abstände oder Schrift zu ändern.</p>
         )}
-        <details className="cv-code" open={!!code} onToggle={(e) => setCode((e.currentTarget as HTMLDetailsElement).open ? { html: v.html, css: v.css } : null)}>
-          <summary>HTML und CSS</summary>
+        <Disclosure className="cv-code" open={!!code} onToggle={(e) => setCode((e.currentTarget as HTMLDetailsElement).open ? { html: v.html, css: v.css } : null)} summary="HTML und CSS">
           {code && (
             <form
               onSubmit={async (e) => {
@@ -331,18 +321,15 @@ export function CanvasPanel(p: Props): React.JSX.Element {
                 CSS
               </label>
               <textarea id="cv-css" className="mono" rows={8} spellCheck={false} value={code.css} onChange={(e) => setCode({ ...code, css: e.target.value })} />
-              <button className="btn" type="submit">
+              <button className="btn compact self-start" type="submit">
                 Übernehmen
               </button>
             </form>
           )}
-        </details>
-      </details>
+        </Disclosure>
+      </Disclosure>
 
-      <details className="cv-sec" open={el.pins.length > 0}>
-        <summary>
-          Notizen <span className="mono muted">{el.pins.filter((x) => !x.done).length}</span>
-        </summary>
+      <Disclosure className="cv-sec" open={el.pins.length > 0} summary={<>Notizen <span className="count quiet">{el.pins.filter((x) => !x.done).length}</span></>}>
         {el.pins.length === 0 && <p className="muted">Mit „Notiz anheften“ oben eine Stelle im Element anklicken.</p>}
         <ol className="cv-pins">
           {el.pins.map((x) => (
@@ -350,7 +337,7 @@ export function CanvasPanel(p: Props): React.JSX.Element {
               <span className="grow">
                 {x.text} <span className="muted">· {whoNom(x.by)}</span>
               </span>
-              <button className="btn ghost" onClick={() => void window.bax.canvasPinDone(el.id, x.id, !x.done)}>
+              <button className="btn ghost compact" onClick={() => void window.bax.canvasPinDone(el.id, x.id, !x.done)}>
                 {x.done ? 'Wieder öffnen' : 'Erledigt'}
               </button>
             </li>
@@ -359,11 +346,10 @@ export function CanvasPanel(p: Props): React.JSX.Element {
         <label className="muted" htmlFor="cv-note">
           Notiz zum Element
         </label>
-        <textarea id="cv-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== el.note && void p.onChange(el.id, { note }, 'Notiz')} />
-      </details>
+        <AutoTextarea id="cv-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== el.note && void p.onChange(el.id, { note }, 'Notiz')} />
+      </Disclosure>
 
-      <details className="cv-sec" open>
-        <summary>Kopieren</summary>
+      <Disclosure className="cv-sec" open summary="Kopieren">
         <div className="cv-copies">
           <CopyButton label="HTML" get={async () => (await window.bax.canvasCopy(v.html), '')} />
           <CopyButton label="CSS" get={async () => (await window.bax.canvasCopy(v.css), '')} />
@@ -372,10 +358,9 @@ export function CanvasPanel(p: Props): React.JSX.Element {
           <CopyButton label="Text" get={async () => (await window.bax.canvasCopy(plainText(v.html)), '')} />
           <CopyButton label="Als Bild" image get={copyImage} />
         </div>
-      </details>
+      </Disclosure>
 
-      <details className="cv-sec" open>
-        <summary>Grunddaten</summary>
+      <Disclosure className="cv-sec" open summary="Grunddaten">
         <dl className="cv-dl">
           <dt>
             <label htmlFor="cv-name">Name</label>
@@ -387,45 +372,31 @@ export function CanvasPanel(p: Props): React.JSX.Element {
             <label htmlFor="cv-state">Zustand</label>
           </dt>
           <dd>
-            <select id="cv-state" value={el.state} onChange={(e) => void p.onChange(el.id, { state: e.target.value as ElementState }, 'Zustand')}>
-              {ELEMENT_STATES.map((s) => (
-                <option key={s} value={s}>
-                  {STATE_LABEL[s]}
-                </option>
-              ))}
-            </select>
+            <Select id="cv-state" compact className="full" value={el.state} onChange={(v) => void p.onChange(el.id, { state: v as ElementState }, 'Zustand')} options={ELEMENT_STATES.map((s) => ({ value: s, label: STATE_LABEL[s], lead: <span className={`state-lamp cv-state-${s}`} aria-hidden="true" /> }))} />
           </dd>
           <dt>
             <label htmlFor="cv-sys">Design-System</label>
           </dt>
           <dd>
-            <select id="cv-sys" value={el.systemId ?? ''} onChange={(e) => void p.onChange(el.id, { systemId: e.target.value || null }, 'System')}>
-              <option value="">Keins</option>
-              {p.systems.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            <Select id="cv-sys" compact className="full" value={el.systemId ?? ''} onChange={(v) => void p.onChange(el.id, { systemId: v || null }, 'System')} options={[{ value: '', label: 'Keins' }, ...p.systems.map((s) => ({ value: s.id, label: s.name }))]} />
           </dd>
           {el.systemId && (
             <>
               <dt>Komponente</dt>
               <dd>
-                <label className="cv-check">
-                  <input type="checkbox" checked={!!el.component} onChange={(e) => void p.onChange(el.id, { component: e.target.checked }, 'Komponente')} />
+                <Switch checked={!!el.component} onChange={(on) => void p.onChange(el.id, { component: on }, 'Komponente')}>
                   Teil des Systems{el.component && el.state === 'entwurf' ? ' (zählt ab Freigabe)' : ''}
-                </label>
+                </Switch>
               </dd>
             </>
           )}
           <dt>Größe</dt>
-          <dd className="mono">
+          <dd className="num">
             {v.w} × {v.h} px
           </dd>
           <dt>Fassungen</dt>
           <dd>
-            <span className="mono">{last.n}</span>, zuletzt von {who(last.by)} am {when.format(new Date(last.at))}
+            <span className="num">{last.n}</span>, zuletzt von {who(last.by)} am {niceDate(last.at, true)}
           </dd>
           <dt>Tokens</dt>
           <dd>
@@ -457,12 +428,12 @@ export function CanvasPanel(p: Props): React.JSX.Element {
                 <li className="cv-offhead">{off.length} Werte außerhalb des Systems</li>
                 {off.map((o) => (
                   <li key={`${o.prop}${o.value}`}>
-                    <span className="mono">
+                    <span className="code">
                       {o.prop}: {o.value}
                     </span>
                     {o.nearest && (
                       <button
-                        className="btn ghost"
+                        className="btn ghost compact"
                         onClick={() => {
                           const r = applyToken(v.html, v.css, o, o.nearest!.name)
                           void p.onChange(el.id, r, `Token ${o.nearest!.name} übernommen`)
@@ -487,10 +458,9 @@ export function CanvasPanel(p: Props): React.JSX.Element {
             )}
           </dd>
         </dl>
-      </details>
+      </Disclosure>
 
-      <details className="cv-sec" open>
-        <summary>Herkunft</summary>
+      <Disclosure className="cv-sec" open summary="Herkunft">
         <p className="cv-origin">
           {el.origin.kind === 'variante' ? (
             <>
@@ -522,7 +492,7 @@ export function CanvasPanel(p: Props): React.JSX.Element {
                   <span className="muted"> · eingefügt von {who(a.by)}</span>
                 </span>
                 {a.cardId && p.cards.some((c) => c.id === a.cardId) && (
-                  <button className="btn ghost" onClick={() => p.onOpenCard(a.cardId!)}>
+                  <button className="btn ghost compact" onClick={() => p.onOpenCard(a.cardId!)}>
                     Karte
                   </button>
                 )}
@@ -530,42 +500,36 @@ export function CanvasPanel(p: Props): React.JSX.Element {
             ))}
           </ul>
         )}
-      </details>
+      </Disclosure>
 
-      <details className="cv-sec">
-        <summary>Verlauf und Blick des Teams</summary>
+      <Disclosure className="cv-sec" summary="Verlauf und Blick des Teams">
         <ol className="cv-versions" reversed>
           {[...el.versions]
             .reverse()
             .slice(0, 8)
             .map((x) => (
               <li key={x.n}>
-                <span className="mono">{x.n}</span> · {whoNom(x.by)} · {when.format(new Date(x.at))}
+                <span className="num">{x.n}</span> · {whoNom(x.by)} · {niceDate(x.at, true)}
                 {x.label ? ` · ${x.label}` : ''}
               </li>
             ))}
         </ol>
         <div className="cv-field">
           <label htmlFor="cv-diff-team">So sieht es das Team</label>
-          <select id="cv-diff-team" value={diffTeam} onChange={(e) => setDiffTeam(e.target.value as TeamId)}>
-            {TEAMS.filter((t) => UI_TEAMS.includes(t.id)).map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
+          <Select id="cv-diff-team" compact className="full" value={diffTeam} onChange={(v) => setDiffTeam(v as TeamId)} options={TEAMS.filter((t) => UI_TEAMS.includes(t.id)).map((t) => ({ value: t.id, label: t.name, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))} />
         </div>
-        <pre className="cv-diff mono">{diff === null ? 'Lädt' : diff || 'Das Team kennt den aktuellen Stand.'}</pre>
-      </details>
+        <pre className="cv-diff code">{diff === null ? 'Lädt' : diff || 'Das Team kennt den aktuellen Stand.'}</pre>
+      </Disclosure>
 
       <div className="cv-row cv-more">
-        <button className="btn" onClick={() => void window.bax.canvasDuplicate(el.id).then((r) => typeof r !== 'string' && p.onSelect(r.id))}>
+        <button className="btn compact" onClick={() => void window.bax.canvasDuplicate(el.id).then((r) => typeof r !== 'string' && p.onSelect(r.id))}>
           Als Variante duplizieren
         </button>
-        <button className="btn" onClick={() => void window.bax.canvasAsTemplate(el.id).then((r) => setBusy(r || 'Als Vorlage unter Bausteine abgelegt'))}>
+        <button className="btn compact" onClick={() => void window.bax.canvasAsTemplate(el.id).then((r) => setBusy(r || 'Als Vorlage unter Bausteine abgelegt'))}>
           Als Vorlage
         </button>
-        <button className="btn danger" onClick={() => (confirmDel ? void window.bax.canvasRemove(el.id) : setConfirmDel(true))} onBlur={() => setConfirmDel(false)}>
+        <span className="grow" />
+        <button className="btn danger compact" onClick={() => (confirmDel ? void window.bax.canvasRemove(el.id) : setConfirmDel(true))} onBlur={() => setConfirmDel(false)}>
           {confirmDel ? 'Wirklich löschen' : 'Löschen'}
         </button>
       </div>

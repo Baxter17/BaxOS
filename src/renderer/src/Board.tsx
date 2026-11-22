@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Check, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Layers, Maximize2, Sparkles, X } from 'lucide-react'
+import { Check, ChevronLeft, ChevronRight, ExternalLink, FolderInput, FolderOpen, Layers, Maximize2, Plus, Sparkles, X } from 'lucide-react'
 import { CATEGORIES, type ArtifactView, type Block, type Card, type Category, type TeamId } from '../../shared/types'
 import { BLOCK_LABEL, MAIN_ORIGINS, linksIn, originLabel } from '../../shared/boardShared'
 import { MAX_SEND_CARDS } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { categoryFromTeam } from './labels'
-import { CARD_KIND, CARD_SOURCE, IconButton, InfoTip, PageHeader, teamName, Tip } from './ui'
+import { AutoTextarea, CARD_KIND, CARD_SOURCE, IconButton, InfoTip, MenuButton, niceDate, PageHeader, Select, teamName, Tip } from './ui'
 import { addBoardFile, asset, CardMedia, fileExt, fmtSize, hostOf, KIND_MARK, thumbOf, tileAspect, useMasonry, useReducedMotion } from './boardMedia'
 import { BlockEditor, BlocksView, type BlockDraft } from './BoardBlocks'
 import { CanvasView } from './Canvas'
@@ -236,7 +236,7 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
             }}
           >
             {v.label}
-            {v.count >= 0 && <span className={v.id === 'eingang' && v.count > 0 ? 'bo-count hot mono' : 'bo-count mono'}>{v.count}</span>}
+            {v.count >= 0 && <span className={v.id === 'eingang' && v.count > 0 ? 'count lit' : 'count quiet'}>{v.count}</span>}
           </button>
         ))}
         {tabs.map((id) => {
@@ -247,10 +247,19 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
               <button role="tab" aria-selected={active === id} className="tab" title={c.title} onClick={() => setActive(id)}>
                 {c.title}
               </button>
-              <IconButton icon={X} className="tab-close" label={`${c.title} schließen`} onClick={() => close(id)} />
+              <IconButton icon={X} className="icon-btn compact tab-close" label={`${c.title} schließen`} onClick={() => close(id)} />
             </span>
           )
         })}
+        {!current && view === 'bausteine' && blocks.length > 0 && (
+          <>
+            <span className="grow" />
+            <button className="btn primary compact tab-action" onClick={() => setEditing({ name: '', kind: 'figur', cards: [] })}>
+              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+              Neuer Baustein
+            </button>
+          </>
+        )}
       </div>
       {current ? (
         <Detail key={current.id} card={current} blocks={blockOf.get(current.id) ?? []} onRemoved={() => close(current.id)} />
@@ -285,10 +294,10 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
             >
               <input type="search" className="search" aria-label="Board durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
               <input className="grow" aria-label="Links oder Text hinzufügen" placeholder="https://x.com/… https://mobbin.com/…" value={draft} onChange={(e) => setDraft(e.target.value)} />
-              <InfoTip label="So kommt etwas ins Board" text="Bilder, Videos und 3D-Dateien ziehst du auf diese Fläche oder fügst sie überall mit Einfügen ein, auch mehrere Links auf einmal. Neues landet im Eingang. Im Eingang wählt ein Klick aus, Doppelklick oder Enter öffnet die große Ansicht." />
               <button className={view === 'sammlung' ? 'btn primary' : 'btn'} type="submit" disabled={!draft.trim() || adding}>
                 {adding ? 'Fügt hinzu' : 'Hinzufügen'}
               </button>
+              <InfoTip label="So kommt etwas ins Board" text="Bilder, Videos und 3D-Dateien ziehst du auf diese Fläche oder fügst sie überall mit Einfügen ein, auch mehrere Links auf einmal. Neues landet im Eingang. Im Eingang wählt ein Klick aus, Doppelklick oder Enter öffnet die große Ansicht." />
             </form>
           )}
           {view !== 'bausteine' && (
@@ -301,27 +310,15 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
                 ))}
               </div>
               <span className="grow" />
-              <select aria-label="Art" value={kind} onChange={(e) => setKind(e.target.value)}>
-                {KIND_FILTERS.map((k) => (
-                  <option key={k.id} value={k.id}>
-                    {k.label}
-                  </option>
-                ))}
-              </select>
-              <select aria-label="Kategorie" value={category} onChange={(e) => setCategory(e.target.value)}>
-                <option value="Alle">Alle Kategorien</option>
-                {CATEGORIES.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-                <option>Zu prüfen</option>
-              </select>
+              <Select label="Art" value={kind} onChange={setKind} options={KIND_FILTERS.map((k) => ({ value: k.id, label: k.label }))} />
+              <Select label="Kategorie" value={category} onChange={setCategory} options={[{ value: 'Alle', label: 'Alle Kategorien' }, ...CATEGORIES.map((c) => ({ value: c, label: c })), { value: 'Zu prüfen', label: 'Zu prüfen' }]} />
             </div>
           )}
           {hint && (
             <p className={hint.error ? 'bo-hint error-text' : 'bo-hint muted'} role={hint.error ? 'alert' : 'status'}>
               {hint.text}
               {hint.team && onOpenTeam && (
-                <button className="keep" onClick={() => onOpenTeam(hint.team!)}>
+                <button className="btn compact" onClick={() => onOpenTeam(hint.team!)}>
                   Zum {teamName(hint.team)}-Team
                 </button>
               )}
@@ -365,7 +362,7 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
           {selected.length > 0 && view !== 'bausteine' && (
             <div className="bo-select panel" role="toolbar" aria-label="Auswahl">
               <span className="bo-select-count">
-                <span className="mono">{selected.length}</span> ausgewählt
+                <span className="num">{selected.length}</span> ausgewählt
               </span>
               {view === 'eingang' && (
                 <button className="btn primary with-icon" onClick={() => void triage('keep')}>
@@ -373,12 +370,7 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
                   In die Sammlung
                 </button>
               )}
-              <select aria-label="Einordnen in Kategorie" value="" onChange={(e) => e.target.value && void triage('keep', e.target.value as Category)}>
-                <option value="">Einordnen in</option>
-                {CATEGORIES.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
+              <MenuButton text="Einordnen in" label="Einordnen in Kategorie" icon={FolderInput} items={CATEGORIES.map((c) => ({ id: c, label: c }))} onSelect={(c) => void triage('keep', c as Category)} />
               <button className="btn with-icon" onClick={() => setEditing({ name: '', kind: 'figur', cards: selected })}>
                 <Layers size={16} strokeWidth={1.5} aria-hidden="true" />
                 Baustein anlegen
@@ -558,7 +550,7 @@ function Tile({
         {(!media || card.kind === 'url') && (
           <span className="bo-caption">
             <span className="bo-caption-title">{card.title}</span>
-            {card.kind === 'model' && card.poster && <span className="bo-caption-sub mono">{`${fileExt(card)} · ${fmtSize(card.size)}`}</span>}
+            {card.kind === 'model' && card.poster && <span className="bo-caption-sub num">{`${fileExt(card)} · ${fmtSize(card.size)}`}</span>}
           </span>
         )}
         {media && card.kind !== 'url' && (
@@ -644,7 +636,7 @@ function Lightbox({
   const src = thumbOf(card)
   const inBlocks = blocks.get(card.id) ?? []
   return (
-    <div className="diff-backdrop bo-big-backdrop" onClick={onClose}>
+    <div className="dialog-backdrop bo-big-backdrop" onClick={onClose}>
       <div
         ref={box}
         tabIndex={-1}
@@ -690,7 +682,7 @@ function Lightbox({
         <div className="bo-big-info">
           <div className="bo-big-head">
             <h2 title={card.title}>{card.title}</h2>
-            <span className="muted mono">
+            <span className="muted num">
               {index + 1} / {cards.length}
             </span>
             <Tip text="Schließen (Esc)">
@@ -811,11 +803,7 @@ function Detail({ card, blocks, onRemoved }: { card: Card; blocks: Block[]; onRe
         </label>
         <label>
           Kategorie
-          <select value={card.category} onChange={(e) => save({ category: e.target.value as Category })}>
-            {CATEGORIES.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </select>
+          <Select className="full" value={card.category} onChange={(c) => save({ category: c as Category })} options={CATEGORIES.map((c) => ({ value: c, label: c }))} />
         </label>
         {card.review && (
           <button className="btn" onClick={() => save({ category: card.category })}>
@@ -828,22 +816,12 @@ function Detail({ card, blocks, onRemoved }: { card: Card; blocks: Block[]; onRe
         </label>
         <label>
           Notiz
-          <textarea rows={4} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== card.note && save({ note })} />
+          <AutoTextarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== card.note && save({ note })} />
         </label>
         {view && (
           <label>
             Version
-            <select value={view.version} onChange={(e) => setVersion(Number(e.target.value))}>
-              {view.artifact.versions.map((v) => (
-                <option key={v.n} value={v.n}>
-                  Version {v.n} ·{' '}
-                  {new Date(v.at).toLocaleString('de-DE', {
-                    dateStyle: 'short',
-                    timeStyle: 'short'
-                  })}
-                </option>
-              ))}
-            </select>
+            <Select className="full" value={String(view.version)} onChange={(n) => setVersion(Number(n))} options={view.artifact.versions.map((v) => ({ value: String(v.n), label: `Version ${v.n}`, hint: niceDate(v.at, true) }))} />
           </label>
         )}
         {blocks.length > 0 && (

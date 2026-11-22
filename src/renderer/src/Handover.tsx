@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, CircleAlert, FileText, ListTodo, MessagesSquare, Pencil, X } from 'lucide-react'
+import { ArrowUpRight, Check, CircleAlert, FileText, ListTodo, MessagesSquare, Pencil } from 'lucide-react'
 import { TEAMS, type ChatView } from '../../shared/types'
 import { todoCount, type HandoverView, type TodoView } from '../../shared/handover'
 import type { StandKey } from '../../shared/chatStand'
 import { Markdown } from './Markdown'
-import { InfoTip, Tip } from './ui'
+import { AutoTextarea, Dialog, Disclosure, IconButton, InfoTip, niceDate, Tip } from './ui'
 import { useChats } from './Chats'
 import './handover.css'
 
@@ -32,7 +32,16 @@ export function useHandover(chatId: string | undefined): [HandoverView | null, (
   return [view, load]
 }
 
-const strip = (s: string): string => s.replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (_m, a: string, b: string) => b || a)
+/**
+ * Lesefassung einer Zeile der Stand-Datei: Verweise [[kennung|Text]] werden zum Text, reine Kennungen ([[sitzung-…]])
+ * fallen weg, Daten stehen als „22. Nov.“ statt ISO. Die Datei selbst bleibt unverändert (Bearbeiten zeigt sie roh).
+ */
+const strip = (s: string): string =>
+  s
+    .replace(/\s*·\s*\[\[[^\]|]+\]\]/g, '')
+    .replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (_m, a: string, b: string) => b || a)
+    // Geschütztes Leerzeichen nach dem Tag: „22. Nov.“ am Zeilenanfang wäre sonst in Markdown eine Nummer.
+    .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (d: string) => niceDate(d).replace('. ', '.\u00a0'))
 
 /** Abschnitt „Stand“ der Leiste: Stand und Offen in Kurzform, „Ganz ansehen“. */
 export function StandBody({ view, onOpen }: { view: HandoverView; onOpen: () => void }): React.JSX.Element {
@@ -86,10 +95,12 @@ function TodoRow({ t, dir }: { t: TodoView; dir: 'in' | 'out' }): React.JSX.Elem
       <Icon size={16} strokeWidth={1.5} aria-hidden="true" className="ho-todo-icon" />
       <div className="ho-todo-body">
         <span className="ho-todo-text">
-          <span className="mono muted">{t.id}</span> {t.text}
+          {t.text}
         </span>
         <span className="ho-todo-meta">
           <span className="ho-state">{t.state}</span>
+          <span aria-hidden="true">·</span>
+          <span className="num">{t.id}</span>
           <span aria-hidden="true">·</span>
           {t.other.chatId ? (
             <Tip text={dir === 'in' ? 'Zum Chat, von dem es kam' : 'Zum Chat, der es erledigt'}>
@@ -174,9 +185,7 @@ export function StandDialog({ chatId, onClose }: { chatId: string; onClose: () =
   const [editing, setEditing] = useState<StandKey | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
-  const close = useRef<HTMLButtonElement>(null)
   const area = useRef<HTMLTextAreaElement>(null)
-  useEffect(() => close.current?.focus(), [])
   useEffect(() => {
     if (editing) area.current?.focus()
   }, [editing])
@@ -190,103 +199,98 @@ export function StandDialog({ chatId, onClose }: { chatId: string; onClose: () =
     })
   }
   return (
-    <div className="diff-backdrop" onClick={onClose}>
-      <div
-        className="panel ho-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="ho-title"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape') return
-          e.preventDefault()
-          if (editing) setEditing(null)
-          else onClose()
-        }}
-      >
-        <div className="diff-head">
-          <h2 id="ho-title">Stand: {view?.title ?? ''}</h2>
-          <Tip text="Datei mit dem Programm öffnen, das du für Markdown nutzt, zum Beispiel Obsidian">
-            <button type="button" className="btn ghost" onClick={() => void window.bax.openStandFile(chatId)}>
-              <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
-              Datei öffnen
-            </button>
-          </Tip>
-          <button ref={close} type="button" className="icon-btn" aria-label="Stand schließen" onClick={onClose}>
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+    <Dialog
+      size="m"
+      className="ho-dialog"
+      title={`Stand: ${view?.title ?? ''}`}
+      closeLabel="Stand schließen"
+      onClose={onClose}
+      onEscape={() => (editing ? setEditing(null) : onClose())}
+      head={
+        <Tip text="Datei mit dem Programm öffnen, das du für Markdown nutzt, zum Beispiel Obsidian">
+          <button type="button" className="btn ghost compact" onClick={() => void window.bax.openStandFile(chatId)}>
+            <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
+            Datei öffnen
           </button>
-        </div>
-        <div className="ho-scroll">
-          {!view && (
-            <p className="muted" role="status">
-              Lädt
-            </p>
-          )}
-          {view?.sections.map((s) => (
-            <section key={s.key} className={s.key === 'notizen' ? 'ho-sec mine' : 'ho-sec'} aria-labelledby={`ho-${s.key}`}>
-              <div className="ho-sec-head">
-                <h3 id={`ho-${s.key}`}>{s.title}</h3>
-                {s.key === 'notizen' ? <span className="chip">gehört dir</span> : s.edited && <span className="chip">von dir geändert</span>}
-                {editing !== s.key && (
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    onClick={() => {
-                      setDraft(s.body)
-                      setError('')
-                      setEditing(s.key)
-                    }}
-                  >
-                    <Pencil size={16} strokeWidth={1.5} aria-hidden="true" />
-                    Bearbeiten
-                    <span className="sr-only"> {s.title}</span>
-                  </button>
-                )}
-              </div>
-              {editing === s.key ? (
-                <form
-                  className="ho-edit"
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    save()
-                  }}
-                >
-                  <textarea ref={area} aria-label={s.title} value={draft} rows={Math.min(14, Math.max(4, draft.split('\n').length + 1))} onChange={(e) => setDraft(e.target.value)} />
-                  {error && (
-                    <p className="error-text" role="alert">
-                      {error}
-                    </p>
-                  )}
-                  <div className="ho-actions">
-                    <button type="submit" className="btn primary">
-                      Speichern
-                    </button>
-                    <button type="button" className="btn" onClick={() => setEditing(null)}>
-                      Abbrechen
-                    </button>
-                  </div>
-                </form>
-              ) : s.body ? (
-                <div className="ho-md">
-                  <Markdown text={strip(s.body)} />
-                </div>
-              ) : (
-                <p className="fk-empty">{s.key === 'notizen' ? 'Hier schreibst du, was jeder Agent in diesem Chat wissen soll.' : 'leer'}</p>
+        </Tip>
+      }
+      bodyClassName="ho-scroll"
+      footStart={
+        view ? (
+          <Disclosure small summary="Details" className="ho-path">
+            <div className="tech-body">
+              <span className="code">Gedächtnis / {view.path}</span>
+            </div>
+          </Disclosure>
+        ) : undefined
+      }
+    >
+      {!view && (
+        <p className="muted" role="status">
+          Lädt
+        </p>
+      )}
+      {view?.sections.map((s) => (
+        <section key={s.key} className={s.key === 'notizen' ? 'ho-sec mine' : 'ho-sec'} aria-labelledby={`ho-${s.key}`}>
+          <div className="ho-sec-head">
+            <h3 id={`ho-${s.key}`}>{s.title}</h3>
+            {s.key === 'notizen' ? <span className="chip">gehört dir</span> : s.edited && <span className="chip">von dir geändert</span>}
+            <span className="grow" />
+            {editing !== s.key && (
+              <IconButton
+                icon={Pencil}
+                className="icon-btn compact ho-edit-btn"
+                label={`${s.title} bearbeiten`}
+                tip="Bearbeiten"
+                onClick={() => {
+                  setDraft(s.body)
+                  setError('')
+                  setEditing(s.key)
+                }}
+              />
+            )}
+          </div>
+          {editing === s.key ? (
+            <form
+              className="ho-edit"
+              onSubmit={(e) => {
+                e.preventDefault()
+                save()
+              }}
+            >
+              <AutoTextarea ref={area} aria-label={s.title} value={draft} onChange={(e) => setDraft(e.target.value)} />
+              {error && (
+                <p className="error-text" role="alert">
+                  {error}
+                </p>
               )}
-            </section>
-          ))}
-        </div>
-        <p className="ho-path mono muted">{view ? `Gedächtnis / ${view.path}` : ''}</p>
-      </div>
-    </div>
+              <div className="ho-actions">
+                <button type="button" className="btn ghost compact" onClick={() => setEditing(null)}>
+                  Abbrechen
+                </button>
+                <button type="submit" className="btn primary compact">
+                  Speichern
+                </button>
+              </div>
+            </form>
+          ) : s.body ? (
+            <div className="ho-md">
+              <Markdown text={strip(s.body)} />
+            </div>
+          ) : (
+            <p className="fk-empty">{s.key === 'notizen' ? 'Hier schreibst du, was jeder Agent in diesem Chat wissen soll.' : 'leer'}</p>
+          )}
+        </section>
+      ))}
+    </Dialog>
   )
 }
 
-/** Marke in der Seitenleiste: eigene Form (Kästchen mit Zahl), Text für Vorleser. */
+/** Zähler in der Seitenleiste: derselbe Zähler wie überall (pinke Zahl), Text für Vorleser. */
 export function TodoMark({ n }: { n?: number }): React.JSX.Element | null {
   if (!n) return null
   return (
-    <span className="todo-mark mono">
+    <span className="count lit todo-mark">
       <span aria-hidden="true">{n}</span>
       <span className="sr-only">, {todoCount(n)}</span>
     </span>
@@ -322,7 +326,7 @@ export function TodoWaiting({ onOpenChat }: { onOpenChat: (chatId: string) => vo
               <span className="dot" aria-hidden="true" style={{ background: `var(${r.team.colorVar})` }} />
               <span className="ov-todo-team">{r.team.name}</span>
               <span className="grow ellipsis muted">{r.own.length === 1 ? `in „${r.own[0].title}“` : `in ${r.own.length} Chats, zuerst „${r.own[0].title}“`}</span>
-              <span className="ov-todo-count">{todoCount(r.total)}</span>
+              <span className="ov-todo-count num">{todoCount(r.total)}</span>
             </button>
           </li>
         ))}

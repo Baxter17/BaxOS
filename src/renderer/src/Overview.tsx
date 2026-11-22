@@ -69,11 +69,12 @@ export function Overview({ busy, usage, onOpenTeam, onOpenChat, onOpenCard, onOp
         <StartList tasks={tasks} onOpenConnections={onOpenConnections} onFocusQuick={() => quick.current?.focus()} onShown={setStart} />
         <section className="panel ov-needs" aria-labelledby="ov-needs">
           <div className="ov-head">
-            <h2 id="ov-needs" className="grow">
+            <h2 id="ov-needs">
               Braucht dich
+              {open.length > 0 && <span className="count">{open.length}</span>}
             </h2>
-            {open.length > 0 && <span className="count">{open.length}</span>}
-            <button className="btn ghost" onClick={onOpenMaster}>
+            <span className="grow" />
+            <button className="btn ghost compact" onClick={onOpenMaster}>
               Zum Master
             </button>
           </div>
@@ -96,13 +97,13 @@ export function Overview({ busy, usage, onOpenTeam, onOpenChat, onOpenCard, onOp
               <span className="grow">
                 {otherFaults.length === 1 ? 'Ein Fehler oder eine Unterbrechung' : `${otherFaults.length} Fehler oder Unterbrechungen`} im Master
               </span>
-              <button className="keep" onClick={onOpenMaster}>
+              <button className="btn compact" onClick={onOpenMaster}>
                 Ansehen
               </button>
             </p>
           )}
           {open.length > (login ? max - 1 : max) && (
-            <button className="keep" onClick={onOpenMaster}>
+            <button className="btn compact" onClick={onOpenMaster}>
               {open.length - (login ? max - 1 : max)} weitere im Master
             </button>
           )}
@@ -117,7 +118,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenChat, onOpenCard, onOp
               Token heute
               {usage && <InfoTip label="Hinweis zu Token heute" text={`${fmt.format(usage.runs)} Modell-Läufe, ${fmt.format(usage.cacheReadTokens)} Token aus dem Cache.`} />}
             </h2>
-            <div className="ov-number mono">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</div>
+            <div className="ov-number num">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</div>
             {usage && usage.runs > 0 && (
               <dl className="ov-byteam">
                 {TEAMS.map((t) => (
@@ -126,7 +127,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenChat, onOpenCard, onOp
                       <span className="dot" aria-hidden="true" style={{ background: teamColor(t.id) }} />
                       {t.name}
                     </dt>
-                    <dd className="mono">{fmt.format(usage.byTeam[t.id]?.tokens ?? 0)}</dd>
+                    <dd className="num">{fmt.format(usage.byTeam[t.id]?.tokens ?? 0)}</dd>
                   </div>
                 ))}
               </dl>
@@ -157,7 +158,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenChat, onOpenCard, onOp
                       <span className="ellipsis">{c.title}</span>
                       <span className="muted">
                         {CARD_KIND[c.kind]}
-                        {c.team ? ` · ${teamName(c.team)}` : ''} · <span className="mono">{at.toDateString() === now.toDateString() ? clock.format(at) : short.format(at)}</span>
+                        {c.team ? ` · ${teamName(c.team)}` : ''} · <span className="num">{at.toDateString() === now.toDateString() ? clock.format(at) : short.format(at)}</span>
                       </span>
                     </button>
                   )
@@ -285,7 +286,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
           {sent.text || (team !== 'master' && busy[team] ? `${teamName(team)} arbeitet, wird eingereiht` : '')}
         </span>
         {sent.chatId && onOpenChat && (
-          <button type="button" className="keep" onClick={() => onOpenChat(sent.chatId!)}>
+          <button type="button" className="btn compact" onClick={() => onOpenChat(sent.chatId!)}>
             Öffnen
           </button>
         )}
@@ -309,7 +310,7 @@ function TodayEvents({ onOpen, onConnect }: { onOpen: () => void; onConnect: () 
         <h2 id="ov-events" className="grow">
           Termine
         </h2>
-        <button className="btn ghost" onClick={onOpen}>
+        <button className="btn ghost compact" onClick={onOpen}>
           Zu den Terminen
         </button>
       </div>
@@ -321,7 +322,7 @@ function TodayEvents({ onOpen, onConnect }: { onOpen: () => void; onConnect: () 
       {view?.source === 'none' && (
         <p className="muted ov-empty">
           <span className="grow">Noch kein Kalender verbunden.</span>
-          <button className="keep" onClick={onConnect}>
+          <button className="btn compact" onClick={onConnect}>
             Verbinden
           </button>
         </p>
@@ -341,7 +342,7 @@ function TodayEvents({ onOpen, onConnect }: { onOpen: () => void; onConnect: () 
               <ul className="ov-event-list">
                 {d.items.slice(0, 4).map((it) => (
                   <li key={`${it.event.id}-${it.time}`}>
-                    <span className="mono muted">{it.time}</span>
+                    <span className="num muted">{it.time}</span>
                     <span className="ellipsis" title={it.event.title}>
                       {it.event.title}
                     </span>
@@ -428,7 +429,7 @@ function StartList({ tasks, onOpenConnections, onFocusQuick, onShown }: { tasks:
           Erste Schritte
         </h2>
         <span className="muted">
-          <span className="mono">{done}</span> von <span className="mono">3</span> erledigt
+          <span className="num">{done}</span> von <span className="num">3</span> erledigt
         </span>
         <IconButton
           icon={X}
@@ -443,7 +444,7 @@ function StartList({ tasks, onOpenConnections, onFocusQuick, onShown }: { tasks:
         {steps.map((x, i) => (
           <li key={x.id} className={x.done ? 'done' : i === current ? 'now' : ''} aria-current={i === current ? 'step' : undefined}>
             <span className="start-num" aria-hidden="true">
-              {x.done ? <Check size={14} strokeWidth={2} /> : <span className="mono">{i + 1}</span>}
+              {x.done ? <Check size={14} strokeWidth={2} /> : <span className="num">{i + 1}</span>}
             </span>
             <span className="grow start-body">
               <span className="start-title">
@@ -457,7 +458,7 @@ function StartList({ tasks, onOpenConnections, onFocusQuick, onShown }: { tasks:
                 {x.action}
               </button>
             )}
-            {x.done && <span className="chip ok">erledigt</span>}
+
           </li>
         ))}
       </ol>

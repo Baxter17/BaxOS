@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { GitMerge, GitPullRequestDraft, X, type LucideIcon } from 'lucide-react'
+import { GitMerge, GitPullRequestDraft, type LucideIcon } from 'lucide-react'
 import type { ImplementOptions } from '../../shared/implementTypes'
-import { IconButton, InfoTip } from './ui'
+import { Dialog, InfoTip } from './ui'
 import './implement.css'
 
 /*
@@ -95,90 +95,88 @@ export function ImplementDialog({ elementIds, onClose, onStarted }: Props): Reac
   const names = opts?.elements.map((e) => e.name) ?? []
 
   return (
-    <div className="diff-backdrop" onClick={onClose}>
-      <form
-        className="panel debug-form im-dialog"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="im-title"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (!ready || !project || merge === null) return
-          start(project.id, merge, !decided || merge !== project.merge)
-        }}
-      >
-        <div className="diff-head flush">
-          <h2 id="im-title" className="grow">
-            Umsetzen
-          </h2>
-          <IconButton icon={X} label="Schließen" tip="Schließen (Esc)" onClick={onClose} />
-        </div>
-
-        {names.length > 0 && (
-          <div className="im-row">
-            <span className="field-label">{names.length === 1 ? 'Element' : 'Elemente'}</span>
-            <span className="im-value">{names.join(', ')}</span>
-          </div>
-        )}
-
-        {opts && opts.projects.length > 1 && (
-          <div className="im-row">
-            <span className="field-label">Projekt</span>
-            <div className="segment wrap" role="group" aria-label="Projekt">
-              {opts.projects.map((p, i) => (
-                <button key={p.id} ref={i === 0 ? first : undefined} type="button" aria-pressed={p.id === projectId} onClick={() => pickProject(p.id)}>
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-        {opts && opts.projects.length === 1 && project && (
-          <div className="im-row">
-            <span className="field-label">Projekt</span>
-            <span className="im-value">{project.name}</span>
-          </div>
-        )}
-
-        {project && (
-          <div className="im-row top">
-            <span className="field-label with-tip">
-              Am Ende
-              <InfoTip label="Hinweis zum Zusammenführen" text="Nie bei roten oder laufenden Prüfungen, bei Konflikt oder wenn das Repo eine Durchsicht verlangt. Änderbar unter Verbindungen beim Projekt." />
-            </span>
-            <div className="im-choices" role="radiogroup" aria-label="Was am Ende passiert">
-              <Choice on={merge === true} icon={GitMerge} title="Umsetzen und zusammenführen" sub={`in ${project.target}`} disabled={!!project.mergeBlocked} onPick={() => (setMerge(true), setError(''))} />
-              <Choice on={merge === false} icon={GitPullRequestDraft} title="Nur umsetzen" sub="Ich führe selbst zusammen" onPick={() => (setMerge(false), setError(''))} />
-            </div>
-          </div>
-        )}
-        {project?.mergeBlocked && <p className="muted im-hint">{project.mergeBlocked}</p>}
-        {merge === true && project && !project.mergeBlocked && (
-          <p className="notice im-warn" role="note">
-            <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
-            Nach bestandener Prüfung pusht BaxOS und führt selbst in {project.target} zusammen.
-          </p>
-        )}
-        {project && (!decided || merge !== project.merge) && merge !== null && <p className="muted im-hint">Gilt ab jetzt für {project.name}.</p>}
-
-        {(error || opts?.error) && (
-          <p className="error-text" role="alert">
-            {error || opts?.error}
-          </p>
-        )}
-        <div className="change-actions">
+    <Dialog
+      size="s"
+      className="im-dialog"
+      title="Umsetzen"
+      onClose={onClose}
+      initialFocus={first}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (!ready || !project || merge === null) return
+        start(project.id, merge, !decided || merge !== project.merge)
+      }}
+      foot={
+        <>
+          {(error || opts?.error) && (
+            <p className="error-text" role="alert">
+              {error || opts?.error}
+            </p>
+          )}
+          <button className="btn ghost" type="button" onClick={onClose}>
+            {opts?.error ? 'Schließen' : 'Abbrechen'}
+          </button>
           {!opts?.error && (
             <button className="btn primary" type="submit" disabled={!ready}>
               {sending ? 'Startet' : 'Umsetzung starten'}
             </button>
           )}
-          <button className="btn ghost" type="button" onClick={onClose}>
-            {opts?.error ? 'Schließen' : 'Abbrechen'}
-          </button>
+        </>
+      }
+    >
+      <div className="form-grid">
+        {names.length > 0 && (
+          <>
+            <span className="form-label">{names.length === 1 ? 'Element' : 'Elemente'}</span>
+            <span className="form-value im-value">{names.join(', ')}</span>
+          </>
+        )}
+
+        {opts && opts.projects.length > 1 && (
+          <>
+            <span className="form-label">Projekt</span>
+            <div className="form-value">
+              <div className="segment wrap" role="group" aria-label="Projekt">
+                {opts.projects.map((p, i) => (
+                  <button key={p.id} ref={i === 0 ? first : undefined} type="button" aria-pressed={p.id === projectId} onClick={() => pickProject(p.id)}>
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </>
+        )}
+        {opts && opts.projects.length === 1 && project && (
+          <>
+            <span className="form-label">Projekt</span>
+            <span className="form-value im-value">{project.name}</span>
+          </>
+        )}
+
+        {project && (
+          <>
+            <span className="form-label top">
+              Am Ende
+              <InfoTip label="Hinweis zum Zusammenführen" text="Nie bei roten oder laufenden Prüfungen, bei Konflikt oder wenn das Repo eine Durchsicht verlangt. Änderbar unter Verbindungen beim Projekt." />
+            </span>
+            <div className="form-value im-choices" role="radiogroup" aria-label="Was am Ende passiert">
+              <Choice on={merge === true} icon={GitMerge} title="Umsetzen und zusammenführen" sub={`in ${project.target}`} disabled={!!project.mergeBlocked} onPick={() => (setMerge(true), setError(''))} />
+              <Choice on={merge === false} icon={GitPullRequestDraft} title="Nur umsetzen" sub="Ich führe selbst zusammen" onPick={() => (setMerge(false), setError(''))} />
+            </div>
+          </>
+        )}
+      </div>
+      {project?.mergeBlocked && <p className="muted im-hint">{project.mergeBlocked}</p>}
+      {merge === true && project && !project.mergeBlocked && (
+        // Ein Hinweis mit Lampe; ob die Wahl ab jetzt gilt, steht im selben Satz.
+        <div className="statusline warn im-warn" role="note">
+          <span className="dot" aria-hidden="true" />
+          <span className="statusline-text">
+            Nach bestandener Prüfung pusht BaxOS und führt selbst in {project.target} zusammen.{(!decided || merge !== project.merge) && ` Gilt ab jetzt für ${project.name}.`}
+          </span>
         </div>
-      </form>
-    </div>
+      )}
+      {project && (!decided || merge !== project.merge) && merge === false && <p className="muted im-hint">Gilt ab jetzt für {project.name}.</p>}
+    </Dialog>
   )
 }

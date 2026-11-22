@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import type { AttentionItem, AttentionKind, TeamId } from '../../shared/types'
 import { explainLines } from './labels'
 import { kindTone } from './accent'
-import { PageHeader, teamColor, teamName } from './ui'
+import { Disclosure, PageHeader, teamColor, teamName } from './ui'
 
 export const KIND: Record<AttentionKind, string> = { rueckfrage: 'Rückfrage', eskalation: 'Entscheidung', budget: 'Budget', freigabe: 'Freigabe', fehler: 'Fehler', ergebnis: 'Ergebnis', neustart: 'Neustart' }
 const time = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -69,7 +69,7 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
         <span className={`dot tone-${tone}`} aria-hidden="true" />
         <h2 className="grow">{item.title}</h2>
         {(item.count ?? 1) > 1 && (
-          <span className="muted mono" aria-label={`${item.count} Mal aufgetreten`}>
+          <span className="muted num" aria-label={`${item.count} Mal aufgetreten`}>
             {item.count} Mal
           </span>
         )}
@@ -81,23 +81,25 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
         const d = item.kind === 'freigabe' ? { main: item.detail, details: '' } : explainLines(item.detail)
         return (
           <>
-            <p className={item.kind === 'freigabe' ? 'card-text full-detail' : 'card-text clamp'}>{d.main}</p>
+            {item.kind === 'freigabe' ? <FullDetail text={d.main} /> : <p className="card-text clamp">{d.main}</p>}
             {d.details && (
-              <details className="tech">
-                <summary>Details</summary>
-                <span className="mono">{d.details}</span>
-              </details>
+              <Disclosure small className="tech" summary="Details">
+                <div className="tech-body"><span className="code">{d.details}</span></div>
+              </Disclosure>
             )}
           </>
         )
       })()}
-      <div className="card-actions">
-        {item.actions.map((a) => (
-          <button key={a.id} className={lead && a.primary && a.id !== 'ok' ? 'btn primary' : 'btn'} disabled={!!pending} onClick={() => act(a.id)}>
-            {a.label}
-          </button>
-        ))}
-        <button className="btn ghost" onClick={() => onOpenTeam(item.team, item.chatId)}>
+      <div className="card-foot">
+        <div className="card-actions">
+          {item.actions.map((a) => (
+            <button key={a.id} className={lead && a.primary && a.id !== 'ok' ? 'btn primary' : 'btn'} disabled={!!pending} onClick={() => act(a.id)}>
+              {a.label}
+            </button>
+          ))}
+        </div>
+        <div className="card-meta">
+        <button className="btn ghost compact" onClick={() => onOpenTeam(item.team, item.chatId)}>
           {item.actions.some((a) => a.id.startsWith('team:')) ? (
             'Zum Chat'
           ) : (
@@ -107,8 +109,8 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
             </>
           )}
         </button>
-        <span className="grow" />
-        <span className="muted mono">{today ? clock.format(new Date(item.at)) : time.format(new Date(item.at))}</span>
+        <span className="muted num">{today ? clock.format(new Date(item.at)) : time.format(new Date(item.at))}</span>
+        </div>
       </div>
       {change !== null && (
         <form
@@ -162,13 +164,11 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId, chatId?: str
           const top = GROUPS.flatMap((x) => open.filter((i) => x.kinds.includes(i.kind)))[0]?.id
           if (!list.length) return null
           return (
-            <section key={g.id} aria-labelledby={`master-${g.id}`} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-3)' }}>
-              <div className="ov-head">
-                <h2 id={`master-${g.id}`} className="grow" style={{ fontSize: 14 }}>
-                  {g.title}
-                </h2>
-                <span className="count">{list.length}</span>
-              </div>
+            <section key={g.id} aria-labelledby={`master-${g.id}`} className="master-group">
+              <h2 id={`master-${g.id}`} className="group-title">
+                {g.title}
+                <span className="count lit">{list.length}</span>
+              </h2>
               {list.map((i) => (
                 <AttentionCard key={i.id} item={i} onOpenTeam={onOpenTeam} lead={i.id === top} />
               ))}
@@ -192,6 +192,69 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId, chatId?: str
           </section>
         )}
       </div>
+    </>
+  )
+}
+
+/** Kennungen von Canvas-Elementen (el-…) und Dateinamen im Text einer Freigabe. */
+const ELEMENT_ID = /\bel-[a-z0-9]{6,}\b/g
+const FILE_NAME = /\b[\w.-]+\.(?:dart|tsx?|jsx?|css|html|json|md|py|swift|kt)\b/g
+
+/** Ein Satz mit Dateinamen als Code. */
+function withCode(line: string): React.ReactNode {
+  const parts = line.split(FILE_NAME)
+  const names = line.match(FILE_NAME) ?? []
+  return parts.flatMap((p, i) => (i < names.length ? [p, <code key={i}>{names[i]}</code>] : [p]))
+}
+
+/**
+ * Text einer Freigabe in voller Länge. Eine Zeile, die auf „:“ endet, kündigt einen Befehl an: die Zeile danach
+ * steht als Code. Getippte Punkte („• …“) werden eine echte Liste, Kennungen von Elementen stehen unter „Details“.
+ */
+function FullDetail({ text }: { text: string }): React.JSX.Element {
+  const ids = [...new Set(text.match(ELEMENT_ID) ?? [])]
+  const clean = ids.length ? text.replace(/:?\s*(?:\bel-[a-z0-9]{6,}\b(?:,\s*|\s+und\s+)?)+(?=[.\s]|$)/g, '').replace(/\(\s*\)/g, '') : text
+  const lines = clean.split('\n')
+  const out: React.ReactNode[] = []
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]
+    if (/^\s*[•·-]\s+/.test(l)) {
+      const items: string[] = []
+      while (i < lines.length && /^\s*[•·-]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*[•·-]\s+/, ''))
+      i--
+      out.push(
+        <ul key={`l${i}`} className="detail-list">
+          {items.map((x, k) => (
+            <li key={k}>{withCode(x)}</li>
+          ))}
+        </ul>
+      )
+    } else if (i > 0 && lines[i - 1].trimEnd().endsWith(':') && l.trim() && !/^\s*[•·-]\s+/.test(lines[i - 1])) {
+      out.push(
+        <pre key={i} className="cmd-block">
+          <code>{l.trim()}</code>
+        </pre>
+      )
+    } else if (!l.trim() && i > 1 && lines[i - 2].trimEnd().endsWith(':') && lines[i - 1].trim()) {
+      // Die Leerzeile direkt nach einem Befehl trägt der Block selbst.
+    } else {
+      out.push(
+        <span key={i} className="line">
+          {l ? withCode(l) : '\u00a0'}
+        </span>
+      )
+    }
+  }
+  return (
+    <>
+      <div className="card-text full-detail">{out}</div>
+      {ids.length > 0 && (
+        <Disclosure small className="tech" summary="Details">
+          <div className="tech-body">
+            <span className="code">{ids.join(', ')}</span>
+          </div>
+        </Disclosure>
+      )}
     </>
   )
 }

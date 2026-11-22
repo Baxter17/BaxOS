@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleSlash, CircleX, F
 import { TEAMS, type Card, type SkillInfo, type Suggestion, type Task, type TeamDef } from '../../shared/types'
 import type { RoleModels } from '../../shared/uiTypes'
 import { connectorName, openItems, parseSummary, restingAgents, teamAgents, type AgentView, type OpenItem } from '../../shared/facts'
-import { STATUS_LABEL, Tip } from './ui'
+import { Disclosure, STATUS_LABEL, Tip } from './ui'
 import { budgetUse, taskSteps } from './labels'
 import { factsFocus } from './accent'
 import './facts.css'
@@ -45,6 +45,8 @@ function loadClosed(team: string): Set<SectionId> {
 
 const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: ImageIcon, url: Link2, text: FileText, artifact: FileText, video: ImageIcon, model: FileText }
 const STEP_ICON = { done: Check, failed: CircleX, stopped: CircleSlash, wait: Hourglass } as const
+/** Zustand rechts neben dem Schritt, wie im Ablauf der Umsetzung. */
+const STEP_STATE: Record<string, string> = { done: 'erledigt', now: 'läuft', wait: 'wartet', failed: 'gescheitert', stopped: 'beendet' }
 const SOURCE: Record<OpenItem['source'], string> = { ausfuehrung: 'Aus der Antwort', pruefung: 'Prüfung', kritik: 'Kritik', rueckfrage: 'Rückfrage', verbindung: 'Verbindung', wartet: 'Wartet auf dich' }
 const teamName = (id: string): string => TEAMS.find((t) => t.id === id)?.name ?? id
 const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board:|Verbindliche Skills für diese Aufgabe:|Bausteine der Marke \()/)[0]
@@ -100,12 +102,12 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
     return (
       <aside className="panel fk" aria-label={`Team ${team.name}`}>
         <div className="fk-head">
-          <h2>Team</h2>
+          <h2>{team.name}</h2>
           <span className="chip">in Ruhe</span>
         </div>
         {sec(
           'team',
-          'Team',
+          'Besetzung',
           <dl className="fk-pairs">
             <dt>Agenten</dt>
             <Tip text={restingAgents(models).map((a) => `${a.label}: ${a.model ?? 'Modell unbekannt'}`).join(' · ')}>
@@ -115,12 +117,12 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
             <dd>
               {own.length ? (
                 <Tip text={own.map((s) => s.name).join(', ')}>
-                  <button className="fk-link mono" onClick={() => void window.bax.openInApp({ kind: 'skills' })}>
+                  <button className="fk-link num" onClick={() => void window.bax.openInApp({ kind: 'skills' })}>
                     {own.length}
                   </button>
                 </Tip>
               ) : (
-                <span className="mono">0</span>
+                <span className="num">0</span>
               )}
             </dd>
             <dt>Dienste</dt>
@@ -161,47 +163,51 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
         'fortschritt',
         'Fortschritt',
         <>
-          <ol className="steps fk-steps">
+          <ol className="steps" aria-label="Ablauf der Aufgabe">
             {steps.map((st, i) => {
               const Icon = st.state in STEP_ICON ? STEP_ICON[st.state as keyof typeof STEP_ICON] : null
               const current = st.state === 'now' || st.state === 'wait' || st.state === 'failed' || st.state === 'stopped'
               return (
                 <li key={i} className={st.state} aria-current={current ? 'step' : undefined}>
-                  {Icon && st.state !== 'done' ? <Icon size={16} strokeWidth={1.5} aria-hidden="true" className="step-icon" /> : <span aria-hidden="true">{st.state === 'done' ? <Check size={12} strokeWidth={2} /> : i + 1}</span>}
+                  {Icon && st.state !== 'done' ? (
+                    <Icon size={16} strokeWidth={1.5} aria-hidden="true" className="step-icon" />
+                  ) : (
+                    <span className="step-mark" aria-hidden="true">
+                      {st.state === 'done' ? <Check size={12} strokeWidth={2} /> : i + 1}
+                    </span>
+                  )}
                   <div className="step-body">
                     {st.label}
-                    <small className="sr-only">{st.state === 'done' ? ', erledigt' : st.state === 'now' ? ', läuft' : st.state === 'open' ? ', offen' : ''}</small>
                     {st.note && <small className="step-note">{st.note}</small>}
                   </div>
+                  <span className="step-state">{STEP_STATE[st.state] ?? ''}</span>
                 </li>
               )
             })}
           </ol>
           <dl className="fk-pairs">
             <dt>Versuch</dt>
-            <dd className="mono">{Math.max(1, task.attempts)}</dd>
+            <dd className="num">{Math.max(1, task.attempts)}</dd>
             <dt>Budget</dt>
             <dd>
-              <span className="mono">{use.share} %</span>
+              <span className="num">{use.share} %</span>
               <div className="meter" role="img" aria-label={`${use.share} Prozent des Budgets verbraucht`}>
                 <div style={{ width: `${use.share}%`, background: use.share >= 80 ? 'var(--warn)' : 'var(--text-muted)' }} />
               </div>
             </dd>
           </dl>
           {!!task.plan?.kriterien.length && (
-            <details className="tech">
-              <summary>Geprüft wird ({task.plan.kriterien.length})</summary>
-              <ul className="fk-list">
+            <Disclosure small className="tech" summary={<>Geprüft wird ({task.plan.kriterien.length})</>}>
+              <div className="tech-body"><ul className="fk-list">
                 {task.plan.kriterien.map((k) => (
                   <li key={k}>{k}</li>
                 ))}
-              </ul>
-            </details>
+              </ul></div>
+            </Disclosure>
           )}
-          <details className="tech">
-            <summary>Details</summary>
-            <span className="mono">{[use.detail, task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')}</span>
-          </details>
+          <Disclosure small className="tech" summary="Details">
+            <div className="tech-body"><span className="code">{[use.detail, task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')}</span></div>
+          </Disclosure>
         </>
       )}
 
@@ -238,11 +244,11 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
             </ul>
           )}
           {changes}
-          {task.status === 'freigegeben' && !task.workflowId && !task.plan?.rueckfrage && <SaveFlow task={task} />}
         </>,
         task.outputs?.length || undefined,
         focus === 'result' ? 'accent' : undefined
       )}
+      {task.status === 'freigegeben' && !task.workflowId && !task.plan?.rueckfrage && <SaveFlow task={task} />}
 
       {sec(
         'offen',
@@ -277,7 +283,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
       {sec(
         'benutzt',
         'Benutzt',
-        <dl className="fk-pairs">
+        <dl className="fk-pairs stack">
           <dt>Skills</dt>
           <dd>
             {usedSkills.length === 0
@@ -355,8 +361,9 @@ function Section({ team, id, title, count, tone, countTone, open, onToggle, chil
       <h3 id={`${bodyId}-h`}>
         <button className="fk-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
           <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-chev" />
-          <span className="grow">{title}</span>
-          {count !== undefined && <span className={countTone ? `fk-count mono ${countTone}` : 'fk-count mono'}>{count}</span>}
+          <span className="fk-title">{title}</span>
+          {count !== undefined && <span className={`count ${countTone === 'warn' ? 'open' : countTone === 'accent' ? 'lit' : 'quiet'}`}>{count}</span>}
+          <span className="grow" />
         </button>
       </h3>
       <div id={bodyId} className="fk-body" hidden={!open}>
@@ -386,10 +393,9 @@ function Agents({ list, live }: { list: AgentView[]; live: boolean }): React.JSX
           </Tip>
         ))}
       </ul>
-      <details className="tech">
-        <summary>Details</summary>
-        <span className="mono">{list.filter((a) => a.model).map((a) => `${a.label}${a.angle ? ` (${a.angle})` : ''}: ${a.model}${a.runs ? `, ${a.runs}×, ${a.share} %` : ''}`).join(' · ')}</span>
-      </details>
+      <Disclosure small className="tech" summary="Details">
+        <div className="tech-body"><span className="code">{list.filter((a) => a.model).map((a) => `${a.label}${a.angle ? ` (${a.angle})` : ''}: ${a.model}${a.runs ? `, ${a.runs}×, ${a.share} %` : ''}`).join(' · ')}</span></div>
+      </Disclosure>
     </>
   )
 }
@@ -438,13 +444,21 @@ function SaveFlow({ task }: { task: Task }): React.JSX.Element {
       className="save-flow"
       onSubmit={(e) => {
         e.preventDefault()
+        if (!name.trim() || saved.startsWith('Als')) return
         void window.bax.saveWorkflow(task.team, name, task.id).then((w) => setSaved(w ? `Als Workflow „${w.name}“ gespeichert` : 'Speichern nicht möglich. Gib einen anderen Namen ein.'))
       }}
     >
-      <input aria-label="Name des Workflows" placeholder="Name des Workflows" value={name} onChange={(e) => setName(e.target.value)} />
-      <button className="btn" type="submit" disabled={!name.trim() || saved.startsWith('Als')}>
-        Als Workflow speichern
-      </button>
+      <label className="save-flow-label" htmlFor={`flow-name-${task.id}`}>
+        Als Workflow wiederverwenden
+      </label>
+      <div className="save-flow-row">
+        <input id={`flow-name-${task.id}`} placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
+        {name.trim() && !saved.startsWith('Als') && (
+          <button className="btn compact" type="submit">
+            Speichern
+          </button>
+        )}
+      </div>
       {saved && (
         <span className="muted" role="status">
           {saved}

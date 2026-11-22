@@ -36,6 +36,8 @@ const loadNavOpen = (): Set<string> => {
 }
 
 const isArea = (s: string): s is Area => s in AREA_LABEL
+/** Listenansichten: Kopf und Inhalt teilen sich eine Spalte mit der globalen Leiste (system.css, „Gerüst“). */
+const PAGES = new Set<Screen['kind']>(['overview', 'master', 'termine', 'chats', 'skills', 'connections'])
 const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
 
 export function App(): React.JSX.Element {
@@ -220,15 +222,17 @@ export function App(): React.JSX.Element {
     <div className="app">
       <nav className={window.bax.platform === 'darwin' ? 'nav mac' : 'nav'} aria-label="Hauptnavigation" hidden={navHidden}>
         <Identity onConnections={() => setScreen({ kind: 'connections' })} onHide={() => setNavHidden(true)} />
+        <div className="nav-top">
+          <button className="nav-item" onClick={() => setPalette(true)} aria-keyshortcuts={window.bax.platform === 'darwin' ? 'Meta+K' : 'Control+K'}>
+            <span className="nav-icon" aria-hidden="true">
+              <Search size={16} strokeWidth={1.5} />
+            </span>
+            <span className="grow">Suchen</span>
+            <span className="nav-key">{mod}K</span>
+          </button>
+        </div>
         <div className="nav-scroll">
           <div className="nav-group">
-            <button className="nav-item" onClick={() => setPalette(true)} aria-keyshortcuts={window.bax.platform === 'darwin' ? 'Meta+K' : 'Control+K'}>
-              <span className="nav-icon" aria-hidden="true">
-                <Search size={16} strokeWidth={1.5} />
-              </span>
-              <span className="grow">Suchen</span>
-              <span className="nav-key">{mod}K</span>
-            </button>
             {item('overview', 'Übersicht', Gauge)}
             {item('master', 'Master', Bell, open)}
             {masterChats.length > 0 && (
@@ -306,14 +310,14 @@ export function App(): React.JSX.Element {
         <div className="nav-foot">
           <Tip text={usage ? `${fmt.format(usage.runs)} Modell-Läufe, ${fmt.format(usage.cacheReadTokens)} Token aus dem Cache. Klick öffnet die Übersicht.` : 'Klick öffnet die Übersicht.'}>
             <button className="usage" onClick={() => setScreen({ kind: 'overview' })}>
-              <span className="mono">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</span>
+              <span className="usage-num">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</span>
               <span>Token heute</span>
             </button>
           </Tip>
         </div>
       </nav>
-      <main className="main">
-        <TopBar newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
+      <main className={PAGES.has(screen.kind) ? 'main page' : 'main'}>
+        <TopBar calm={screen.kind === 'overview'} newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
         {screen.kind === 'chat' && (shownTeam || shown) && <Chat key={shown?.id ?? `neu-${shownTeam?.id}`} team={shownTeam} chat={shown} busy={!!(shownTeam && busy[shownTeam.id])} onSend={markBusy} onOpenConnections={openConnections} />}
         {screen.kind === 'chats' && <ChatsScreen team={TEAMS.find((t) => t.id === screen.team)!} chats={chats} onOpen={openChat} onNew={() => setNewChat(true)} />}
         {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { placeTip, TIP_GAP, TIP_MARGIN } from '../src/renderer/src/tooltip'
+import { placePop, placeTip, TIP_GAP, TIP_MARGIN } from '../src/renderer/src/tooltip'
 
 const view = { width: 900, height: 600 }
 const tip = { width: 200, height: 40 }
@@ -48,5 +48,29 @@ describe('Tooltip-Platzierung', () => {
     const p = placeTip({ left: 100.4, top: 300.7, width: 33.3, height: 20.2 }, { width: 101.1, height: 37.7 }, view)
     expect(Number.isInteger(p.left)).toBe(true)
     expect(Number.isInteger(p.top)).toBe(true)
+  })
+})
+
+describe('Aufklappfeld-Platzierung', () => {
+  const view = { width: 900, height: 600 }
+  const box = (left: number, top: number, width = 160, height = 32) => ({ left, top, width, height })
+  it('steht unter dem Auslöser, linksbündig', () => {
+    const p = placePop(box(100, 100), { width: 200, height: 160 }, view)
+    expect(p).toMatchObject({ side: 'bottom', left: 100, top: 136 })
+  })
+  it('kippt nach oben, wenn unten kein Platz ist', () => {
+    const p = placePop(box(100, 520), { width: 200, height: 160 }, view)
+    expect(p.side).toBe('top')
+    expect(p.top).toBe(520 - 4 - 160)
+  })
+  it('bleibt im Fenster und rollt innen, wenn es nirgends ganz passt', () => {
+    const p = placePop(box(100, 280), { width: 200, height: 900 }, view)
+    expect(p.top).toBeGreaterThanOrEqual(8)
+    expect(p.top + Math.min(900, p.maxHeight)).toBeLessThanOrEqual(600 - 8)
+  })
+  it('wird an den rechten Rand geklemmt und ist mindestens so breit wie der Auslöser', () => {
+    const p = placePop(box(800, 100, 90), { width: 240, height: 100 }, view)
+    expect(p.left).toBe(900 - 8 - 240)
+    expect(placePop(box(10, 100, 300), { width: 120, height: 100 }, view).left).toBe(10)
   })
 })

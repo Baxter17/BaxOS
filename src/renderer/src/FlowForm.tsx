@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { X } from 'lucide-react'
-import { IconButton, InfoTip } from './ui'
+import { Dialog, InfoTip } from './ui'
 import { MAIN_PLACEHOLDER, placeholderLabel, placeholdersOf } from '../../shared/placeholders'
 import type { Workflow } from '../../shared/types'
 
@@ -23,50 +22,43 @@ export function FlowForm({ flow, initial, onSubmit, onClose }: { flow: Workflow;
     ;(empty ?? first.current)?.focus()
   }, [])
   return (
-    <div className="diff-backdrop" onClick={onClose}>
-      <form
-        className="panel debug-form flow-form"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="flow-title"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
-        onSubmit={(e) => {
-          e.preventDefault()
-          if (sending) return
-          setSending(true)
-          void onSubmit(values)
-            .then(setError, () => setError('Der Workflow konnte nicht gestartet werden.'))
-            .finally(() => setSending(false))
-        }}
-      >
-        <div className="diff-head flush">
-          <h2 id="flow-title" className="grow with-tip">
-            Workflow „{flow.name}“ starten
-            <InfoTip label="Hinweis zu leeren Feldern" text="Leere Felder füllt das Team selbst sinnvoll." />
-          </h2>
-          <IconButton icon={X} label="Schließen" tip="Schließen (Esc)" onClick={onClose} />
-        </div>
-        {fields.map((f, i) => (
-          <label key={f}>
-            {placeholderLabel(f)}
-            <input ref={i === 0 ? first : undefined} data-empty={!values[f]} value={values[f] ?? ''} onChange={(e) => setValues({ ...values, [f]: e.target.value })} />
-          </label>
-        ))}
-        {error && (
-          <p className="error-text" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="change-actions">
-          <button className="btn primary" type="submit" disabled={sending}>
-            {sending ? 'Startet' : 'Starten'}
-          </button>
+    <Dialog
+      size="s"
+      className="flow-form"
+      title={`Workflow „${flow.name}“ starten`}
+      titleExtra={<InfoTip label="Hinweis zu leeren Feldern" text="Leere Felder füllt das Team selbst sinnvoll." />}
+      onClose={onClose}
+      initialFocus={first}
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (sending) return
+        setSending(true)
+        void onSubmit(values)
+          .then(setError, () => setError('Der Workflow konnte nicht gestartet werden.'))
+          .finally(() => setSending(false))
+      }}
+      foot={
+        <>
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
           <button className="btn ghost" type="button" onClick={onClose}>
             Abbrechen
           </button>
-        </div>
-      </form>
-    </div>
+          <button className="btn primary" type="submit" disabled={sending}>
+            {sending ? 'Startet' : 'Starten'}
+          </button>
+        </>
+      }
+    >
+      {fields.map((f, i) => (
+        <label key={f} className="field">
+          {placeholderLabel(f)}
+          <input ref={i === 0 ? first : undefined} data-empty={!values[f]} value={values[f] ?? ''} onChange={(e) => setValues({ ...values, [f]: e.target.value })} />
+        </label>
+      ))}
+    </Dialog>
   )
 }

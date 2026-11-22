@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, Controls, NodeResizer, ReactFlow, type Node, type NodeChangeset, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { MessageSquarePlus, MousePointer2, Plus, Redo2, Undo2 } from 'lucide-react'
+import { MessageSquarePlus, MousePointer2, Palette, Plus, Redo2, Undo2 } from 'lucide-react'
 import type { Card, TeamId } from '../../shared/types'
 import { STATE_LABEL, type CanvasElement, type CanvasState, type DesignSystemView, type ElementPatch, type ElementSummary } from '../../shared/canvasTypes'
 import { offSystem, tokenCss } from '../../shared/designCheck'
@@ -10,7 +10,7 @@ import { ElementFrame, type FrameMode } from './canvas/Frame'
 import { TEMPLATES } from './canvas/edit'
 import { CanvasPanel } from './CanvasPanel'
 import { DesignSystemPage } from './DesignSystem'
-import { IconButton, InfoTip } from './ui'
+import { IconButton, InfoTip, MenuButton, Select } from './ui'
 import './canvas.css'
 
 /** Höhe des Kopfs über jedem Element. */
@@ -67,7 +67,7 @@ function ElementNode({ data, selected }: NodeProps<Node<NodeData>>): React.JSX.E
             {data.off} außerhalb
           </span>
         )}
-        {e.pins.filter((x) => !x.done).length > 0 && <span className="cv-pins-count mono">{e.pins.filter((x) => !x.done).length} Notiz</span>}
+        {e.pins.filter((x) => !x.done).length > 0 && <span className="cv-pins-count num">{e.pins.filter((x) => !x.done).length} Notiz</span>}
         <StateMark state={e.state} />
       </div>
       <div className="cv-body" style={{ width: v.w, height: v.h }}>
@@ -312,55 +312,51 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
 
   return (
     <div className="cv">
-      <div className="cv-bar" role="toolbar" aria-label="Canvas">
-        <select aria-label="Canvas-Seite" value={pageId} onChange={(e) => setPageId(e.target.value)} disabled={showSystem}>
-          {st?.pages.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <IconButton icon={Plus} label="Neue Seite" onClick={() => void addPage()} disabled={showSystem} />
-        <select aria-label="Neues Element" value="" onChange={(e) => void addElement(e.target.value)} disabled={showSystem}>
-          <option value="">Neues Element</option>
-          {TEMPLATES.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.label}
-            </option>
-          ))}
-        </select>
-        {!showSystem && (
-          <div className="segment" role="group" aria-label="Werkzeug">
-            <button aria-pressed={mode === 'edit'} aria-label="Anpassen" onClick={() => setMode('edit')}>
-              <MousePointer2 size={14} strokeWidth={1.5} aria-hidden="true" />
-              <span className="cv-seg-label">Anpassen</span>
-            </button>
-            <button aria-pressed={mode === 'pin'} aria-label="Notiz anheften" onClick={() => setMode('pin')}>
-              <MessageSquarePlus size={14} strokeWidth={1.5} aria-hidden="true" />
-              <span className="cv-seg-label">Notiz anheften</span>
-            </button>
-          </div>
-        )}
-        <IconButton icon={Undo2} label="Rückgängig" onClick={() => void step(undo, redo, true)} disabled={!undo.current.length || showSystem} />
-        <IconButton icon={Redo2} label="Wiederholen" onClick={() => void step(redo, undo, false)} disabled={!redo.current.length || showSystem} />
-        <InfoTip label="So geht der Canvas" text="Ein Klick wählt ein Element, ein zweiter Klick wählt einen Teil darin zum Anpassen. Ziehen am Kopf verschiebt, die Ecken ändern die Größe. Pfeiltasten verschieben, Enter öffnet das Seitenfeld." />
+      <div className="cv-bar view-bar" aria-label="Canvas">
+        <div className="group">
+          <Select label="Canvas-Seite" value={pageId} onChange={setPageId} disabled={showSystem} className="cv-page-select" options={(st?.pages ?? []).map((p) => ({ value: p.id, label: p.name }))} />
+          <IconButton icon={Plus} label="Neue Seite" onClick={() => void addPage()} disabled={showSystem} />
+        </div>
+        <div className="group">
+          <MenuButton text="Neues Element" label="Neues Element" icon={Plus} disabled={showSystem} items={TEMPLATES.map((t) => ({ id: t.id, label: t.label }))} onSelect={(id) => void addElement(id)} />
+          {!showSystem && (
+            <div className="segment" role="group" aria-label="Werkzeug">
+              <button aria-pressed={mode === 'edit'} aria-label="Anpassen" onClick={() => setMode('edit')}>
+                <MousePointer2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span className="cv-seg-label">Anpassen</span>
+              </button>
+              <button aria-pressed={mode === 'pin'} aria-label="Notiz anheften" onClick={() => setMode('pin')}>
+                <MessageSquarePlus size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span className="cv-seg-label">Notiz anheften</span>
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="group">
+          <IconButton icon={Undo2} label="Rückgängig" onClick={() => void step(undo, redo, true)} disabled={!undo.current.length || showSystem} />
+          <IconButton icon={Redo2} label="Wiederholen" onClick={() => void step(redo, undo, false)} disabled={!redo.current.length || showSystem} />
+          <InfoTip label="So geht der Canvas" text="Ein Klick wählt ein Element, ein zweiter Klick wählt einen Teil darin zum Anpassen. Ziehen am Kopf verschiebt, die Ecken ändern die Größe. Pfeiltasten verschieben, Enter öffnet das Seitenfeld." />
+        </div>
         <span className="grow" />
         <button
           className="btn"
+          aria-label="Design-System"
           aria-pressed={showSystem}
           onClick={() => {
             if (!showSystem) void window.bax.designSystems().then(setSystems)
             setShowSystem((x) => !x)
           }}
         >
-          Design-System
+          <Palette size={16} strokeWidth={1.5} aria-hidden="true" />
+          <span className="btn-text">Design-System</span>
         </button>
       </div>
       {(hint || blocked > 0) && (
-        <p className="cv-hint muted" role="status">
-          {hint}
-          {blocked > 0 && <span className="cv-blocked"> {blocked} Ladeversuch(e) im Element abgewiesen</span>}
-        </p>
+        <div className={blocked > 0 ? 'statusline warn cv-hint' : 'cv-hint muted'} role="status">
+          {blocked > 0 && <span className="dot" aria-hidden="true" />}
+          <span className="statusline-text">{[blocked > 0 ? `${blocked === 1 ? 'Ein Ladeversuch' : `${blocked} Ladeversuche`} im Element abgewiesen.` : '', hint].filter(Boolean).join(' ')}</span>
+          {blocked > 0 && <InfoTip label="Hinweis zu abgewiesenen Ladeversuchen" side="bottom" text="Das Element wollte Inhalte oder Skripte von außen laden. Der Canvas lässt das nicht zu, damit nichts dein System erreicht." />}
+        </div>
       )}
       {showSystem ? (
         <DesignSystemPage systems={systems} elements={st?.elements ?? []} onOpenElement={(id) => {

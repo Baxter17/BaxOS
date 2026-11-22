@@ -18,6 +18,13 @@
   /* Haarlinien: Textfarbe mit geringer Deckkraft */
   --border: rgba(242, 242, 243, 0.08);
   --border-strong: rgba(242, 242, 243, 0.16);
+  /* Haarlinie beim Überfahren und um ein Feld mit Fokus in einer Karte */
+  --border-hover: rgba(242, 242, 243, 0.28);
+  --border-focus-soft: rgba(242, 242, 243, 0.32);
+  /* Überfahren auf einem Schimmer oder einer Fläche, die schon --surface-raised ist */
+  --hover: rgba(242, 242, 243, 0.06);
+  /* Textauswahl im Eingabefeld */
+  --selection: rgba(242, 242, 243, 0.2);
 
   /* Drei Textrollen */
   --text: #f2f2f3;
@@ -41,6 +48,13 @@
   --accent-line: rgba(255, 70, 150, 0.36);
   /* Pinke Schrift und Marken auf Schimmer: eine Stufe heller, damit sie auch über --surface-raised 4,5:1 halten */
   --accent-text: #ff6aab;
+  /* Neutraler Knopf auf einem Schimmer: dunkle Ebene, damit er sich vom Schimmer abhebt */
+  --btn-on-shimmer: rgba(17, 17, 19, 0.32);
+  /* Abdeckung über Bildern (Marken, Schließen-Knöpfe, Bildtitel) und hinter Fenstern */
+  --scrim: rgba(17, 17, 19, 0.78);
+  --backdrop: rgba(8, 8, 10, 0.6);
+  /* Weicher neutraler Schatten nur für schwebende Flächen (Menüs, Fenster) */
+  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.36);
 
   /* Bedeutungsfarben als Lampe, Text, Schimmer oder kleine Zählermarke, nie als große gefüllte Fläche */
   --ok: #8fe0b0;
@@ -64,6 +78,8 @@
   --team-baxos: #b8bfcc;
 
   /* 4-Pixel-Raster */
+  /* Haarabstand: nur zwischen Zeilen einer Liste (Navigation, Menüs) und für optische Korrekturen an Symbolen */
+  --space-0: 2px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -82,7 +98,20 @@
   /* Pillenform nur für Zeilen der Seitenleiste und Chips in der Leiste des Eingabefelds */
   --radius-pill: 999px;
 
+  /* Bedienelemente: normal 32, kompakt 28 (Leisten, Karten in der rechten Leiste, Prüfer-Raster) */
   --control: 32px;
+  --control-s: 28px;
+  /* Schriftskala: 11 Beschriftung und Meta, 12 Zweittext, 13 Text, 15 Abschnitts- und Fenstertitel, 20 Seitentitel,
+     24 nur für die Kennzahl „Token heute“. 14 nur in Seitenleiste und Eingabefeld. */
+  --text-11: 11px;
+  --text-12: 12px;
+  --text-13: 13px;
+  --text-14: 14px;
+  --text-15: 15px;
+  --text-20: 20px;
+  --text-24: 24px;
+  /* Gemeinsame Höchstbreite von Kopfzeile und Inhalt der Listenansichten; breiter wird mittig gesetzt */
+  --page-max: 1040px;
   --nav-width: 248px;
   --nav-row: 36px;
   /* Abstand der freistehenden Seitenleiste zum Fensterrand */
@@ -91,5 +120,6 @@
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 120ms;
+  --slow: 160ms;
   --menu: 180ms;
 }

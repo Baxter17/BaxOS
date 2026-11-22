@@ -3,7 +3,7 @@ import { ChevronDown } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
-import { InfoTip, PageHeader, Tip } from './ui'
+import { Disclosure, InfoTip, PageHeader, Tip } from './ui'
 import { ImplementSettings } from './ImplementSettings'
 
 type GroupId = 'noetig' | 'empfohlen' | 'optional'
@@ -142,7 +142,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
                 <span className="dot" aria-hidden="true" style={{ background: g === 'noetig' && !full ? 'var(--warn)' : full ? 'var(--ok)' : 'var(--text-muted)' }} />
                 <span className="conn-sum-name">{GROUP_LABEL[g]}</span>
                 <span className="muted">
-                  <span className="mono">{done}</span> von <span className="mono">{all}</span> {g === 'noetig' && !full ? 'erledigt, fehlt noch' : 'bereit'}
+                  <span className="num">{done}</span> von <span className="num">{all}</span> {g === 'noetig' && !full ? 'erledigt, fehlt noch' : 'bereit'}
                 </span>
               </button>
             )
@@ -194,7 +194,7 @@ function GroupHead({ id, count }: { id: GroupId; count: [number, number] }): Rea
     <div className="conn-group" id={`conn-${id}`}>
       <h2>{GROUP_LABEL[id]}</h2>
       <span className="muted">
-        <span className="mono">{count[0]}</span> von <span className="mono">{count[1]}</span> bereit
+        <span className="num">{count[0]}</span> von <span className="num">{count[1]}</span> bereit
       </span>
     </div>
   )
@@ -271,8 +271,7 @@ function ClaudeCard({ health, checking, onRecheck }: { health: HealthReport | nu
       {state !== 'ok' && (
         <>
           <div className="card-actions">{recheckBtn}</div>
-          <details className="guide">
-            <summary>Lieber im Terminal anmelden</summary>
+          <Disclosure className="guide" summary="Lieber im Terminal anmelden">
             <ol>
               {LOGIN_STEPS.map(([t, d]) => (
                 <li key={t}>
@@ -283,7 +282,7 @@ function ClaudeCard({ health, checking, onRecheck }: { health: HealthReport | nu
             </ol>
             <div className="secret">
               <span className="field-label">Befehl</span>
-              <code className="cmd-line mono">{LOGIN_CMD}</code>
+              <code className="cmd-line">{LOGIN_CMD}</code>
               <button
                 className="btn"
                 onClick={() =>
@@ -296,7 +295,7 @@ function ClaudeCard({ health, checking, onRecheck }: { health: HealthReport | nu
                 {copied ? 'Kopiert' : 'Kopieren'}
               </button>
             </div>
-          </details>
+          </Disclosure>
         </>
       )}
     </ConnRow>
@@ -765,8 +764,7 @@ function GoogleCalendar(): React.JSX.Element {
           </>
         )}
       </div>
-      <details className="guide">
-        <summary>Schritt für Schritt einrichten</summary>
+      <Disclosure className="guide" summary="Schritt für Schritt einrichten">
         <ol>
           {GUIDE.map(([t, d]) => (
             <li key={t}>
@@ -775,7 +773,7 @@ function GoogleCalendar(): React.JSX.Element {
             </li>
           ))}
         </ol>
-      </details>
+      </Disclosure>
     </ConnRow>
   )
 }
@@ -844,7 +842,7 @@ function ImageSettings({ img, ready, onChange, onJump }: { img: ImageStatus; rea
       state={
         <>
           <span className="muted">
-            heute <span className="mono">{img.usedToday}</span> von <span className="mono">{img.dailyLimit}</span>
+            heute <span className="num">{img.usedToday}</span> von <span className="num">{img.dailyLimit}</span>
           </span>
           <span className={ready ? 'chip ok' : 'chip state-wartet'}>{ready ? IMAGE_PROVIDERS[img.provider] : 'nicht bereit'}</span>
         </>
@@ -896,10 +894,10 @@ function ImageSettings({ img, ready, onChange, onJump }: { img: ImageStatus; rea
             <span className="grow">
               {IMAGE_PROVIDERS[id]} braucht die Chrome-Erweiterung und das {id === 'chatgpt-browser' ? 'ChatGPT' : 'Gemini'}-Konto.
             </span>
-            <button className="keep" onClick={() => onJump('chrome')}>
+            <button className="btn compact" onClick={() => onJump('chrome')}>
               Chrome-Erweiterung
             </button>
-            <button className="keep" onClick={() => onJump('konten')}>
+            <button className="btn compact" onClick={() => onJump('konten')}>
               Konten
             </button>
           </p>

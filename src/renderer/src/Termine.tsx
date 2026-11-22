@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { agenda, dayOf, shiftDay, timeOf, type AgendaDay } from '../../shared/agenda'
 import type { CalEvent, CalendarView, EventInput } from '../../shared/types'
+import { Plus, RotateCw } from 'lucide-react'
 import { InfoTip, PageHeader } from './ui'
 
 const DAYS = 14
@@ -71,16 +72,24 @@ export function Termine({ onOpenConnections }: { onOpenConnections: () => void }
 
   return (
     <>
-      <PageHeader crumb="Werkzeuge / Termine" title="Termine">
-        <button className="btn ghost" onClick={() => reload(true)}>
-          Neu laden
-        </button>
-        {editable && (
-          <button className="btn primary" onClick={() => setForm({ input: empty(today) })} disabled={!!form}>
-            Neuer Termin
-          </button>
-        )}
-      </PageHeader>
+      <PageHeader
+        crumb="Werkzeuge / Termine"
+        title="Termine"
+        bar={
+          <>
+            {editable && (
+              <button className="btn primary" onClick={() => setForm({ input: empty(today) })} disabled={!!form}>
+                <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                Neuer Termin
+              </button>
+            )}
+            <button className="btn ghost" onClick={() => reload(true)}>
+              <RotateCw size={16} strokeWidth={1.5} aria-hidden="true" />
+              Neu laden
+            </button>
+          </>
+        }
+      />
       <div className="scroll">
         <div className="agenda">
           {!view && (
@@ -100,7 +109,7 @@ export function Termine({ onOpenConnections }: { onOpenConnections: () => void }
             <p className="muted ov-empty">
               Nur lesen{view.at ? `, Stand ${timeOf(Date.parse(view.at))} Uhr` : ''}
               <InfoTip label="Hinweis zum Lesen" text="Über die iCal-Adresse kann BaxOS nur lesen. Zum Anlegen und Ändern melde dich unter Verbindungen mit Google an." />
-              <button className="keep" onClick={onOpenConnections}>
+              <button className="btn compact" onClick={onOpenConnections}>
                 Mit Google verbinden
               </button>
             </p>
@@ -124,29 +133,29 @@ export function Termine({ onOpenConnections }: { onOpenConnections: () => void }
                     <ul className="events">
                       {d.items.map((it) => (
                         <li key={`${it.event.id}-${it.time}`} className="event">
-                          <span className="event-time mono">{it.time}</span>
+                          <span className="event-time num">{it.time}</span>
                           <span className="event-body">
                             <span className="event-title">{it.event.title}</span>
                             {it.event.location && <span className="muted event-loc">{it.event.location}</span>}
                           </span>
                           {it.event.editable && editable && (
-                            <span className="event-actions">
+                            <span className={confirm === it.event.id ? 'event-actions' : 'event-actions row-tools'}>
                               {confirm === it.event.id ? (
                                 <>
                                   <span className="muted">Wirklich löschen?</span>
-                                  <button className="btn danger" onClick={() => remove(it.event.id)}>
+                                  <button className="btn danger compact" onClick={() => remove(it.event.id)}>
                                     Löschen
                                   </button>
-                                  <button className="btn ghost" onClick={() => setConfirm('')}>
+                                  <button className="btn ghost compact" onClick={() => setConfirm('')}>
                                     Abbrechen
                                   </button>
                                 </>
                               ) : (
                                 <>
-                                  <button className="btn ghost" onClick={() => setForm({ id: it.event.id, input: inputOf(it.event) })}>
+                                  <button className="btn ghost compact" onClick={() => setForm({ id: it.event.id, input: inputOf(it.event) })}>
                                     Bearbeiten
                                   </button>
-                                  <button className="btn ghost" onClick={() => setConfirm(it.event.id)}>
+                                  <button className="btn ghost compact" onClick={() => setConfirm(it.event.id)}>
                                     Löschen
                                   </button>
                                 </>

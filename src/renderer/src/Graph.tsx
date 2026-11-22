@@ -190,7 +190,7 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
 
       {!empty && (
         <div className="gx-toolbar">
-          <div className="gx-segment" role="group" aria-label="Layout">
+          <div className="segment gx-seg" role="group" aria-label="Layout">
             <button aria-pressed={settings.layout === 'netz'} onClick={() => set({ layout: 'netz' })}>
               Netz
             </button>

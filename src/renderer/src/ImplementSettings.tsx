@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ImplementSettingsPatch, ImplementSettingsView } from '../../shared/implementTypes'
-import { InfoTip } from './ui'
+import { Pencil } from 'lucide-react'
+import { AutoTextarea, InfoTip } from './ui'
 import './implement.css'
 
 /*
@@ -62,7 +63,7 @@ export function ImplementSettings({ projectId, name }: { projectId: string; name
         <label htmlFor={`im-target-${projectId}`}>Zielzweig</label>
         <input
           id={`im-target-${projectId}`}
-          className="mono im-target"
+          className="code im-target"
           value={target}
           placeholder={v.defaultBranch}
           spellCheck={false}
@@ -78,17 +79,17 @@ export function ImplementSettings({ projectId, name }: { projectId: string; name
         </span>
         {editing ? (
           <div className="im-edit">
-            <textarea className="mono" aria-label={`Prüfbefehle für ${name}`} rows={Math.max(3, lines.split('\n').length + 1)} value={lines} onChange={(e) => (setLines(e.target.value), setError(''))} spellCheck={false} />
+            <AutoTextarea className="code" aria-label={`Prüfbefehle für ${name}`} rows={3} value={lines} onChange={(e) => (setLines(e.target.value), setError(''))} spellCheck={false} />
             <div className="change-actions">
-              <button type="button" className="btn" onClick={() => save({ checks: lines }, () => setEditing(false))}>
+              <button type="button" className="btn compact" onClick={() => save({ checks: lines }, () => setEditing(false))}>
                 Speichern
               </button>
               {v.custom && (
-                <button type="button" className="btn ghost" onClick={() => save({ checks: null }, () => setEditing(false))}>
+                <button type="button" className="btn ghost compact" onClick={() => save({ checks: null }, () => setEditing(false))}>
                   Erkannte nehmen
                 </button>
               )}
-              <button type="button" className="btn ghost" onClick={() => (setEditing(false), setError(''))}>
+              <button type="button" className="btn ghost compact" onClick={() => (setEditing(false), setError(''))}>
                 Abbrechen
               </button>
             </div>
@@ -99,15 +100,16 @@ export function ImplementSettings({ projectId, name }: { projectId: string; name
               <ul className="allowed-list" aria-label={`Prüfbefehle für ${name}`}>
                 {v.checks.map((c) => (
                   <li key={c}>
-                    <code className="mono">{c}</code>
+                    <code>{c}</code>
                   </li>
                 ))}
               </ul>
             ) : (
               <p className="im-none">Keine erkannt. Ohne Prüfbefehle führt BaxOS nicht selbst zusammen.</p>
             )}
-            <span className="muted im-source">{v.custom ? 'von dir' : 'erkannt'}</span>
-            <button type="button" className="btn ghost" onClick={() => (setLines(v.checks.join('\n')), setEditing(true))}>
+            <span className="chip im-source">{v.custom ? 'von dir' : 'im Projekt erkannt'}</span>
+            <button type="button" className="btn ghost compact" onClick={() => (setLines(v.checks.join('\n')), setEditing(true))}>
+              <Pencil size={16} strokeWidth={1.5} aria-hidden="true" />
               Ändern
             </button>
           </div>

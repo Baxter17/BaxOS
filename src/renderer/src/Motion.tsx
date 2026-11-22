@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { addEdge, Background, Controls, Handle, Position, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Layers, Plus } from 'lucide-react'
+import { Layers, Pencil, Play, Plus, Save } from 'lucide-react'
 import { BLOCK_KINDS, TEAMS, type Block, type Card, type ConnectorInfo, type MotionBoard, type MotionNode, type TeamId } from '../../shared/types'
 import { BLOCK_LABEL } from '../../shared/boardShared'
-import { Menu, PageHeader, teamName } from './ui'
+import { AutoTextarea, IconButton, MenuButton, PageHeader, Select, teamName } from './ui'
 import { Thumb } from './boardMedia'
 import './board.css'
 
@@ -24,22 +24,12 @@ function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
       </span>
       {k === 'baustein' && <BlockNode data={data} />}
       {k === 'referenz' && (
-        <select className="nodrag" aria-label="Karte aus dem Board" value={data.cardId ?? ''} onChange={(e) => data.set({ cardId: e.target.value })}>
-          <option value="">Karte wählen</option>
-          {data.cards.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.title}
-            </option>
-          ))}
-        </select>
+        <Select compact className="nodrag full" label="Karte aus dem Board" value={data.cardId ?? ''} onChange={(v) => data.set({ cardId: v })} options={[{ value: '', label: 'Karte wählen' }, ...data.cards.map((c) => ({ value: c.id, label: c.title }))]} />
       )}
-      {k === 'prompt' && <textarea className="nodrag" aria-label="Prompt" rows={4} placeholder="Langsame Fahrt auf die Fassade zu" value={data.text ?? ''} onChange={(e) => data.set({ text: e.target.value })} />}
+      {k === 'prompt' && <AutoTextarea className="nodrag" aria-label="Prompt" rows={3} placeholder="Langsame Fahrt auf die Fassade zu" value={data.text ?? ''} onChange={(e) => data.set({ text: e.target.value })} />}
       {k === 'generierung' && (
         <>
-          <select className="nodrag" aria-label="Art" value={data.art ?? 'bild'} onChange={(e) => data.set({ art: e.target.value as 'bild' | 'video' })}>
-            <option value="bild">Bild</option>
-            <option value="video">Video</option>
-          </select>
+          <Select compact className="nodrag full" label="Art" value={data.art ?? 'bild'} onChange={(v) => data.set({ art: v as 'bild' | 'video' })} options={[{ value: 'bild', label: 'Bild' }, { value: 'video', label: 'Video' }]} />
           <input className="nodrag" aria-label="Format" placeholder="9:16" value={data.format ?? ''} onChange={(e) => data.set({ format: e.target.value })} />
           {data.art === 'video' && <input className="nodrag" aria-label="Dauer in Sekunden" type="number" min={1} max={60} placeholder="Sekunden" value={data.dauer ?? ''} onChange={(e) => data.set({ dauer: Number(e.target.value) || undefined })} />}
         </>
@@ -56,21 +46,14 @@ function BlockNode({ data }: { data: Data }): React.JSX.Element {
   const usable = data.blocks.filter((x) => !x.draft)
   return (
     <>
-      <select className="nodrag" aria-label="Baustein wählen" value={data.blockId ?? ''} onChange={(e) => data.set({ blockId: e.target.value || undefined })}>
-        <option value="">{usable.length ? 'Baustein wählen' : 'Noch keine Bausteine'}</option>
-        {BLOCK_KINDS.map((k) => {
-          const list = usable.filter((x) => x.kind === k)
-          return list.length ? (
-            <optgroup key={k} label={BLOCK_LABEL[k]}>
-              {list.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.name}
-                </option>
-              ))}
-            </optgroup>
-          ) : null
-        })}
-      </select>
+      <Select
+        compact
+        className="nodrag full"
+        label="Baustein wählen"
+        value={data.blockId ?? ''}
+        onChange={(v) => data.set({ blockId: v || undefined })}
+        options={[{ value: '', label: usable.length ? 'Baustein wählen' : 'Noch keine Bausteine' }, ...BLOCK_KINDS.flatMap((k) => usable.filter((x) => x.kind === k).map((x, i) => ({ value: x.id, label: x.name, group: i === 0 ? BLOCK_LABEL[k] : undefined })))]}
+      />
       {b && (
         <>
           {shown.length > 0 && (
@@ -110,8 +93,7 @@ const starter = (): MotionBoard => ({
 
 export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: TeamId) => void; onOpenConnections: () => void }): React.JSX.Element {
   const [service, setService] = useState<ConnectorInfo | null | undefined>(undefined)
-  const [adding, setAdding] = useState(false)
-  const addBtn = useRef<HTMLButtonElement>(null)
+  const [renaming, setRenaming] = useState(false)
   const [boards, setBoards] = useState<MotionBoard[]>([])
   const [id, setId] = useState<string | null>(null)
   const [name, setName] = useState('')
@@ -184,80 +166,69 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
   return (
     <>
       <PageHeader crumb="Werkzeuge / Motion" title="Motion" />
-      <div className="motion-bar">
-        <select aria-label="Board wählen" value={id ?? ''} onChange={(e) => void save().then(() => show(boards.find((b) => b.id === e.target.value)!, cards))}>
-          {boards.map((b) => (
-            <option key={b.id} value={b.id}>
-              {b.name}
-            </option>
-          ))}
-        </select>
-        <input className="motion-name" aria-label="Name des Boards" value={name} onChange={(e) => setName(e.target.value)} />
-        <button
-          className="btn"
-          onClick={() =>
-            void save().then(() => {
-              const b = starter()
-              setBoards((bs) => [...bs, b])
-              show(b, cards)
-            })
-          }
-        >
-          Neues Board
-        </button>
-        <div className="chip-wrap">
-          <button ref={addBtn} className="btn with-icon" aria-haspopup="menu" aria-expanded={adding} onClick={() => setAdding((a) => !a)}>
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-            Element
-          </button>
-          {adding && (
-            <Menu
-              label="Element hinzufügen"
-              className="down"
-              items={(['baustein', 'referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => ({ id: t, label: LABEL[t] }))}
-              onClose={(restore) => {
-                setAdding(false)
-                if (restore) addBtn.current?.focus()
-              }}
-              onSelect={(t) => {
-                add(t as MotionNode['type'])
-                setAdding(false)
-              }}
+      <div className="motion-bar view-bar">
+        <div className="group">
+          {renaming ? (
+            <input
+              className="motion-name"
+              aria-label="Name des Boards"
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={() => setRenaming(false)}
+              onKeyDown={(e) => (e.key === 'Enter' || e.key === 'Escape') && setRenaming(false)}
             />
+          ) : (
+            <Select className="motion-name" label="Board wählen" value={id ?? ''} onChange={(v) => void save().then(() => show(boards.find((b) => b.id === v)!, cards))} options={boards.map((b) => ({ value: b.id, label: b.id === id ? name || b.name : b.name }))} />
           )}
+          <IconButton icon={Pencil} label="Board umbenennen" aria-pressed={renaming} onMouseDown={(e) => renaming && e.preventDefault()} onClick={() => setRenaming((r) => !r)} />
+          <button
+            className="btn ghost"
+            onClick={() =>
+              void save().then(() => {
+                const b = starter()
+                setBoards((bs) => [...bs, b])
+                show(b, cards)
+              })
+            }
+          >
+            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            Neues Board
+          </button>
+        </div>
+        <div className="group">
+          <MenuButton text="Element" label="Element hinzufügen" icon={Plus} items={(['baustein', 'referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => ({ id: t, label: LABEL[t] }))} onSelect={(t) => add(t as MotionNode['type'])} />
         </div>
         <span className="grow" />
-        <button className="btn ghost" onClick={() => void save().then(() => setMsg({ text: 'Gespeichert' }))}>
-          Speichern
-        </button>
-        <select aria-label="Team für die Ausführung" value={team} onChange={(e) => setTeam(e.target.value as TeamId)}>
-          {TEAMS.filter((t) => t.id !== 'coding').map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
-        <button
-          className="btn primary"
-          disabled={running || !serviceReady}
-          onClick={() => {
-            setRunning(true)
-            void save()
-              .then((b) => b && window.bax.runMotion(b.id, team).then((err) => (err ? setMsg({ text: err, error: true }) : onOpenTeam(team))))
-              .finally(() => setRunning(false))
-          }}
-        >
-          {running ? 'Startet' : 'Ausführen'}
-        </button>
+        <div className="group">
+          <button className="btn" onClick={() => void save().then(() => setMsg({ text: 'Gespeichert' }))}>
+            <Save size={16} strokeWidth={1.5} aria-hidden="true" />
+            Speichern
+          </button>
+          <Select label="Team für die Ausführung" value={team} onChange={(v) => setTeam(v as TeamId)} options={TEAMS.filter((t) => t.id !== 'coding').map((t) => ({ value: t.id, label: t.name, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))} />
+          <button
+            className="btn primary"
+            disabled={running || !serviceReady}
+            onClick={() => {
+              setRunning(true)
+              void save()
+                .then((b) => b && window.bax.runMotion(b.id, team).then((err) => (err ? setMsg({ text: err, error: true }) : onOpenTeam(team))))
+                .finally(() => setRunning(false))
+            }}
+          >
+            <Play size={16} strokeWidth={1.5} aria-hidden="true" />
+            {running ? 'Startet' : 'Ausführen'}
+          </button>
+        </div>
       </div>
       {service !== undefined && !serviceReady && (
-        <p className="notice motion-note" role="note">
-          <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
-          <span className="grow">{serviceText}</span>
-          <button className="btn" onClick={onOpenConnections}>
+        <div className="statusline warn motion-note" role="note">
+          <span className="dot" aria-hidden="true" />
+          <span className="statusline-text">{serviceText}</span>
+          <button className="btn compact" onClick={onOpenConnections}>
             Zu Verbindungen
           </button>
-        </p>
+        </div>
       )}
       {msg && (
         <div className={msg.error ? 'error-text' : 'muted'} role={msg.error ? 'alert' : 'status'}>

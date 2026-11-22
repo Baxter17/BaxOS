@@ -4,14 +4,14 @@
  */
 
 /* ── Kopfleiste: fest oben rechts im Hauptbereich, auf Höhe der Kopfzeile der Ansicht ── */
-.main { position: relative; --tb-top: var(--space-5); --tb-right: var(--space-6); }
+.main { position: relative; --tb-top: var(--space-5); }
 .topbar { position: absolute; z-index: 30; top: var(--tb-top); right: var(--tb-right); height: 52px; display: flex; align-items: flex-end; gap: var(--space-2); }
 /* Die Kopfzeile jeder Ansicht stellt ihre Aktionen links neben die Leiste, der Titel kürzt sich. */
 .main > .header { padding-right: calc(var(--topbar-w, 0px) + var(--space-3)); }
 .main > .header > .grow { min-width: 0; }
 .main > .header .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1180px) {
-  .main { --tb-top: var(--space-4); --tb-right: var(--space-5); }
+  .main { --tb-top: var(--space-4); }
 }
 @media (max-height: 680px) {
   .main { --tb-top: var(--space-4); }
@@ -26,12 +26,14 @@
 .top-chip.lit { background: var(--accent-soft, rgba(255, 70, 150, 0.14)); border-color: var(--accent-line, rgba(255, 70, 150, 0.36)); color: var(--text); }
 .top-chip.lit svg { color: var(--text-soft); }
 .top-chip.lit:hover { background: var(--accent-soft, rgba(255, 70, 150, 0.14)); border-color: var(--accent, #ff4696); }
-.top-count { min-width: 16px; font-family: var(--mono); font-size: 12px; font-variant-numeric: tabular-nums; color: var(--text-soft); text-align: center; }
-.top-chip.lit .top-count { color: var(--text); }
-/* Der deutlichste Knopf der Leiste, aber nicht pink: hell gefüllt wie die aktive Zeile der Seitenleiste. */
-.top-new { border-color: transparent; background: var(--text); color: var(--on-light); }
-.top-new svg { flex: none; color: var(--on-light); }
-.top-new:hover { background: var(--text-soft); }
+.top-chip .count { min-width: 12px; justify-content: center; color: var(--text-soft); }
+.top-chip.lit .count { color: var(--text); }
+/* Ruhig mit Zahl in Pink: dort, wo derselbe Hinweis schon als Block leuchtet (Übersicht) */
+.top-chip.calm .count { color: var(--accent); }
+/* Deutlich, aber nicht der hellste Fleck und nie stärker als die pinke Hauptaktion: Flächenstufe, volle Schrift. */
+.top-new { border-color: var(--border-strong); background: var(--surface-active); color: var(--text); }
+.top-new svg { flex: none; color: var(--text); }
+.top-new:hover { border-color: var(--border-hover); }
 .top-new:active, .top-chip:active { transform: scale(0.98); }
 @media (max-width: 1099px) {
   .top-chip, .top-new { padding: 0 var(--space-2); }
@@ -40,25 +42,25 @@
 
 /* ── Fenster an der Leiste: Vorschläge und Neuer Chat ── */
 .top-pop, .newchat { position: absolute; z-index: 45; top: calc(100% + var(--space-2)); right: 0; animation: rise var(--menu) var(--ease); }
-.top-pop { width: min(400px, calc(100vw - 48px)); max-height: min(480px, calc(100vh - 120px)); display: flex; flex-direction: column; background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-l); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36); }
+.top-pop { width: min(400px, calc(100vw - 48px)); max-height: min(480px, calc(100vh - 120px)); display: flex; flex-direction: column; background: var(--surface-raised); border: 1px solid var(--border-strong); border-radius: var(--radius-l); box-shadow: var(--shadow-pop); }
 .top-pop-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-bottom: 1px solid var(--border); }
-.top-pop-head h2 { font-size: 13px; font-weight: 500; }
+.top-pop-head h2 { font-size: var(--text-13); font-weight: 500; }
 .top-pop-empty { padding: var(--space-4); }
-.top-pop-list { list-style: none; margin: 0; padding: var(--space-1); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.top-pop-list { list-style: none; margin: 0; padding: var(--space-1); overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-0); }
 .sug { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3); border-radius: var(--radius-m); }
 .sug + .sug { border-top: 1px solid var(--border); border-radius: 0; }
-.sug-meta { display: flex; align-items: center; gap: var(--space-2); font-size: 12px; min-width: 0; }
+.sug-meta { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-12); min-width: 0; }
 .sug-meta .dot { width: 6px; height: 6px; }
 .sug-team { color: var(--text-soft); font-weight: 500; }
-.sug-title { font-size: 13px; line-height: 1.45; color: var(--text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.sug-why { font-size: 12px; }
+.sug-title { font-size: var(--text-13); line-height: 1.45; color: var(--text); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sug-why { font-size: var(--text-12); }
 .sug-actions { display: flex; gap: var(--space-2); margin-top: var(--space-1); }
 
 .newchat { width: min(480px, calc(100vw - 48px)); }
-.newchat-card { max-width: none; background: var(--surface-raised); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36); }
-.newchat-hint { font-size: 12px; }
+.newchat-card { max-width: none; background: var(--surface-raised); box-shadow: var(--shadow-pop); }
+.newchat-hint { font-size: var(--text-12); }
 .newchat .composer-bar { display: flex; align-items: center; gap: var(--space-2); }
-.newchat .error-text { font-size: 12px; }
+.newchat .error-text { font-size: var(--text-12); }
 
 /* Wahl „Master entscheidet“ oder Team: Chips wie in der Leiste des Eingabefelds. */
 .target-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
@@ -66,7 +68,7 @@
 .target-chip svg { flex: none; color: var(--text-muted); }
 .target-chip .dot { width: 8px; height: 8px; }
 .target-chip:hover { background: var(--surface-active); color: var(--text); }
-.target-chip.on { background: var(--surface-active); border-color: rgba(242, 242, 243, 0.32); color: var(--text); }
+.target-chip.on { background: var(--surface-active); border-color: var(--border-focus-soft); color: var(--text); }
 .target-chip.on svg { color: var(--text-soft); }
 
 /* ── Seitenleiste: Chats unter dem Team ── */
@@ -78,12 +80,12 @@
 .nav-toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
 .nav-toggle:hover { background: var(--surface-active); color: var(--text); }
 .nav-team > .nav-item[aria-current='page'] ~ .nav-toggle { color: var(--on-light-soft); }
-.nav-team > .nav-item[aria-current='page'] ~ .nav-toggle:hover { background: rgba(23, 23, 26, 0.08); }
-.nav-chats { list-style: none; margin: 2px 0 var(--space-1); padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.nav-chat { width: 100%; height: 32px; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 calc(var(--space-3) + 16px + var(--space-3)); border-radius: var(--radius-pill); color: var(--text-muted); font-size: 13px; text-align: left; transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
+.nav-team > .nav-item[aria-current='page'] ~ .nav-toggle:hover { background: var(--surface-active); color: var(--text); }
+.nav-chats { list-style: none; margin: var(--space-0) 0 var(--space-1); padding: 0; display: flex; flex-direction: column; gap: var(--space-0); }
+.nav-chat { width: 100%; height: 32px; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) 0 calc(var(--space-3) + 16px + var(--space-3)); border-radius: var(--radius-pill); color: var(--text-muted); font-size: var(--text-13); text-align: left; transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
 .nav-chat:hover { background: var(--surface-raised); color: var(--text); }
 .nav-chat[aria-current='page'] { background: var(--text); color: var(--on-light); }
-.nav-chat.more { padding-left: calc(var(--space-3) + 16px + var(--space-3) + 6px + var(--space-2)); font-size: 12px; }
+.nav-chat.more { padding-left: calc(var(--space-3) + 16px + var(--space-3) + var(--space-4)); font-size: var(--text-12); }
 .nav-chat.more:not([aria-current='page']) { color: var(--text-muted); }
 .nav-chat .grow { min-width: 0; }
 
@@ -99,15 +101,19 @@
 .nav-chat[aria-current='page'] .chat-lamp.lamp-wartet { box-shadow: 0 0 0 1px var(--on-light-soft); }
 
 /* ── Alle Chats eines Teams ── */
-.chats-list { list-style: none; margin: 0; padding: var(--space-1); display: flex; flex-direction: column; gap: 2px; }
+.chats-list { list-style: none; margin: 0; padding: var(--space-1); display: flex; flex-direction: column; gap: var(--space-0); }
 .chats-row { display: flex; align-items: center; gap: var(--space-1); }
 .chats-open { flex: 1; min-width: 0; height: 36px; display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-3); border-radius: var(--radius-m); text-align: left; transition: background-color var(--fast) var(--ease); }
 .chats-open:hover { background: var(--surface-raised); }
-.chats-state { font-size: 12px; color: var(--text-soft); }
+.chats-state { font-size: var(--text-12); color: var(--text-soft); }
+.chats-when { flex: none; min-width: 48px; text-align: right; font-size: var(--text-12); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+/* Werkzeuge einer Zeile erst bei Hover oder Fokus, wie in Linear; Platz bleibt reserviert, nichts springt */
+.row-tools { display: flex; align-items: center; gap: var(--space-0); flex: none; opacity: 0; transition: opacity var(--fast) var(--ease); }
+:is(li, .row-hover):hover > .row-tools, :is(li, .row-hover):focus-within > .row-tools { opacity: 1; }
 .chats-empty { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-4); }
 .rename-form { flex: 1; min-width: 0; display: flex; }
 .rename-form input { flex: 1; min-width: 0; }
-.header .rename-form input { height: 32px; font-size: 16px; font-weight: 600; }
+.header .rename-form input { height: var(--control); font-size: var(--text-15); font-weight: 500; }
 
 /* ── Verteilung im Chat: erste Zeile mit „Anderes Team“ ── */
 .routed-line { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
@@ -115,8 +121,8 @@
 .routed-move { position: relative; }
 .routed-move .menu { top: calc(100% + var(--space-1)); right: 0; }
 .routed-move .menu.up { top: auto; left: auto; bottom: calc(100% + var(--space-1)); }
-.pick-team { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-l); background: var(--warn-soft, rgba(242, 210, 122, 0.1)); border: 1px solid var(--border-strong); }
-.pick-team h2 { font-size: 14px; font-weight: 500; }
+.pick-team { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-radius: var(--radius-l); background: var(--warn-soft, rgba(242, 210, 122, 0.08)); border: 1px solid var(--border-strong); }
+.pick-team h2 { font-size: var(--text-15); font-weight: 500; }
 .pending-msg { opacity: 0.8; }
 
 @media (prefers-reduced-motion: reduce) {
@@ -126,4 +132,4 @@
 /* Chat-Aktionen im Kopf des Chats */
 .menu-anchor { position: relative; display: flex; }
 .menu.down-right { top: calc(100% + var(--space-1)); right: 0; }
-.rename-form.header-rename { width: 240px; flex: none; }
+.rename-form.header-rename { width: 280px; flex: none; }

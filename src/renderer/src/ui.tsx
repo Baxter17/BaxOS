@@ -1,26 +1,31 @@
-import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FocusEvent as ReactFocusEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type TextareaHTMLAttributes } from 'react'
+import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Info, type LucideIcon } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Info, X, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
-import { placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
+import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 
-/** Einheitliche Kopfzeile: Pfad, Titel, rechts die Aktionen des Bereichs. */
-export function PageHeader({ crumb, title, info, children }: { crumb: string; title: string; info?: ReactNode; children?: ReactNode }): React.JSX.Element {
+/**
+ * Einheitliche Kopfzeile: Pfad und Titel links. children stehen klein direkt hinter dem Titel (Aktionen am
+ * Gegenstand selbst, etwa „Chat-Aktionen“), bar ist die Werkzeugzeile der Ansicht darunter. Rechts steht nur die
+ * globale Leiste (Master, Vorschläge, Neuer Chat), nie eine Aktion der Ansicht.
+ */
+export function PageHeader({ crumb, title, info, children, bar }: { crumb: string; title: string; info?: ReactNode; children?: ReactNode; bar?: ReactNode }): React.JSX.Element {
   return (
-    <header className="header">
-      <div className="grow">
-        <div className="crumb">{crumb}</div>
-        {info ? (
+    <>
+      <header className="header">
+        <div className="grow">
+          <div className="crumb">{crumb}</div>
           <div className="title-row">
-            <h1 className="title">{title}</h1>
-            <InfoTip text={info} label={`Hinweis zu ${title}`} side="bottom" />
+            <h1 className="title" title={title.length > 48 ? title : undefined}>
+              {title}
+            </h1>
+            {info && <InfoTip text={info} label={`Hinweis zu ${title}`} side="bottom" />}
+            {children && <div className="title-actions">{children}</div>}
           </div>
-        ) : (
-          <h1 className="title">{title}</h1>
-        )}
-      </div>
-      {children && <div className="header-actions">{children}</div>}
-    </header>
+        </div>
+      </header>
+      {bar && <div className="view-bar">{bar}</div>}
+    </>
   )
 }
 
@@ -336,4 +341,463 @@ export function Menu({ label, items, onSelect, onClose, className, empty }: { la
       ))}
     </div>
   )
+}
+
+
+/* ── Aufklappfelder: Auswahlfeld und Menüknopf ─────────────────────────── */
+
+/** Stellt ein Aufklappfeld fest unter (oder über) den Auslöser und hält es im Fenster, auch beim Rollen. */
+function usePopPlace(anchor: RefObject<HTMLElement | null>, pop: RefObject<HTMLElement | null>, open: boolean): CSSProperties {
+  const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' })
+  const place = useCallback(() => {
+    const a = anchor.current?.getBoundingClientRect()
+    const el = pop.current
+    if (!a || !el) return
+    el.style.maxHeight = ''
+    const p = placePop(a, { width: el.offsetWidth, height: el.scrollHeight }, { width: window.innerWidth, height: window.innerHeight })
+    setStyle({ left: p.left, top: p.top, minWidth: Math.round(a.width), maxHeight: p.maxHeight })
+  }, [anchor, pop])
+  useLayoutEffect(() => {
+    if (!open) return setStyle({ visibility: 'hidden' })
+    place()
+  }, [open, place])
+  useEffect(() => {
+    if (!open) return
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open, place])
+  return style
+}
+
+/** Schließt bei Klick außerhalb von Auslöser und Aufklappfeld. */
+function useOutsideBoth(a: RefObject<HTMLElement | null>, b: RefObject<HTMLElement | null>, onOutside: () => void, active: boolean): void {
+  const cb = useRef(onOutside)
+  cb.current = onOutside
+  useEffect(() => {
+    if (!active) return
+    const on = (e: MouseEvent): void => {
+      const t = e.target as Node
+      if (a.current?.contains(t) || b.current?.contains(t)) return
+      cb.current()
+    }
+    document.addEventListener('mousedown', on)
+    return () => document.removeEventListener('mousedown', on)
+  }, [a, b, active])
+}
+
+export interface SelectOption<T extends string = string> {
+  value: T
+  label: string
+  /** Ruhiger Zweittext rechts, wie im Modellmenü. */
+  hint?: string
+  /** Überschrift über diesem Eintrag. */
+  group?: string
+  /** Kleines Zeichen vor dem Text, etwa eine Lampe oder ein Farbfeld. */
+  lead?: ReactNode
+  disabled?: boolean
+}
+
+/**
+ * Auswahlfeld anstelle des nativen select: Knopf mit ChevronDown und ein Aufklappfeld im Stil des Modellmenüs.
+ * Muster „select-only combobox“: der Fokus bleibt am Knopf, Pfeiltasten wandern, Enter oder Leertaste wählen,
+ * Esc schließt ohne Wahl, Tab übernimmt den markierten Eintrag, Tippen springt zum passenden Eintrag.
+ * Beschriftung über label (aria-label) oder ein <label htmlFor={id}>.
+ */
+export function Select<T extends string>({ value, options, onChange, label, id, disabled, className, compact, placeholder, title }: { value: T; options: SelectOption<T>[]; onChange: (v: T) => void; label?: string; id?: string; disabled?: boolean; className?: string; compact?: boolean; placeholder?: string; title?: string }): React.JSX.Element {
+  const listId = useId()
+  const ownId = useId()
+  const btnId = id ?? ownId
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(-1)
+  const btn = useRef<HTMLButtonElement>(null)
+  const pop = useRef<HTMLDivElement>(null)
+  const typed = useRef({ text: '', at: 0 })
+  const style = usePopPlace(btn, pop, open)
+  const current = options.find((o) => o.value === value)
+  const usable = (i: number): boolean => !!options[i] && !options[i].disabled
+  useOutsideBoth(btn, pop, () => setOpen(false), open)
+
+  const show = (at?: number): void => {
+    const i = at ?? options.findIndex((o) => o.value === value)
+    setActive(usable(i) ? i : options.findIndex((o) => !o.disabled))
+    setOpen(true)
+  }
+  const pick = (i: number): void => {
+    if (!usable(i)) return
+    setOpen(false)
+    if (options[i].value !== value) onChange(options[i].value)
+  }
+  const step = (from: number, dir: 1 | -1, n = 1): number => {
+    let i = from
+    let left = n
+    for (let k = 0; k < options.length && left > 0; k++) {
+      const next = i + dir
+      if (next < 0 || next >= options.length) break
+      i = next
+      if (usable(i)) left--
+    }
+    return usable(i) ? i : from
+  }
+  // Tippen springt zum nächsten Eintrag, der so beginnt; schnelles Tippen bildet ein Wort.
+  const seek = (ch: string): number => {
+    const now = Date.now()
+    typed.current = { text: now - typed.current.at < 700 ? typed.current.text + ch.toLowerCase() : ch.toLowerCase(), at: now }
+    const q = typed.current.text
+    const from = open ? active : options.findIndex((o) => o.value === value)
+    const order = [...options.keys()].map((k) => (from + (q.length === 1 ? 1 : 0) + k) % options.length)
+    return order.find((i) => usable(i) && options[i].label.toLowerCase().startsWith(q)) ?? -1
+  }
+  useEffect(() => {
+    if (open && active >= 0) document.getElementById(`${listId}-${active}`)?.scrollIntoView({ block: 'nearest' })
+  }, [open, active, listId])
+
+  const onKey = (e: ReactKeyboardEvent<HTMLButtonElement>): void => {
+    const k = e.key
+    if (!open) {
+      if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Enter' || k === ' ') {
+        e.preventDefault()
+        show()
+      } else if (k === 'Home' || k === 'End') {
+        e.preventDefault()
+        show(k === 'Home' ? step(-1, 1) : step(options.length, -1))
+      } else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const i = seek(k)
+        if (i >= 0) show(i)
+      }
+      return
+    }
+    if (k === 'ArrowDown' || k === 'ArrowUp') {
+      e.preventDefault()
+      if (e.altKey && k === 'ArrowUp') return pick(active)
+      setActive((a) => step(a, k === 'ArrowDown' ? 1 : -1))
+    } else if (k === 'PageDown' || k === 'PageUp') {
+      e.preventDefault()
+      setActive((a) => step(a, k === 'PageDown' ? 1 : -1, 10))
+    } else if (k === 'Home' || k === 'End') {
+      e.preventDefault()
+      setActive(k === 'Home' ? step(-1, 1) : step(options.length, -1))
+    } else if (k === 'Enter' || (k === ' ' && !typed.current.text)) {
+      e.preventDefault()
+      pick(active)
+    } else if (k === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      setOpen(false)
+    } else if (k === 'Tab') {
+      pick(active)
+    } else if (k.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (k === ' ') e.preventDefault()
+      const i = seek(k)
+      if (i >= 0) setActive(i)
+    }
+  }
+  useEffect(() => {
+    if (!open) typed.current = { text: '', at: 0 }
+  }, [open])
+
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        id={btnId}
+        role="combobox"
+        className={['select', compact ? 'compact' : '', className ?? ''].filter(Boolean).join(' ')}
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
+        disabled={disabled}
+        title={title ?? (current && current.label.length > 24 ? current.label : undefined)}
+        onClick={() => (open ? setOpen(false) : show())}
+        onKeyDown={onKey}
+        onBlur={() => setOpen(false)}
+      >
+        {current?.lead}
+        <span className={current ? 'select-value' : 'select-value placeholder'}>{current?.label ?? placeholder ?? ''}</span>
+        <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="select-chev" />
+      </button>
+      {open &&
+        createPortal(
+          <div ref={pop} id={listId} role="listbox" aria-labelledby={btnId} className="menu pop select-pop" style={style} onMouseDown={(e) => e.preventDefault()}>
+            {options.map((o, i) => (
+              <div key={o.value} role="none" className="menu-row">
+                {o.group && (
+                  <div className="menu-group" role="presentation">
+                    {o.group}
+                  </div>
+                )}
+                <div
+                  id={`${listId}-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  aria-disabled={o.disabled || undefined}
+                  className={i === active ? 'menu-item active' : 'menu-item'}
+                  onMouseEnter={() => usable(i) && setActive(i)}
+                  onClick={() => pick(i)}
+                >
+                  {o.lead}
+                  <span className="grow ellipsis">{o.label}</span>
+                  {o.hint && <span className="menu-hint">{o.hint}</span>}
+                  <Check size={16} strokeWidth={1.5} aria-hidden="true" className={o.value === value ? 'menu-check' : 'menu-check off'} />
+                </div>
+              </div>
+            ))}
+          </div>,
+          document.body
+        )}
+    </>
+  )
+}
+
+/**
+ * Menüknopf: ein Knopf, der ein Menü mit Aktionen öffnet (etwa „Neues Element“). Für Wahlen gibt es Select.
+ * Das Menü steht im Fenster fest unter dem Knopf, Fokus und Tastatur wie bei Menu.
+ */
+export function MenuButton({ text, label, icon: Icon, items, onSelect, disabled, className, empty, tip }: { text?: string; label: string; icon?: LucideIcon; items: MenuEntry[]; onSelect: (id: string) => void; disabled?: boolean; className?: string; empty?: string; tip?: string }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
+  const btn = useRef<HTMLButtonElement>(null)
+  const pop = useRef<HTMLDivElement>(null)
+  const style = usePopPlace(btn, pop, open)
+  const close = (restore: boolean): void => {
+    setOpen(false)
+    if (restore) btn.current?.focus()
+  }
+  const trigger = (
+    <button
+      ref={btn}
+      type="button"
+      className={className ?? 'btn'}
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={open}
+      disabled={disabled}
+      onMouseDown={(e) => open && e.stopPropagation()}
+      onClick={() => setOpen((o) => !o)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowDown' && !open) {
+          e.preventDefault()
+          setOpen(true)
+        }
+      }}
+    >
+      {Icon && <Icon size={16} strokeWidth={1.5} aria-hidden="true" />}
+      {text && <span className="btn-text">{text}</span>}
+    </button>
+  )
+  return (
+    <>
+      {tip && !disabled ? <Tip text={tip}>{trigger}</Tip> : trigger}
+      {open &&
+        createPortal(
+          <div ref={pop} className="pop" style={style}>
+            <Menu label={label} items={items} empty={empty} onClose={close} onSelect={(id) => {
+              close(true)
+              onSelect(id)
+            }} />
+          </div>,
+          document.body
+        )}
+    </>
+  )
+}
+
+/* ── Schalter und Aufklappzeile ──────────────────────────────────────── */
+
+/**
+ * Der eine Schalter für jede Wahr/falsch-Wahl, 36 × 20. Mit children steht die Beschriftung rechts daneben
+ * und ist mit anklickbar; ohne children braucht er label.
+ */
+export function Switch({ checked, onChange, label, disabled, children, id }: { checked: boolean; onChange: (v: boolean) => void; label?: string; disabled?: boolean; children?: ReactNode; id?: string }): React.JSX.Element {
+  const sw = <button type="button" role="switch" id={id} className="switch" aria-checked={checked} aria-label={children ? undefined : label} disabled={disabled} onClick={() => onChange(!checked)} />
+  if (!children) return sw
+  return (
+    <label className={disabled ? 'switch-field off' : 'switch-field'}>
+      {sw}
+      <span>{children}</span>
+    </label>
+  )
+}
+
+/**
+ * Aufklappzeile: das native details bleibt (Tastatur, Suche im Text), das Dreieck des Browsers nicht.
+ * Ein ChevronRight dreht sich beim Öffnen, wie in Verbindungen. small: ruhige Zeile „Details“ für Technik.
+ */
+export function Disclosure({ summary, children, className, open, onToggle, small, aside }: { summary: ReactNode; children?: ReactNode; className?: string; open?: boolean; onToggle?: (e: SyntheticEvent<HTMLDetailsElement>) => void; small?: boolean; aside?: ReactNode }): React.JSX.Element {
+  return (
+    <details className={['disclosure', small ? 'small' : '', className ?? ''].filter(Boolean).join(' ')} open={open} onToggle={onToggle}>
+      <summary>
+        <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="disclosure-chev" />
+        <span className="disclosure-label">{summary}</span>
+        {aside}
+      </summary>
+      {children}
+    </details>
+  )
+}
+
+/* ── Fenster ─────────────────────────────────────────────────────────── */
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Der eine Fensterrahmen: Kopf 56 (Titel 15/500, Schließen rechts), Inhalt mit 20 Polsterung, Fuß mit Haarlinie,
+ * Knöpfe rechts, Hauptaktion ganz rechts, Löschen links (footStart). Drei Breiten: s 560, m 760, l 1100.
+ * Der Fokus bleibt im Fenster, Esc schließt, beim Schließen kehrt der Fokus zum Auslöser zurück.
+ * Mit onSubmit ist das Fenster ein Formular (Enter in einem Feld schickt ab).
+ */
+export function Dialog({ title, titleExtra, head, size = 'm', onClose, onEscape, children, foot, footStart, onSubmit, className, bodyClassName, label, flush, initialFocus, closeLabel = 'Schließen', backdropClose = true }: {
+  title?: ReactNode
+  titleExtra?: ReactNode
+  /** Zusätzliches im Kopf, links vom Schließen-Knopf. */
+  head?: ReactNode
+  size?: 's' | 'm' | 'l'
+  onClose: () => void
+  /** Esc, wenn es zuerst etwas anderes schließen soll (etwa eine Bearbeitung); sonst onClose. */
+  onEscape?: () => void
+  children: ReactNode
+  foot?: ReactNode
+  footStart?: ReactNode
+  onSubmit?: (e: FormEvent<HTMLFormElement>) => void
+  className?: string
+  bodyClassName?: string
+  /** Name für Vorleser, wenn der Titel kein reiner Text ist. */
+  label?: string
+  /** Inhalt ohne Polsterung (Bilder, Diff, geteilte Flächen). */
+  flush?: boolean
+  initialFocus?: RefObject<HTMLElement | null>
+  closeLabel?: string
+  backdropClose?: boolean
+}): React.JSX.Element {
+  const titleId = useId()
+  const box = useRef<HTMLElement | null>(null)
+  const closeRef = useRef(onClose)
+  closeRef.current = onEscape ?? onClose
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null
+    const t = setTimeout(() => {
+      if (box.current?.contains(document.activeElement)) return
+      // Formulare beginnen im ersten Feld, Ansichten beim Fenster selbst (Esc und Tab gehen von dort).
+      const body = box.current?.querySelector('.dialog-body')
+      const first = initialFocus?.current ?? (onSubmit ? body?.querySelector<HTMLElement>(FOCUSABLE) : null) ?? box.current
+      first?.focus()
+    }, 0)
+    return () => {
+      clearTimeout(t)
+      if (before?.isConnected) before.focus()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>): void => {
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      closeRef.current()
+      return
+    }
+    if (e.key !== 'Tab' || !box.current) return
+    const all = [...box.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null || el === document.activeElement)
+    if (!all.length) return
+    const first = all[0]
+    const last = all[all.length - 1]
+    if (e.shiftKey && (document.activeElement === first || document.activeElement === box.current)) {
+      e.preventDefault()
+      last.focus()
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault()
+      first.focus()
+    }
+  }
+  const cls = ['dialog', 'panel', `size-${size}`, className ?? ''].filter(Boolean).join(' ')
+  const inner = (
+    <>
+      {(title || head) && (
+        <div className="dialog-head">
+          {title && (
+            <h2 id={titleId} className="dialog-title">
+              {title}
+            </h2>
+          )}
+          {titleExtra}
+          <span className="grow" />
+          {head}
+          <IconButton icon={X} label={closeLabel} tip={`${closeLabel} (Esc)`} onClick={onClose} />
+        </div>
+      )}
+      <div className={['dialog-body', flush ? 'flush' : '', bodyClassName ?? ''].filter(Boolean).join(' ')}>{children}</div>
+      {(foot || footStart) && (
+        <div className="dialog-foot">
+          {footStart}
+          <span className="grow" />
+          {foot}
+        </div>
+      )}
+    </>
+  )
+  const common = {
+    className: cls,
+    role: 'dialog' as const,
+    'aria-modal': true,
+    'aria-labelledby': title && !label ? titleId : undefined,
+    'aria-label': label,
+    tabIndex: -1,
+    onClick: (e: ReactMouseEvent) => e.stopPropagation(),
+    onKeyDown
+  }
+  return createPortal(
+    <div className="dialog-backdrop" onClick={backdropClose ? onClose : undefined}>
+      {onSubmit ? (
+        <form ref={(el) => void (box.current = el)} {...common} onSubmit={onSubmit}>
+          {inner}
+        </form>
+      ) : (
+        <div ref={(el) => void (box.current = el)} {...common}>
+          {inner}
+        </div>
+      )}
+    </div>,
+    document.body
+  )
+}
+
+/* ── Zähler und Daten ────────────────────────────────────────────────── */
+
+/**
+ * Der eine Zähler: steht 8 hinter seinem Titel. tone quiet (gedämpft), lit (Akzent, für das, was zählt),
+ * open (kleine gelbe Marke, nur für Offenes). label ist der Text für Vorleser.
+ */
+export function Count({ n, tone = 'quiet', label }: { n: number; tone?: 'quiet' | 'lit' | 'open'; label?: string }): React.JSX.Element {
+  return (
+    <span className={`count ${tone}`} aria-label={label}>
+      {n}
+    </span>
+  )
+}
+
+const MONTH = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short' })
+const CLOCK = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' })
+const sameDay = (a: Date, b: Date): boolean => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+
+/**
+ * Datum für sichtbaren Text: „22. Nov.“, mit Uhrzeit „22. Nov., 14:47“, heute mit Uhrzeit nur „14:47“.
+ * Nie ISO. Andere Jahre bekommen das Jahr dazu.
+ */
+export function niceDate(input: string | number | Date, withTime = false, now = new Date()): string {
+  const d = input instanceof Date ? input : new Date(typeof input === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(input) ? `${input}T12:00:00` : input)
+  if (Number.isNaN(d.getTime())) return String(input)
+  if (sameDay(d, now) && withTime) return CLOCK.format(d)
+  const day = MONTH.format(d) + (d.getFullYear() !== now.getFullYear() ? ` ${d.getFullYear()}` : '')
+  return withTime ? `${day}, ${CLOCK.format(d)}` : day
+}
+
+/** Zeitpunkt in Listen: heute nur die Uhrzeit („14:47“), sonst der Tag („21. Nov.“). */
+export const listDate = (input: string | number | Date, now = new Date()): string => {
+  const d = input instanceof Date ? input : new Date(input)
+  if (Number.isNaN(d.getTime())) return String(input)
+  return sameDay(d, now) ? CLOCK.format(d) : niceDate(d, false, now)
 }

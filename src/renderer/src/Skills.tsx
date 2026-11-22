@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, History, Minus, TriangleAlert } from 'lucide-react'
+import { BookOpen, Check, History, Minus, TriangleAlert } from 'lucide-react'
 import { TEAMS, type SkillInfo, type Suggestion, type TeamId, type Workflow } from '../../shared/types'
 import { lineDiff, outcomeText } from '../../shared/diff'
 import { placeholderLabel } from '../../shared/placeholders'
 import { Markdown, stripFrontmatter } from './Markdown'
-import { AutoTextarea, InfoTip, PageHeader, teamName as nameOf } from './ui'
+import { AutoTextarea, Disclosure, InfoTip, niceDate, PageHeader, Select, teamName as nameOf } from './ui'
 import { rateLevel } from './accent'
 import './skills.css'
 
@@ -37,8 +37,10 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
         {/* Offene Vorschläge sind der eine Schimmer-Block der Seite. */}
         <section className={open.length > 0 ? 'panel card skill-sugs' : 'panel card'}>
           <div className="card-head">
-            <h2 className="grow">Vorschläge</h2>
-            {open.length > 0 && <span className="count">{open.length}</span>}
+            <h2 className="group-title grow">
+              Vorschläge
+              {open.length > 0 && <span className="count">{open.length}</span>}
+            </h2>
           </div>
           {!sugs && loading}
           {sugs && open.length === 0 && <p className="card-text muted">Keine offenen Vorschläge, neue und geänderte Skills erscheinen hier, bevor sie gelten.</p>}
@@ -159,7 +161,7 @@ function Rate({ o }: { o: { runs: number; passed: number } | undefined }): React
     <span className={`rate ${r.level}`}>
       <Icon size={12} strokeWidth={2} aria-hidden="true" />
       {r.level}
-      <span className="mono">{r.share} %</span>
+      <span className="num">{r.share} %</span>
     </span>
   )
 }
@@ -198,7 +200,8 @@ function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): 
             {skill.versions.length > 1 && current?.runs ? ' seit der letzten Änderung' : ''}
           </div>
         </div>
-        <button className="btn" aria-expanded={shown === skill.version} onClick={() => setShown(shown === skill.version ? null : skill.version)}>
+        <button className="btn ghost compact" aria-expanded={shown === skill.version} onClick={() => setShown(shown === skill.version ? null : skill.version)}>
+          <BookOpen size={16} strokeWidth={1.5} aria-hidden="true" />
           {shown === skill.version ? 'Anleitung ausblenden' : 'Anleitung ansehen'}
         </button>
       </div>
@@ -233,11 +236,10 @@ function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): 
           )}
         </>
       )}
-      <details className="guide skill-details">
-        <summary>Details</summary>
+      <Disclosure small className="skill-details" summary="Details">
         <div className="muted">
           Version {skill.version}
-          {skill.updated ? ` · geändert am ${skill.updated}` : ''}
+          {skill.updated ? ` · geändert am ${niceDate(skill.updated)}` : ''}
           {skill.derivedFrom ? ` · übernommen von ${skill.derivedFrom}` : ''}
         </div>
         {older.length > 0 && (
@@ -247,14 +249,14 @@ function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): 
                 <span className="grow">
                   Version {v} · {outcomeText(skill.outcomes?.[v])}
                 </span>
-                <button className="btn ghost" aria-label={`Version ${v} ansehen`} onClick={() => setShown(v)}>
+                <button className="btn ghost compact" aria-label={`Version ${v} ansehen`} onClick={() => setShown(v)}>
                   Ansehen
                 </button>
               </li>
             ))}
           </ul>
         )}
-      </details>
+      </Disclosure>
     </div>
   )
 }
@@ -303,13 +305,7 @@ function FlowRow({ flow, onOpenTeam }: { flow: Workflow; onOpenTeam: (team: Team
             .finally(() => setRunning(false))
         }}
       >
-        <select aria-label="Team" value={team} onChange={(e) => setTeam(e.target.value as TeamId)}>
-          {TEAMS.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
+        <Select label="Team" value={team} onChange={(v) => setTeam(v as TeamId)} options={TEAMS.map((t) => ({ value: t.id, label: t.name, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))} />
         {(fields.length ? fields : ['eingabe']).map((f) => (
           <input
             key={f}
@@ -346,14 +342,7 @@ function Learn(): React.JSX.Element {
         <InfoTip label="Hinweis zum Lernen" text="Aus Transkript oder Datei entsteht eine Notiz im Gedächtnis und, wenn ein Vorgehen beschrieben ist, ein Skill-Vorschlag. Video und Audio brauchen Whisper auf diesem Rechner." />
       </h2>
       <div className="flow-run">
-        <select aria-label="Ziel" value={team} onChange={(e) => setTeam(e.target.value as TeamId | 'shared')}>
-          <option value="shared">Alle Teams</option>
-          {TEAMS.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.name}
-            </option>
-          ))}
-        </select>
+        <Select label="Ziel" value={team} onChange={(v) => setTeam(v as TeamId | 'shared')} options={[{ value: 'shared', label: 'Alle Teams' }, ...TEAMS.map((t) => ({ value: t.id, label: t.name, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))]} />
         <input className="grow" aria-label="Titel" placeholder="Titel" value={title} onChange={(e) => setTitle(e.target.value)} />
         <button className="btn" onClick={() => void window.bax.learnFile(team).then((m) => m && setStatus(m))}>
           Datei wählen

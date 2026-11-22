@@ -1,4 +1,4 @@
-import { ArrowUpRight, Check, Circle, CircleX, Hourglass, Minus, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Check, CircleX, Hourglass, Minus, type LucideIcon } from 'lucide-react'
 import type { Task } from '../../shared/types'
 import type { FlowStepState } from '../../shared/implementTypes'
 import { flowSteps } from '../../shared/implementFlow'
@@ -11,7 +11,7 @@ import './implement.css'
  * neben dem Fortschritt der Aufgabe nichts gleich stark leuchtet.
  */
 
-const ICON: Partial<Record<FlowStepState, LucideIcon>> = { done: Check, failed: CircleX, wait: Hourglass, off: Minus, open: Circle }
+const ICON: Partial<Record<FlowStepState, LucideIcon>> = { failed: CircleX, wait: Hourglass, off: Minus }
 const STATE_TEXT: Record<FlowStepState, string> = { done: 'erledigt', now: 'läuft', open: 'offen', failed: 'nicht bestanden', wait: 'wartet', off: 'entfällt' }
 
 export function ImplementFlow({ task }: { task: Task }): React.JSX.Element | null {
@@ -20,17 +20,25 @@ export function ImplementFlow({ task }: { task: Task }): React.JSX.Element | nul
   const ship = task.implement?.ship
   return (
     <div className="im-flow">
-      <ol className="im-steps" aria-label="Ablauf der Umsetzung">
-        {steps.map((s) => {
-          const Icon = ICON[s.state]
+      <ol className="steps" aria-label="Ablauf der Umsetzung">
+        {steps.map((s, i) => {
+          const Icon = s.state === 'done' || s.state === 'open' ? undefined : ICON[s.state]
           return (
-            <li key={s.id} className={`im-step ${s.state}`} aria-current={s.state === 'now' || s.state === 'failed' || s.state === 'wait' ? 'step' : undefined}>
-              {Icon ? <Icon size={16} strokeWidth={1.5} aria-hidden="true" className="im-icon" /> : <span className="im-lamp" aria-hidden="true" />}
-              <span className="im-body">
-                <span className="im-label">{s.label}</span>
-                {s.note && <small className="im-note">{s.note}</small>}
+            <li key={s.id} className={s.state} aria-current={s.state === 'now' || s.state === 'failed' || s.state === 'wait' ? 'step' : undefined}>
+              {Icon ? (
+                <Icon size={16} strokeWidth={1.5} aria-hidden="true" className="step-icon" />
+              ) : s.state === 'now' ? (
+                <span className="step-mark lamp" aria-hidden="true" />
+              ) : (
+                <span className="step-mark" aria-hidden="true">
+                  {s.state === 'done' ? <Check size={12} strokeWidth={2} /> : i + 1}
+                </span>
+              )}
+              <span className="step-body">
+                {s.label}
+                {s.note && <small className="step-note">{s.note}</small>}
               </span>
-              <span className="im-state">{STATE_TEXT[s.state]}</span>
+              <span className="step-state">{STATE_TEXT[s.state]}</span>
             </li>
           )
         })}
@@ -41,8 +49,8 @@ export function ImplementFlow({ task }: { task: Task }): React.JSX.Element | nul
         </p>
       )}
       {ship?.prUrl && (
-        <a className="im-pr" href={ship.prUrl} target="_blank" rel="noreferrer">
-          Pull Request {ship.prNumber ? <span className="mono">#{ship.prNumber}</span> : null}
+        <a className="btn ghost compact im-pr" href={ship.prUrl} target="_blank" rel="noreferrer">
+          Pull Request {ship.prNumber ? <span className="num">#{ship.prNumber}</span> : null}
           <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
         </a>
       )}

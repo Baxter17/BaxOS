@@ -116,19 +116,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
   const shown = marks.filter((m) => !filter || m.color === filter)
   return (
     <div className="claude" hidden={hidden}>
-      <PageHeader crumb="Claude" title="Claude-App">
-        <IconButton
-          icon={RotateCw}
-          label="Neu laden"
-          onClick={() => {
-            setPage('laedt')
-            view.current?.reload()
-          }}
-        />
-        <button className="btn" aria-pressed={panel} onClick={() => setPanel((p) => !p)}>
-          Markierte Chats <span className="mono">{marks.length}</span>
-        </button>
-      </PageHeader>
+      <PageHeader crumb="Claude" title="Claude-App" />
       <div className="claude-bar" aria-disabled={page !== 'bereit'}>
         <div className="swatches" role="group" aria-label="Diesen Chat farbig markieren">
           {COLORS.map((c) => {
@@ -155,6 +143,17 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
         <span className="muted grow" role="status">
           {page !== 'bereit' ? '' : hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Nicht markiert') : 'Kein Chat offen')}
         </span>
+        <IconButton
+          icon={RotateCw}
+          label="Neu laden"
+          onClick={() => {
+            setPage('laedt')
+            view.current?.reload()
+          }}
+        />
+        <button className="btn" aria-pressed={panel} onClick={() => setPanel((p) => !p)}>
+          Markierte Chats <span className="count quiet">{marks.length}</span>
+        </button>
       </div>
       <div className="claude-body">
         <div className="panel claude-view">
@@ -200,7 +199,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
                   <span className="mark-title">{m.title}</span>
                   <span className="sr-only">, {MARK_COLORS[m.color].label}</span>
                 </button>
-                <IconButton icon={X} className="tab-close" label={`Markierung von ${m.title} entfernen`} onClick={() => void window.bax.unmarkChat(m.id).then(load)} />
+                <IconButton icon={X} className="icon-btn compact" label={`Markierung von ${m.title} entfernen`} onClick={() => void window.bax.unmarkChat(m.id).then(load)} />
               </div>
             ))}
           </aside>

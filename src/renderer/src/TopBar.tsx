@@ -30,10 +30,11 @@ const kindLabel = (s: Suggestion): string => {
 
 /**
  * Feste Leiste oben rechts im Hauptbereich, auf jeder Ansicht gleich: Master, Vorschläge, Neuer Chat.
- * Von den beiden Zählern leuchtet höchstens einer (Master vor Vorschlägen). Die Breite steht als
+ * Von den beiden Zählern leuchtet höchstens einer (Master vor Vorschlägen). In der Übersicht (calm) bleibt der
+ * Master-Knopf ruhig mit pinker Zahl, weil dort schon der Block „Braucht dich“ leuchtet. Die Breite steht als
  * --topbar-w am Hauptbereich, damit die Kopfzeile der Ansicht ihre Aktionen links daneben stellt.
  */
-export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenChat, onOpenConnections, team }: { newChat: boolean; onNewChat: (open: boolean) => void; onOpenMaster: () => void; onOpenSkills: () => void; onOpenChat: (chatId: string) => void; onOpenConnections: () => void; team?: TeamId }): React.JSX.Element {
+export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenChat, onOpenConnections, team, calm }: { calm?: boolean; newChat: boolean; onNewChat: (open: boolean) => void; onOpenMaster: () => void; onOpenSkills: () => void; onOpenChat: (chatId: string) => void; onOpenConnections: () => void; team?: TeamId }): React.JSX.Element {
   const { items } = useAttention()
   const sugs = useSuggestions()
   const [list, setList] = useState(false)
@@ -76,10 +77,10 @@ export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenC
   return (
     <div ref={bar} className="topbar" role="toolbar" aria-label="Kopfleiste">
       <Tip text={masterTip}>
-        <button type="button" className={open ? 'top-chip lit' : 'top-chip'} aria-label={`Master, ${open ? `${open} offen` : 'nichts offen'}`} onClick={onOpenMaster}>
+        <button type="button" className={open ? (calm ? 'top-chip calm' : 'top-chip lit') : 'top-chip'} aria-label={`Master, ${open ? `${open} offen` : 'nichts offen'}`} onClick={onOpenMaster}>
           <span className={open ? 'dot live' : 'dot'} aria-hidden="true" />
           <span>Master</span>
-          {open > 0 && <span className="top-count">{open}</span>}
+          {open > 0 && <span className="count">{open}</span>}
         </button>
       </Tip>
       <div className="top-anchor">
@@ -95,7 +96,7 @@ export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenC
           >
             <Lightbulb size={16} strokeWidth={1.5} aria-hidden="true" />
             {!narrow && <span>Vorschläge</span>}
-            {proposals > 0 && <span className="top-count">{proposals}</span>}
+            {proposals > 0 && <span className="count">{proposals}</span>}
           </button>
         </Tip>
         {list && (

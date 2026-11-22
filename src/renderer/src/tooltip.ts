@@ -40,3 +40,28 @@ export function placeTip(anchor: Box, tip: Size, view: Size, prefer: Side = 'top
   const left = clamp(anchor.left + anchor.width / 2 - tip.width / 2, margin, view.width - margin - tip.width)
   return { left: Math.round(left), top: Math.round(top), side }
 }
+
+export interface PopPlacement {
+  left: number
+  top: number
+  /** Höhe, die das Aufklappfeld höchstens haben darf, damit es im Fenster bleibt. */
+  maxHeight: number
+  side: Side
+}
+
+/**
+ * Platzierung eines Aufklappfelds (Auswahlfeld, Menüknopf): bündig mit der linken Kante des Auslösers,
+ * bevorzugt darunter. Passt es dort nicht, kippt es nach oben; passt es nirgends ganz, nimmt es die Seite
+ * mit mehr Platz und rollt innen. Waagerecht an die Fensterränder geklemmt, mindestens so breit wie der Auslöser.
+ */
+export function placePop(anchor: Box, pop: Size, view: Size, gap = 4, margin = TIP_MARGIN): PopPlacement {
+  const below = view.height - (anchor.top + anchor.height) - gap - margin
+  const above = anchor.top - gap - margin
+  const side: Side = pop.height <= below || below >= above ? 'bottom' : 'top'
+  const room = Math.max(0, side === 'bottom' ? below : above)
+  const h = Math.min(pop.height, room)
+  const top = side === 'bottom' ? anchor.top + anchor.height + gap : anchor.top - gap - h
+  const width = Math.max(pop.width, anchor.width)
+  const left = clamp(anchor.left, margin, view.width - margin - width)
+  return { left: Math.round(left), top: Math.round(top), maxHeight: Math.floor(room), side }
+}

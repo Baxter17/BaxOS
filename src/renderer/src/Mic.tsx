@@ -237,7 +237,7 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
       <div className="mic-status" role="status" aria-label={`Aufnahme läuft, ${clock(seconds)}`}>
         <span className="dot live" aria-hidden="true" />
         <span>Aufnahme läuft</span>
-        <span className="mono mic-time">{clock(seconds)}</span>
+        <span className="num mic-time">{clock(seconds)}</span>
         <span className="mic-bars" aria-hidden="true">
           {bars.map((f, i) => (
             <span key={i} style={{ transform: `scaleY(${Math.max(0.15, Math.min(1, lvl * f * 1.6))})` }} />
@@ -245,7 +245,7 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
         </span>
         <span className="grow" />
         <Tip text={`Esc verwirft. Klick aufs Mikrofon beendet und fügt ein, höchstens ${MAX_SECONDS / 60} Minuten am Stück.`}>
-          <button type="button" className="btn ghost mic-act" onClick={cancel}>
+          <button type="button" className="btn ghost compact" onClick={cancel}>
             Verwerfen
           </button>
         </Tip>
@@ -256,7 +256,7 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
       <div className="mic-status" role="status">
         <span className="dot" aria-hidden="true" />
         <span>Wird erkannt</span>
-        <span className="mono mic-time">{Math.floor(seconds)} s</span>
+        <span className="num mic-time">{Math.floor(seconds)} s</span>
         <span className="mic-progress grow" aria-hidden="true">
           <span />
         </span>
@@ -268,18 +268,18 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
         <span className="dot" aria-hidden="true" style={{ background: 'var(--error)' }} />
         <span className="grow mic-error">{state.text}</span>
         {state.action === 'connections' && onOpenConnections && (
-          <button type="button" className="btn mic-act" onClick={onOpenConnections}>
+          <button type="button" className="btn compact" onClick={onOpenConnections}>
             Zu Verbindungen
           </button>
         )}
         {state.action === 'retry' && lastWav.current && (
-          <button type="button" className="btn mic-act" onClick={() => lastWav.current && void recognize(lastWav.current)}>
+          <button type="button" className="btn compact" onClick={() => lastWav.current && void recognize(lastWav.current)}>
             Noch einmal erkennen
           </button>
         )}
         <IconButton
           icon={X}
-          className="icon-btn mic-close"
+          className="icon-btn compact"
           label="Hinweis schließen"
           onClick={() => {
             lastWav.current = null

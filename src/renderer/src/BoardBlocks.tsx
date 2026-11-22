@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Layers, Plus, X } from 'lucide-react'
+import { Layers, Plus, Trash2, X } from 'lucide-react'
 import { BLOCK_KINDS, TEAMS, type Block, type BlockKind, type Card, type TeamId } from '../../shared/types'
 import { BLOCK_LABEL, originLabel } from '../../shared/boardShared'
-import { IconButton, InfoTip, teamName, Tip } from './ui'
+import { AutoTextarea, Dialog, IconButton, InfoTip, MenuButton, Switch, teamName } from './ui'
 import { Thumb } from './boardMedia'
 import './board.css'
 
@@ -59,12 +59,6 @@ export function BlocksView({ blocks, cards, onEdit, onNew }: { blocks: Block[]; 
     )
   return (
     <div className="bo-blocks">
-      <div className="bo-blocks-bar">
-        <button className="btn primary with-icon" onClick={onNew}>
-          <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-          Neuer Baustein
-        </button>
-      </div>
       {BLOCK_KINDS.map((k) => {
         const list = blocks.filter((b) => b.kind === k)
         if (!list.length) return null
@@ -72,7 +66,7 @@ export function BlocksView({ blocks, cards, onEdit, onNew }: { blocks: Block[]; 
           <section key={k} className="bo-block-group" aria-labelledby={`bo-kind-${k}`}>
             <h2 id={`bo-kind-${k}`} className="bo-group-title">
               {BLOCK_LABEL[k]}
-              <span className="mono muted">{list.length}</span>
+              <span className="count quiet">{list.length}</span>
               <InfoTip label={`Was ist ein Baustein der Art ${BLOCK_LABEL[k]}`} text={KIND_HINT[k]} />
             </h2>
             <div className="bo-block-list">
@@ -101,7 +95,7 @@ export function BlocksView({ blocks, cards, onEdit, onNew }: { blocks: Block[]; 
                         {b.standard && <span className="bo-mark bo-mark-block">Standard</span>}
                         {b.draft && <span className="bo-mark bo-mark-draft">Entwurf</span>}
                         <span className="muted">
-                          <span className="mono">{shown.length}</span> {shown.length === 1 ? 'Karte' : 'Karten'} · {teamsText(b.teams)}
+                          <span className="num">{shown.length}</span> {shown.length === 1 ? 'Karte' : 'Karten'} · {teamsText(b.teams)}
                         </span>
                       </span>
                     </span>
@@ -151,28 +145,62 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
   const candidates = cards.filter((c) => !b.cards.includes(c.id) && `${c.title} ${c.note} ${c.tags.join(' ')} ${originLabel(c.origin)}`.toLowerCase().includes(query.toLowerCase())).slice(0, 60)
 
   return (
-    <div className="diff-backdrop" onClick={onClose}>
-      <form
-        className="panel bo-editor"
-        role="dialog"
-        aria-modal="true"
-        aria-label={created ? 'Neuer Baustein' : `Baustein ${draft.name} bearbeiten`}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => e.key === 'Escape' && onClose()}
-        onSubmit={(e) => {
-          e.preventDefault()
-          void save()
-        }}
-      >
-        <div className="diff-head">
-          <h2>{created ? 'Neuer Baustein' : b.name || 'Baustein'}</h2>
-          {b.draft && <span className="bo-mark bo-mark-draft">Entwurf eines Teams</span>}
-          <Tip text="Schließen (Esc)">
-            <button type="button" className="icon-btn" aria-label="Schließen" onClick={onClose}>
-              <X size={16} strokeWidth={1.5} aria-hidden="true" />
+    <Dialog
+      size="l"
+      className="bo-editor"
+      label={created ? 'Neuer Baustein' : `Baustein ${draft.name} bearbeiten`}
+      title={created ? 'Neuer Baustein' : b.name || 'Baustein'}
+      titleExtra={b.draft ? <span className="bo-mark bo-mark-draft">Entwurf eines Teams</span> : undefined}
+      onClose={onClose}
+      flush
+      initialFocus={nameRef}
+      onSubmit={(e) => {
+        e.preventDefault()
+        void save()
+      }}
+      footStart={
+        !created &&
+        (confirm ? (
+          <button
+            type="button"
+            className="btn danger"
+            onClick={() =>
+              void window.bax.removeBlock(draft.id!).then(() => {
+                onClose()
+              })
+            }
+          >
+            Wirklich löschen
+          </button>
+        ) : (
+          <button type="button" className="btn danger ghost" onClick={() => setConfirm(true)}>
+            <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
+            Baustein löschen
+          </button>
+        ))
+      }
+      foot={
+        <>
+          {error && (
+            <p className="error-text" role="alert">
+              {error}
+            </p>
+          )}
+          <button type="button" className="btn ghost" onClick={onClose}>
+            Abbrechen
+          </button>
+          {b.draft ? (
+            <button type="button" className="btn primary" onClick={() => void save({ draft: false })}>
+              Bestätigen
             </button>
-          </Tip>
-        </div>
+          ) : (
+            <button type="submit" className="btn primary" disabled={!b.name.trim()}>
+              {created ? 'Anlegen' : 'Speichern'}
+            </button>
+          )}
+        </>
+      }
+    >
         <div className="bo-editor-body">
           <div className="bo-editor-fields fields">
             <div className="segment self-start wrap" role="group" aria-label="Art">
@@ -196,8 +224,8 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
             </label>
             <label>
               Beschreibung
-              <textarea
-                rows={4}
+              <AutoTextarea
+                rows={3}
                 value={b.details ?? ''}
                 placeholder={b.kind === 'stil' ? 'Farben #1A1A1D, #FF4696. Schrift: Systemschrift. Vermeiden: Verläufe' : 'Was ein Team noch wissen muss'}
                 onChange={(e) => set({ details: e.target.value })}
@@ -205,6 +233,7 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
             </label>
             <fieldset className="bo-teams">
               <legend>Für diese Teams</legend>
+              {/* Teams wählen wie überall (Verbindungen): ruhige Chips, gewählt als Flächenstufe, nie pink */}
               <div className="pills">
                 {TEAMS.map((t) => (
                   <button type="button" key={t.id} className="pill" aria-pressed={hasTeam(t.id)} onClick={() => toggleTeam(t.id)}>
@@ -214,17 +243,18 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
               </div>
             </fieldset>
             <div className="bo-standard">
-              <button type="button" className="switch" role="switch" aria-checked={!!b.standard} aria-labelledby="bo-std-label" onClick={() => set({ standard: !b.standard })} />
-              <span id="bo-std-label">Standard</span>
+              <Switch checked={!!b.standard} onChange={(on) => set({ standard: on })}>
+                Standard
+              </Switch>
               <InfoTip label="Was heißt Standard" text="Ein Standard-Baustein geht bei jeder passenden Aufgabe der gewählten Teams mit." />
             </div>
           </div>
           <div className="bo-editor-cards">
             <div className="bo-editor-cards-head">
               <span>
-                Karten <span className="mono muted">{b.cards.length}</span>
+                Karten <span className="count quiet">{b.cards.length}</span>
               </span>
-              <button type="button" className="btn with-icon" aria-expanded={picking} onClick={() => setPicking((p) => !p)}>
+              <button type="button" className="btn compact" aria-expanded={picking} onClick={() => setPicking((p) => !p)}>
                 <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
                 Karten hinzufügen
               </button>
@@ -240,7 +270,7 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
                       <span className="bo-editor-card-title" title={c.title}>
                         {c.title}
                       </span>
-                      <IconButton icon={X} className="bo-editor-remove" label={`${c.title} entfernen`} onClick={() => set({ cards: b.cards.filter((x) => x !== id) })} />
+                      <IconButton icon={X} className="remove-x" label={`${c.title} entfernen`} onClick={() => set({ cards: b.cards.filter((x) => x !== id) })} />
                     </li>
                   )
                 })}
@@ -265,46 +295,7 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
             )}
           </div>
         </div>
-        {error && (
-          <p className="error-text bo-editor-error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="lightbox-actions">
-          {!created &&
-            (confirm ? (
-              <button
-                type="button"
-                className="btn danger"
-                onClick={() =>
-                  void window.bax.removeBlock(draft.id!).then(() => {
-                    onClose()
-                  })
-                }
-              >
-                Wirklich löschen
-              </button>
-            ) : (
-              <button type="button" className="btn ghost" onClick={() => setConfirm(true)}>
-                Baustein löschen
-              </button>
-            ))}
-          <span className="grow" />
-          <button type="button" className="btn" onClick={onClose}>
-            Abbrechen
-          </button>
-          {b.draft ? (
-            <button type="button" className="btn primary" onClick={() => void save({ draft: false })}>
-              Bestätigen
-            </button>
-          ) : (
-            <button type="submit" className="btn primary" disabled={!b.name.trim()}>
-              {created ? 'Anlegen' : 'Speichern'}
-            </button>
-          )}
-        </div>
-      </form>
-    </div>
+    </Dialog>
   )
 }
 
@@ -315,7 +306,7 @@ export function BlockPicker({
   onChange,
   max = 3,
   kinds,
-  className = 'opt',
+  className = 'chip-btn',
   label = 'Mit Baustein'
 }: {
   blocks: Block[]
@@ -327,26 +318,12 @@ export function BlockPicker({
   label?: string
 }): React.JSX.Element {
   const usable = blocks.filter((b) => !b.draft && (!kinds || kinds.includes(b.kind)))
-  return (
-    <>
-      <select className={className} aria-label={label} value="" disabled={!usable.length || value.length >= max} onChange={(e) => e.target.value && onChange([...value, e.target.value].slice(-max))}>
-        <option value="">{usable.length ? label : `${label} (keine)`}</option>
-        {BLOCK_KINDS.map((k) => {
-          const list = usable.filter((b) => b.kind === k && !value.includes(b.id))
-          return list.length ? (
-            <optgroup key={k} label={BLOCK_LABEL[k]}>
-              {list.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.name}
-                  {b.standard ? ' (Standard)' : ''}
-                </option>
-              ))}
-            </optgroup>
-          ) : null
-        })}
-      </select>
-    </>
+  const items = BLOCK_KINDS.flatMap((k) =>
+    usable
+      .filter((b) => b.kind === k && !value.includes(b.id))
+      .map((b, i) => ({ id: b.id, label: b.name, hint: b.standard ? 'Standard' : undefined, group: i === 0 ? BLOCK_LABEL[k] : undefined }))
   )
+  return <MenuButton className={className} text={usable.length ? label : 'Keine Bausteine'} label={label} icon={Layers} disabled={!usable.length || value.length >= max} items={items} empty="Alle gewählt" onSelect={(id) => onChange([...value, id].slice(-max))} />
 }
 
 /** Gewählte Bausteine als Zeile (Vorschau, Name, Art, entfernen). */
@@ -371,7 +348,7 @@ export function BlockChips({ blocks, cards, value, onChange }: { blocks: Block[]
               <span className="bo-chosen-name">{b.name}</span>
               <span className="muted">{BLOCK_LABEL[b.kind]}</span>
             </span>
-            <IconButton icon={X} className="bo-chosen-remove" label={`Baustein ${b.name} entfernen`} onClick={() => onChange(value.filter((x) => x !== b.id))} />
+            <IconButton icon={X} className="icon-btn compact bo-chosen-remove" label={`Baustein ${b.name} entfernen`} onClick={() => onChange(value.filter((x) => x !== b.id))} />
           </span>
         )
       })}

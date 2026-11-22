@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Markdown } from './Markdown'
-import { X } from 'lucide-react'
+import { FolderOpen, X } from 'lucide-react'
 import type { GraphData, Note, NoteMeta } from '../../shared/types'
 import { Graph, type GraphHandle } from './Graph'
 import { colorVar, filterNotes, isArchived, label, loadSettings, noteDate, saveSettings, TEAM_LABEL, TYPE_LABEL, type GraphSettings } from './graph/model'
-import { Tip } from './ui'
+import { PageHeader, Select, Switch, Tip } from './ui'
 import './graph.css'
 
 export function Memory(): React.JSX.Element {
@@ -89,11 +89,8 @@ export function Memory(): React.JSX.Element {
 
   return (
     <>
-      <header className="header">
-        <div className="grow">
-          <div className="crumb">Werkzeuge / Gedächtnis</div>
-          <h1 className="title">Gedächtnis</h1>
-        </div>
+      <PageHeader crumb="Werkzeuge / Gedächtnis" title="Gedächtnis" />
+      <div className="view-bar mem-filter">
         <div className="segment" role="group" aria-label="Ansicht">
           <button aria-pressed={view === 'netz'} onClick={() => setView('netz')}>
             Karte
@@ -102,50 +99,38 @@ export function Memory(): React.JSX.Element {
             Liste
           </button>
         </div>
-        <button className="btn" onClick={() => void window.bax.openVault()}>
+        <div className="group" role="search" aria-label="Notizen filtern">
+          <input type="search" className="mem-search" aria-label="Notizen durchsuchen, auch im Netz" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
+          <Select label="Team" value={teamFilter} onChange={setTeamFilter} options={[{ value: '', label: 'Alle Teams' }, ...teamKeys.map((t) => ({ value: t, label: TEAM_LABEL[t] ?? label('team', t) }))]} />
+          <Select label="Art" value={typeFilter} onChange={setTypeFilter} options={[{ value: '', label: 'Alle Arten' }, ...typeKeys.map((t) => ({ value: t, label: TYPE_LABEL[t] ?? label('type', t) }))]} />
+          <Tip text="Archivierte Notizen sind zusammengefasst und sonst ausgeblendet.">
+            <Switch checked={archive} onChange={setArchive}>
+              Archiv{archivedCount ? <span className="count quiet">{archivedCount}</span> : null}
+            </Switch>
+          </Tip>
+          {filtered && (
+            <>
+              <span className="muted num">
+                {view === 'netz' ? shownData.nodes.length : listNotes.length} Treffer
+              </span>
+              <button
+                className="btn ghost compact"
+                onClick={() => {
+                  setQuery('')
+                  setTeamFilter('')
+                  setTypeFilter('')
+                }}
+              >
+                Filter zurücksetzen
+              </button>
+            </>
+          )}
+        </div>
+        <span className="grow" />
+        <button className="btn ghost" onClick={() => void window.bax.openVault()}>
+          <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
           Gedächtnis-Ordner öffnen
         </button>
-      </header>
-      <div className="mem-filter" role="search" aria-label="Notizen filtern">
-        <input type="search" className="mem-search" aria-label="Notizen durchsuchen, auch im Netz" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <select aria-label="Team" value={teamFilter} onChange={(e) => setTeamFilter(e.target.value)}>
-          <option value="">Alle Teams</option>
-          {teamKeys.map((t) => (
-            <option key={t} value={t}>
-              {TEAM_LABEL[t] ?? label('team', t)}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Art" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
-          <option value="">Alle Arten</option>
-          {typeKeys.map((t) => (
-            <option key={t} value={t}>
-              {TYPE_LABEL[t] ?? label('type', t)}
-            </option>
-          ))}
-        </select>
-        <Tip text="Archivierte Notizen sind zusammengefasst und sonst ausgeblendet.">
-          <button className="pill" aria-pressed={archive} onClick={() => setArchive((a) => !a)}>
-            Archiv zeigen{archivedCount ? ` (${archivedCount})` : ''}
-          </button>
-        </Tip>
-        {filtered && (
-          <>
-            <span className="muted mono">
-              {view === 'netz' ? shownData.nodes.length : listNotes.length} Treffer
-            </span>
-            <button
-              className="btn ghost"
-              onClick={() => {
-                setQuery('')
-                setTeamFilter('')
-                setTypeFilter('')
-              }}
-            >
-              Filter zurücksetzen
-            </button>
-          </>
-        )}
       </div>
       <div className="mem">
         {view === 'netz' && (

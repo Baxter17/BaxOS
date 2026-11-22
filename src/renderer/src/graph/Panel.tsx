@@ -64,7 +64,7 @@ export function Panel(p: Props): React.JSX.Element {
           <Toggle label="Unverbundene Notizen" checked={s.showOrphans} onChange={(v) => onChange({ showOrphans: v })} />
         </Section>
         <Section title="Gruppen">
-          <div className="gx-segment" role="radiogroup" aria-label="Gruppieren nach">
+          <div className="segment gx-seg" role="radiogroup" aria-label="Gruppieren nach">
             {(['team', 'type'] as const).map((g) => (
               <button key={g} role="radio" aria-checked={s.groupBy === g} onClick={() => onChange({ groupBy: g })}>
                 {g === 'team' ? 'Team' : 'Typ'}
@@ -131,7 +131,7 @@ function Toggle({ label, checked, onChange, aria }: { label: React.ReactNode; ch
       <span id={id} className="gx-toggle-label">
         {label}
       </span>
-      <button className="gx-switch" role="switch" aria-checked={checked} aria-labelledby={aria ? undefined : id} aria-label={aria} onClick={() => onChange(!checked)} />
+      <button className="switch" role="switch" aria-checked={checked} aria-labelledby={aria ? undefined : id} aria-label={aria} onClick={() => onChange(!checked)} />
     </div>
   )
 }

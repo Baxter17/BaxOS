@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './tokens.css'
 import './app.css'
 import { App } from './App'
+import './system.css'
 import './akzent.css'
 
 createRoot(document.getElementById('root')!).render(
