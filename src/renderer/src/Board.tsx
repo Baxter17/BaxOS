@@ -8,10 +8,11 @@ import { categoryFromTeam } from './labels'
 import { AutoTextarea, CARD_KIND, CARD_SOURCE, IconButton, InfoTip, MenuButton, niceDate, PageHeader, Select, teamName, Tip } from './ui'
 import { addBoardFile, asset, CardMedia, fileExt, fmtSize, hostOf, KIND_MARK, thumbOf, tileAspect, useMasonry, useReducedMotion } from './boardMedia'
 import { BlockEditor, BlocksView, type BlockDraft } from './BoardBlocks'
+import { Viewer3D } from './Viewer3D'
 import { CanvasView } from './Canvas'
 import { RebuildButton } from './canvas/Rebuild'
 
-type View = 'sammlung' | 'eingang' | 'bausteine' | 'canvas'
+type View = 'sammlung' | 'eingang' | 'bausteine' | 'canvas' | 'dreid'
 const KIND_FILTERS: { id: string; label: string }[] = [
   { id: 'alle', label: 'Alle Arten' },
   { id: 'image', label: 'Bilder' },
@@ -216,7 +217,8 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
     { id: 'sammlung', label: 'Sammlung', count: cards.length - inbox.length },
     { id: 'eingang', label: 'Eingang', count: inbox.length },
     { id: 'bausteine', label: 'Bausteine', count: blocks.length },
-    { id: 'canvas', label: 'Canvas', count: -1 }
+    { id: 'canvas', label: 'Canvas', count: -1 },
+    { id: 'dreid', label: '3D', count: cards.filter((c) => c.kind === 'model' && !c.archived).length }
   ]
 
   return (
@@ -263,6 +265,8 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
       </div>
       {current ? (
         <Detail key={current.id} card={current} blocks={blockOf.get(current.id) ?? []} onRemoved={() => close(current.id)} />
+      ) : view === 'dreid' ? (
+        <Viewer3D cards={cards} onOpenCard={open} />
       ) : view === 'canvas' ? (
         <CanvasView reveal={reveal} cards={cards} onOpenCard={open} onOpenTeam={onOpenTeam} />
       ) : (

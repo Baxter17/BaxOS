@@ -1,6 +1,6 @@
 {
   "name": "baxos",
-  "version": "0.25.0",
+  "version": "0.26.0",
   "description": "BaxOS – agentisches Arbeits-OS",
   "private": true,
   "type": "module",
@@ -41,6 +41,7 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.330",
+    "@types/three": "^0.187.0",
     "@xyflow/react": "^13.0.2",
     "chokidar": "^6.0.0",
     "d3-force": "^3.0.1",
@@ -49,6 +50,7 @@
     "react-dom": "^19.3.1",
     "react-markdown": "^10.1.0",
     "remark-gfm": "^4.0.1",
+    "three": "^0.187.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

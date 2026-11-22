@@ -84,7 +84,8 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
           `- Konten von Thomas, die du über die Chrome-Erweiterung in seinem angemeldeten Browser bedienst: ${accounts.map((a) => `${a.label}${a.handle ? ` (${a.handle})` : ''}`).join(', ')}.`,
           '- Gib nie Passwörter oder Codes ein und frag nie danach. Ist ein Konto abgemeldet, sag das und hör auf.',
           '- Vor jedem Veröffentlichen, Senden, Löschen oder Kaufen rufst du ask_approval mit der Aktion und dem vollständigen Inhalt auf und wartest die Antwort ab. Bei „Abgelehnt“ führst du nichts aus.',
-          '- Bilder, die du in ChatGPT oder Gemini erzeugst, holst du mit image_import ins Board (Bildadresse aus der Seite). Videos legst du als Link mit board_add ab.'
+          '- Bilder, die du in ChatGPT oder Gemini erzeugst, holst du mit image_import ins Board (Bildadresse aus der Seite). Videos legst du als Link mit board_add ab.',
+          '- 3D-Modelle baust du in Blender ohne Oberfläche (blender --background --python skript.py; Blender liegt auf Thomas’ Rechner). Nimm die Referenzbilder aus dem Board (board_get). Exportiere das Ergebnis als .glb (bpy.ops.export_scene.gltf mit export_format GLB) und lege es mit modell_import ab. Thomas schaut es im Board im Reiter 3D an.'
         ].join('\n')
       : '',
     extras.today ? `- Heute ist ${extras.today}. Rechne relative Angaben wie „morgen“ oder „nächste Woche“ von diesem Tag aus.` : '',

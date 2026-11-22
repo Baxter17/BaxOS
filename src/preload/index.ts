@@ -97,6 +97,7 @@ const api: BaxApi = {
   saveBlock: (block) => ipcRenderer.invoke('blocks:save', block),
   removeBlock: (id) => ipcRenderer.invoke('blocks:remove', id),
   openModel: (id, how) => ipcRenderer.invoke('board:openModel', id, how),
+  modelBytes: (id) => ipcRenderer.invoke('board:modelBytes', id),
   modelOpener: () => ipcRenderer.invoke('board:modelOpener'),
   artifact: (id, version) => ipcRenderer.invoke('artifact:get', id, version),
   onBoardChanged: (cb) => {

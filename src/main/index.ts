@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { homedir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
 import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
@@ -246,6 +246,10 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     }
     if (ev.method.startsWith('calendar_')) {
       void calendarTool(team, ev.method, ev.params).then(reply)
+      return
+    }
+    if (ev.method === 'modell_import') {
+      reply(importModel(team, ev.params))
       return
     }
     if (ev.method === 'image_import') {
@@ -712,6 +716,27 @@ function askApproval(team: TeamId, p: Record<string, unknown>, reply: (r: string
   })
   approvals.set(item.id, { team, answer: send })
   pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
+}
+
+/** Werkzeug modell_import: eine .glb von der Festplatte ins Board. Nur aus dem Arbeitsordner der Aufgabe, dem Temp-Ordner oder dem BaxOS-Ordner. */
+function importModel(team: TeamId, p: Record<string, unknown>): string {
+  try {
+    const raw = typeof p.pfad === 'string' ? p.pfad.trim() : ''
+    if (!raw) return 'Nicht abgelegt: Es fehlt der Pfad.'
+    const file = resolve(raw)
+    const allowed = [pipeline.task(team)?.workspace?.path, tmpdir(), ROOT].filter((x): x is string => !!x).map((x) => resolve(x))
+    if (!allowed.some((dir) => file === dir || file.startsWith(dir + sep))) return 'Nicht abgelegt: Die Datei liegt außerhalb des Arbeitsordners, des Temp-Ordners und des BaxOS-Ordners.'
+    if (!/\.glb$/i.test(file)) return 'Nicht abgelegt: Nur .glb-Dateien. Exportiere in Blender mit bpy.ops.export_scene.gltf(filepath=…, export_format="GLB").'
+    if (statSync(file).size > 150 * 1024 * 1024) return 'Nicht abgelegt: Die Datei ist größer als 150 MB.'
+    const title = (typeof p.titel === 'string' && p.titel.trim()) || basename(file, '.glb')
+    const card = board.addFile(basename(file), readFileSync(file), 'generiert', { title, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['3d', 'generiert'], team, only: 'model' })
+    if (typeof card === 'string') return `Nicht abgelegt: ${card}`
+    remember(team, card.id)
+    boardChanged()
+    return `Im Board abgelegt, Thomas sieht es im Reiter 3D. Karte: ${card.id}.`
+  } catch (err) {
+    return `Nicht abgelegt: ${err instanceof Error ? err.message : String(err)}`
+  }
 }
 
 /** Werkzeug image_import: Bild von einer https-Adresse laden und als Karte ablegen. */
@@ -1756,6 +1781,16 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     boardChanged()
   })
   // 3D-Dateien: Blender oder Standardprogramm, oder im Ordner zeigen. Der Pfad kommt nur aus der Karte.
+  ipcMain.handle('board:modelBytes', (_e, id: unknown) => {
+    const c = typeof id === 'string' ? board.card(id) : null
+    if (!c || c.kind !== 'model' || !c.asset || !ASSET_NAME.test(c.asset)) return null
+    try {
+      const bytes = readFileSync(join(board.assets, c.asset))
+      return bytes.length > 300 * 1024 * 1024 ? null : { ext: c.asset.split('.').pop() ?? '', bytes }
+    } catch {
+      return null
+    }
+  })
   ipcMain.handle('board:modelOpener', () => (findBlender() ? 'blender' : 'standard'))
   ipcMain.handle('board:openModel', async (_e, id: unknown, how: unknown) => {
     const card = typeof id === 'string' ? board.card(id) : null

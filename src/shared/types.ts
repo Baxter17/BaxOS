@@ -693,6 +693,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   removeBlock(id: string): Promise<void>
   /** 3D-Datei einer Karte öffnen: in Blender (oder dem Standardprogramm) oder im Ordner zeigen. Fehlersatz oder ''. */
   openModel(id: string, how: 'open' | 'folder'): Promise<string>
+  /** Inhalt eines 3D-Modells aus dem Board für die 3D-Ansicht. */
+  modelBytes(id: string): Promise<{ ext: string; bytes: Uint8Array } | null>
   /** Womit „Öffnen“ eine 3D-Datei öffnet. */
   modelOpener(): Promise<'blender' | 'standard'>
   artifact(id: string, version?: number): Promise<ArtifactView | null>
