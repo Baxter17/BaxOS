@@ -46,6 +46,8 @@ type NodeData = {
   onPoint: (id: string, x: number, y: number) => void
   onResize: (id: string, x: number, y: number, w: number, h: number) => void
   onOpen: (id: string) => void
+  onEnter: (id: string) => void
+  onLeave: () => void
   onBlocked: (count: number) => void
 }
 
@@ -56,12 +58,17 @@ function StateMark({ state }: { state: ElementSummary['state'] }): React.JSX.Ele
 function ElementNode({ data, selected }: NodeProps<Node<NodeData>>): React.JSX.Element {
   const e = data.el
   const v = e.version
-  const live = selected && data.interactive
+  const live = data.interactive
   return (
     <div className={selected ? 'cv-node sel' : 'cv-node'}>
       <NodeResizer isVisible={selected} minWidth={40} minHeight={40 + HEAD} lineClassName="cv-resize-line" handleClassName="cv-resize-handle" onResizeEnd={(_ev, p) => data.onResize(e.id, p.x, p.y, p.width, p.height - HEAD)} />
       <div className="cv-head cv-drag">
         <span className="cv-name">{e.name}</span>
+        {live && (
+          <button type="button" className="btn cv-done" onClick={data.onLeave} title="Esc">
+            Fertig
+          </button>
+        )}
         {data.off > 0 && (
           <span className="cv-off" aria-label={`${data.off} Werte außerhalb des Systems`}>
             {data.off} außerhalb
@@ -83,8 +90,9 @@ function ElementNode({ data, selected }: NodeProps<Node<NodeData>>): React.JSX.E
           onPick={(path, info, silent) => data.onPick(e.id, path, info, silent)}
           onPoint={(x, y) => data.onPoint(e.id, x, y)}
           onBlocked={data.onBlocked}
+          onEscape={data.onLeave}
         />
-        {!live && <div className="cv-cover cv-drag" aria-hidden="true" />}
+        {!live && <div className="cv-cover cv-drag" aria-hidden="true" onDoubleClick={() => data.onEnter(e.id)} />}
         {e.pins.map((p, i) =>
           p.done ? null : (
             <span key={p.id} className="cv-pin" style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }} title={p.text}>
@@ -107,6 +115,8 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
   const [selected, setSelected] = useState<string[]>([])
   const [full, setFull] = useState<CanvasElement | null>(null)
   const [pick, setPick] = useState<Pick | null>(null)
+  // Wie bei Figma: ein Klick wählt das Element (verschieben, Größe), ein Doppelklick geht hinein, Esc oder „Fertig“ kommt wieder heraus.
+  const [entered, setEntered] = useState<string | null>(null)
   const [mode, setMode] = useState<'edit' | 'pin'>('edit')
   const [point, setPoint] = useState<{ id: string; x: number; y: number } | null>(null)
   const [showSystem, setShowSystem] = useState(false)
@@ -183,6 +193,7 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
     void window.bax.canvasElement(one).then(setFull)
   }, [one, version, st])
   useEffect(() => {
+    if (entered && entered !== one) setEntered(null)
     if (pick && pick.id !== one) setPick(null)
     if (point && point.id !== one) setPoint(null)
   }, [one, pick, point])
@@ -242,6 +253,15 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
     setSelected([id])
     setTimeout(() => panelRef.current?.querySelector<HTMLElement>('h2')?.focus(), 30)
   }, [])
+  const onEnter = useCallback((id: string) => {
+    setSelected([id])
+    setEntered(id)
+  }, [])
+  const onLeave = useCallback(() => {
+    setEntered(null)
+    setPick(null)
+    setPoint(null)
+  }, [])
   const onBlocked = useCallback((n: number) => setBlocked((b) => Math.max(b, n)), [])
 
   // Knoten aus dem Stand bauen; Lage und Auswahl bleiben beim Ziehen lokal.
@@ -258,11 +278,11 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
           selected: selected.includes(e.id),
           ariaLabel: `${e.name}, ${STATE_LABEL[e.state]}`,
           style: { width: e.version.w, height: e.version.h + HEAD },
-          data: { el: e, vars: tokenCss(tokens), off: offSystem(e.version.html, e.version.css, tokens).length, mode, interactive: selected.length === 1, sel: pick?.id === e.id ? pick.path : null, onPick, onPoint, onResize, onOpen, onBlocked }
+          data: { el: e, vars: tokenCss(tokens), off: offSystem(e.version.html, e.version.css, tokens).length, mode, interactive: entered === e.id, sel: pick?.id === e.id ? pick.path : null, onPick, onPoint, onResize, onOpen, onEnter, onLeave, onBlocked }
         }
       })
     )
-  }, [onPage, systemOf, selected, mode, pick, onPick, onPoint, onResize, onOpen, onBlocked])
+  }, [onPage, systemOf, selected, mode, pick, entered, onPick, onPoint, onResize, onOpen, onEnter, onLeave, onBlocked])
 
   const moved = useRef(new Map<string, { x: number; y: number }>())
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -335,7 +355,7 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
         <div className="group">
           <IconButton icon={Undo2} label="Rückgängig" onClick={() => void step(undo, redo, true)} disabled={!undo.current.length || showSystem} />
           <IconButton icon={Redo2} label="Wiederholen" onClick={() => void step(redo, undo, false)} disabled={!redo.current.length || showSystem} />
-          <InfoTip label="So geht der Canvas" text="Ein Klick wählt ein Element, ein zweiter Klick wählt einen Teil darin zum Anpassen. Ziehen am Kopf verschiebt, die Ecken ändern die Größe. Pfeiltasten verschieben, Enter öffnet das Seitenfeld." />
+          <InfoTip label="So geht der Canvas" text="Ein Klick wählt ein Element: Ziehen verschiebt, die Ecken ändern die Größe. Ein Doppelklick geht hinein, dann wählt ein Klick einen Teil zum Anpassen. Esc, „Fertig“ oder ein Klick daneben geht wieder heraus. Mit dem Mausrad zoomst du, der Knopf links unten zeigt alles." />
         </div>
         <span className="grow" />
         <button
@@ -375,8 +395,8 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
               const node = (k.target as HTMLElement).closest?.('.react-flow__node') as HTMLElement | null
               if (k.key === 'Enter' && node?.dataset.id) onOpen(node.dataset.id)
               if (k.key === 'Escape') {
-                setSelected([])
-                setPick(null)
+                if (entered) onLeave()
+                else setSelected([])
               }
             }}
           >
@@ -399,12 +419,12 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
               }}
               onPaneClick={() => {
                 setSelected([])
-                setPick(null)
+                onLeave()
               }}
               className="dark"
               fitView
               fitViewOptions={{ padding: 0.15, maxZoom: 1 }}
-              minZoom={0.15}
+              minZoom={0.02}
               maxZoom={2}
               deleteKeyCode={null}
               selectionKeyCode="Shift"

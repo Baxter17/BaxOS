@@ -1999,12 +1999,28 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const cv = canvasHub.canvas
     const ids: string[] = []
     let failed = ''
+    // Neue Artboards in Reihen mit Umbruch, damit das Canvas nicht kilometerweit nach rechts wächst.
+    const pid = cv.defaultPage().id
+    let cx = cv.list(pid).reduce((m, x) => Math.max(m, x.x + x.w), -64) + 64
+    const x0 = cx
+    let cy = 0
+    let rowH = 0
     boards.forEach((b, i) => {
       const name = many ? `${title} · ${i + 1}` : title
       const size = { w: Math.max(240, Math.min(b.w || 800, 1920)), h: Math.max(160, Math.min(b.h || 600, 2400)) }
       const oldId = known?.elementIds?.[i] ?? (i === 0 ? known?.elementId : undefined)
       const existing = oldId ? cv.get(oldId) : null
-      const r = existing ? cv.update(existing.id, { html: b.html, css: b.css, ...size, label: 'Von Claude neu geladen' }, 'du') : cv.add(cv.defaultPage().id, { name, html: b.html, css: b.css, ...size, note: `Aus Claude: ${from}` }, 'du')
+      const r = existing ? cv.update(existing.id, { html: b.html, css: b.css, ...size, label: 'Von Claude neu geladen' }, 'du') : (() => {
+            if (cx > x0 && cx - x0 + size.w > 5000) {
+              cx = x0
+              cy += rowH + 64
+              rowH = 0
+            }
+            const at = { x: cx, y: cy }
+            cx += size.w + 64
+            rowH = Math.max(rowH, size.h + 40)
+            return cv.add(pid, { name, html: b.html, css: b.css, ...size, ...at, note: `Aus Claude: ${from}` }, 'du')
+          })()
       if (typeof r === 'string') failed = r
       else ids.push(r.id)
     })
