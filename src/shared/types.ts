@@ -1,5 +1,6 @@
 import type { ChatMark, MarkColor } from './chatmarks'
 import type { UiApi } from './uiTypes'
+import type { ImplementApi, ImplementState, ProjectImplement } from './implementTypes'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
 
@@ -40,6 +41,8 @@ export interface Plan {
   auftrag: string
   /** Blickwinkel der Kritiker bei großen Aufgaben, höchstens drei. Fehlt es, gilt die Staffelung in critic.ts. */
   kritiker?: { blickwinkel: string }[]
+  /** UMSETZUNG: fester Plan einer Umsetzung; der Ausführer bekommt die Regeln aus implementPrompt.ts. */
+  umsetzung?: boolean
 }
 
 /** Ein Punkt des Kritikers. „hoch“ löst eine Nachbesserung aus. */
@@ -120,6 +123,8 @@ export interface Task {
   outputs?: TaskOutput[]
   /** Bausteine der Marke, die die Aufgabe benutzt hat (baustein_get oder image_generate mit Baustein). */
   blocksUsed?: { id: string; name: string }[]
+  /** UMSETZUNG: Canvas-Elemente dieser Aufgabe und Ablauf von Projektprüfung, Push und Zusammenführen. */
+  implement?: ImplementState
 }
 
 /** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
@@ -347,6 +352,8 @@ export interface Project {
   mode?: 'worktree' | 'direkt'
   /** „Für dieses Projekt immer erlauben“: exakte Befehlstexte (Tests, Analyse, Installation). */
   allowedCommands?: string[]
+  /** UMSETZUNG: Zielzweig, Einwilligung zum Zusammenführen, Prüfbefehle. Fehlt = noch nicht gefragt. */
+  implement?: ProjectImplement
 }
 
 export interface ProjectInfo extends Project {
@@ -603,7 +610,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi {
+export interface BaxApi extends UiApi, ImplementApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>

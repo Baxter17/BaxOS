@@ -84,6 +84,10 @@ export interface PipelineDeps {
   outcome?: (o: TaskOutcome) => void
   /** Verbindungen, die die Aufgabe dem Text nach braucht und die dem Team fehlen. */
   missing?(team: TeamId, text: string): string[]
+  /** UMSETZUNG: Projektprüfung durch BaxOS nach jeder Ausführung. Befunde gehen als Mängel zurück, leer = bestanden. */
+  gate?(task: Task): Promise<string[]>
+  /** UMSETZUNG: Nach bestandener Prüfung. true = der Ablauf übernimmt Push und Zusammenführen, kein „Ergebnis prüfen“. */
+  handOff?(task: Task): boolean
 }
 
 /** Token je Stufe, nur noch zur Anzeige im Aufgabenpanel. Die Bremse rechnet in US-Dollar (BUDGET_USD). */
@@ -292,8 +296,8 @@ export class Pipeline {
    * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string }, choice: { modell?: Plan['modell'] } = {}, chatId?: string): Promise<void> {
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(chatId ? { chatId } : {}) }
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell'] } = {}, chatId?: string): Promise<void> {
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}) }
     const previous = this.task(team)
     this.tasks.set(task.id, task)
     this.current.set(team, task.id)
@@ -378,7 +382,9 @@ export class Pipeline {
       // Bei Projekt-Aufgaben sehen Prüfung und Kritik, was sich im Code wirklich geändert hat.
       const changes = task.workspace && this.d.review ? await this.d.review(task).catch((e: unknown) => `Änderungen konnten nicht gelesen werden: ${e instanceof Error ? e.message : String(e)}`) : ''
       const artifacts = this.d.artifacts?.(task) ?? ''
-      const { verdict, critiques } = await this.check(task, plan, exec.text, changes, artifacts)
+      // UMSETZUNG: Projektprüfung durch BaxOS vor Prüfung und Kritik. Rot geht ohne Modellaufruf als Mangel zurück.
+      const gated = this.d.gate ? await this.d.gate(task) : []
+      const { verdict, critiques } = gated.length ? { verdict: { pass: false, verletzt: gated, hinweise: '' }, critiques: [] as Critique[] } : await this.check(task, plan, exec.text, changes, artifacts)
       const fromCritic = defectsFrom(critiques)
       const defects = [...verdict.verletzt, ...fromCritic]
       const ok = verdict.pass && fromCritic.length === 0
@@ -392,7 +398,7 @@ export class Pipeline {
       if (task.attempts >= MAX_ATTEMPTS) return this.escalate(task, `Zwei Nachbesserungen haben nicht gereicht.${reasonOf ? ` ${reasonOf}` : ''}`)
       if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) return this.budgetPause(task, defects)
       this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...defects])
-      this.note(task, 'note', verdict.pass ? 'Kritik' : 'Haiku', `Nachbesserung nötig:\n${defects.map((v) => `• ${v}`).join('\n')}`)
+      this.note(task, 'note', gated.length ? 'BaxOS' : verdict.pass ? 'Kritik' : 'Haiku', `Nachbesserung nötig:\n${defects.map((v) => `• ${v}`).join('\n')}`)
     }
   }
 
@@ -453,9 +459,11 @@ export class Pipeline {
 
   private async approve(task: Task, manual: boolean): Promise<void> {
     this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined })
+    // UMSETZUNG: Mit Einwilligung übernimmt der Ablauf Push und Zusammenführen (er startet erst nach diesen Zeilen).
+    const handed = !manual && !!task.workspace && !!this.d.handOff?.(task)
     this.note(task, 'assistant', '', task.result ?? '')
-    this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? 'Von dir freigegeben.' : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
-    if (task.workspace) {
+    this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? 'Von dir freigegeben.' : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
+    if (task.workspace && !handed) {
       this.ask(task, {
         team: task.team,
         taskId: task.id,
@@ -575,6 +583,12 @@ export class Pipeline {
     if (!task) return
     const shipped = { pushed: false, ...task.shipped, ...patch }
     this.update(task, { shipped, ...(patch.pushed ? { approval: 'nutzer' as const } : {}) })
+  }
+
+  /** UMSETZUNG: Stand der Umsetzung an der Aufgabe merken (überlebt einen Neustart über tasks.json). */
+  setImplement(taskId: string, implement: Task['implement']): void {
+    const task = this.tasks.get(taskId)
+    if (task) this.update(task, { implement })
   }
 
   /** Thomas gibt ein geprüftes Ergebnis selbst frei (Master „Ergebnis prüfen“). */

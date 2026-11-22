@@ -31,6 +31,8 @@ export function gitRunner(bin = 'git'): Runner {
 
 export const REPO = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 export const WORK_BRANCH = /^baxos\/[A-Za-z0-9._-]+$/
+/** Zielzweig einer Umsetzung: einfacher Branch-Name, kein Arbeits-Branch von BaxOS. */
+export const TARGET_BRANCH = /^(?!baxos\/)(?!-)(?!.*\.\.)(?!.*\/\/)[A-Za-z0-9._/-]{1,100}(?<![./])$/
 
 /** owner/name streng geprüft, ohne „.“ oder „..“ als Teil und ohne .git am Ende. */
 export function validRepo(repo: string): boolean {
@@ -280,6 +282,44 @@ export class Projects {
     }
     const truncated = diff.length > limit
     return { base, branch: st.branch, files, diff: truncated ? diff.slice(0, limit) : diff, truncated, uncommitted: st.dirty }
+  }
+
+  /** Commit, auf dem die Arbeitskopie steht. */
+  async head(path: string): Promise<string> {
+    return (await this.must(['rev-parse', 'HEAD'], path)).trim()
+  }
+
+  /** Commits des Branchs, die nicht im Zielzweig (lokal oder origin) liegen. */
+  async ahead(path: string, target: string): Promise<number> {
+    for (const ref of [`refs/remotes/origin/${target}`, `refs/heads/${target}`]) {
+      const r = await this.git(['rev-list', '--count', `${ref}..HEAD`], path)
+      if (r.code === 0) return Number(r.stdout.trim()) || 0
+    }
+    return 0
+  }
+
+  /** Holt den Zielzweig von GitHub (nur den Verweis origin/<ziel>, nichts am Arbeitsstand). */
+  async fetchTarget(path: string, target: string, token: string | undefined): Promise<void> {
+    if (!TARGET_BRANCH.test(target)) throw new Error('Ungültiger Zielzweig.')
+    const r = await this.git(['fetch', '--no-tags', 'origin', `+refs/heads/${target}:refs/remotes/origin/${target}`], path, token, 5 * 60_000)
+    if (r.code !== 0) {
+      const msg = scrub(r.stderr, token)
+      if (/couldn't find remote ref|no such ref/i.test(msg)) throw new Error(`Den Zielzweig ${target} gibt es auf GitHub nicht.`)
+      if (/could not resolve host|failed to connect|timed out|network is unreachable/i.test(msg)) throw new Error('GitHub ist nicht erreichbar. Prüfe die Internetverbindung.')
+      throw new Error(`Der Zielzweig ließ sich nicht holen: ${msg.slice(0, 200)}`)
+    }
+  }
+
+  /**
+   * Lässt sich HEAD ohne Konflikt in origin/<ziel> zusammenführen? Rechnet nur (git merge-tree), ändert
+   * weder Arbeitsstand noch Branch. Gibt die Dateien mit Konflikt zurück, leer = sauber.
+   */
+  async conflicts(path: string, target: string): Promise<string[]> {
+    if (!TARGET_BRANCH.test(target)) throw new Error('Ungültiger Zielzweig.')
+    const r = await this.git(['merge-tree', '--write-tree', '--name-only', '--no-messages', `refs/remotes/origin/${target}`, 'HEAD'], path)
+    if (r.code === 0) return []
+    if (r.code === 1) return r.stdout.split('\n').slice(1).map((l) => l.trim()).filter(Boolean).slice(0, 20)
+    throw new Error(`Die Konfliktprüfung ging nicht (git ${r.code}). Git ab Version 2.38 wird gebraucht.`)
   }
 
   /** Pusht nur den aktuellen baxos/…-Branch, nie den Standard-Branch und nie erzwungen. */

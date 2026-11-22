@@ -41,6 +41,10 @@ import { connectionNames, connectorName, neededConnections } from '../shared/fac
 import { ChatStore, migrateTasks, planMove } from './chats'
 import { chatViews, isChatId } from '../shared/chats'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
+import { Implementer, unwiredCanvas } from './implement'
+import { registerImplement } from './implementIpc'
+import { execCheck, runChecks, scanProject } from './projectChecks'
+import { openFolderIfFound } from './editor'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -152,6 +156,8 @@ const chatFile = (team: TeamId): string => join(CHAT_DIR, `${team}.json`)
 
 /** Mehrere Chats je Team (chats.json und chats/<id>.json). */
 let chats: ChatStore
+/** UMSETZUNG: Umsetzungs-Aufträge (implement.ts). */
+let implementer: Implementer
 
 let chatsTimer: NodeJS.Timeout | null = null
 /** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
@@ -1279,10 +1285,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Vor der ersten Ausführung: Arbeits-Branch im Projekt des Teams anlegen.
     // Vor der ersten Ausführung: eigene Arbeitskopie (Standard) oder Arbeits-Branch im Projektordner.
     prepare: async (task) => {
-      const p = projectFor(loadSettings(SETTINGS_FILE).projects, task.team)
+      const p = (task.implement && loadSettings(SETTINGS_FILE).projects.find((x) => x.id === task.implement?.projectId)) || projectFor(loadSettings(SETTINGS_FILE).projects, task.team)
       if (!p) return undefined
       if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
-      if ((p.mode ?? 'worktree') === 'worktree') {
+      if ((p.mode ?? 'worktree') === 'worktree' || task.implement) {
         const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR)
         return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: w.note || undefined }
       }
@@ -1307,7 +1313,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     noteIds: () => vault.ids(),
     say,
+    gate: (task) => implementer.gate(task),
+    handOff: (task) => implementer.handOff(task),
     onTask: (task) => {
+      implementer?.onTask(task)
       // Mit dem Ende der Aufgabe verfallen ihre Freigaben.
       if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') grants.end(task.team, task.id)
       store.put(task)
@@ -1350,6 +1359,34 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   for (const t of fixed.tasks) store.put(t)
   for (const item of fixed.add) attention.add(item)
   for (const t of TEAMS) pipeline.setQueued(t.id, queue.of(t.id))
+  implementer = new Implementer({
+    projects: () => loadSettings(SETTINGS_FILE).projects,
+    updateProjects: (fn) => {
+      const st = loadSettings(SETTINGS_FILE)
+      fn(st.projects)
+      saveSettings(SETTINGS_FILE, st)
+    },
+    git: projects,
+    task: (id) => pipeline.byId(id),
+    tasks: () => store.tasks(),
+    setImplement: (id, im) => pipeline.setImplement(id, im),
+    shipped: (id, patch) => pipeline.ship(id, patch),
+    say: (t, role, who, text) => void say(t.team, role, who, text, t.chatId),
+    attention: (item) => void attention.add(item),
+    token: githubToken,
+    fetch: (u, init) => net.fetch(u, init),
+    canvas: unwiredCanvas,
+    openEditor: (path) => openFolderIfFound(path),
+    openUrl: (url) => void (/^https:\/\/github\.com\//.test(url) && shell.openExternal(url)),
+    runChecks: (dir, cmds) => runChecks(dir, cmds, { exec: execCheck, env: agentEnv(process.env), platform: process.platform, exists: existsSync }),
+    scan: scanProject,
+    exists: existsSync,
+    createChat: (title) => chats.create('coding', { title }).id,
+    start: (chatId, text, preset) => send('coding', text, preset, {}, 'du', chatId),
+    busy: () => busy.has('coding')
+  })
+  registerImplement(implementer, () => {})
+  implementer.resume()
 
   let timer: NodeJS.Timeout | null = null
   watch(VAULT_DIR, { ignoreInitial: true }).on('all', () => {
@@ -1412,6 +1449,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (typeof id !== 'string' || typeof action !== 'string') return
     const item = attention.resolve(id, action)
     if (!item) return
+    if (action.startsWith('umsetzung:')) return implementer.resolve(item, action)
     if (action === 'open-connections') {
       win?.webContents.send('menu:command', 'connections')
       return
@@ -1468,6 +1506,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (action === 'discard') return pipeline.discard(task.id, 'Durch Neustart beendete Aufgabe verworfen.')
       if (action === 'restart') {
         pipeline.discard(task.id, 'Durch Neustart beendet. Die Aufgabe startet neu.')
+        if (task.implement && (await implementer.restart(task))) return
         // Gleicher Text. Die Zeile mit den Skills setzt send wieder aus den /namen zusammen.
         void send(task.team, task.text.split('\n\nVerbindliche Skills für diese Aufgabe:')[0], undefined, {}, 'du', task.chatId)
       }
