@@ -81,7 +81,8 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
       setTitle(w.getTitle())
       void window.bax.chatMarks().then((m) => paint(m))
     }
-    const start = (): void => setPage((p) => (p === 'fehler' ? p : 'laedt'))
+    // Nur das erste Laden deckt die Ansicht ab. Spätere Ladevorgänge innerhalb von claude.ai (Designs, Frames, Artifacts) laufen im Hintergrund weiter.
+    const start = (): void => setPage((p) => (p === 'fehler' || ready.current ? p : 'laedt'))
     const stop = (): void => setPage((p) => (p === 'fehler' ? p : 'bereit'))
     const fail = (e: { errorCode: number; isMainFrame: boolean }): void => {
       if (e.isMainFrame && e.errorCode !== -3) setPage('fehler')
