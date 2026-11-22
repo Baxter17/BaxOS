@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { History, TriangleAlert } from 'lucide-react'
+import { Check, History, Minus, TriangleAlert } from 'lucide-react'
 import { TEAMS, type SkillInfo, type Suggestion, type TeamId, type Workflow } from '../../shared/types'
 import { lineDiff, outcomeText } from '../../shared/diff'
 import { placeholderLabel } from '../../shared/placeholders'
 import { Markdown, stripFrontmatter } from './Markdown'
 import { AutoTextarea, InfoTip, PageHeader, teamName as nameOf } from './ui'
+import { rateLevel } from './accent'
 import './skills.css'
 
 const teamName = (id: string): string => (id === 'lernen' ? 'Lernmaterial' : nameOf(id))
@@ -33,7 +34,8 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
     <>
       <PageHeader crumb="Werkzeuge / Skills und Lernen" title="Skills und Lernen" />
       <div className="scroll">
-        <section className="panel card">
+        {/* Offene Vorschläge sind der eine Schimmer-Block der Seite. */}
+        <section className={open.length > 0 ? 'panel card skill-sugs' : 'panel card'}>
           <div className="card-head">
             <h2 className="grow">Vorschläge</h2>
             {open.length > 0 && <span className="count">{open.length}</span>}
@@ -146,6 +148,22 @@ function SuggestionRow({ s, onDone }: { s: Suggestion; onDone: () => void }): Re
   )
 }
 
+const RATE_ICON = { gut: Check, mittel: Minus, schwach: TriangleAlert } as const
+
+/** Erfolgsquote als Schlüsselwert: Marke mit Symbol, Wort und Zahl, nie nur Farbe. */
+function Rate({ o }: { o: { runs: number; passed: number } | undefined }): React.JSX.Element | null {
+  const r = rateLevel(o)
+  if (!r) return null
+  const Icon = RATE_ICON[r.level]
+  return (
+    <span className={`rate ${r.level}`}>
+      <Icon size={12} strokeWidth={2} aria-hidden="true" />
+      {r.level}
+      <span className="mono">{r.share} %</span>
+    </span>
+  )
+}
+
 function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): React.JSX.Element {
   const [shown, setShown] = useState<string | null>(null)
   const [body, setBody] = useState('')
@@ -175,6 +193,7 @@ function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): 
           </div>
           <div className="card-text">{skill.description}</div>
           <div className="muted skill-rate">
+            <Rate o={current} />
             {outcomeText(current)}
             {skill.versions.length > 1 && current?.runs ? ' seit der letzten Änderung' : ''}
           </div>

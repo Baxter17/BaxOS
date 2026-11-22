@@ -1,0 +1,94 @@
+/*
+ * BaxOS 0.13: Akzente in drei Stärken (docs/DESIGN.md, „Akzente in drei Stärken“).
+ * Gefüllt nur für die eine Hauptaktion, Schimmer für das, was jetzt zählt, pinke Schrift für Schlüsselwerte.
+ * Wird nach allen anderen Stilen geladen (main.tsx). Nur Tokens, jeweils mit Rückfallwert.
+ * Ein Schimmer auf einer Fläche (--surface) wird als einfarbige Ebene darübergelegt, nicht als sichtbarer Verlauf.
+ */
+
+/* Ruhiges Pulsieren: nur Deckkraft, nur an Lampen von etwas, das wirklich gerade arbeitet */
+@keyframes lamp-pulse { from { opacity: 1; } to { opacity: 0.35; } }
+
+/* ── Marken: Lampe und Art eines Eintrags ───────────────────────────────── */
+.dot.tone-warn { background: var(--warn); }
+.dot.tone-accent { background: var(--accent); }
+.dot.tone-error { background: var(--error); }
+.chip.kind::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.chip.kind.tone-warn { background: var(--warn-soft, rgba(242, 210, 122, 0.08)); box-shadow: inset 0 0 0 1px var(--warn-line, rgba(242, 210, 122, 0.32)); color: var(--text); }
+.chip.kind.tone-warn::before { background: var(--warn); }
+.chip.kind.tone-accent { background: var(--accent-soft, rgba(255, 70, 150, 0.14)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(255, 70, 150, 0.36)); color: var(--text); }
+.chip.kind.tone-accent::before { background: var(--accent-text, #ff6aab); }
+.chip.kind.tone-error { background: var(--error-soft, rgba(255, 154, 154, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 154, 154, 0.32)); color: var(--text); }
+.chip.kind.tone-error::before { background: var(--error); }
+
+/* ── Master: der oberste offene Eintrag als hervorgehobene Karte ──────── */
+.attention.lead {
+  background: linear-gradient(var(--accent-soft, rgba(255, 70, 150, 0.14)), var(--accent-soft, rgba(255, 70, 150, 0.14))) var(--surface);
+  border-color: var(--accent-line, rgba(255, 70, 150, 0.36));
+}
+.attention.lead .card-text { color: var(--text); }
+.attention.lead .btn:not(.primary):not(.ghost) { background: rgba(17, 17, 19, 0.32); }
+.attention.lead .btn:not(.primary):not(.ghost):hover:not(:disabled) { background: var(--surface-raised); }
+.attention.lead .btn.ghost:hover:not(:disabled) { background: rgba(242, 242, 243, 0.06); }
+
+/* ── Übersicht: „Braucht dich“ größer null als Block mit Schimmer ──────── */
+.ov-needs:has(> .ov-head > .count) {
+  background: linear-gradient(var(--accent-soft, rgba(255, 70, 150, 0.14)), var(--accent-soft, rgba(255, 70, 150, 0.14))) var(--surface);
+  border-color: var(--accent-line, rgba(255, 70, 150, 0.36));
+}
+.ov-needs:has(> .ov-head > .count) > .ov-head .count { color: var(--accent-text, #ff6aab); }
+.ov-needs:has(> .ov-head > .count) .attention.compact { border-color: var(--accent-line, rgba(255, 70, 150, 0.36)); }
+.ov-needs:has(> .ov-head > .count) .btn:not(.primary):not(.ghost) { background: rgba(17, 17, 19, 0.32); }
+.ov-needs:has(> .ov-head > .count) .btn:not(.primary):not(.ghost):hover:not(:disabled) { background: var(--surface-raised); }
+.ov-needs:has(> .ov-head > .count) .btn.ghost:hover:not(:disabled) { background: rgba(242, 242, 243, 0.06); }
+.ov-needs:has(> .ov-head > .count) .card-text { color: var(--text); }
+/* Teams, die gerade arbeiten: lebendige Lampe, Zustand in voller Helligkeit. Übersicht setzt die Lampe als Stil. */
+.ov-team-state .dot[style*='--accent'] { animation: lamp-pulse var(--pulse, 1600ms) var(--ease) infinite alternate; }
+.ov-team:has(.ov-team-state .dot[style*='--accent']) .ov-team-state,
+.ov-team:has(.ov-team-state .dot[style*='--warn']) .ov-team-state { color: var(--text); }
+/* Schlüsselwerte: Verbrauch je Team in voller Helligkeit */
+.ov-byteam dd { color: var(--text); }
+
+/* ── Seitenleiste: „arbeitet“ mit lebendiger Lampe, „wartet auf dich“ mit ruhiger Lampe in der Warnfarbe ── */
+.nav-status { display: inline-flex; align-items: center; gap: 6px; }
+.nav-status::before { content: ''; width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--accent); animation: lamp-pulse var(--pulse, 1600ms) var(--ease) infinite alternate; }
+.nav-status.wait::before { background: var(--warn); animation: none; }
+.nav-status.wait { color: var(--text-soft); }
+/* Auf der hellen Pille hält Pink keine 3:1; dort trägt die Lampe die Kontrastfarbe der Pille */
+.nav-item[aria-current='page'] .nav-status::before { background: var(--on-light-soft); }
+
+/* ── Chat-Verlauf: die Überschrift des Ergebnisses hebt sich von den Statuszeilen ab ── */
+.msg.reply .md > :is(h1, h2, h3):first-child { font-size: 17px; color: var(--text); }
+/* Schwere einer Kritik als Marke mit Text (zum Verdrahten im Chat: <span class="sev hoch">wichtig</span>) */
+.sev { display: inline-flex; align-items: center; gap: var(--space-1); height: 18px; padding: 0 6px; border-radius: var(--radius-s); font-size: 11px; font-weight: 500; color: var(--text-soft); background: var(--surface-raised); vertical-align: 1px; }
+.sev.hoch { color: var(--text); background: var(--error-soft, rgba(255, 154, 154, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 154, 154, 0.32)); }
+.sev.hoch::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
+.sev.niedrig { color: var(--text-muted); background: transparent; }
+
+/* ── Skills und Lernen ──────────────────────────────────────────────────── */
+.skill-sugs {
+  background: linear-gradient(var(--accent-soft, rgba(255, 70, 150, 0.14)), var(--accent-soft, rgba(255, 70, 150, 0.14))) var(--surface);
+  border-color: var(--accent-line, rgba(255, 70, 150, 0.36));
+}
+.skill-sugs .count { color: var(--accent-text, #ff6aab); }
+.skill-sugs .row { border-top-color: var(--accent-line, rgba(255, 70, 150, 0.36)); }
+.skill-sugs .row strong { font-weight: 500; }
+.skill-sugs .btn:not(.primary):not(.ghost) { background: rgba(17, 17, 19, 0.32); }
+.skill-sugs .btn:not(.primary):not(.ghost):hover:not(:disabled) { background: var(--surface-raised); }
+.skill-rate { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
+/* Erfolgsquote: Marke mit Symbol, Wort und Zahl */
+.rate { display: inline-flex; align-items: center; gap: var(--space-1); height: 20px; padding: 0 6px; border-radius: var(--radius-s); font-size: 12px; font-weight: 500; }
+.rate .mono { font-weight: 400; }
+.rate.gut { color: var(--ok); background: var(--ok-soft, rgba(143, 224, 176, 0.08)); box-shadow: inset 0 0 0 1px var(--ok-line, rgba(143, 224, 176, 0.28)); }
+.rate.mittel { color: var(--warn); background: var(--warn-soft, rgba(242, 210, 122, 0.08)); box-shadow: inset 0 0 0 1px var(--warn-line, rgba(242, 210, 122, 0.32)); }
+.rate.schwach { color: var(--error); background: var(--error-soft, rgba(255, 154, 154, 0.1)); box-shadow: inset 0 0 0 1px var(--error-line, rgba(255, 154, 154, 0.32)); }
+
+/* ── Verbindungen: „fehlt noch“ in „Nötig“ deutlich, Bereites ruhig ──── */
+.conn-need {
+  background: linear-gradient(var(--warn-soft, rgba(242, 210, 122, 0.08)), var(--warn-soft, rgba(242, 210, 122, 0.08))) var(--surface);
+  border-color: var(--warn-line, rgba(242, 210, 122, 0.32));
+}
+.conn-need .conn-toggle:hover { background: rgba(242, 242, 243, 0.06); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ov-team-state .dot[style*='--accent'], .nav-status::before { animation: none; }
+}

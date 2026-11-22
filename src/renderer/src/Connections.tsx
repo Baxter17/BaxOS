@@ -155,7 +155,8 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
         )}
 
         <GroupHead id="noetig" count={count('noetig')} />
-        <div className="panel conn-list">
+        {/* Fehlt in „Nötig“ noch etwas, trägt die Gruppe den Schimmer der Warnfarbe; Bereites bleibt ruhig. */}
+        <div className={count('noetig')[0] < count('noetig')[1] ? 'panel conn-list conn-need' : 'panel conn-list'}>
           <ClaudeCard health={health} checking={checking} onRecheck={recheck} />
         </div>
 

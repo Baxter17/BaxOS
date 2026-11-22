@@ -1,4 +1,4 @@
-/* Rechte Leiste im Chat (Facts.tsx). Nur Tokens aus tokens.css, 4-px-Raster, Pink nur als Lampe. */
+/* Rechte Leiste im Chat (Facts.tsx). Nur Tokens aus tokens.css, 4-px-Raster, Akzent in drei Stärken (docs/DESIGN.md). */
 
 .fk { width: 296px; flex: none; min-width: 0; align-self: flex-start; max-height: 100%; overflow-y: auto; padding: var(--space-4) var(--space-4) var(--space-5); display: flex; flex-direction: column; gap: var(--space-1); }
 .fk-head { display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-1); }
@@ -32,7 +32,6 @@
 .fk-list { margin: 0; padding-left: var(--space-4); display: flex; flex-direction: column; gap: var(--space-1); color: var(--text-soft); }
 .fk-list li { overflow-wrap: anywhere; }
 .fk-list li::marker { color: var(--text-muted); }
-.fk-open li::marker { color: var(--warn); }
 
 /* Anklickbare Zeilen und Verweise */
 .fk-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -74,6 +73,57 @@ button.fk-chip:hover { color: var(--text); }
 
 .fk .changes { padding-top: var(--space-2); }
 
+/* ── Akzente (0.13) ─────────────────────────────────────────────────────
+ * Schimmer-Abschnitt: eigene Fläche mit Haarlinie. Pink für das, was jetzt zählt (Ergebnis nach bestandener
+ * Prüfung), Warnfarbe für Offenes. Rückfallwerte, falls tokens.css älter ist.
+ */
+.fk-hl { border-top: 0; margin: var(--space-1) 0; padding: var(--space-1) 0 0; border-radius: var(--radius-l); background: var(--accent-soft, rgba(255, 70, 150, 0.14)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(255, 70, 150, 0.36)); }
+.fk-hl.warn { background: var(--warn-soft, rgba(242, 210, 122, 0.08)); box-shadow: inset 0 0 0 1px var(--warn-line, rgba(242, 210, 122, 0.32)); }
+.fk-hl + .fk-sec { border-top: 0; }
+.fk-hl .fk-toggle:hover { background: rgba(242, 242, 243, 0.06); }
+.fk-hl .fk-body { padding-right: var(--space-3); }
+
+/* Zähler neben dem Titel: pinke Schrift (Schlüsselwert) oder kleine gefüllte Marke (Offen) */
+.fk-count.accent { color: var(--accent); }
+.fk-hl .fk-count.accent { color: var(--accent-text, #ff6aab); }
+.fk-count.warn { min-width: 20px; height: 20px; padding: 0 6px; display: inline-grid; place-items: center; border-radius: 10px; background: var(--warn); color: var(--on-accent); font-weight: 500; }
+
+/* Ergebnis: Punkte in voller Helligkeit, der erste mit Gewicht 500 */
+.fk-done { color: var(--text); }
+.fk-done li:first-child { font-weight: 500; }
+/* Entstandenes als deutlich klickbare Zeile mit Symbol und Pfeil */
+.fk-out { margin-left: 0; border: 1px solid var(--border-strong); color: var(--text); }
+.fk-out + .fk-out, .fk-rows li + li { margin-top: var(--space-1); }
+.fk-out svg { color: var(--text-soft); }
+.fk-out .fk-go { color: var(--text-muted); transition: color var(--fast) var(--ease); }
+.fk-out:hover .fk-go { color: var(--text); }
+.fk-hl .fk-out { background: rgba(17, 17, 19, 0.32); border-color: var(--accent-line, rgba(255, 70, 150, 0.36)); }
+.fk-hl .fk-out:hover { background: var(--surface-raised); }
+
+/* Offen: Marke plus Text je Eintrag */
+.fk-open { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); color: var(--text); }
+.fk-open li { display: flex; align-items: flex-start; gap: var(--space-2); overflow-wrap: anywhere; }
+.fk-open li > svg { flex: none; margin-top: 2px; color: var(--warn); }
+.fk-body:has(> .fk-open) { padding-left: var(--space-3); }
+
+/* Fortschritt: der aktuelle Schritt klar, erledigte ruhig */
+.fk-steps li.now { font-weight: 500; }
+.fk-steps li.done { color: var(--text-muted); }
+
+/* Team: der arbeitende Agent als hervorgehobene Zeile mit ruhig pulsierender Lampe, fertige mit Häkchen */
+.fk-agent.now { margin: 0 calc(-1 * var(--space-2)); padding: var(--space-1) var(--space-2); min-height: 28px; border-radius: var(--radius-m); background: var(--accent-soft, rgba(255, 70, 150, 0.14)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(255, 70, 150, 0.36)); font-weight: 500; }
+.fk-agent.now .fk-state { color: var(--accent-text, #ff6aab); }
+.fk-agent.now .fk-lamp { animation: lamp-pulse var(--pulse, 1600ms) var(--ease) infinite alternate; }
+.fk-tick { flex: none; width: 12px; height: 12px; margin: 0 -2px; color: var(--ok); }
+.fk-agent.ok .fk-state { color: var(--text-muted); }
+.fk-agent.off { opacity: 0.72; }
+
+/* Vorschläge: die oberste Frage als kleine Karte mit Schimmer, weitere neutral */
+.fk-qcard { padding: var(--space-3); margin-left: calc(-1 * var(--space-3)); border-radius: var(--radius-m); background: var(--surface-raised); border: 1px solid var(--border); }
+.fk-qcard:first-child { background: var(--accent-soft, rgba(255, 70, 150, 0.14)); border-color: var(--accent-line, rgba(255, 70, 150, 0.36)); }
+.fk-qcard .fk-q { font-weight: 500; }
+
 @media (prefers-reduced-motion: reduce) {
-  .fk-chev, .fk-toggle, .fk-row { transition: none; }
+  .fk-chev, .fk-toggle, .fk-row, .fk-out .fk-go { transition: none; }
+  .fk-agent.now .fk-lamp { animation: none; }
 }

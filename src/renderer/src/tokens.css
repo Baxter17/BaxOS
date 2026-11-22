@@ -1,6 +1,7 @@
 /*
  * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
- * Richtung: ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Pink (#FF4696) die eine Signallampe.
+ * Richtung: ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Pink (#FF4696) der Akzent in drei Stärken
+ * (gefüllt, Schimmer, Schrift; docs/DESIGN.md, „Akzente in drei Stärken“).
  * Kontrast auf --surface: Text 15,5:1, Text weich 11,3:1, Text gedämpft 6,2:1, Akzent 5,4:1.
  * Aktive Pille der Seitenleiste: --on-light auf --text 16,0:1, --on-light-soft auf --text 7,9:1.
  * Chips und Menüs: Text weich auf --surface-raised 10,2:1, gedämpft auf --surface-raised 5,6:1, auf --surface-active 4,8:1.
@@ -23,18 +24,37 @@
   --text-soft: #d0d0d5;
   --text-muted: #9a9aa3;
 
-  /* Ein Akzent: Hauptaktion, Fokus, Schalter an, die eine Zahl, die zählt */
+  /* Ein Akzent in drei Stärken: gefüllt (Hauptaktion, Schalter an), Schimmer (was jetzt zählt), Schrift (Schlüsselwerte) */
   --accent: #ff4696;
   --accent-hover: #ff6aab;
   --on-accent: #17171a;
   --on-light: #17171a;
   --on-light-soft: #4a4a52;
   --focus: #ff4696;
+  /*
+   * Schimmer: Fläche für das, was jetzt zählt, mit Haarlinie. Über --bg, --surface und --surface-raised gelegt.
+   * Text auf jedem Schimmer über der schlechtesten Grundfläche (--surface-raised): --text ab 11,5:1, --text-soft ab 8,4:1,
+   * --text-muted ab 4,6:1, --accent-text 5,0:1, Bedeutungsfarbe ab 6,3:1. Die Haarlinien (1,7 bis 2,4:1) sind Kante,
+   * nicht Bedeutung: die tragen Fläche, Marke und Text. Nachgerechnet in tests/akzent.test.ts.
+   */
+  --accent-soft: rgba(255, 70, 150, 0.14);
+  --accent-line: rgba(255, 70, 150, 0.36);
+  /* Pinke Schrift und Marken auf Schimmer: eine Stufe heller, damit sie auch über --surface-raised 4,5:1 halten */
+  --accent-text: #ff6aab;
 
-  /* Bedeutungsfarben, nur als Statuslampe oder Text */
+  /* Bedeutungsfarben als Lampe, Text, Schimmer oder kleine Zählermarke, nie als große gefüllte Fläche */
   --ok: #8fe0b0;
   --warn: #f2d27a;
   --error: #ff9a9a;
+  /* Schimmer der Bedeutungsfarben: Offenes, Erledigtes, Fehler */
+  --warn-soft: rgba(242, 210, 122, 0.08);
+  --warn-line: rgba(242, 210, 122, 0.32);
+  --ok-soft: rgba(143, 224, 176, 0.08);
+  --ok-line: rgba(143, 224, 176, 0.28);
+  --error-soft: rgba(255, 154, 154, 0.1);
+  --error-line: rgba(255, 154, 154, 0.32);
+  /* Ruhiges Pulsieren der Lampe eines arbeitenden Agenten, steht bei „weniger Bewegung“ still */
+  --pulse: 1600ms;
   --role: #ffb38a;
   --team-coding: #9cc2ff;
   --team-design: #cdb6ff;

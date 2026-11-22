@@ -13,7 +13,7 @@ Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/rendere
 ## Regeln
 
 1. **Abstände:** alles auf dem 4-Pixel-Raster. Gleiches ist gleich groß. Abstand in einer Gruppe ist kleiner als zwischen Gruppen. Navigation ist am dichtesten (Zeilen 36, Abstand 2), Karten 16 bis 24, Seitenrand 24 bis 32.
-2. **Farbe:** eine neutrale Grauskala für Hintergrund, Flächen, Linien und Text. Drei Textrollen. Ein Akzent (Pink `#FF4696`), selten: Hauptaktion, Fokus, eingeschalteter Schalter, offene Punkte im Master, aktueller Schritt. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent (eine Ausnahme siehe unten). Bedeutungsfarben nur als Lampe oder Text. Keine Farbverläufe, kein Leuchten, keine farbigen Schatten. Tiefe kommt aus Flächenstufen und Haarlinien.
+2. **Farbe:** eine neutrale Grauskala für Hintergrund, Flächen, Linien und Text. Drei Textrollen. Ein Akzent (Pink `#FF4696`) in drei Stärken, siehe „Akzente in drei Stärken“: gefüllt für die eine Hauptaktion, Schimmer für das, was jetzt zählt, pinke Schrift für Schlüsselwerte. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent (eine Ausnahme siehe unten). Bedeutungsfarben als Lampe, Text, Schimmer oder kleine Zählermarke, nie als große gefüllte Fläche. Keine Farbverläufe, kein Leuchten, keine farbigen Schatten. Tiefe kommt aus Flächenstufen und Haarlinien.
 3. **Symbole:** ein Satz (Lucide), 16 Pixel, Strich 1,5, in der Farbe ihrer Textrolle. Keine Emoji.
 4. **Texte:** kurz, deutsch, Du-Form. Beschriftungen sagen, was passiert. Keine Ausrufezeichen, kein Schlusspunkt auf kurzen Beschriftungen, keine Auslassungspunkte in Platzhaltern, keine Werbewörter. Fehler sagen, was schiefging und was zu tun ist.
 5. **Schrift:** Systemschrift, 13 Pixel Grundgröße, nichts unter 11. Gewichte 400 und 500, 600 nur für den Seitentitel. Hierarchie über Größe und Farbe. Zahlen tabellarisch, Zähler und Messwerte in Mono.
@@ -23,9 +23,29 @@ Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/rendere
 9. **Bedienung:** alles per Tastatur erreichbar, jeder Bereich hat einen Menüpunkt mit Kürzel. Nichts wird nur über Farbe vermittelt. Kontrast mindestens 4,5:1 für Text.
 10. **Schablonen-Probe:** Würde der Bildschirm mit einem anderen Produktnamen genauso passen, fehlt ihm die Richtung. Dann Moment und Signatur stärken, nicht Dekoration hinzufügen.
 
+## Akzente in drei Stärken
+
+Die Oberfläche bleibt ruhig, aber der Blick soll das Wichtige in einer Sekunde finden. Dafür gibt es eine Rangfolge, nicht mehr Buntheit. Wenn alles leuchtet, zählt nichts.
+
+| Stärke | Token | Wofür | Beispiele |
+|---|---|---|---|
+| 1. Volles Pink | `--accent` gefüllt, Schrift `--on-accent` | die eine Hauptaktion je Ansicht | Senden, „Einmal erlauben“ im obersten Master-Eintrag, „Übernehmen“ der obersten Frage in der Leiste, eingeschalteter Schalter, aktueller Schritt (Ziffer) |
+| 2. Pinker Schimmer | Fläche `--accent-soft` (14 %), Haarlinie `--accent-line` (36 %) | das, was jetzt zählt | Ergebnis einer Aufgabe nach bestandener Prüfung, der gerade arbeitende Agent, der oberste offene Master-Eintrag, „Braucht dich“ größer null, offene Skill-Vorschläge, ein Zähler größer null in der Kopfleiste, ein wiederverwendbarer Baustein im Board |
+| 3. Pinke Schrift oder Marke | `--accent` als Text oder Symbol auf dunkler Fläche, auf Schimmer `--accent-text` | einzelne Schlüsselwerte und Zähler | Zähler neben einem Titel, Lampe „arbeitet“, Zustand eines arbeitenden Agenten |
+
+Bedeutungsfarben haben je einen eigenen Schimmer mit Haarlinie: `--warn-soft`/`--warn-line` für Offenes (Offen in der Leiste, „Nötig“ fehlt noch, Entscheidungen im Master), `--ok-soft`/`--ok-line` für Erledigtes (gute Erfolgsquote), `--error-soft`/`--error-line` für Fehler (schwache Quote, Kritik „wichtig“). Der Zähler für Offenes ist eine kleine gefüllte Marke in der Warnfarbe mit dunkler Schrift.
+
+- **Höchstens ein Schimmer-Block je Bereich im Blickfeld**, im Normalfall ein bis zwei je Ansicht. Gibt es mehrere gleichartige Einträge, schimmert nur der oberste oder der ganze Block, nicht jeder Eintrag.
+- **Nie zwei Dinge gleich stark.** In der rechten Leiste leuchtet der arbeitende Agent, solange die Aufgabe läuft, und das Ergebnis, sobald sie die Prüfung bestanden hat (`factsFocus` in `accent.ts`). Pausiert, gescheitert oder durch Neustart beendet leuchtet nichts in Pink, dann sprechen Lampe und Text.
+- **Nie hervorgehoben:** Navigation und Seitentitel, Auswahl (bleibt Flächenstufe mit Haarlinie), Erledigtes und Bereites (ruhig, mit Häkchen), nicht gebrauchte Agenten (gedämpft), Technik unter „Details“, Hover und gesperrte Knöpfe, Dekoration.
+- **Nie nur Farbe.** Jeder Schimmer hat Text, Symbol oder Marke, die dasselbe sagen: „arbeitet“, Häkchen, Ausrufezeichen-Kreis, „gut 80 %“.
+- **Pulsieren** nur an der Lampe von etwas, das wirklich gerade arbeitet: Deckkraft, `--pulse`, steht bei „weniger Bewegung“ still.
+- **Kontrast:** Text auf jedem Schimmer über `--bg`, `--surface` und `--surface-raised` mindestens 4,5:1, Marken mindestens 3:1. Pinke Schrift auf Schimmer nimmt `--accent-text`, sonst hält sie über `--surface-raised` nicht. Die Haarlinien (1,7 bis 2,4:1) sind Kante, nicht Bedeutung. Nachgerechnet in `tests/akzent.test.ts`.
+- **Im Code immer mit Rückfallwert**, z. B. `background: var(--accent-soft, rgba(255, 70, 150, 0.14))`. Auf einer Fläche wird der Schimmer als einfarbige Ebene über `--surface` gelegt, nicht als sichtbarer Verlauf.
+
 ## Muster
 
-- **Eine pinke Hauptaktion je Ansicht.** Gibt es mehrere gleichartige Einträge (Master, Workflows, Vorschläge), trägt höchstens der oberste die gefüllte Hauptaktion, alle anderen sind neutral gefüllt (`.btn`). Solange in der Übersicht die Startliste steht, gehört ihr die Hauptaktion. Während einer Diktat-Aufnahme leuchtet nur der Aufnahme-Knopf, Senden ist dann gesperrt.
+- **Eine pinke Hauptaktion je Ansicht** (Stärke 1). Gibt es mehrere gleichartige Einträge (Master, Workflows, Vorschläge), trägt höchstens der oberste die gefüllte Hauptaktion, alle anderen sind neutral gefüllt (`.btn`). Solange in der Übersicht die Startliste steht, gehört ihr die Hauptaktion. Während einer Diktat-Aufnahme leuchtet nur der Aufnahme-Knopf, Senden ist dann gesperrt.
 - **Technik unter „Details“.** Modellnamen, Stufen, Branches, Kosten in Dollar und Fehlerkennungen stehen in einer aufklappbaren Zeile „Details“ (`.tech`), sichtbar ist der Satz für den Menschen. Rollen heißen nach ihrer Aufgabe: Plan, Ausführung, Prüfung, Kritik.
 - **Ablauf in vier Schritten.** Plan, Ausführung, Prüfung (mit Kritik, wenn Kritiker laufen), dann „Prüfung bestanden“ bis zur Freigabe durch Thomas und erst danach „Freigegeben“. Der Schritt, in dem eine Aufgabe steht, zeigt Symbol und Text: läuft, wartet auf dich (mit Grund), gescheitert, durch Neustart beendet.
 - **Gruppen nach Dringlichkeit.** Verbindungen gliedern sich in Nötig, Empfohlen, Optional mit dem Stand oben; der Master in Entscheidungen, Ergebnisse, Fehler. Fehler zählen nicht zu „Braucht dich“, sie stehen dort nur als kurzer Hinweis.
