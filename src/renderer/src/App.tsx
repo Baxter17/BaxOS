@@ -19,6 +19,7 @@ import { SkillsScreen } from './Skills'
 import { Termine } from './Termine'
 import { ImplementDialog } from './ImplementDialog'
 import { checkNow, UpdateButton } from './UpdateButton'
+import { TabBar, type TabInfo } from './TabBar'
 import { AREA_LABEL, Dialog, fmt, Menu, saveUserName, StatePill, TeamTile, Tip, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
@@ -36,13 +37,38 @@ const loadNavOpen = (): Set<string> => {
   }
 }
 
+let tabCounter = 0
+const newTabId = (): string => `tab-${Date.now().toString(36)}-${tabCounter++}`
+
 const isArea = (s: string): s is Area => s in AREA_LABEL
 /** Listenansichten: Kopf und Inhalt teilen sich eine Spalte mit der globalen Leiste (system.css, „Gerüst“). */
 const PAGES = new Set<Screen['kind']>(['overview', 'master', 'termine', 'chats', 'skills', 'connections'])
 const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
 
 export function App(): React.JSX.Element {
-  const [screen, setScreen] = useState<Screen>({ kind: 'overview' })
+  // Tabs: jede Ansicht ist ein Tab. setScreen wechselt die Ansicht im aktiven Tab, wie ein Link im Browser.
+  const [tabState, setTabState] = useState<{ tabs: { id: string; screen: Screen }[]; active: string }>(() => {
+    const id = newTabId()
+    return { tabs: [{ id, screen: { kind: 'overview' } }], active: id }
+  })
+  const screen: Screen = (tabState.tabs.find((t) => t.id === tabState.active) ?? tabState.tabs[0]).screen
+  const setScreen = useCallback(
+    (s: Screen): void => setTabState((st) => ({ ...st, tabs: st.tabs.map((t) => (t.id === st.active ? { ...t, screen: s } : t)) })),
+    []
+  )
+  const addTab = useCallback((s: Screen = { kind: 'overview' }): void => {
+    const id = newTabId()
+    setTabState((st) => ({ tabs: [...st.tabs, { id, screen: s }], active: id }))
+  }, [])
+  const closeTab = useCallback((id: string): void => {
+    setTabState((st) => {
+      if (st.tabs.length < 2) return st
+      const i = st.tabs.findIndex((t) => t.id === id)
+      const tabs = st.tabs.filter((t) => t.id !== id)
+      return { tabs, active: st.active === id ? tabs[Math.min(i, tabs.length - 1)].id : st.active }
+    })
+  }, [])
+  const selectTab = useCallback((id: string): void => setTabState((st) => ({ ...st, active: id })), [])
   const [palette, setPalette] = useState(false)
   /** Canvas-Elemente, deren Umsetzung gerade beauftragt wird (Fenster für Projekt und Einwilligung). */
   const [implIds, setImplIds] = useState<string[] | null>(null)
@@ -187,6 +213,37 @@ export function App(): React.JSX.Element {
   const shownTeam: TeamDef | null = screen.kind === 'chat' ? (TEAMS.find((t) => t.id === (shown ? shown.team : screen.team)) ?? null) : null
   const activeTeam = screen.kind === 'chats' ? screen.team : shownTeam?.id
   const shownId = shown?.id ?? null
+  const tabInfos: TabInfo[] = tabState.tabs.map((t) => {
+    const s = t.screen
+    if (s.kind === 'chat') {
+      const c = s.chatId ? chats?.find((x) => x.id === s.chatId) : s.team ? lastUsed(chats ?? [], s.team) : null
+      const team = c?.team ?? s.team
+      return { id: t.id, label: c?.title || (team ? TEAMS.find((x) => x.id === team)?.name : '') || 'Neuer Chat', ...(team ? { team } : {}) }
+    }
+    if (s.kind === 'chats') return { id: t.id, label: `${TEAMS.find((x) => x.id === s.team)?.name ?? ''} Chats`, team: s.team }
+    return { id: t.id, label: AREA_LABEL[s.kind] }
+  })
+  // Tastatur wie im Browser: Strg+T neuer Tab, Strg+W schließen, Strg+Tab und Strg+Umschalt+Tab wechseln.
+  useEffect(() => {
+    const key = (e: KeyboardEvent): void => {
+      if (!(e.ctrlKey || e.metaKey)) return
+      const k = e.key.toLowerCase()
+      if (k === 't' && !e.shiftKey) {
+        e.preventDefault()
+        addTab()
+      } else if (k === 'w' && !e.shiftKey) {
+        e.preventDefault()
+        closeTab(tabState.active)
+      } else if (e.key === 'Tab') {
+        e.preventDefault()
+        const i = tabState.tabs.findIndex((t) => t.id === tabState.active)
+        const n = tabState.tabs.length
+        selectTab(tabState.tabs[(i + (e.shiftKey ? n - 1 : 1)) % n].id)
+      }
+    }
+    window.addEventListener('keydown', key)
+    return () => window.removeEventListener('keydown', key)
+  }, [tabState, addTab, closeTab, selectTab])
   // Was du siehst, ist gelesen. Beim Verlassen gilt kein Chat mehr als offen.
   useEffect(() => {
     void window.bax.viewChat(shownId)
@@ -201,7 +258,7 @@ export function App(): React.JSX.Element {
     })
   const chatRow = (c: ChatView): React.JSX.Element => (
     <li key={c.id}>
-      <button type="button" className="nav-chat" aria-current={shownId === c.id ? 'page' : undefined} title={c.title} onClick={() => openChat(c.id)}>
+      <button type="button" className="nav-chat" aria-current={shownId === c.id ? 'page' : undefined} title={c.title} onClick={(e) => (e.ctrlKey || e.metaKey ? addTab({ kind: 'chat', chatId: c.id }) : openChat(c.id))} onAuxClick={(e) => e.button === 1 && addTab({ kind: 'chat', chatId: c.id })}>
         <ChatLampDot state={c.state} />
         <span className="grow ellipsis">{c.title}</span>
         <TodoMark n={c.todos} />
@@ -210,7 +267,7 @@ export function App(): React.JSX.Element {
   )
   const masterChats = (chats ?? []).filter((c) => !c.team && !c.archived)
   const item = (kind: Area, label: string, Icon: LucideIcon, count?: number): React.JSX.Element => (
-    <button className="nav-item" aria-current={screen.kind === kind ? 'page' : undefined} onClick={() => setScreen({ kind })}>
+    <button className="nav-item" aria-current={screen.kind === kind ? 'page' : undefined} onClick={(e) => (e.ctrlKey || e.metaKey ? addTab({ kind }) : setScreen({ kind }))} onAuxClick={(e) => e.button === 1 && addTab({ kind })}>
       <span className="nav-icon" aria-hidden="true">
         <Icon size={16} strokeWidth={1.5} />
       </span>
@@ -220,6 +277,8 @@ export function App(): React.JSX.Element {
   )
 
   return (
+    <div className="shell">
+    <TabBar tabs={tabInfos} active={tabState.active} onSelect={selectTab} onClose={closeTab} onAdd={() => addTab()} />
     <div className="app">
       <nav className={window.bax.platform === 'darwin' ? 'nav mac' : 'nav'} aria-label="Hauptnavigation" hidden={navHidden}>
         <Identity onConnections={() => setScreen({ kind: 'connections' })} onHide={() => setNavHidden(true)} />
@@ -339,6 +398,7 @@ export function App(): React.JSX.Element {
       </main>
       {implIds && <ImplementDialog elementIds={implIds} onClose={() => setImplIds(null)} onStarted={openChat} />}
       {palette && <Palette busy={busy} chats={chats ?? []} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
+    </div>
     </div>
   )
 }

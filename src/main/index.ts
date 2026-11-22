@@ -1169,7 +1169,9 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#111113',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    // Keine eigene Titelleiste: die Tab-Leiste der App ersetzt sie, die Fensterknöpfe zeichnet das System darüber.
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform === 'darwin' ? {} : { titleBarOverlay: { color: '#18181b', symbolColor: '#d8d8de', height: 40 } }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.mjs'),
@@ -1928,6 +1930,27 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!wc || wc.isDestroyed() || !/^https:\/\/claude\.ai\//.test(wc.getURL())) return []
     return wc.mainFrame.framesInSubtree.filter((f) => isArtifactFrameUrl(f.url))
   }
+  /** Bild des Artifact-Rahmens, so wie er im Claude-Tab gezeichnet ist. Null, wenn er nicht sichtbar ist. */
+  const captureFrame = async (wcId: unknown, frame: Electron.WebFrameMain): Promise<Buffer | null> => {
+    const wc = typeof wcId === 'number' ? webContents.fromId(wcId) : null
+    if (!wc || wc.isDestroyed()) return null
+    try {
+      const raw = String(await wc.mainFrame.executeJavaScript(`JSON.stringify({ vw: innerWidth, vh: innerHeight, list: [...document.querySelectorAll('iframe')].map((f) => { const r = f.getBoundingClientRect(); return { src: f.src, x: r.x, y: r.y, w: r.width, h: r.height } }) })`))
+      const v = JSON.parse(raw) as { vw: number; vh: number; list: { src: string; x: number; y: number; w: number; h: number }[] }
+      const base = frame.url.split(/[?#]/)[0]
+      const hit = v.list.find((r) => r.src === frame.url) ?? v.list.find((r) => r.src.split(/[?#]/)[0] === base) ?? (isArtifactFrameUrl(frame.url) && v.list.filter((r) => isArtifactFrameUrl(r.src)).length === 1 ? v.list.find((r) => isArtifactFrameUrl(r.src)) : undefined)
+      if (!hit) return null
+      const x = Math.max(0, Math.round(hit.x))
+      const y = Math.max(0, Math.round(hit.y))
+      const width = Math.min(Math.round(hit.x + hit.w), v.vw) - x
+      const height = Math.min(Math.round(hit.y + hit.h), v.vh) - y
+      if (width < 40 || height < 40) return null
+      const img = await wc.capturePage({ x, y, width, height })
+      return img.isEmpty() ? null : img.toPNG()
+    } catch {
+      return null
+    }
+  }
   ipcMain.handle('claude:artifacts', async (_e, wcId: unknown, urlRaw: unknown) => {
     const url = typeof urlRaw === 'string' ? urlRaw : ''
     const scope = scopeOf(url, chatIdFromUrl(url))
@@ -1949,11 +1972,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const scope = scopeOf(url, chatIdFromUrl(url))
     if (!scope || typeof key !== 'string') return 'Öffne einen Chat oder ein Design mit dem Artifact.'
     const frames = artifactFrames(wcId)
-    const snaps: { snap: NonNullable<ReturnType<typeof parseSnapshot>> }[] = []
+    const snaps: { snap: NonNullable<ReturnType<typeof parseSnapshot>>; frame: Electron.WebFrameMain }[] = []
     for (const f of frames) {
       try {
         const snap = parseSnapshot(await f.executeJavaScript(SNAPSHOT_JS))
-        if (snap) snaps.push({ snap })
+        if (snap) snaps.push({ snap, frame: f })
       } catch {
         /* Rahmen noch im Aufbau */
       }
@@ -1963,6 +1986,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (at < 0) return 'Das Artifact ist nicht mehr offen. Öffne es noch einmal und versuch es erneut.'
     const s = snaps[at].snap
     const title = s.title || 'Artifact'
+    // Bild des Rahmens: zeigt das Artifact so, wie Claude es zeichnet. Das HTML-Abbild stimmt bei Apps mit eigenem Stil oft nicht.
+    const png = await captureFrame(wcId, snaps[at].frame)
+    const picture = png ? board.addFile(`${title}.png`, png, 'claude', { title, url: url.slice(0, 300), origin: 'claude', only: 'image' }) : null
+    const asset = picture && typeof picture !== 'string' ? picture.asset : undefined
     const page = standalonePage(s)
     const known = artifactLinks.get(key)
     const from = url.slice(0, 300)
@@ -1975,14 +2002,20 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Canvas: neues Element oder neue Fassung des bekannten Elements. Alte Fassungen bleiben im Verlauf des Elements.
     const cv = canvasHub.canvas
     let elementId = known?.elementId
-    const size = { w: Math.max(240, Math.min(s.w || 800, 1200)), h: Math.max(160, Math.min(s.h || 600, 2000)) }
+    const ratio = picture && typeof picture !== 'string' ? picture.ratio : undefined
+    const w0 = Math.max(240, Math.min(s.w || 800, 1200))
+    const size = { w: w0, h: ratio ? Math.max(120, Math.min(Math.round(w0 / ratio), 4000)) : Math.max(160, Math.min(s.h || 600, 2000)) }
     const existing = elementId ? cv.get(elementId) : null
-    const r = existing ? cv.update(existing.id, { html: s.html, css: s.css, ...size, label: 'Von Claude neu geladen' }, 'du') : cv.add(cv.defaultPage().id, { name: title, html: s.html, css: s.css, ...size, note: `Aus Claude: ${from}` }, 'du')
+    // Mit Bild: das Element zeigt das Bild. Ohne Bild: das HTML-Abbild.
+    const html = asset ? `<img src="bax-asset://a/${asset}" alt="${title.replace(/[<>&"]/g, '')}" style="display:block;width:100%;height:auto">` : s.html
+    const css = asset ? '' : s.css
+    const r = existing ? cv.update(existing.id, { html, css, ...size, label: 'Von Claude neu geladen' }, 'du') : cv.add(cv.defaultPage().id, { name: title, html, css, ...size, note: `Aus Claude: ${from}` }, 'du')
     if (typeof r !== 'string') elementId = r.id
     artifactLinks.set(key, { artifactId, ...(elementId ? { elementId } : {}), chatUrl: from, at: new Date().toISOString() })
     boardChanged()
     win?.webContents.send('canvas:changed')
-    return typeof r === 'string' ? `Im Board gespeichert. Im Canvas ging es nicht: ${r}` : known ? 'Neue Fassung im Board und im Canvas.' : 'Liegt jetzt im Board und im Canvas.'
+    const how = asset ? '' : ' Ohne Bild, nur als HTML-Abbild: Der Rahmen war nicht sichtbar.'
+    return (typeof r === 'string' ? `Im Board gespeichert. Im Canvas ging es nicht: ${r}` : known ? 'Neue Fassung im Board und im Canvas.' : 'Liegt jetzt im Board und im Canvas.') + how
   })
   ipcMain.handle('board:addChatRef', (_e, ref: unknown) => {
     const r = ref as { url?: unknown; title?: unknown; text?: unknown; color?: unknown } | null
