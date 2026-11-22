@@ -90,7 +90,8 @@ const BUILTIN = new Set(['Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', '
 
 async function run(req: RunRequest): Promise<void> {
   const { runId } = req
-  abort = new AbortController()
+  const own = new AbortController()
+  abort = own
   let text = ''
   /** Werkzeuge, die der Lauf benutzt hat (für „Webinhalte gelesen“). */
   const used = new Set<string>()
@@ -115,7 +116,7 @@ async function run(req: RunRequest): Promise<void> {
       // Kostengrenze je Lauf: das SDK bricht mit error_max_budget_usd ab, bevor das Budget der Aufgabe überläuft.
       ...(req.maxBudgetUsd && req.maxBudgetUsd > 0 ? { maxBudgetUsd: req.maxBudgetUsd } : {}),
       includePartialMessages: req.stream,
-      abortController: abort,
+      abortController: own,
       resume: req.sessionId,
       mcpServers: { ...(req.mcpServers as Options['mcpServers']), ...(req.boardTools ? boardServer(runId) : {}) },
       extraArgs: req.extraArgs,
@@ -216,14 +217,14 @@ async function run(req: RunRequest): Promise<void> {
     }
     port.postMessage({ type: 'error', runId, message: 'Der Lauf endete ohne Ergebnis.' })
   } catch (err) {
-    const message = abort?.signal.aborted ? 'Abgebrochen.' : err instanceof Error ? err.message : String(err)
+    const message = own.signal.aborted ? 'Abgebrochen.' : err instanceof Error ? err.message : String(err)
     port.postMessage({ type: 'error', runId, message })
   } finally {
     for (const resolve of pending.values()) resolve(false)
     pending.clear()
     for (const resolve of rpcs.values()) resolve('Abgebrochen.')
     rpcs.clear()
-    abort = null
+    if (abort === own) abort = null
   }
 }
 
@@ -235,6 +236,25 @@ port.on('message', ({ data }) => {
   } else if (data.type === 'rpc-reply') {
     rpcs.get(data.rpcId)?.(data.result)
     rpcs.delete(data.rpcId)
-  } else if (!abort) void run(data)
-  else port.postMessage({ type: 'error', runId: data.runId, message: 'Der Agent-Prozess ist noch beschäftigt.' })
+  } else if (data.type === 'run') enqueue(data)
 })
+
+/**
+ * Läufe nacheinander. Das Ergebnis eines Laufs geht hinaus, bevor das SDK seinen Unterprozess ganz beendet hat;
+ * die Pipeline schickt darauf sofort den nächsten Schritt. Der wartet hier, bis der vorige aufgeräumt hat
+ * (höchstens CLEANUP_WAIT_MS, damit ein hängendes Aufräumen keine Aufgabe blockiert), statt mit
+ * „noch beschäftigt“ zu scheitern.
+ */
+const CLEANUP_WAIT_MS = 15_000
+let last: Promise<void> = Promise.resolve()
+function enqueue(req: RunRequest): void {
+  const before = last
+  last = (async () => {
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([before, new Promise<void>((r) => (timer = setTimeout(r, CLEANUP_WAIT_MS)))])
+    clearTimeout(timer)
+    await run(req)
+  })().catch((err) => {
+    port.postMessage({ type: 'error', runId: req.runId, message: err instanceof Error ? err.message : String(err) })
+  })
+}

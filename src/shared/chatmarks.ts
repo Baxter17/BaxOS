@@ -42,3 +42,14 @@ export function marksCss(marks: Pick<ChatMark, 'id' | 'color'>[]): string {
     })
     .join('\n')
 }
+
+/** Steht der eingebettete Tab auf einer Anmeldeseite? Dann zeigt BaxOS den Hinweis zum Weg über die E-Mail. */
+export function isLoginUrl(url: string): boolean {
+  try {
+    const u = new URL(url)
+    if (u.hostname === 'accounts.google.com') return true
+    return u.hostname === 'claude.ai' && /^\/(login|magic-link|logout)(\/|$)/.test(u.pathname)
+  } catch {
+    return false
+  }
+}

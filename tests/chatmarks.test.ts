@@ -45,3 +45,16 @@ describe('Claude-Chats markieren', () => {
     expect(marksCss([])).toBe('')
   })
 })
+
+describe('Anmeldeseite im eingebetteten Claude-Tab', () => {
+  it('erkennt die Anmeldung bei claude.ai und bei Google, sonst nichts', async () => {
+    const { isLoginUrl } = await import('../src/shared/chatmarks')
+    expect(isLoginUrl('https://claude.ai/login')).toBe(true)
+    expect(isLoginUrl('https://claude.ai/login?returnTo=%2Fnew')).toBe(true)
+    expect(isLoginUrl('https://accounts.google.com/o/oauth2/v2/auth?client_id=x')).toBe(true)
+    expect(isLoginUrl('https://claude.ai/new')).toBe(false)
+    expect(isLoginUrl('https://claude.ai/chat/123')).toBe(false)
+    expect(isLoginUrl('https://claude.ai.evil.example/login')).toBe(false)
+    expect(isLoginUrl('kein link')).toBe(false)
+  })
+})

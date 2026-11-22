@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
-import { RotateCw, X } from 'lucide-react'
-import { chatIdFromUrl, MARK_COLORS, marksCss, type ChatMark, type MarkColor } from '../../shared/chatmarks'
-import { IconButton, PageHeader, Tip } from './ui'
+import { Info, RotateCw, X } from 'lucide-react'
+import { chatIdFromUrl, isLoginUrl, MARK_COLORS, marksCss, type ChatMark, type MarkColor } from '../../shared/chatmarks'
+import { IconButton, InfoTip, PageHeader, Tip } from './ui'
 
 const COLORS = Object.keys(MARK_COLORS) as MarkColor[]
 
@@ -114,6 +114,9 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
   }
 
   const shown = marks.filter((m) => !filter || m.color === filter)
+  // Anmeldeseite von claude.ai oder die Google-Anmeldung, die dort nicht funktioniert
+  const onLogin = isLoginUrl(url)
+
   return (
     <div className="claude" hidden={hidden}>
       <PageHeader crumb="Claude" title="Claude-App" />
@@ -155,6 +158,16 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
           Markierte Chats <span className="count quiet">{marks.length}</span>
         </button>
       </div>
+      {onLogin && (
+        <div className="statusline claude-login" role="note">
+          <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+          <span className="statusline-text">Hier mit „Mit E-Mail fortfahren“ anmelden. Die Google-Anmeldung sperrt Google in eingebetteten Fenstern.</span>
+          <InfoTip
+            label="So meldest du dich an"
+            text="Gib die E-Mail-Adresse deines Claude-Kontos ein, auch wenn du sonst Google benutzt. Öffne den Link aus der E-Mail in deinem Browser. Dort erscheint ein Code, den du hier eingibst. Die Teams brauchen diese Anmeldung nicht, sie laufen über „Bei Claude anmelden“ unter Verbindungen."
+          />
+        </div>
+      )}
       <div className="claude-body">
         <div className="panel claude-view">
           <webview ref={view} src="https://claude.ai/" partition="persist:claude" />
