@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AttentionItem, AttentionKind, TeamId } from '../../shared/types'
 import { explainLines } from './labels'
+import { kindTone } from './accent'
 import { PageHeader, teamColor, teamName } from './ui'
 
 export const KIND: Record<AttentionKind, string> = { rueckfrage: 'Rückfrage', eskalation: 'Entscheidung', budget: 'Budget', freigabe: 'Freigabe', fehler: 'Fehler', ergebnis: 'Ergebnis', neustart: 'Neustart' }
@@ -37,7 +38,7 @@ export function useAttention(): { items: AttentionItem[] | null; reload: () => v
 /** Ein offener Punkt mit seinen Aktionen. Der Akzent markiert ihn als offen. */
 /**
  * lead: dieser Eintrag trägt die eine pinke Hauptaktion der Ansicht. Alle anderen bleiben neutral,
- * damit Pink eine Signallampe bleibt (docs/DESIGN.md, Regel 2).
+ * damit die gefüllte Stärke des Akzents selten bleibt (docs/DESIGN.md, „Akzente in drei Stärken“).
  */
 export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { item: AttentionItem; onOpenTeam: (team: TeamId) => void; compact?: boolean; lead?: boolean }): React.JSX.Element {
   const [pending, setPending] = useState<string | null>(null)
@@ -55,18 +56,20 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
       }
     )
   }
-  const failed = item.kind === 'fehler' || item.kind === 'neustart'
+  // Art des Eintrags als Marke mit Text: Entscheidungen in der Warnfarbe, Ergebnisse pink, Fehler rot.
+  const tone = kindTone(item.kind)
+  // Der oberste offene Eintrag im Master ist die hervorgehobene Karte (Schimmer); in der Übersicht trägt der Block den Schimmer.
   return (
-    <article className={compact ? 'attention compact' : 'panel card attention'} aria-label={`${KIND[item.kind]}: ${item.title}`}>
+    <article className={compact ? 'attention compact' : lead ? 'panel card attention lead' : 'panel card attention'} aria-label={`${KIND[item.kind]}: ${item.title}`}>
       <div className="card-head">
-        <span className={failed ? 'dot' : 'dot live'} aria-hidden="true" style={failed ? { background: 'var(--error)' } : undefined} />
+        <span className={`dot tone-${tone}`} aria-hidden="true" />
         <h2 className="grow">{item.title}</h2>
         {(item.count ?? 1) > 1 && (
           <span className="muted mono" aria-label={`${item.count} Mal aufgetreten`}>
             {item.count} Mal
           </span>
         )}
-        <span className={failed ? 'chip state-fehler' : 'chip'}>{KIND[item.kind]}</span>
+        <span className={`chip kind tone-${tone}`}>{KIND[item.kind]}</span>
       </div>
       {/* Freigaben zeigen den vollen Text: freigegeben wird nur, was du gesehen hast. */}
       {(() => {

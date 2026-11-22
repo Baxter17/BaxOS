@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, ChevronRight, CircleSlash, CircleX, FileText, Hourglass, Image as ImageIcon, Link2, Plug, Puzzle, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleSlash, CircleX, FileText, Hourglass, Image as ImageIcon, Link2, Plug, Puzzle, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type SkillInfo, type Suggestion, type Task, type TeamDef } from '../../shared/types'
 import type { RoleModels } from '../../shared/uiTypes'
 import { connectorName, openItems, parseSummary, restingAgents, teamAgents, type AgentView, type OpenItem } from '../../shared/facts'
 import { STATUS_LABEL, Tip } from './ui'
 import { budgetUse, taskSteps } from './labels'
+import { factsFocus } from './accent'
 import './facts.css'
 
 /*
@@ -68,7 +69,12 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
     })
   const questions = useMemo(() => teamQuestions(sugs, team.id), [sugs, team.id])
   const own = skills.filter((s) => s.team === team.id)
-  const sec = (id: SectionId, title: string, body: React.ReactNode, count?: number): React.JSX.Element => <Section key={id} team={team.id} id={id} title={title} count={count} open={!closed.has(id)} onToggle={() => toggle(id)}>{body}</Section>
+  // tone: Schimmer des Abschnitts (Akzent-Regel, docs/DESIGN.md); countTone: Zähler als pinke Schrift oder gefüllte Marke.
+  const sec = (id: SectionId, title: string, body: React.ReactNode, count?: number, tone?: 'accent' | 'warn', countTone?: 'accent' | 'warn'): React.JSX.Element => (
+    <Section key={id} team={team.id} id={id} title={title} count={count} tone={tone} countTone={countTone} open={!closed.has(id)} onToggle={() => toggle(id)}>
+      {body}
+    </Section>
+  )
   const services = links.map((l) => connectorName(l.id, l.label))
 
   if (!task) {
@@ -102,7 +108,7 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
             <dd>{services.length ? services.join(', ') : 'keine'}</dd>
           </dl>
         )}
-        {questions.length > 0 && sec('vorschlaege', 'Vorschläge', <Questions list={questions} onDone={load} />, questions.length)}
+        {questions.length > 0 && sec('vorschlaege', 'Vorschläge', <Questions list={questions} onDone={load} />, questions.length, undefined, 'accent')}
       </aside>
     )
   }
@@ -118,6 +124,8 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
     return { ref, name: s?.name ?? slug, team: t, exists: !!s }
   })
   const conns = task.connections ?? []
+  // Läuft die Aufgabe, leuchtet der arbeitende Agent; hat sie die Prüfung bestanden, das Ergebnis. Nie beides.
+  const focus = factsFocus(task, !!(summary?.done.length || task.outputs?.length || changes))
   const chip = task.interrupted ? 'durch Neustart beendet' : task.paused ? 'wartet auf dich' : task.status === 'freigegeben' && task.approval !== 'nutzer' ? 'Prüfung bestanden' : STATUS_LABEL[task.status]
   return (
     <aside className="panel fk" aria-label="Aufgabe">
@@ -183,7 +191,7 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
         <>
           {!summary && !task.outputs?.length && !changes && <p className="fk-empty">Noch kein Ergebnis</p>}
           {summary && summary.done.length > 0 && (
-            <ul className="fk-list" title={summary.formatted ? undefined : 'Anfang der Antwort'}>
+            <ul className="fk-list fk-done" title={summary.formatted ? undefined : 'Anfang der Antwort'}>
               {summary.done.map((d) => (
                 <li key={d}>{d}</li>
               ))}
@@ -196,9 +204,10 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
                 return (
                   <li key={o.cardId}>
                     <Tip text="Im Board öffnen">
-                      <button className="fk-row" onClick={() => void window.bax.openInApp({ kind: 'card', id: o.cardId })}>
+                      <button className="fk-row fk-out" onClick={() => void window.bax.openInApp({ kind: 'card', id: o.cardId })}>
                         <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
-                        <span className="ellipsis">{o.title || 'Ohne Titel'}</span>
+                        <span className="grow ellipsis">{o.title || 'Ohne Titel'}</span>
+                        <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-go" />
                       </button>
                     </Tip>
                   </li>
@@ -209,7 +218,8 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
           {changes}
           {task.status === 'freigegeben' && !task.workflowId && !task.plan?.rueckfrage && <SaveFlow task={task} />}
         </>,
-        task.outputs?.length || undefined
+        task.outputs?.length || undefined,
+        focus === 'result' ? 'accent' : undefined
       )}
 
       {sec(
@@ -221,18 +231,23 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
             Nichts offen
           </p>
         ) : (
-          <ul className="fk-list fk-open">
+          <ul className="fk-open">
             {open.map((o) => (
               <Tip key={o.text} text={SOURCE[o.source]} describe={false}>
                 <li>
-                  <span className="sr-only">{SOURCE[o.source]}: </span>
-                  {o.text}
+                  <CircleAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <span>
+                    <span className="sr-only">{SOURCE[o.source]}: </span>
+                    {o.text}
+                  </span>
                 </li>
               </Tip>
             ))}
           </ul>
         ),
-        open.length || undefined
+        open.length || undefined,
+        open.length ? 'warn' : undefined,
+        'warn'
       )}
 
       {sec(
@@ -267,23 +282,23 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
         </dl>
       )}
 
-      {sec('team', 'Team', <Agents list={agents} />, agents.filter((a) => a.state === 'arbeitet').length || undefined)}
+      {sec('team', 'Team', <Agents list={agents} live={focus === 'agent'} />, agents.filter((a) => a.state === 'arbeitet').length || undefined, undefined, 'accent')}
 
-      {questions.length > 0 && sec('vorschlaege', 'Vorschläge', <Questions list={questions} onDone={load} />, questions.length)}
+      {questions.length > 0 && sec('vorschlaege', 'Vorschläge', <Questions list={questions} onDone={load} />, questions.length, undefined, 'accent')}
     </aside>
   )
 }
 
 /** Abschnitt mit Knopf zum Auf- und Zuklappen (Muster „Disclosure“). */
-function Section({ team, id, title, count, open, onToggle, children }: { team: string; id: SectionId; title: string; count?: number; open: boolean; onToggle: () => void; children: React.ReactNode }): React.JSX.Element {
+function Section({ team, id, title, count, tone, countTone, open, onToggle, children }: { team: string; id: SectionId; title: string; count?: number; tone?: 'accent' | 'warn'; countTone?: 'accent' | 'warn'; open: boolean; onToggle: () => void; children: React.ReactNode }): React.JSX.Element {
   const bodyId = `fk-${team}-${id}`
   return (
-    <section className="fk-sec" aria-labelledby={`${bodyId}-h`}>
+    <section className={tone ? `fk-sec fk-hl ${tone}` : 'fk-sec'} aria-labelledby={`${bodyId}-h`}>
       <h3 id={`${bodyId}-h`}>
         <button className="fk-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
           <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-chev" />
           <span className="grow">{title}</span>
-          {count !== undefined && <span className="fk-count mono">{count}</span>}
+          {count !== undefined && <span className={countTone ? `fk-count mono ${countTone}` : 'fk-count mono'}>{count}</span>}
         </button>
       </h3>
       <div id={bodyId} className="fk-body" hidden={!open}>
@@ -296,14 +311,14 @@ function Section({ team, id, title, count, open, onToggle, children }: { team: s
 const STATE_CLASS: Record<AgentView['state'], string> = { arbeitet: 'live', fertig: 'ok', fehler: 'err', 'kommt noch': 'idle', 'nicht gebraucht': 'off', 'wartet auf dich': 'wait' }
 
 /** Agenten mit Rolle und Zustand. Lampe und Text, nie nur Farbe. Modell, Läufe und Kostenanteil als Tooltip und unter Details. */
-function Agents({ list }: { list: AgentView[] }): React.JSX.Element {
+function Agents({ list, live }: { list: AgentView[]; live: boolean }): React.JSX.Element {
   return (
     <>
       <ul className="fk-agents">
         {list.map((a) => (
           <Tip key={a.key} text={[a.model && `Modell ${a.model}`, a.runs ? `${a.runs} ${a.runs === 1 ? 'Lauf' : 'Läufe'}` : '', a.share ? `${a.share} % der Kosten` : ''].filter(Boolean).join(' · ') || a.state} describe={false}>
-            <li className={`fk-agent ${STATE_CLASS[a.state]}`}>
-              <span className="fk-lamp" aria-hidden="true" />
+            <li className={`fk-agent ${STATE_CLASS[a.state]}${live && a.state === 'arbeitet' ? ' now' : ''}`}>
+              {a.state === 'fertig' ? <Check size={12} strokeWidth={2} aria-hidden="true" className="fk-tick" /> : <span className="fk-lamp" aria-hidden="true" />}
               <span className="grow fk-agent-name">
                 {a.label}
                 {a.angle && <span className="muted"> · {a.angle}</span>}
@@ -333,12 +348,13 @@ function Questions({ list, onDone }: { list: Suggestion[]; onDone: () => void })
   }
   return (
     <ul className="fk-questions">
-      {list.map((s) => (
-        <li key={s.id}>
+      {list.map((s, i) => (
+        <li key={s.id} className="fk-qcard">
           <p className="fk-q">{s.title}</p>
           <p className="fk-why">{s.why}</p>
           <div className="fk-actions">
-            <button className="btn" disabled={!!busy} onClick={() => decide(s.id, true)}>
+            {/* Die eine deutliche Aktion der Leiste: „Übernehmen“ der obersten Frage. */}
+            <button className={i === 0 ? 'btn primary' : 'btn'} disabled={!!busy} onClick={() => decide(s.id, true)}>
               Übernehmen
             </button>
             <button className="btn" disabled={!!busy} onClick={() => decide(s.id, false)}>
