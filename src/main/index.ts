@@ -41,6 +41,8 @@ import { connectionNames, connectorName, neededConnections } from '../shared/fac
 import { ChatStore, migrateTasks, planMove } from './chats'
 import { chatViews, isChatId } from '../shared/chats'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
+import { Handover } from './handover'
+import { isStandKey } from '../shared/chatStand'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -152,6 +154,8 @@ const chatFile = (team: TeamId): string => join(CHAT_DIR, `${team}.json`)
 
 /** Mehrere Chats je Team (chats.json und chats/<id>.json). */
 let chats: ChatStore
+/** Stand- und Todo-Datei je Chat im Gedächtnis, Werkzeuge der Chats untereinander. */
+let handover: Handover | undefined
 
 let chatsTimer: NodeJS.Timeout | null = null
 /** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
@@ -229,6 +233,15 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     }
     if (ev.method === 'image_import') {
       void importImage(team, ev.params).then(reply)
+      return
+    }
+    if (/^(chat|todo)_/.test(ev.method)) {
+      const t = pipeline.task(team)
+      try {
+        reply(handover ? handover.tool(ev.method, ev.params, { team, chatId: t?.chatId, taskId: t?.id }) : 'Nicht verfügbar.')
+      } catch (err) {
+        reply(`Fehler: ${err instanceof Error ? err.message : String(err)}`)
+      }
       return
     }
     const r = board.tool(ev.method, ev.params, team)
@@ -1165,7 +1178,13 @@ const loginPath = importLoginPath()
 
 void Promise.all([app.whenReady(), loginPath]).then(() => {
   for (const d of [ROOT, CHAT_DIR, WORK_DIR]) mkdirSync(d, { recursive: true })
-  chats = new ChatStore(CHAT_DIR, join(ROOT, 'chats.json'), chatsChanged)
+  chats = new ChatStore(CHAT_DIR, join(ROOT, 'chats.json'), chatsChanged, (c) => {
+    try {
+      handover?.ensure(c)
+    } catch {
+      // Die Stand-Datei entsteht beim nächsten Zugriff.
+    }
+  })
   ensureVault(
     VAULT_DIR,
     TEAMS.map((t) => t.id)
@@ -1264,6 +1283,28 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   for (const t of migrateTasks(store.tasks(), chatIds)) store.put(t)
   queue.assignChats(chatIds)
 
+  handover = new Handover({
+    vaultDir: VAULT_DIR,
+    chats: () => chats.all(),
+    say: (chatId, who, text) => void sayTo(chatId, 'note', who, text),
+    create: (team, title) => chats.create(team, { title }),
+    teams: () => TEAMS.map((t) => ({ team: t.id, name: t.name, focus: t.focus, skills: skills.list(t.id).map((x) => ({ name: x.name, description: x.description })) })),
+    teamName: (team) => (isTeam(team) ? teamDef(team).name : team),
+    used: (taskId, chatId) => pipeline.useChat(taskId, chatId),
+    changed: () => {
+      chatsChanged()
+      win?.webContents.send('handover:changed')
+    }
+  })
+  // Jeder Chat hat seine Stand- und Todo-Datei, auch die aus früheren Versionen.
+  for (const c of chats.all()) {
+    try {
+      handover.ensure(c)
+    } catch {
+      // beim nächsten Zugriff
+    }
+  }
+
   pipeline = new Pipeline({
     run: runStep,
     models: () => loadSettings(SETTINGS_FILE).models,
@@ -1341,7 +1382,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     artifacts: (task) => taskOutputs(task),
     skillsOf: (team) => skills.list(team).map((x) => ({ slug: x.slug, name: x.name })),
     // Ausgang jeder Aufgabe: Erfolgsquote der benutzten Skills und des Workflows.
-    outcome: recordOutcome
+    outcome: recordOutcome,
+    // Stand-Datei und Todos je Chat.
+    chatContext: (task) => handover?.planContext(task) ?? '',
+    executorContext: (task) => handover?.executorContext(task) ?? '',
+    consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
+    planned: (task, plan) => handover?.planned(task, plan),
+    chatDone: (task, j, noteId) => handover?.afterTask(task, j, noteId)
   })
   // Neustart: gespeicherte Aufgaben abgleichen. Was nicht mehr bedienbar ist, steht klar im Master.
   const fixed = reconcile(store.tasks(), attention.list())
@@ -1357,6 +1404,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     timer = setTimeout(() => {
       vault.reload()
       win?.webContents.send('vault:changed')
+      // Von Hand geänderte Stand- oder Todo-Dateien: Marken und Leiste neu laden.
+      chatsChanged()
+      win?.webContents.send('handover:changed')
     }, 300)
   })
 
@@ -1376,8 +1426,29 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('chats:list', () => {
     const running = new Map<TeamId, string | undefined>([...busy].map((t) => [t, pipeline.task(t)?.chatId]))
     const needs = new Set(attention.list().filter((i) => !i.resolved && i.chatId && i.kind !== 'fehler' && i.kind !== 'neustart').map((i) => i.chatId!))
-    return chatViews(chats.all(), { running, taskOf: (id) => pipeline.byChat(id), needs, queue: queue.all() })
+    return chatViews(chats.all(), { running, taskOf: (id) => pipeline.byChat(id), needs, queue: queue.all() }).map((c) => {
+      const n = handover?.newCount(c.id) ?? 0
+      return n ? { ...c, todos: n } : c
+    })
   })
+  // Stand-Datei und Todos eines Chats für die rechte Leiste und die Ansicht der ganzen Datei.
+  ipcMain.handle('handover:view', (_e, id: unknown) => (isChatId(id) ? (handover?.view(id) ?? null) : null))
+  ipcMain.handle('handover:save', (_e, id: unknown, key: unknown, body: unknown) => (isChatId(id) && isStandKey(key) && typeof body === 'string' ? (handover?.saveSection(id, key, body) ?? '') : 'Ungültige Angaben.'))
+  ipcMain.handle('handover:openFile', (_e, id: unknown) => {
+    const v = isChatId(id) ? handover?.view(id) : null
+    if (v) void shell.openPath(join(VAULT_DIR, ...v.path.split('/')))
+  })
+  ipcMain.handle('handover:openChat', (_e, id: unknown) => {
+    if (isChatId(id) && chats.get(id)) win?.webContents.send('menu:command', `chat:${id}`)
+  })
+  ipcMain.handle('handover:titles', (_e, ids: unknown) =>
+    (Array.isArray(ids) ? ids : [])
+      .filter(isChatId)
+      .slice(0, 20)
+      .map((id) => chats.get(id))
+      .filter((c): c is NonNullable<typeof c> => !!c)
+      .map((c) => ({ id: c.id, title: c.title, team: c.team }))
+  )
   ipcMain.handle('chats:history', (_e, id: unknown) => (isChatId(id) ? chats.messages(id) : []))
   ipcMain.handle('chats:task', (_e, id: unknown) => (isChatId(id) ? pipeline.byChat(id) : null))
   ipcMain.handle('chats:new', (_e, text: unknown, target: unknown): NewChatResult => {
@@ -1590,9 +1661,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     libraryChanged()
   })
   ipcMain.handle('workflows:list', () => library.workflows())
-  ipcMain.handle('workflows:save', (_e, team: unknown, name: unknown) => {
+  ipcMain.handle('workflows:save', (_e, team: unknown, name: unknown, taskId: unknown) => {
     if (!isTeam(team) || typeof name !== 'string') return null
-    const task = pipeline.task(team)
+    // Die Aufgabe des offenen Chats, nicht die jüngste des Teams.
+    const task = taskFor(team, taskId)
     if (!task?.plan || task.plan.rueckfrage || task.status !== 'freigegeben') return null
     const w = library.saveWorkflow(team, name, task.plan)
     libraryChanged()

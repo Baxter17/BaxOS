@@ -7,6 +7,7 @@ import { AttentionCard, needsYou, useAttention } from './Master'
 import { useMic } from './Mic'
 import { dayLabel, useAgenda } from './Termine'
 import { AutoTextarea, CARD_KIND, fmt, IconButton, InfoTip, Menu, PageHeader, plain, STATUS_LABEL, STEP_OF, STEPS, teamColor, teamName, Tip, useMedia } from './ui'
+import { TodoWaiting } from './Handover'
 
 interface Props {
   busy: Record<string, boolean>
@@ -108,6 +109,7 @@ export function Overview({ busy, usage, onOpenTeam, onOpenChat, onOpenCard, onOp
         </section>
 
         <div className="ov-side">
+          {onOpenChat && <TodoWaiting onOpenChat={onOpenChat} />}
           <QuickTask busy={busy} onSent={onSent} area={quick} onOpenChat={onOpenChat} onOpenConnections={() => onOpenConnections('diktat')} />
           <TodayEvents onOpen={onOpenTermine} onConnect={() => onOpenConnections('kalender')} />
           <section className="panel ov-usage" aria-labelledby="ov-usage">

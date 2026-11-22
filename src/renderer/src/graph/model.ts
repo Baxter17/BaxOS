@@ -82,7 +82,10 @@ export const TYPE_LABEL: Record<string, string> = {
   session: 'Sitzung',
   skill: 'Skill',
   workflow: 'Workflow',
-  source: 'Quelle'
+  source: 'Quelle',
+  stand: 'Stand eines Chats',
+  todos: 'Todos eines Chats',
+  'stand-verlauf': 'Verlauf eines Chats'
 }
 const TYPE_PLURAL: Record<string, string> = {
   entity: 'Begriffe',
@@ -92,7 +95,10 @@ const TYPE_PLURAL: Record<string, string> = {
   session: 'Sitzungen',
   skill: 'Skills',
   workflow: 'Workflows',
-  source: 'Quellen'
+  source: 'Quellen',
+  stand: 'Stand der Chats',
+  todos: 'Todos der Chats',
+  'stand-verlauf': 'Verläufe der Chats'
 }
 
 /** Name der CSS-Variable (aus graph.css) für die Farbe einer Gruppe. */

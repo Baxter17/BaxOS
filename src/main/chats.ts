@@ -33,7 +33,9 @@ export class ChatStore {
   constructor(
     private readonly dir: string,
     private readonly indexFile: string,
-    private readonly onChange: () => void = () => {}
+    private readonly onChange: () => void = () => {},
+    /** Ein Chat ist neu, umbenannt, verschoben oder anders geändert (Stand-Datei anlegen und nachführen). */
+    private readonly onUpdate: (c: ChatInfo) => void = () => {}
   ) {
     const raw = readJson<{ chats?: unknown[] }>(indexFile, {})
     this.list = (Array.isArray(raw.chats) ? raw.chats : []).filter(isInfo).map((c) => ({ ...c, updatedAt: c.updatedAt || c.createdAt, usedAt: c.usedAt || c.updatedAt || c.createdAt }))
@@ -68,6 +70,7 @@ export class ChatStore {
     this.files.set(id, { messages: [] })
     writeJson(this.file(id), this.files.get(id))
     this.save()
+    this.onUpdate({ ...c })
     return { ...c }
   }
 
@@ -100,9 +103,11 @@ export class ChatStore {
     writeJson(this.file(id), f)
     c.updatedAt = message.at
     if (message.role === 'user') c.usedAt = message.at
-    if (message.role === 'user' && !c.named && c.title === DEFAULT_TITLE) c.title = titleFrom(message.text)
+    const titled = message.role === 'user' && !c.named && c.title === DEFAULT_TITLE
+    if (titled) c.title = titleFrom(message.text)
     if ((message.role === 'assistant' || message.role === 'error') && this.viewing !== id) c.unread = true
     this.save()
+    if (titled) this.onUpdate({ ...c })
   }
 
   update(id: string, patch: Partial<Omit<ChatInfo, 'id' | 'createdAt'>>): ChatInfo | null {
@@ -111,6 +116,7 @@ export class ChatStore {
     Object.assign(c, patch)
     for (const [k, v] of Object.entries(patch)) if (v === undefined) delete c[k as keyof ChatInfo]
     this.save()
+    if ('title' in patch || 'team' in patch) this.onUpdate({ ...c })
     return { ...c }
   }
 

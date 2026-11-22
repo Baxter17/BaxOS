@@ -7,6 +7,7 @@ import { STATUS_LABEL, Tip } from './ui'
 import { budgetUse, taskSteps } from './labels'
 import { factsFocus } from './accent'
 import './facts.css'
+import { StandBody, StandDialog, TodosBody, UsedChats, useHandover } from './Handover'
 
 /*
  * Rechte Leiste im Chat: ein ruhiger, aufklappbarer Baum, der zeigt, wo die Arbeit steht und worauf sie sich
@@ -21,9 +22,15 @@ interface Props {
   links: { id: string; label: string }[]
   /** Änderungen im Projekt mit Diff, Push und Pull Request, bei Projekt-Aufgaben. */
   changes?: React.ReactNode
+  /** Chat der Leiste: Stand-Datei und Todos. */
+  chatId?: string
+  /** Das Team arbeitet gerade (dann wartet „Todos abarbeiten“). */
+  busy?: boolean
+  /** „Todos abarbeiten“: schickt den Auftrag in diesen Chat. */
+  onWorkTodos?: () => void
 }
 
-type SectionId = 'fortschritt' | 'ergebnis' | 'offen' | 'benutzt' | 'team' | 'vorschlaege'
+type SectionId = 'fortschritt' | 'ergebnis' | 'offen' | 'stand' | 'todos' | 'benutzt' | 'team' | 'vorschlaege'
 
 const storeKey = (team: string): string => `baxos.facts.${team}`
 function loadClosed(team: string): Set<SectionId> {
@@ -44,7 +51,9 @@ const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im 
 /** Fragen zu Skills anderer Teams für dieses Team (A2): übernehmen oder neue Fassung einer Kopie. */
 export const teamQuestions = (list: Suggestion[], team: string): Suggestion[] => list.filter((s) => s.status === 'offen' && s.toTeam === team && s.fromTeam !== team && (s.kind === 'skill' || s.kind === 'skill-update'))
 
-export function Facts({ team, task, links, changes }: Props): React.JSX.Element {
+export function Facts({ team, task, links, changes, chatId, busy = false, onWorkTodos }: Props): React.JSX.Element {
+  const [ho] = useHandover(chatId)
+  const [standOpen, setStandOpen] = useState(false)
   const [closed, setClosed] = useState<Set<SectionId>>(() => loadClosed(team.id))
   const [skills, setSkills] = useState<SkillInfo[]>([])
   const [sugs, setSugs] = useState<Suggestion[]>([])
@@ -76,6 +85,15 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
     </Section>
   )
   const services = links.map((l) => connectorName(l.id, l.label))
+  // Stand und Todos des Chats, in Ruhe wie bei laufender Aufgabe.
+  const fresh = ho?.incoming.filter((t) => t.state === 'offen').length ?? 0
+  const handover = ho ? (
+    <>
+      {sec('stand', 'Stand', <StandBody view={ho} onOpen={() => setStandOpen(true)} />)}
+      {(ho.incoming.length > 0 || ho.outgoing.length > 0) && sec('todos', 'Todos', <TodosBody view={ho} busy={busy} onWork={() => onWorkTodos?.()} />, fresh || undefined, undefined, 'accent')}
+      {standOpen && chatId && <StandDialog chatId={chatId} onClose={() => setStandOpen(false)} />}
+    </>
+  ) : null
 
   if (!task) {
     return (
@@ -108,6 +126,7 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
             <dd>{services.length ? services.join(', ') : 'keine'}</dd>
           </dl>
         )}
+        {handover}
         {questions.length > 0 && sec('vorschlaege', 'Vorschläge', <Questions list={questions} onDone={load} />, questions.length, undefined, 'accent')}
       </aside>
     )
@@ -250,6 +269,8 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
         'warn'
       )}
 
+      {handover}
+
       {sec(
         'benutzt',
         'Benutzt',
@@ -278,6 +299,14 @@ export function Facts({ team, task, links, changes }: Props): React.JSX.Element 
                     <span className="fk-chip-text">{b.name}</span>
                   </span>
                 ))}
+              </dd>
+            </>
+          )}
+          {!!task.chatsUsed?.length && (
+            <>
+              <dt>Chats</dt>
+              <dd>
+                <UsedChats ids={task.chatsUsed} />
               </dd>
             </>
           )}
@@ -393,7 +422,7 @@ function SaveFlow({ task }: { task: Task }): React.JSX.Element {
       className="save-flow"
       onSubmit={(e) => {
         e.preventDefault()
-        void window.bax.saveWorkflow(task.team, name).then((w) => setSaved(w ? `Als Workflow „${w.name}“ gespeichert` : 'Speichern nicht möglich. Gib einen anderen Namen ein.'))
+        void window.bax.saveWorkflow(task.team, name, task.id).then((w) => setSaved(w ? `Als Workflow „${w.name}“ gespeichert` : 'Speichern nicht möglich. Gib einen anderen Namen ein.'))
       }}
     >
       <input aria-label="Name des Workflows" placeholder="Name des Workflows" value={name} onChange={(e) => setName(e.target.value)} />

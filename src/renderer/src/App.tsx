@@ -5,6 +5,7 @@ import { lastUsed, sidebarChats } from '../../shared/chats'
 import { Board } from './Board'
 import { Chat } from './Chat'
 import { ChatLampDot, ChatsScreen, useChats } from './Chats'
+import { TodoMark } from './Handover'
 import { TopBar } from './TopBar'
 import { ClaudeTab } from './ClaudeTab'
 import { Connections } from './Connections'
@@ -70,6 +71,7 @@ export function App(): React.JSX.Element {
         else if (cmd === 'new-chat') setNewChat(true)
         else if (TEAMS.some((t) => t.id === cmd)) setScreen({ kind: 'chat', team: cmd as TeamId, chatId: lastUsed(chatsRef.current ?? [], cmd as TeamId)?.id })
         else if (isArea(cmd)) setScreen({ kind: cmd })
+        else if (cmd.startsWith('chat:')) setScreen({ kind: 'chat', chatId: cmd.slice(5) })
       }),
     []
   )
@@ -191,6 +193,7 @@ export function App(): React.JSX.Element {
       <button type="button" className="nav-chat" aria-current={shownId === c.id ? 'page' : undefined} title={c.title} onClick={() => openChat(c.id)}>
         <ChatLampDot state={c.state} />
         <span className="grow ellipsis">{c.title}</span>
+        <TodoMark n={c.todos} />
       </button>
     </li>
   )
@@ -246,6 +249,7 @@ export function App(): React.JSX.Element {
                       <span className="dot lamp" style={{ background: `var(${t.colorVar})` }} />
                     </span>
                     <span className="grow ellipsis">{t.name}</span>
+                    {!expanded && <TodoMark n={(chats ?? []).reduce((k, c) => k + (c.team === t.id && !c.archived ? (c.todos ?? 0) : 0), 0)} />}
                     {waiting.has(t.id) ? (
                       <span className="nav-status wait" role="status">
                         wartet<span className="sr-only"> auf dich</span>
