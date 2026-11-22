@@ -87,3 +87,18 @@ export const startDetached: Starter = (c) =>
       resolve()
     })
   })
+
+/**
+ * Öffnet einen Ordner in VS Code, wenn es da ist (Umsetzung: Thomas kann zusehen). Fehlt VS Code oder
+ * scheitert der Start, läuft alles andere weiter: das Ergebnis sagt nur, was passiert ist.
+ */
+export async function openFolderIfFound(folder: string, e: EditorEnv = systemEnv(), start: Starter = startDetached): Promise<'geoeffnet' | 'fehlt'> {
+  const bin = findCode(e)
+  if (!bin) return 'fehlt'
+  try {
+    await start(openFolderCommand(bin, folder, e))
+    return 'geoeffnet'
+  } catch {
+    return 'fehlt'
+  }
+}

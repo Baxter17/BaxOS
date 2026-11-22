@@ -2,6 +2,7 @@ import { BAXOS_EXECUTOR_RULES, BAXOS_PLAN_RULE } from './baxosTeam'
 import { MAX_SEND_CARDS, type Account, type Plan, type SendOptions, type Task, type TeamDef } from '../shared/types'
 import { SUMMARY_RULE } from '../shared/facts'
 import { HANDOVER_CONSOLIDATOR_RULES, HANDOVER_EXECUTOR_RULE, HANDOVER_PLAN_RULES } from './handoverPrompts'
+import { IMPLEMENT_RULES } from './implementPrompt'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
 // Wechselnde Inhalte (Aufgabe, Gedächtnis-Index, Mängel) stehen immer in der Nutzernachricht.
@@ -100,6 +101,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
 
 export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace']): string {
   const parts = [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
+  if (plan.umsetzung) parts.push(IMPLEMENT_RULES)
   if (workspace) parts.push(`Projekt: ${workspace.project}\nArbeits-Branch: ${workspace.branch}${workspace.path ? `\nOrdner: ${workspace.path}${workspace.worktree ? ' (eigene Arbeitskopie, der Ordner von Thomas bleibt unberührt)' : ''}` : ''}${workspace.note ? `\nHinweis: ${workspace.note}` : ''}`)
   if (defects?.length) parts.push(`Dein letztes Ergebnis wurde abgelehnt. Behebe genau diese Mängel und liefere das vollständige Ergebnis neu:\n${defects.map((d) => `- ${d}`).join('\n')}`)
   return parts.join('\n\n')
