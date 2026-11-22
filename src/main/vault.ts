@@ -19,6 +19,16 @@ export interface VaultEntry extends ParsedNote {
   updated: string
 }
 
+/** Wert in Anführungszeichen (YAML), z. B. title: "Stand: Logo". */
+const unquote = (v: string): string => {
+  if (!/^".*"$/.test(v)) return v
+  try {
+    return String(JSON.parse(v))
+  } catch {
+    return v.slice(1, -1)
+  }
+}
+
 /** Liest Frontmatter (einfaches key: value, Listen als [a, b]) und [[Links]] aus einer Notiz. */
 export function parseNote(text: string, relPath: string): ParsedNote {
   const meta: Record<string, string> = {}
@@ -28,13 +38,15 @@ export function parseNote(text: string, relPath: string): ParsedNote {
     body = text.slice(m[0].length)
     for (const line of m[1].split(/\r?\n/)) {
       const i = line.indexOf(':')
-      if (i > 0) meta[line.slice(0, i).trim()] = line.slice(i + 1).trim()
+      if (i > 0) meta[line.slice(0, i).trim()] = unquote(line.slice(i + 1).trim())
     }
   }
   const parts = relPath.split(/[\\/]/)
   // Skills liegen als skills/<team>/<name>/SKILL.md und bekommen eine eindeutige ID.
   const isSkill = parts[0] === 'skills' && parts.length === 4 && parts[3] === 'SKILL.md'
-  const id = isSkill ? `skill-${parts[1]}-${parts[2]}` : basename(relPath).replace(/\.md$/i, '')
+  // Stand-, Todo- und Verlaufsdatei je Chat heißen überall gleich: die ID ist ihr Pfad, so wirken [[chats/x/README]]-Verweise wie in Obsidian.
+  const isChatFile = parts[0] === 'chats' && parts.length === 3
+  const id = isSkill ? `skill-${parts[1]}-${parts[2]}` : isChatFile ? relPath.replace(/\\/g, '/').replace(/\.md$/i, '') : basename(relPath).replace(/\.md$/i, '')
   const heading = /^#\s+(.+)$/m.exec(body)
   const tags = (meta.tags ?? '')
     .replace(/^\[|\]$/g, '')
@@ -195,6 +207,9 @@ export class Vault {
   }
 }
 
+/** Typen der Dateien je Chat (handover.ts). */
+export const CHAT_FILE_TYPES = new Set(['stand', 'todos', 'stand-verlauf'])
+
 /** Rang des Notiztyps im Index: Fakten und Entscheidungen zuerst, Sitzungsnotizen zuletzt. */
 export function typeRank(type: string): number {
   if (['fact', 'decision', 'entity'].includes(type)) return 0
@@ -227,7 +242,8 @@ export function noteRelevance(n: Pick<VaultEntry, 'title' | 'tags' | 'excerpt'>,
 export function indexOrder<T extends Pick<VaultEntry, 'team' | 'type' | 'updated' | 'title' | 'archived'> & Partial<Pick<VaultEntry, 'tags' | 'excerpt'>>>(notes: T[], team: string, task = ''): T[] {
   const q = task ? terms(task) : []
   const scored = notes
-    .filter((n) => !n.archived)
+    // Stand- und Todo-Dateien der Chats gehen eigene Wege (Plan des Chats, chat_read), nicht in den Index.
+    .filter((n) => !n.archived && !CHAT_FILE_TYPES.has(n.type))
     .map((n) => ({ n, score: q.length ? noteRelevance({ title: n.title, tags: n.tags ?? [], excerpt: n.excerpt ?? '' }, q) : 0 }))
     .filter(({ n, score }) => score > 0 || n.team === team || n.team === 'shared' || n.team === 'core')
   return scored

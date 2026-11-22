@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
 import { agentEnv, toolVerdict, type Roots } from './policy'
 import { skillRead } from '../shared/facts'
+import { chatTools } from './chatTools'
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
 const port = (process as unknown as { parentPort: { on(e: 'message', cb: (m: { data: WorkerRequest }) => void): void; postMessage(m: WorkerEvent): void } }).parentPort
@@ -27,6 +28,8 @@ function boardServer(runId: string): Options['mcpServers'] {
     baxos: createSdkMcpServer({
       name: 'baxos',
       tools: [
+        // Chats lesen einander und hinterlassen Nachrichten und Todos (chatTools.ts, Daten in handover.ts).
+        ...chatTools(call),
         tool('board_search', 'Sucht Karten im Referenz-Board (Referenzen und Artifacts). Liefert ID, Titel, Art, Kategorie und Kurztext.', { suche: z.string().describe('Suchbegriffe, leer = neueste Karten'), kategorie: kategorie.optional() }, call('board_search')),
         tool('board_get', 'Liest eine Karte vollständig. Bei Bildern kommt der Dateipfad zurück, den du mit Read ansehen kannst.', { id: z.string() }, call('board_get')),
         tool('board_add', 'Legt eine Referenz im Board ab (Text oder Link).', { titel: z.string(), art: z.enum(['text', 'url']), inhalt: z.string().describe('Text oder URL'), kategorie, tags: z.array(z.string()).max(6).optional() }, call('board_add')),

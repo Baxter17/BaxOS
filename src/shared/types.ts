@@ -1,5 +1,6 @@
 import type { ChatMark, MarkColor } from './chatmarks'
 import type { UiApi } from './uiTypes'
+import type { Handoff, HandoverApi } from './handover'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
 
@@ -40,6 +41,8 @@ export interface Plan {
   auftrag: string
   /** Blickwinkel der Kritiker bei großen Aufgaben, höchstens drei. Fehlt es, gilt die Staffelung in critic.ts. */
   kritiker?: { blickwinkel: string }[]
+  /** Teile, die besser bei einem anderen Chat oder Team liegen: werden dort als Todo abgelegt. */
+  uebergaben?: Handoff[]
 }
 
 /** Ein Punkt des Kritikers. „hoch“ löst eine Nachbesserung aus. */
@@ -120,6 +123,8 @@ export interface Task {
   outputs?: TaskOutput[]
   /** Bausteine der Marke, die die Aufgabe benutzt hat (baustein_get oder image_generate mit Baustein). */
   blocksUsed?: { id: string; name: string }[]
+  /** Andere Chats, die die Aufgabe gelesen oder beschrieben hat (chat_read, chat_note, todo_add). */
+  chatsUsed?: string[]
 }
 
 /** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
@@ -550,6 +555,8 @@ export interface ChatView extends ChatInfo {
   behind?: string
   /** Die Ausführung hat begonnen: „Anderes Team“ heißt dann abbrechen und neu starten. */
   started: boolean
+  /** Neue, noch nicht begonnene Todos von anderen Chats. */
+  todos?: number
 }
 
 /** Ziel für „Neuer Chat“: ein Team oder der Master, der das Team wählt. */
@@ -603,7 +610,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi {
+export interface BaxApi extends UiApi, HandoverApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>
@@ -675,7 +682,7 @@ export interface BaxApi extends UiApi {
   skillBody(team: TeamId, slug: string, version?: string): Promise<string>
   skillRollback(team: TeamId, slug: string, version: string): Promise<void>
   workflows(): Promise<Workflow[]>
-  saveWorkflow(team: TeamId, name: string): Promise<Workflow | null>
+  saveWorkflow(team: TeamId, name: string, taskId?: string): Promise<Workflow | null>
   /** input: Text für {{eingabe}} oder Werte je Platzhalter. */
   runWorkflow(id: string, team: TeamId, input: string | Record<string, string>): Promise<string>
   removeWorkflow(id: string): Promise<void>

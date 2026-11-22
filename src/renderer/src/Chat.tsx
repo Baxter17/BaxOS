@@ -9,6 +9,8 @@ import { useMic } from './Mic'
 import { flowFields, FlowForm } from './FlowForm'
 import { Facts } from './Facts'
 import { RenameField } from './Chats'
+import { TodoChip } from './Handover'
+import { TODO_WORK_TEXT } from '../../shared/todos'
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -222,6 +224,18 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
     <>
       <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'}>
         {renaming && chat && <RenameField chat={chat} className="rename-form header-rename" onDone={() => setRenaming(false)} />}
+        <TodoChip
+          n={chat?.todos}
+          onClick={() => {
+            // Leiste zeigen und zu den Todos springen.
+            setChoice(true)
+            requestAnimationFrame(() => {
+              const h = document.getElementById(`fk-${team.id}-todos-h`)
+              h?.scrollIntoView({ block: 'start' })
+              h?.querySelector('button')?.focus()
+            })
+          }}
+        />
         {chat && (
           <div className="menu-anchor">
             <Tip text="Umbenennen, archivieren, anderes Team">
@@ -362,7 +376,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
             onOpenConnections={onOpenConnections}
           />
         </section>
-        {panel && <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} />}
+        {panel && <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} chatId={chatId} busy={busy} onWorkTodos={() => send(TODO_WORK_TEXT)} />}
       </div>
       {flowAsk && (
         <FlowForm

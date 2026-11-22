@@ -1,6 +1,7 @@
 import type { AgentRole, AttentionItem, ChatMessage, Critique, Plan, Role, Task, TaskAgent, TaskOutput, TaskStep, TeamId, Verdict } from '../shared/types'
 import { BAXOS_DONE_NOTE } from './baxosTeam'
 import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritique } from './critic'
+import { parseHandoffs } from './handoverPrompts'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
 
 export interface StepRequest {
@@ -84,6 +85,17 @@ export interface PipelineDeps {
   outcome?: (o: TaskOutcome) => void
   /** Verbindungen, die die Aufgabe dem Text nach braucht und die dem Team fehlen. */
   missing?(team: TeamId, text: string): string[]
+  // ── Stand-Datei und Todos je Chat (handover.ts) ──
+  /** Stand des Chats und offene Todos für den Plan, anstelle des bisherigen „vorheriger Stand“. */
+  chatContext?(task: Task): string
+  /** „So arbeiten wir“, „Offen“ und die Todos dieser Aufgabe für den Ausführer. */
+  executorContext?(task: Task): string
+  /** Regeln und Entscheidungen des Chats für den Konsolidierer. */
+  consolidatorContext?(task: Task): string
+  /** Nach dem Plan: Übergaben verteilen, Todos auf „in Arbeit“. */
+  planned?(task: Task, plan: Plan): void
+  /** Nach einer beendeten Aufgabe: Stand-Datei aktualisieren. j: Antwort des Konsolidierers, wenn er lief. */
+  chatDone?(task: Task, j: Record<string, unknown> | null, noteId: string | null): void
 }
 
 /** Token je Stufe, nur noch zur Anzeige im Aufgabenpanel. Die Bremse rechnet in US-Dollar (BUDGET_USD). */
@@ -126,7 +138,8 @@ export function parsePlan(text: string, task: string): Plan {
     modell: j?.modell === 'stark' ? 'stark' : 'standard',
     kriterien: kriterien.length ? kriterien.slice(0, 5) : ['Die Aufgabe ist vollständig und korrekt bearbeitet.'],
     auftrag: typeof j?.auftrag === 'string' && j.auftrag.trim() ? j.auftrag.trim() : task,
-    ...(kritiker ? { kritiker } : {})
+    ...(kritiker ? { kritiker } : {}),
+    ...(parseHandoffs(j?.uebergaben).length ? { uebergaben: parseHandoffs(j?.uebergaben) } : {})
   }
 }
 
@@ -179,6 +192,8 @@ export class Pipeline {
   private beforePause = new Map<string, Task['status']>()
   /** Abgebrochene Aufgaben: kein weiterer Schritt. */
   private aborted = new Set<string>()
+  /** Rückfrage des Plans je Chat, für den nächsten Plan neben der Stand-Datei. */
+  private askedBack = new Map<string, string>()
 
   constructor(private readonly d: PipelineDeps) {}
 
@@ -277,6 +292,22 @@ export class Pipeline {
     return { agents, ...(named.length ? { skillsUsed: union(task.skillsUsed, named) } : {}) }
   }
 
+  /** Ein anderer Chat wurde in der Aufgabe gelesen oder beschrieben (für „Benutzt“). */
+  useChat(taskId: string, chatId: string): void {
+    const task = this.tasks.get(taskId)
+    if (!task || task.chatId === chatId || task.chatsUsed?.includes(chatId)) return
+    this.update(task, { chatsUsed: [...(task.chatsUsed ?? []), chatId] })
+  }
+
+  /** Stand-Datei aktualisieren. Ein Fehler dort hält die Aufgabe nicht auf. */
+  private chatDone(task: Task, j: Record<string, unknown> | null = null, noteId: string | null = null): void {
+    try {
+      this.d.chatDone?.(task, j, noteId)
+    } catch {
+      // Die Stand-Datei ist ein Zusatz.
+    }
+  }
+
   /** Ein Artifact oder Bild ist in der Aufgabe entstanden. */
   addOutput(taskId: string, out: TaskOutput): void {
     const task = this.tasks.get(taskId)
@@ -322,11 +353,20 @@ export class Pipeline {
     const team = task.team
     const m = this.d.models()
     this.update(task, { status: 'planung', failedStep: undefined })
+    // Mit Stand-Datei ersetzt sie den bisherigen „vorherigen Stand“; eine offene Rückfrage geht trotzdem mit.
+    let chat = ''
+    try {
+      chat = this.d.chatContext?.(task) ?? ''
+    } catch {
+      chat = ''
+    }
+    const previous = chat ? (this.askedBack.get(this.contextKey(task)) ?? '') : (this.lastContext.get(this.contextKey(task)) ?? '')
+    this.askedBack.delete(this.contextKey(task))
     const planned = await this.step(task, {
       role: 'orchestrator',
       model: m.orchestrator,
       system: this.d.orchestratorSystem(team),
-      prompt: orchestratorPrompt(task.text, this.d.memoryIndex(team, task.text), this.lastContext.get(this.contextKey(task)) ?? '', this.d.today?.() ?? ''),
+      prompt: orchestratorPrompt(task.text, this.d.memoryIndex(team, task.text), previous, this.d.today?.() ?? '', chat),
       tools: false,
       stream: false
     })
@@ -334,6 +374,7 @@ export class Pipeline {
     const plan = parsed.rueckfrage || !choice.modell ? parsed : { ...parsed, modell: choice.modell }
     if (plan.rueckfrage) {
       this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
+      this.askedBack.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
       this.update(task, { plan, status: 'wartet' })
       this.note(task, 'assistant', 'Fable', plan.rueckfrage)
       this.ask(task, { team, taskId: task.id, kind: 'rueckfrage', title: 'Rückfrage von Fable', detail: plan.rueckfrage, actions: [{ id: 'ok', label: 'Gelesen', primary: true }] })
@@ -342,6 +383,11 @@ export class Pipeline {
     const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
     this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: BUDGET_USD[plan.komplexitaet] })
     this.update(task, this.planned(task, plan))
+    try {
+      this.d.planned?.(task, plan)
+    } catch {
+      // Übergaben sind ein Zusatz, der Plan gilt trotzdem.
+    }
     const c = criticsFor(plan, team)
     const critics = c.combined ? '' : `\nKritik: ${c.angles.map((a) => `„${a}“`).join(', ')}.`
     this.note(task, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${choice.modell ? ', von dir gewählt' : ''}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}${critics}`)
@@ -365,7 +411,7 @@ export class Pipeline {
         role: 'executor',
         model: task.model!,
         system: this.d.executorSystem(task.team),
-        prompt: executorPrompt(plan, task.verdict?.verletzt, task.workspace),
+        prompt: [executorPrompt(plan, task.verdict?.verletzt, task.workspace), this.safe(() => this.d.executorContext?.(task))].filter(Boolean).join('\n\n'),
         tools: true,
         // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
         resume: task.attempts > 1 ? task.sessionId : undefined,
@@ -472,25 +518,30 @@ export class Pipeline {
     }
     if (task.team === 'baxos' && task.workspace) this.note(task, 'note', 'Master', BAXOS_DONE_NOTE)
     this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
+    let consolidated: Record<string, unknown> | null = null
+    let sessionNote: string | null = null
     if (this.consolidateNeeded(task)) {
       try {
         const r = await this.step(task, {
           role: 'consolidator',
           model: this.d.models().analyzer,
           system: CONSOLIDATOR_SYSTEM,
-          prompt: consolidatorPrompt(task.text, task.result ?? '', this.d.noteIds(), { ...this.d.learnContext(task.team), defects: this.defects.get(task.id) ?? [], critique: critiqueForLearning(task.critiques ?? []) }),
+          prompt: consolidatorPrompt(task.text, task.result ?? '', this.d.noteIds(), { ...this.d.learnContext(task.team), defects: this.defects.get(task.id) ?? [], critique: critiqueForLearning(task.critiques ?? []), chat: this.safe(() => this.d.consolidatorContext?.(task)) }),
           tools: false,
           stream: false
         })
         const j = extractJson<Record<string, unknown>>(r.text)
+        consolidated = j
         if (j && typeof j.titel === 'string' && typeof j.zusammenfassung === 'string') {
           const noteId = this.d.saveSessionNote(task.team, task, { titel: j.titel, zusammenfassung: j.zusammenfassung, fakten: strings(j.fakten).slice(0, 5), links: strings(j.links) })
+          sessionNote = noteId
           this.d.learn(task.team, task, j, noteId)
         }
       } catch {
         // Die Gedächtnis-Pflege ist ein Zusatz. Ein Fehler hier ändert nichts an der freigegebenen Aufgabe.
       }
     }
+    this.chatDone(task, consolidated, sessionNote)
     this.finish(task, !manual)
     this.d.onTask({ ...task })
   }
@@ -506,8 +557,18 @@ export class Pipeline {
     this.d.outcome?.({ team: task.team, taskId: task.id, skills, workflowId: task.workflowId, passed, attempts: task.attempts, webContent: this.web.has(task.id) })
   }
 
+  /** Text aus einem Zusatz; ein Fehler dort ergibt leeren Text. */
+  private safe(fn: () => string | undefined): string {
+    try {
+      return fn() ?? ''
+    } catch {
+      return ''
+    }
+  }
+
   private escalate(task: Task, reason: string): void {
     this.update(task, { status: 'eskaliert' })
+    this.chatDone(task)
     this.note(task, 'note', 'Master', `${reason} Die Aufgabe wartet auf deine Entscheidung.`)
     this.ask(task, {
       team: task.team,
@@ -530,6 +591,7 @@ export class Pipeline {
     this.beforePause.delete(task.id)
     this.update(task, { status: cancelled ? 'verworfen' : 'fehler', failedStep: cancelled ? undefined : (this.stage.get(task.id) ?? 'planung'), paused: undefined })
     this.note(task, cancelled ? 'note' : 'error', cancelled ? 'Master' : '', message)
+    this.chatDone(task)
     if (cancelled) return this.finish(task, false)
     this.ask(task, {
       team: task.team,
@@ -595,6 +657,7 @@ export class Pipeline {
     const interrupted = !!task.interrupted
     this.update(task, { status: 'verworfen', paused: undefined })
     this.note(task, 'note', 'Master', note)
+    this.chatDone(task)
     if (interrupted) this.outcomes.add(task.id)
     this.finish(task, false)
   }

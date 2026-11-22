@@ -1,6 +1,7 @@
 import { BAXOS_EXECUTOR_RULES, BAXOS_PLAN_RULE } from './baxosTeam'
 import { MAX_SEND_CARDS, type Account, type Plan, type SendOptions, type Task, type TeamDef } from '../shared/types'
 import { SUMMARY_RULE } from '../shared/facts'
+import { HANDOVER_CONSOLIDATOR_RULES, HANDOVER_EXECUTOR_RULE, HANDOVER_PLAN_RULES } from './handoverPrompts'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
 // Wechselnde Inhalte (Aufgabe, Gedächtnis-Index, Mängel) stehen immer in der Nutzernachricht.
@@ -21,14 +22,15 @@ export function orchestratorSystem(team: TeamDef): string {
     '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.',
     '- Stehen Bausteine der Marke in der Aufgabe, nenne die passenden mit ID im auftrag, Standard-Bausteine immer. Der Agent liest sie mit baustein_get.',
     '- kritiker: nur bei komplexitaet "L", zwei bis drei verschiedene Blickwinkel, aus denen Kritiker das Ergebnis streng prüfen (zum Beispiel „Sicherheit“, „Nutzen für Thomas“). Sonst null.',
+    HANDOVER_PLAN_RULES,
     team.id === 'baxos' ? BAXOS_PLAN_RULE : ''
   ]
     .filter(Boolean)
     .join('\n')
 }
 
-export function orchestratorPrompt(task: string, index: string, lastContext: string, today = ''): string {
-  return [`Aufgabe von Thomas:\n${task}`, today && `Heute: ${today}`, lastContext && `Vorheriger Stand in diesem Chat:\n${lastContext}`, `Gedächtnis-Index (Notiz-ID, Typ, Kurztext):\n${index || '(noch leer)'}`]
+export function orchestratorPrompt(task: string, index: string, lastContext: string, today = '', chat = ''): string {
+  return [`Aufgabe von Thomas:\n${task}`, chat, today && `Heute: ${today}`, lastContext && `Vorheriger Stand in diesem Chat:\n${lastContext}`, `Gedächtnis-Index (Notiz-ID, Typ, Kurztext):\n${index || '(noch leer)'}`]
     .filter(Boolean)
     .join('\n\n')
 }
@@ -89,6 +91,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     team.id === 'baxos' ? BAXOS_EXECUTOR_RULES : '',
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.',
+    HANDOVER_EXECUTOR_RULE,
     SUMMARY_RULE
   ]
     .filter(Boolean)
@@ -128,10 +131,11 @@ export const CONSOLIDATOR_SYSTEM = [
   '- links: nur Notiz-IDs aus der Liste, die inhaltlich zur Aufgabe gehören.',
   '- skill: nur wenn die Aufgabe ein wiederholbares Vorgehen gezeigt hat, das in den vorhandenen Skills des Teams fehlt. anleitung als nummerierte Schritte, höchstens 150 Wörter. Sonst null.',
   '- skillUpdate: nur wenn ein vorhandener Skill des Teams zur Aufgabe gehört und die Mängel aus der Prüfung oder die Punkte der Kritiker zeigen, was ihm fehlt. anleitung ist der vollständige neue Text des Skills. Sonst null.',
-  '- fuerTeams: andere Teams, denen der neue oder geänderte Skill oder diese Notiz bei ihrer Arbeit klar helfen würde, mit einem Satz Begründung. Im Zweifel leer.'
+  '- fuerTeams: andere Teams, denen der neue oder geänderte Skill oder diese Notiz bei ihrer Arbeit klar helfen würde, mit einem Satz Begründung. Im Zweifel leer.',
+  HANDOVER_CONSOLIDATOR_RULES
 ].join('\n')
 
-export function consolidatorPrompt(task: string, result: string, ids: string[], ctx: { skills: string; defects: string[]; otherTeams: string; critique?: string[] }): string {
+export function consolidatorPrompt(task: string, result: string, ids: string[], ctx: { skills: string; defects: string[]; otherTeams: string; critique?: string[]; chat?: string }): string {
   return [
     `Aufgabe:\n${task.slice(0, 1500)}`,
     `Ergebnis:\n${result.slice(0, 5000)}`,
@@ -139,7 +143,8 @@ export function consolidatorPrompt(task: string, result: string, ids: string[], 
     ctx.critique?.length ? `Punkte der Kritiker zum Ergebnis (zeigen, was ein Skill künftig besser machen sollte):\n${ctx.critique.map((d) => `- ${d}`).join('\n')}` : '',
     `Vorhandene Skills des Teams:\n${ctx.skills || '(keine)'}`,
     `Andere Teams:\n${ctx.otherTeams}`,
-    `Vorhandene Notiz-IDs:\n${ids.join(', ') || '(keine)'}`
+    `Vorhandene Notiz-IDs:\n${ids.join(', ') || '(keine)'}`,
+    ctx.chat ?? ''
   ]
     .filter(Boolean)
     .join('\n\n')

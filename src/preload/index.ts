@@ -1,9 +1,11 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { AgentEvent, BaxApi } from '../shared/types'
 import { uiApi } from './ui'
+import { handoverApi } from './handover'
 
 const api: BaxApi = {
   ...uiApi,
+  ...handoverApi,
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),
@@ -91,7 +93,7 @@ const api: BaxApi = {
   skillBody: (team, slug, version) => ipcRenderer.invoke('skills:body', team, slug, version),
   skillRollback: (team, slug, version) => ipcRenderer.invoke('skills:rollback', team, slug, version),
   workflows: () => ipcRenderer.invoke('workflows:list'),
-  saveWorkflow: (team, name) => ipcRenderer.invoke('workflows:save', team, name),
+  saveWorkflow: (team, name, taskId) => ipcRenderer.invoke('workflows:save', team, name, taskId),
   runWorkflow: (id, team, input) => ipcRenderer.invoke('workflows:run', id, team, input),
   removeWorkflow: (id) => ipcRenderer.invoke('workflows:remove', id),
   suggestions: () => ipcRenderer.invoke('suggestions:list'),
