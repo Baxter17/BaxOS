@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Bell, CalendarDays, ChevronDown, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Plug, Search, Workflow, type LucideIcon } from 'lucide-react'
-import { TEAMS, type TeamId, type UsageSummary } from '../../shared/types'
+import { Bell, CalendarDays, ChevronDown, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Plug, Search, Workflow, type LucideIcon } from 'lucide-react'
+import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId, type UsageSummary } from '../../shared/types'
+import { lastUsed, sidebarChats } from '../../shared/chats'
 import { Board } from './Board'
 import { Chat } from './Chat'
+import { ChatLampDot, ChatsScreen, useChats } from './Chats'
+import { TopBar } from './TopBar'
 import { ClaudeTab } from './ClaudeTab'
 import { Connections } from './Connections'
 import { Master } from './Master'
@@ -17,7 +20,18 @@ import { AREA_LABEL, fmt, Menu, Tip, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
 
-type Screen = { kind: 'chat'; team: TeamId } | { kind: Area }
+/** Chat: mit chatId genau dieser, sonst der zuletzt benutzte Chat des Teams (oder ein leerer Anfang). chats: „Alle“ eines Teams. */
+type Screen = { kind: 'chat'; team?: TeamId; chatId?: string } | { kind: 'chats'; team: TeamId } | { kind: Area }
+
+const NAV_OPEN = 'baxos.nav.open'
+const loadNavOpen = (): Set<string> => {
+  try {
+    const v = JSON.parse(localStorage.getItem(NAV_OPEN) ?? '[]') as unknown
+    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
 
 const isArea = (s: string): s is Area => s in AREA_LABEL
 const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
@@ -34,6 +48,12 @@ export function App(): React.JSX.Element {
   const [proposals, setProposals] = useState(0)
   const [navHidden, setNavHidden] = useState(false)
   const [connFocus, setConnFocus] = useState<{ id: string; at: number } | undefined>(undefined)
+  const [newChat, setNewChat] = useState(false)
+  const [navOpen, setNavOpen] = useState<Set<string>>(loadNavOpen)
+  const chats = useChats()
+  const chatsRef = useRef<ChatView[] | null>(null)
+  chatsRef.current = chats
+  const itemsRef = useRef<AttentionItem[]>([])
   const openConnections = useCallback((focus?: string) => {
     setConnFocus(focus ? { id: focus, at: Date.now() } : undefined)
     setScreen({ kind: 'connections' })
@@ -45,7 +65,8 @@ export function App(): React.JSX.Element {
       window.bax.onMenu((cmd) => {
         if (cmd === 'sidebar') setNavHidden((h) => !h)
         else if (cmd === 'palette') setPalette(true)
-        else if (TEAMS.some((t) => t.id === cmd)) setScreen({ kind: 'chat', team: cmd as TeamId })
+        else if (cmd === 'new-chat') setNewChat(true)
+        else if (TEAMS.some((t) => t.id === cmd)) setScreen({ kind: 'chat', team: cmd as TeamId, chatId: lastUsed(chatsRef.current ?? [], cmd as TeamId)?.id })
         else if (isArea(cmd)) setScreen({ kind: cmd })
       }),
     []
@@ -67,21 +88,43 @@ export function App(): React.JSX.Element {
     setBoardFocus({ id, at: Date.now() })
     setScreen({ kind: 'board' })
   }, [])
-  const openTeam = useCallback((team: TeamId) => setScreen({ kind: 'chat', team }), [])
+  const openChat = useCallback((chatId: string) => setScreen({ kind: 'chat', chatId }), [])
+  /** Team öffnen: der angegebene Chat, sonst der zuletzt benutzte. */
+  const openTeam = useCallback((team: TeamId, chatId?: string) => setScreen({ kind: 'chat', team, chatId: chatId ?? lastUsed(chatsRef.current ?? [], team)?.id }), [])
+  /**
+   * Aus Master und Übersicht: in den Chat des jüngsten offenen Eintrags dieses Teams, sonst wie openTeam.
+   * Master.tsx übergibt (noch) nur das Team; mit chatId gilt genau dieser Chat.
+   */
+  const openFromMaster = useCallback(
+    (team: TeamId, chatId?: string) => {
+      const item = itemsRef.current.filter((i) => !i.resolved && i.team === team && i.chatId).sort((a, b) => b.at.localeCompare(a.at))[0]
+      openTeam(team, chatId ?? item?.chatId)
+    },
+    [openTeam]
+  )
   const paletteGo = useCallback(
     (t: PaletteTarget) => {
       setPalette(false)
       if (t.kind === 'area') setScreen({ kind: t.area })
-      else if (t.kind === 'team') setScreen({ kind: 'chat', team: t.team })
+      else if (t.kind === 'team') openTeam(t.team)
+      else if (t.kind === 'chat') openChat(t.id)
+      else if (t.kind === 'new-chat') setNewChat(true)
       else if (t.kind === 'card') openCard(t.id)
       else if (t.kind === 'note') setScreen({ kind: 'memory' })
       else setNavHidden((h) => !h)
     },
-    [openCard]
+    [openCard, openTeam, openChat]
   )
 
   const refreshUsage = useCallback(() => void window.bax.usageToday().then(setUsage), [])
-  const refreshOpen = useCallback(() => void window.bax.attention().then((items) => setOpen(items.filter((i) => !i.resolved).length)), [])
+  const refreshOpen = useCallback(
+    () =>
+      void window.bax.attention().then((items) => {
+        itemsRef.current = items
+        setOpen(items.filter((i) => !i.resolved).length)
+      }),
+    []
+  )
 
   useEffect(() => {
     refreshUsage()
@@ -113,7 +156,7 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     const t = setTimeout(() => document.querySelector('.nav-scroll [aria-current="page"]')?.scrollIntoView({ block: 'nearest' }), 0)
     return () => clearTimeout(t)
-  }, [screen, navHidden])
+  }, [screen, navHidden, chats])
 
   useEffect(() => {
     if (screen.kind === 'claude') setClaudeUsed(true)
@@ -121,6 +164,33 @@ export function App(): React.JSX.Element {
   }, [screen])
 
   const markBusy = useCallback((team: TeamId) => setBusy((b) => ({ ...b, [team]: true })), [])
+
+  // Der sichtbare Chat: angegeben oder der zuletzt benutzte des Teams.
+  const shown: ChatView | null = screen.kind === 'chat' ? ((screen.chatId ? chats?.find((c) => c.id === screen.chatId) : screen.team ? lastUsed(chats ?? [], screen.team) : null) ?? null) : null
+  const shownTeam: TeamDef | null = screen.kind === 'chat' ? (TEAMS.find((t) => t.id === (shown ? shown.team : screen.team)) ?? null) : null
+  const activeTeam = screen.kind === 'chats' ? screen.team : shownTeam?.id
+  const shownId = shown?.id ?? null
+  // Was du siehst, ist gelesen. Beim Verlassen gilt kein Chat mehr als offen.
+  useEffect(() => {
+    void window.bax.viewChat(shownId)
+  }, [shownId])
+  const toggleNav = (team: TeamId): void =>
+    setNavOpen((o) => {
+      const next = new Set(o)
+      if (next.has(team)) next.delete(team)
+      else next.add(team)
+      localStorage.setItem(NAV_OPEN, JSON.stringify([...next]))
+      return next
+    })
+  const chatRow = (c: ChatView): React.JSX.Element => (
+    <li key={c.id}>
+      <button type="button" className="nav-chat" aria-current={shownId === c.id ? 'page' : undefined} title={c.title} onClick={() => openChat(c.id)}>
+        <ChatLampDot state={c.state} />
+        <span className="grow ellipsis">{c.title}</span>
+      </button>
+    </li>
+  )
+  const masterChats = (chats ?? []).filter((c) => !c.team && !c.archived)
   const item = (kind: Area, label: string, Icon: LucideIcon, count?: number): React.JSX.Element => (
     <button className="nav-item" aria-current={screen.kind === kind ? 'page' : undefined} onClick={() => setScreen({ kind })}>
       <span className="nav-icon" aria-hidden="true">
@@ -146,6 +216,11 @@ export function App(): React.JSX.Element {
             </button>
             {item('overview', 'Übersicht', Gauge)}
             {item('master', 'Master', Bell, open)}
+            {masterChats.length > 0 && (
+              <ul className="nav-chats" aria-label="Chats beim Master">
+                {masterChats.map(chatRow)}
+              </ul>
+            )}
             {item('termine', 'Termine', CalendarDays)}
             {item('claude', 'Claude-App', MessageSquare)}
           </div>
@@ -154,19 +229,45 @@ export function App(): React.JSX.Element {
             <div className="nav-head" id="nav-teams">
               Teams
             </div>
-            {TEAMS.map((t) => (
-              <button key={t.id} className="nav-item" aria-current={screen.kind === 'chat' && screen.team === t.id ? 'page' : undefined} onClick={() => setScreen({ kind: 'chat', team: t.id })}>
-                <span className="nav-icon" aria-hidden="true">
-                  <span className="dot lamp" style={{ background: `var(${t.colorVar})` }} />
-                </span>
-                <span className="grow ellipsis">{t.name}</span>
-                {busy[t.id] && (
-                  <span className="nav-status" role="status">
-                    arbeitet
-                  </span>
-                )}
-              </button>
-            ))}
+            {TEAMS.map((t) => {
+              const { shown: list, more } = sidebarChats(chats ?? [], t.id, shownId ?? undefined)
+              const archived = (chats ?? []).some((c) => c.team === t.id && c.archived)
+              const active = activeTeam === t.id
+              const expanded = (active || navOpen.has(t.id)) && (list.length > 0 || archived)
+              const teamCurrent = screen.kind === 'chat' && !shown && screen.team === t.id
+              return (
+                <div key={t.id} className={active ? 'nav-team has-active' : 'nav-team'}>
+                  <button className="nav-item" aria-current={teamCurrent ? 'page' : undefined} onClick={() => openTeam(t.id)}>
+                    <span className="nav-icon" aria-hidden="true">
+                      <span className="dot lamp" style={{ background: `var(${t.colorVar})` }} />
+                    </span>
+                    <span className="grow ellipsis">{t.name}</span>
+                    {busy[t.id] && (
+                      <span className="nav-status" role="status">
+                        arbeitet
+                      </span>
+                    )}
+                  </button>
+                  {(list.length > 0 || archived) && !active && (
+                    <button type="button" className="nav-toggle" aria-expanded={expanded} aria-controls={`nav-chats-${t.id}`} aria-label={expanded ? `Chats von ${t.name} einklappen` : `Chats von ${t.name} zeigen`} onClick={() => toggleNav(t.id)}>
+                      <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  )}
+                  {expanded && (
+                    <ul className="nav-chats" id={`nav-chats-${t.id}`} aria-label={`Chats von ${t.name}`}>
+                      {list.map(chatRow)}
+                      {(more > 0 || archived) && (
+                        <li>
+                          <button type="button" className="nav-chat more" aria-current={screen.kind === 'chats' && screen.team === t.id ? 'page' : undefined} onClick={() => setScreen({ kind: 'chats', team: t.id })}>
+                            <span className="grow">{more > 0 ? `Alle (${more + list.length})` : 'Alle'}</span>
+                          </button>
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </div>
+              )
+            })}
           </div>
           <div className="nav-group" role="group" aria-labelledby="nav-tools">
             <div className="nav-head" id="nav-tools">
@@ -190,13 +291,13 @@ export function App(): React.JSX.Element {
         </div>
       </nav>
       <main className="main">
-        {TEAMS.map((t) => (
-          <Chat key={t.id} team={t} hidden={!(screen.kind === 'chat' && screen.team === t.id)} busy={!!busy[t.id]} onSend={markBusy} onOpenConnections={openConnections} />
-        ))}
-        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openTeam} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
+        <TopBar newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
+        {screen.kind === 'chat' && (shownTeam || shown) && <Chat key={shown?.id ?? `neu-${shownTeam?.id}`} team={shownTeam} chat={shown} busy={!!(shownTeam && busy[shownTeam.id])} onSend={markBusy} onOpenConnections={openConnections} />}
+        {screen.kind === 'chats' && <ChatsScreen team={TEAMS.find((t) => t.id === screen.team)!} chats={chats} onOpen={openChat} onNew={() => setNewChat(true)} />}
+        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
         {screen.kind === 'termine' && <Termine onOpenConnections={() => openConnections('kalender')} />}
         {screen.kind === 'memory' && <Memory />}
-        {screen.kind === 'master' && <Master onOpenTeam={openTeam} />}
+        {screen.kind === 'master' && <Master onOpenTeam={openFromMaster} />}
         {screen.kind === 'connections' && <Connections focus={connFocus} />}
         {screen.kind === 'board' && <Board focus={boardFocus} />}
         {screen.kind === 'images' && <Images onOpenConnections={() => openConnections('bilder')} onOpenCard={openCard} onOpenTeam={openTeam} onSent={markBusy} />}
@@ -204,7 +305,7 @@ export function App(): React.JSX.Element {
         {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} onOpenConnections={() => openConnections('motion')} />}
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}
       </main>
-      {palette && <Palette busy={busy} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
+      {palette && <Palette busy={busy} chats={chats ?? []} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
     </div>
   )
 }

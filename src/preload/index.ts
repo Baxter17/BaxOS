@@ -6,8 +6,21 @@ const api: BaxApi = {
   ...uiApi,
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
-  send: (team, text, options) => ipcRenderer.invoke('chat:send', team, text, options),
-  cancel: (team) => ipcRenderer.invoke('chat:cancel', team),
+  send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),
+  cancel: (team, chatId) => ipcRenderer.invoke('chat:cancel', team, chatId),
+  chats: () => ipcRenderer.invoke('chats:list'),
+  chatHistory: (chatId) => ipcRenderer.invoke('chats:history', chatId),
+  chatTask: (chatId) => ipcRenderer.invoke('chats:task', chatId),
+  newChat: (text, target) => ipcRenderer.invoke('chats:new', text, target),
+  renameChat: (chatId, title) => ipcRenderer.invoke('chats:rename', chatId, title),
+  archiveChat: (chatId, archived) => ipcRenderer.invoke('chats:archive', chatId, archived),
+  viewChat: (chatId) => ipcRenderer.invoke('chats:view', chatId),
+  moveChat: (chatId, team) => ipcRenderer.invoke('chats:move', chatId, team),
+  onChatsChanged: (cb) => {
+    const fn = (): void => cb()
+    ipcRenderer.on('chats:changed', fn)
+    return () => ipcRenderer.removeListener('chats:changed', fn)
+  },
   onAgentEvent: (cb) => {
     const fn = (_e: IpcRendererEvent, ev: AgentEvent): void => cb(ev)
     ipcRenderer.on('agent:event', fn)
@@ -97,9 +110,9 @@ const api: BaxApi = {
   connectFolder: () => ipcRenderer.invoke('projects:connectFolder'),
   updateProject: (id, patch) => ipcRenderer.invoke('projects:update', id, patch),
   removeProject: (id) => ipcRenderer.invoke('projects:remove', id),
-  taskChanges: (team) => ipcRenderer.invoke('task:changes', team),
-  pushTask: (team) => ipcRenderer.invoke('task:push', team),
-  pullRequest: (team) => ipcRenderer.invoke('task:pullRequest', team),
+  taskChanges: (team, taskId) => ipcRenderer.invoke('task:changes', team, taskId),
+  pushTask: (team, taskId) => ipcRenderer.invoke('task:push', team, taskId),
+  pullRequest: (team, taskId) => ipcRenderer.invoke('task:pullRequest', team, taskId),
   accounts: () => ipcRenderer.invoke('accounts:list'),
   updateAccount: (id, patch) => ipcRenderer.invoke('accounts:update', id, patch),
   calendarStatus: () => ipcRenderer.invoke('calendar:status'),
@@ -116,8 +129,8 @@ const api: BaxApi = {
   },
   editorStatus: () => ipcRenderer.invoke('editor:status'),
   openProjectInEditor: (id) => ipcRenderer.invoke('editor:openProject', id),
-  openTaskInEditor: (team, file, line) => ipcRenderer.invoke('editor:openTask', team, file, line),
-  removeWorktree: (team, confirmed) => ipcRenderer.invoke('task:removeWorktree', team, confirmed),
+  openTaskInEditor: (team, file, line, taskId) => ipcRenderer.invoke('editor:openTask', team, file, line, taskId),
+  removeWorktree: (team, confirmed, taskId) => ipcRenderer.invoke('task:removeWorktree', team, confirmed, taskId),
   teamProject: (team) => ipcRenderer.invoke('projects:teamProject', team),
   startDebug: (team, report) => ipcRenderer.invoke('debug:start', team, report),
   unqueue: (team, id) => ipcRenderer.invoke('chat:unqueue', team, id),

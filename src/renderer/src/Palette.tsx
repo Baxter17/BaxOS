@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Mic, Network, PanelLeft, Play, Plug, Search, Send, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
-import { TEAMS, type Card, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
+import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, MessagesSquare, Mic, Network, PanelLeft, Play, Plug, Plus, Search, Send, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { TEAMS, type Card, type ChatView, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
+import { LAMP_LABEL } from '../../shared/chats'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, IconButton, teamColor, teamName, type Area } from './ui'
 import { DICTATE_EVENT, MIC_KEY_LABEL } from './Mic'
 import { flowFields } from './FlowForm'
 import { placeholderLabel } from '../../shared/placeholders'
 
-export type PaletteTarget = { kind: 'area'; area: Area } | { kind: 'team'; team: TeamId } | { kind: 'card'; id: string } | { kind: 'note'; id: string } | { kind: 'sidebar' }
+export type PaletteTarget = { kind: 'area'; area: Area } | { kind: 'team'; team: TeamId } | { kind: 'chat'; id: string } | { kind: 'new-chat' } | { kind: 'card'; id: string } | { kind: 'note'; id: string } | { kind: 'sidebar' }
 
 interface Props {
   busy: Record<string, boolean>
+  /** Chats zum Suchen und Öffnen. */
+  chats: ChatView[]
   onClose: () => void
   onGo: (target: PaletteTarget) => void
   onSent: (team: TeamId) => void
@@ -31,8 +34,15 @@ type Mode = { kind: 'root' } | { kind: 'task'; team: TeamId } | { kind: 'flow'; 
 const AREA_ICON: Record<Area, LucideIcon> = { overview: Gauge, master: Bell, claude: MessageSquare, termine: CalendarDays, board: LayoutGrid, images: ImageIcon, motion: WorkflowIcon, memory: Network, skills: GraduationCap, connections: Plug }
 const norm = (s: string): string => s.toLocaleLowerCase('de-DE').normalize('NFD').replace(/[̀-ͯ]/g, '')
 
+/** Chats zur Suche: ohne Suchtext die fünf jüngsten, sonst alle mit passendem Titel oder Team (Archiv zuletzt). */
+function chatHits(chats: ChatView[], q: string): ChatView[] {
+  const sorted = [...chats].sort((a, b) => Number(!!a.archived) - Number(!!b.archived) || b.updatedAt.localeCompare(a.updatedAt))
+  if (!q) return sorted.filter((c) => !c.archived).slice(0, 5)
+  return sorted.filter((c) => q.split(/\s+/).every((w) => norm(`${c.title} ${c.team ? teamName(c.team) : 'master'}`).includes(w))).slice(0, 8)
+}
+
 /** Befehlspalette (Strg/Cmd+K): Bereiche ansteuern, Aufgaben schicken, Workflows starten, Notizen und Karten finden. */
-export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Element {
+export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JSX.Element {
   const [mode, setMode] = useState<Mode>({ kind: 'root' })
   const [query, setQuery] = useState('')
   const [text, setText] = useState('')
@@ -87,6 +97,8 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
     const all: Item[] = [
       ...(Object.keys(AREA_LABEL) as Area[]).map((a) => ({ id: `area-${a}`, group: 'Gehe zu', label: AREA_LABEL[a], icon: AREA_ICON[a], run: go({ kind: 'area', area: a }) })),
       ...TEAMS.map((t) => ({ id: `team-${t.id}`, group: 'Gehe zu', label: `${t.name}-Chat`, team: t.id, hint: busy[t.id] ? 'arbeitet' : undefined, keywords: `team ${t.focus}`, run: go({ kind: 'team', team: t.id }) })),
+      // In der Gruppe „Aufgabe“, direkt vor „Aufgabe an …“: Gruppen müssen zusammenhängen, ihr Name ist der Schlüssel.
+      { id: 'new-chat', group: 'Aufgabe', label: 'Neuer Chat', icon: Plus, hint: window.bax.platform === 'darwin' ? '⌘N' : 'Strg+N', keywords: 'chat anlegen master team', run: go({ kind: 'new-chat' }) },
       ...TEAMS.map((t) => ({ id: `task-${t.id}`, group: 'Aufgabe', label: `Aufgabe an ${t.name}`, icon: Send, team: t.id, hint: busy[t.id] ? 'arbeitet gerade' : undefined, keywords: 'senden auftrag', run: () => setMode({ kind: 'task', team: t.id }) })),
       ...flows.map((f) => ({ id: `flow-${f.id}`, group: 'Workflow starten', label: f.name, icon: Play, team: f.team, hint: teamName(f.team), keywords: `workflow ${f.auftrag}`, run: () => setMode({ kind: 'flow', flow: f }) })),
       { id: 'sidebar', group: 'Darstellung', label: 'Seitenleiste ein- oder ausblenden', icon: PanelLeft, keywords: 'navigation', run: go({ kind: 'sidebar' }) },
@@ -104,9 +116,10 @@ export function Palette({ busy, onClose, onGo, onSent }: Props): React.JSX.Eleme
     return [
       ...found,
       ...cards.map((c) => ({ id: `card-${c.id}`, group: 'Board-Karten', label: c.title, icon: LayoutGrid, hint: `${CARD_KIND[c.kind]} · ${c.category}`, run: go({ kind: 'card', id: c.id }) })),
+      ...chatHits(chats, q).map((c) => ({ id: `chat-${c.id}`, group: 'Chats', label: c.title, icon: MessagesSquare, team: c.team, hint: [c.team ? teamName(c.team) : 'beim Master', LAMP_LABEL[c.state], c.archived ? 'archiviert' : ''].filter(Boolean).join(' · '), run: go({ kind: 'chat', id: c.id }) })),
       ...notes.map((n) => ({ id: `note-${n.id}`, group: 'Notizen', label: n.title, icon: FileText, hint: n.team, run: go({ kind: 'note', id: n.id }) }))
     ]
-  }, [query, flows, cards, notes, busy, onGo])
+  }, [query, flows, cards, notes, busy, chats, onGo])
 
   useEffect(() => setIndex(0), [query])
   const active = items[Math.min(index, items.length - 1)]

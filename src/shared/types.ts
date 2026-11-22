@@ -106,6 +106,8 @@ export interface Task {
   /** Nachrichten an dieses Team, die nach dieser Aufgabe starten (sichtbare Warteschlange). */
   queued?: QueuedMessage[]
   // ── Für die rechte Leiste im Chat. Alle optional: ältere gespeicherte Aufgaben haben sie nicht. ──
+  /** Chat, zu dem die Aufgabe gehört. Ältere Aufgaben ohne Angabe gehören zum ersten Chat des Teams. */
+  chatId?: string
   /** Agenten dieser Aufgabe je Rolle (Kritiker je Blickwinkel), laufend aktualisiert. */
   agents?: TaskAgent[]
   /** Wirklich benutzte Skills als „team/slug“: im Auftrag genannt oder vom Agenten gelesen. */
@@ -161,6 +163,8 @@ export interface AttentionItem {
   resolved?: string
   /** Wie oft derselbe Eintrag (gleiche Aufgabe, gleicher Text) gemeldet wurde. */
   count?: number
+  /** Chat, in den der Eintrag führt. */
+  chatId?: string
 }
 
 export interface GraphData {
@@ -465,10 +469,59 @@ export interface UsageSummary {
 }
 
 export type AgentEvent =
-  | { team: TeamId; type: 'delta'; text: string }
-  | { team: TeamId; type: 'message'; message: ChatMessage }
-  | { team: TeamId; type: 'task'; task: Task }
+  | { team: TeamId; chatId?: string; type: 'delta'; text: string }
+  | { team: TeamId; chatId?: string; type: 'message'; message: ChatMessage }
+  | { team: TeamId; chatId?: string; type: 'task'; task: Task }
   | { team: TeamId; type: 'idle' }
+
+/** Ein Chat. Er gehört zu einem Team oder wartet beim Master darauf, dass du ein Team wählst. */
+export interface ChatInfo {
+  id: string
+  /** Fehlt, solange der Master das Team noch nicht kennt. */
+  team?: TeamId
+  title: string
+  createdAt: string
+  /** Zeitpunkt der letzten Nachricht, danach sortiert die Seitenleiste. */
+  updatedAt: string
+  /** Zuletzt geöffnet oder beschrieben: „der zuletzt benutzte Chat“ eines Teams. */
+  usedAt: string
+  archived?: boolean
+  /** true = Titel von dir gesetzt, er folgt nicht mehr der ersten Nachricht. */
+  named?: boolean
+  /** Neue Antwort, seit du den Chat zuletzt offen hattest. */
+  unread?: boolean
+  /** Wer das Team gewählt hat und warum. messageId zeigt auf die Zeile im Verlauf. */
+  routed?: { by: 'regel' | 'modell' | 'du'; reason: string; messageId?: string }
+  /** Auftrag, der auf die Wahl des Teams wartet. */
+  pending?: string
+  /** Der Master wählt gerade das Team. */
+  routing?: boolean
+}
+
+/** Zustand eines Chats für Statuslampe und Vorleser. */
+export type ChatLamp = 'arbeitet' | 'wartet' | 'eingereiht' | 'neu' | 'ruhig'
+
+/** Chat mit Zustand, wie ihn Seitenleiste, Kopf und Warteschlange brauchen. */
+export interface ChatView extends ChatInfo {
+  state: ChatLamp
+  /** Nachrichten dieses Chats in der Warteschlange seines Teams. */
+  queued: QueuedMessage[]
+  /** Titel des Chats, hinter dem die Warteschlange wartet. */
+  behind?: string
+  /** Die Ausführung hat begonnen: „Anderes Team“ heißt dann abbrechen und neu starten. */
+  started: boolean
+}
+
+/** Ziel für „Neuer Chat“: ein Team oder der Master, der das Team wählt. */
+export type ChatTarget = TeamId | 'master'
+
+export interface NewChatResult {
+  chatId: string
+  team?: TeamId
+  /** Der Master wählt noch (Modellaufruf läuft). */
+  routing?: boolean
+  error?: string
+}
 
 export interface NoteMeta {
   id: string
@@ -512,9 +565,24 @@ export const MAX_SEND_CARDS = 6
 
 export interface BaxApi extends UiApi {
   platform: string
+  /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>
-  send(team: TeamId, text: string, options?: SendOptions): Promise<void>
-  cancel(team: TeamId): Promise<void>
+  /** Ohne chatId: in den zuletzt benutzten Chat des Teams. */
+  send(team: TeamId, text: string, options?: SendOptions, chatId?: string): Promise<void>
+  /** Mit chatId bricht nur ab, wenn gerade die Aufgabe dieses Chats läuft. */
+  cancel(team: TeamId, chatId?: string): Promise<void>
+  chats(): Promise<ChatView[]>
+  chatHistory(chatId: string): Promise<ChatMessage[]>
+  /** Jüngste Aufgabe des Chats. */
+  chatTask(chatId: string): Promise<Task | null>
+  newChat(text: string, target: ChatTarget): Promise<NewChatResult>
+  renameChat(chatId: string, title: string): Promise<void>
+  archiveChat(chatId: string, archived: boolean): Promise<void>
+  /** Der sichtbare Chat (null = keiner). Er gilt als gelesen. */
+  viewChat(chatId: string | null): Promise<void>
+  /** Anderes Team: verschiebt vor Beginn der Ausführung, danach bricht es ab und startet im neuen Team neu. */
+  moveChat(chatId: string, team: TeamId): Promise<string>
+  onChatsChanged(cb: () => void): () => void
   onAgentEvent(cb: (e: AgentEvent) => void): () => void
   usageToday(): Promise<UsageSummary>
   notes(query: string): Promise<NoteMeta[]>
@@ -576,9 +644,9 @@ export interface BaxApi extends UiApi {
   connectFolder(): Promise<string>
   updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'worktree' | 'direkt' }): Promise<void>
   removeProject(id: string): Promise<void>
-  taskChanges(team: TeamId): Promise<TaskChanges | null>
-  pushTask(team: TeamId): Promise<string>
-  pullRequest(team: TeamId): Promise<string>
+  taskChanges(team: TeamId, taskId?: string): Promise<TaskChanges | null>
+  pushTask(team: TeamId, taskId?: string): Promise<string>
+  pullRequest(team: TeamId, taskId?: string): Promise<string>
   accounts(): Promise<AccountInfo[]>
   updateAccount(id: AccountId, patch: { enabled?: boolean; handle?: string; teams?: TeamId[] }): Promise<void>
   calendarStatus(): Promise<CalendarStatus>
@@ -592,8 +660,8 @@ export interface BaxApi extends UiApi {
   onCalendarChanged(cb: () => void): () => void
   editorStatus(): Promise<{ found: boolean }>
   openProjectInEditor(id: string): Promise<string>
-  openTaskInEditor(team: TeamId, file?: string, line?: number): Promise<string>
-  removeWorktree(team: TeamId, confirmed: boolean): Promise<string>
+  openTaskInEditor(team: TeamId, file?: string, line?: number, taskId?: string): Promise<string>
+  removeWorktree(team: TeamId, confirmed: boolean, taskId?: string): Promise<string>
   teamProject(team: TeamId): Promise<{ name: string; mode: 'worktree' | 'direkt' } | null>
   /** Wartende Nachricht aus der Warteschlange eines Teams nehmen. */
   unqueue(team: TeamId, id: string): Promise<void>

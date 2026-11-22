@@ -6,7 +6,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
@@ -34,6 +34,9 @@ import { importLoginPath } from './health'
 import { registerUi } from './uiIpc'
 import { askAfterSkillChange, askForTask, type CrossDeps } from './crossSkills'
 import { connectionNames, connectorName, neededConnections } from '../shared/facts'
+import { ChatStore, migrateTasks, planMove } from './chats'
+import { chatViews, isChatId } from '../shared/chats'
+import { route, ruleRoute, type Route, type TeamProfile } from './router'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -81,12 +84,6 @@ function debugPlan(project: string, fehler: string, schritte: string, erwartet: 
 // Bilder aus dem Asset-Ordner laufen über ein eigenes Schema, damit das Fenster keinen Dateizugriff braucht.
 protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true } }])
 
-interface ChatState {
-  sessionId?: string
-  /** Arbeitsordner, in dem die Sitzung entstand. Claude Code findet Sitzungen nur im selben Ordner wieder. */
-  sessionCwd?: string
-  messages: ChatMessage[]
-}
 interface ActiveRun {
   runId: string
   role: StepRequest['role']
@@ -127,7 +124,6 @@ function hasCodex(): boolean {
   }
   return codexInstalled
 }
-const chats = new Map<TeamId, ChatState>()
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
 const busy = new Set<TeamId>()
@@ -149,35 +145,43 @@ const projects = new Projects({ run: gitRunner(), root: PROJECTS_DIR })
 const teamDef = (team: TeamId): TeamDef => TEAMS.find((t) => t.id === team)!
 const chatFile = (team: TeamId): string => join(CHAT_DIR, `${team}.json`)
 
-function chat(team: TeamId): ChatState {
-  let c = chats.get(team)
-  if (!c) {
-    c = { messages: [] }
-    if (existsSync(chatFile(team))) {
-      try {
-        c = readJson<ChatState>(chatFile(team), c, { valid: (v): v is ChatState => isObject(v) && Array.isArray(v.messages) })
-      } catch {
-        // beschädigte Datei: mit leerem Chat starten
-      }
-    }
-    chats.set(team, c)
-  }
-  return c
-}
+/** Mehrere Chats je Team (chats.json und chats/<id>.json). */
+let chats: ChatStore
 
-function saveChat(team: TeamId): void {
-  writeJson(chatFile(team), chat(team))
+let chatsTimer: NodeJS.Timeout | null = null
+/** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
+function chatsChanged(): void {
+  if (chatsTimer) return
+  chatsTimer = setTimeout(() => {
+    chatsTimer = null
+    win?.webContents.send('chats:changed')
+  }, 40)
 }
 
 function emit(e: AgentEvent): void {
   win?.webContents.send('agent:event', e)
+  if (e.type === 'task' || e.type === 'idle') chatsChanged()
 }
 
-function say(team: TeamId, role: ChatMessage['role'], who: string, text: string): void {
+/** Chat, in den eine Meldung des Teams ohne eigene Angabe gehört: der der laufenden Aufgabe, sonst der zuletzt benutzte. */
+function chatOf(team: TeamId): string {
+  const id = pipeline?.task(team)?.chatId
+  return id && chats.get(id)?.team === team ? id : chats.resolve(team).id
+}
+
+/** Zeile im Chat. Ohne chatId landet sie im Chat der laufenden Aufgabe des Teams. Gibt die Nachricht zurück. */
+function say(team: TeamId, role: ChatMessage['role'], who: string, text: string, chatId?: string): ChatMessage {
+  const id = chatId && chats.get(chatId) ? chatId : chatOf(team)
+  return sayTo(id, role, who, text)
+}
+
+/** Zeile in einem bestimmten Chat, auch in einem ohne Team (Rückfrage des Masters). */
+function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string): ChatMessage {
   const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString() }
-  chat(team).messages.push(message)
-  saveChat(team)
-  emit({ team, type: 'message', message })
+  chats.push(chatId, message)
+  const team = chats.get(chatId)?.team
+  if (team) emit({ team, chatId, type: 'message', message })
+  return message
 }
 
 /** Ein eigener Prozess pro Team: stürzt ein Team ab, laufen die anderen weiter. */
@@ -202,7 +206,7 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
   const run = runs.get(team)
   if (!run || run.runId !== ev.runId) return
   if (ev.type === 'delta') {
-    if (run.stream && team !== 'system') emit({ team, type: 'delta', text: ev.text })
+    if (run.stream && team !== 'system') emit({ team, chatId: pipeline.task(team)?.chatId, type: 'delta', text: ev.text })
   } else if (ev.type === 'rpc') {
     const reply = (result: string): void => void workers.get(team)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
     if (team === 'system') return reply('Nicht verfügbar.')
@@ -246,6 +250,7 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     const item = attention.add({
       team,
       taskId,
+      ...(pipeline.task(team)?.chatId ? { chatId: pipeline.task(team)?.chatId } : {}),
       kind: 'freigabe',
       title: bash ? 'Freigabe für einen Befehl' : chrome ? 'Freigabe im Browser' : 'Freigabe für eine Aktion',
       detail: bash
@@ -755,7 +760,7 @@ function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: str
       const s = skills.create(team, str(fresh.name), str(fresh.beschreibung), str(fresh.anleitung))
       if (s) {
         changed = s
-        say(team, 'note', 'Master', `Skill „${s.name}“ gespeichert.`)
+        say(team, 'note', 'Master', `Skill „${s.name}“ gespeichert.`, task.chatId)
       }
     }
   }
@@ -771,11 +776,11 @@ function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: str
       const s = skills.improve(team, cur.slug, str(upd.anleitung), str(upd.grund))
       if (s) {
         changed = s
-        say(team, 'note', 'Master', `Skill „${s.name}“ verbessert.`)
+        say(team, 'note', 'Master', `Skill „${s.name}“ verbessert.`, task.chatId)
       }
     }
   }
-  if (proposed) say(team, 'note', 'Master', 'Vorschlag für die Skills des Teams liegt unter „Skills und Lernen“. Er gilt erst, wenn du ihn übernimmst.')
+  if (proposed) say(team, 'note', 'Master', 'Vorschlag für die Skills des Teams liegt unter „Skills und Lernen“. Er gilt erst, wenn du ihn übernimmst.', task.chatId)
   for (const t of Array.isArray(j.fuerTeams) ? j.fuerTeams : []) {
     const o = obj(t)
     if (!o || !isTeam(o.team) || o.team === team) continue
@@ -811,7 +816,7 @@ function generalizeWorkflow(id: string, auftrag: string, kriterien: string[]): v
 export function recordOutcome(o: { team: TeamId; taskId: string; skills: string[]; workflowId?: string; passed: boolean; attempts: number; webContent: boolean }): void {
   for (const s of skills.recordSkillOutcome(o.team, o.skills, o.passed)) {
     const r = s.regression!
-    say(o.team, 'note', 'Master', `Skill „${s.name}“ besteht seit der letzten Änderung seltener: ${r.current.passed} von ${r.current.runs} Aufgaben statt ${r.before.passed} von ${r.before.runs}. Unter „Skills und Lernen“ kannst du die vorherige Version zurückholen.`)
+    say(o.team, 'note', 'Master', `Skill „${s.name}“ besteht seit der letzten Änderung seltener: ${r.current.passed} von ${r.current.runs} Aufgaben statt ${r.before.passed} von ${r.before.runs}. Unter „Skills und Lernen“ kannst du die vorherige Version zurückholen.`, pipeline.byId(o.taskId)?.chatId)
   }
   if (o.workflowId) library.recordWorkflowOutcome(o.workflowId, o.passed)
   libraryChanged()
@@ -906,24 +911,31 @@ function transcribe(file: string): Promise<string> {
   })
 }
 
-async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}, fromQueue = false): Promise<void> {
+/**
+ * Auftrag an ein Team in einem Chat. Ohne chatId: der zuletzt benutzte Chat des Teams.
+ * origin: du = neue Nachricht, queue = aus der Warteschlange, move = nach „Anderes Team“ (die Nachricht steht schon im Chat).
+ */
+async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}, origin: 'du' | 'queue' | 'move' = 'du', chatId?: string): Promise<void> {
+  const chatIdResolved = chats.resolve(team, chatId).id
   if (busy.has(team)) {
     // Beschäftigt: Nachricht sichtbar in die Warteschlange, sie startet danach von selbst. Workflows starten nicht hier.
     if (preset) return
-    say(team, 'user', '', text)
-    queue.add(team, text, options)
-    say(team, 'note', 'Master', 'In der Warteschlange, startet danach.')
+    if (origin !== 'move') say(team, 'user', '', text, chatIdResolved)
+    queue.add(team, text, options, chatIdResolved)
+    const running = pipeline.task(team)?.chatId
+    const behind = running && running !== chatIdResolved ? chats.get(running)?.title : undefined
+    say(team, 'note', 'Master', behind ? `In der Warteschlange, startet nach „${behind}“.` : 'In der Warteschlange, startet danach.', chatIdResolved)
     return
   }
   busy.add(team)
-  // Eine neue Nachricht beantwortet offene Rückfragen dieses Teams.
-  attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage', 'ok')
-  if (!fromQueue) say(team, 'user', '', text)
-  else say(team, 'note', 'Master', `Aus der Warteschlange gestartet: „${text.slice(0, 80)}${text.length > 80 ? '…' : ''}“`)
+  // Eine neue Nachricht beantwortet offene Rückfragen dieses Chats.
+  attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage' && (i.chatId ?? chatOf(team)) === chatIdResolved, 'ok')
+  if (origin === 'du') say(team, 'user', '', text, chatIdResolved)
+  else if (origin === 'queue') say(team, 'note', 'Master', `Aus der Warteschlange gestartet: „${text.slice(0, 80)}${text.length > 80 ? '…' : ''}“`, chatIdResolved)
   try {
     // Das BaxOS-Team braucht seinen Klon. Fehlt er, sagt der Chat in einem Satz, was fehlt.
     if (team === BAXOS_TEAM) {
-      if (!baxosProject(loadSettings(SETTINGS_FILE).projects)) say(team, 'note', 'Master', `BaxOS holt den Quelltext von ${BAXOS_REPO}, das dauert einen Moment.`)
+      if (!baxosProject(loadSettings(SETTINGS_FILE).projects)) say(team, 'note', 'Master', `BaxOS holt den Quelltext von ${BAXOS_REPO}, das dauert einen Moment.`, chatIdResolved)
       const missing = await ensureBaxosProject({
         projects: () => loadSettings(SETTINGS_FILE).projects,
         save: (list) => saveSettings(SETTINGS_FILE, { ...loadSettings(SETTINGS_FILE), projects: list }),
@@ -932,8 +944,8 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
         hasToken: !!githubToken()
       })
       if (missing) {
-        say(team, 'note', 'Master', missing)
-        attention.add({ team, kind: 'rueckfrage', title: 'BaxOS-Projekt fehlt', detail: missing, actions: [{ id: 'open-connections', label: 'Zu Verbindungen', primary: true }, { id: 'ok', label: 'Später' }] })
+        say(team, 'note', 'Master', missing, chatIdResolved)
+        attention.add({ team, chatId: chatIdResolved, kind: 'rueckfrage', title: 'BaxOS-Projekt fehlt', detail: missing, actions: [{ id: 'open-connections', label: 'Zu Verbindungen', primary: true }, { id: 'ok', label: 'Später' }] })
         return
       }
     }
@@ -942,7 +954,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     const task = taskText(text, cards, skills.list(team))
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
-    await pipeline.start(team, task, preset, { modell: options.model })
+    await pipeline.start(team, task, preset, { modell: options.model }, chatIdResolved)
   } finally {
     release(team)
   }
@@ -954,7 +966,106 @@ function release(team: TeamId): void {
   // Nächste Nachricht aus der Warteschlange. Wartet die Aufgabe auf eine Entscheidung, geht es trotzdem weiter:
   // die neue Nachricht ist eine neue Aufgabe, die alte bleibt im Master bedienbar.
   const next = queue.next(team)
-  if (next) void send(team, next.text, undefined, next.options ?? {}, true)
+  if (next) void send(team, next.text, undefined, next.options ?? {}, 'queue', next.chatId)
+}
+
+/** Profile der Teams für die Verteilung: Schwerpunkt, Skills, Titel der jüngsten Chats. */
+function teamProfiles(): TeamProfile[] {
+  const all = chats.all()
+  return TEAMS.map((t) => ({
+    team: t.id,
+    focus: t.focus,
+    skills: skills.list(t.id).map((x) => ({ name: x.name, description: x.description })),
+    titles: all
+      .filter((c) => c.team === t.id && c.title !== 'Neuer Chat')
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, 10)
+      .map((c) => c.title)
+  }))
+}
+
+/** Ein Aufruf des kleinen Modells für Hintergrundarbeiten, nacheinander im System-Prozess. */
+function systemAsk(role: 'categorizer', system: string, prompt: string): Promise<string> {
+  const run = systemQueue.then(() => runStep('system', { role, model: loadSettings(SETTINGS_FILE).models.analyzer, system, prompt, tools: false, stream: false }))
+  systemQueue = run.then(
+    () => undefined,
+    () => undefined
+  )
+  return run.then((r) => r.text)
+}
+
+/** Erste Zeile im verteilten Chat: wer verteilt hat und warum. */
+function routedLine(chatId: string, team: TeamId, r: { by: 'regel' | 'modell' | 'du'; reason: string }): void {
+  const m = sayTo(chatId, 'note', 'Master', `${teamDef(team).name}, ${r.reason}`)
+  chats.update(chatId, { routed: { ...r, messageId: m.id } })
+}
+
+/** „Neuer Chat“: mit Team oder über den Master, der das Team wählt. */
+function newChat(text: string, target: ChatTarget): NewChatResult {
+  const t = text.trim().slice(0, 20000)
+  if (target !== 'master') {
+    const c = chats.create(target, t ? { title: t } : {})
+    if (t) void send(target, t, undefined, {}, 'du', c.id)
+    return { chatId: c.id, team: target }
+  }
+  if (!t) return { chatId: '', error: 'Schreib, was zu tun ist. Der Master wählt dann das Team.' }
+  const profiles = teamProfiles()
+  const quick = ruleRoute(t, profiles)
+  if (quick) {
+    const c = chats.create(quick.team, { title: t })
+    routedLine(c.id, quick.team, quick)
+    void send(quick.team, t, undefined, {}, 'du', c.id)
+    return { chatId: c.id, team: quick.team }
+  }
+  // Unklar ohne Modell: genau ein Aufruf, bis dahin wartet der Auftrag im Chat.
+  const c = chats.create(undefined, { title: t, pending: t, routing: true })
+  void route(t, profiles, (system, prompt) => systemAsk('categorizer', system, prompt)).then((r) => (r ? assignChat(c.id, r.team, r) : askTeam(c.id)))
+  return { chatId: c.id, routing: true }
+}
+
+/** Der Master weiß es nicht: der Chat fragt mit Team-Chips, im Master steht eine Rückfrage. */
+function askTeam(chatId: string): void {
+  const c = chats.update(chatId, { routing: undefined })
+  if (!c) return
+  sayTo(chatId, 'note', 'Master', 'Welches Team soll das machen?')
+  attention.add({ team: 'assistenz', chatId, kind: 'rueckfrage', title: 'Welches Team soll das machen?', detail: `„${(c.pending ?? '').slice(0, 300)}“`, actions: TEAMS.map((x) => ({ id: `team:${x.id}`, label: x.name })) })
+}
+
+/** Team für einen Chat ohne Team festlegen und den wartenden Auftrag starten. */
+function assignChat(chatId: string, team: TeamId, r: Pick<Route, 'reason'> & { by: Route['by'] | 'du' }): string {
+  const c = chats.get(chatId)
+  if (!c) return 'Den Chat gibt es nicht mehr.'
+  if (c.team) return moveChat(chatId, team)
+  chats.update(chatId, { team, routing: undefined, pending: undefined })
+  attention.resolveWhere((i) => i.chatId === chatId && i.kind === 'rueckfrage', `team:${team}`)
+  routedLine(chatId, team, r)
+  if (c.pending) void send(team, c.pending, undefined, {}, 'du', chatId)
+  return ''
+}
+
+/**
+ * „Anderes Team“: vor Beginn der Ausführung wandern Chat und Aufgabe ins andere Team (eine laufende Planung
+ * wird abgebrochen). Danach bricht es die Aufgabe ab und startet sie im anderen Team neu. Der Verlauf bleibt.
+ */
+function moveChat(chatId: string, team: TeamId): string {
+  const c = chats.get(chatId)
+  if (!c) return 'Den Chat gibt es nicht mehr.'
+  if (!c.team) return assignChat(chatId, team, { by: 'du', reason: 'von dir gewählt' })
+  if (c.team === team) return ''
+  const from = c.team
+  const task = pipeline.byChat(chatId)
+  const running = !!task && pipeline.task(from)?.id === task.id && busy.has(from)
+  const plan = planMove(task, queue.all().filter((q) => q.chatId === chatId), running)
+  for (const id of plan.unqueue) queue.take(id)
+  if (plan.abort) {
+    pipeline.abort(plan.abort)
+    workers.get(from)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  }
+  if (plan.discard) pipeline.discard(plan.discard, plan.started ? 'Abgebrochen, startet im anderen Team neu.' : 'Ins andere Team verschoben.')
+  chats.update(chatId, { team, routed: undefined })
+  routedLine(chatId, team, { by: 'du', reason: plan.started ? 'von dir gewählt, neu gestartet' : 'von dir gewählt' })
+  for (const x of plan.texts) void send(team, x.text, undefined, x.options, 'move', chatId)
+  return ''
 }
 
 /** Menüleiste: jeder Bereich hat einen Menüpunkt und ein Tastenkürzel, Einstellungen liegen im App-Menü. */
@@ -964,7 +1075,7 @@ function buildMenu(): void {
   const settings = go('Einstellungen …', 'connections', 'CmdOrCtrl+,')
   const template: MenuItemConstructorOptions[] = [
     ...(mac ? [{ label: 'BaxOS', submenu: [{ role: 'about' }, { type: 'separator' }, settings, { type: 'separator' }, { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }] } as MenuItemConstructorOptions] : []),
-    { label: 'Datei', submenu: [...(mac ? [] : [settings, { type: 'separator' } as MenuItemConstructorOptions]), mac ? { role: 'close' } : { role: 'quit' }] },
+    { label: 'Datei', submenu: [go('Neuer Chat', 'new-chat', 'CmdOrCtrl+N'), { type: 'separator' }, ...(mac ? [] : [settings, { type: 'separator' } as MenuItemConstructorOptions]), mac ? { role: 'close' } : { role: 'quit' }] },
     { label: 'Bearbeiten', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     {
       label: 'Darstellung',
@@ -1027,12 +1138,18 @@ function createWindow(): void {
 }
 
 const isTeam = (v: unknown): v is TeamId => TEAMS.some((t) => t.id === v)
+/** Aufgabe aus einem Chat (taskId) oder die aktuelle des Teams. */
+const taskFor = (team: TeamId, taskId: unknown): Task | null => {
+  const t = typeof taskId === 'string' ? pipeline.byId(taskId) : null
+  return t && t.team === team ? t : pipeline.task(team)
+}
 
 // Suchpfad der Anmelde-Shell übernehmen, bevor irgendein Programm gestartet wird (Start aus dem Finder).
 const loginPath = importLoginPath()
 
 void Promise.all([app.whenReady(), loginPath]).then(() => {
   for (const d of [ROOT, CHAT_DIR, WORK_DIR]) mkdirSync(d, { recursive: true })
+  chats = new ChatStore(CHAT_DIR, join(ROOT, 'chats.json'), chatsChanged)
   ensureVault(
     VAULT_DIR,
     TEAMS.map((t) => t.id)
@@ -1096,6 +1213,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   attention = new Attention(join(ROOT, 'attention.json'), (open, added) => {
     app.setBadgeCount(open)
     win?.webContents.send('attention:changed')
+    chatsChanged()
     // Der Master meldet sich nur, wenn du gerade nicht in BaxOS bist.
     if (added && !win?.isFocused() && Notification.isSupported()) {
       const n = new Notification({ title: `BaxOS · ${added.title}`, body: added.detail.slice(0, 180) })
@@ -1119,7 +1237,16 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   queue = new TaskQueue(store.queue(), (items) => {
     store.setQueue(items)
     for (const t of TEAMS) pipeline?.setQueued(t.id, queue.of(t.id))
+    chatsChanged()
   })
+  // Umzug aus 0.12: der bisherige Team-Chat wird der erste Chat des Teams, alte Aufgaben und Eingereihtes gehören zu ihm.
+  chats.migrate(
+    TEAMS.map((t) => t.id),
+    new Set([...store.tasks().map((t) => t.team), ...queue.all().map((q) => q.team)])
+  )
+  const chatIds = new Set(chats.all().map((c) => c.id))
+  for (const t of migrateTasks(store.tasks(), chatIds)) store.put(t)
+  queue.assignChats(chatIds)
 
   pipeline = new Pipeline({
     run: runStep,
@@ -1169,7 +1296,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') grants.end(task.team, task.id)
       store.put(task)
       if (task.status === 'verworfen') outputs.delete(task.id)
-      emit({ team: task.team, type: 'task', task })
+      emit({ team: task.team, chatId: task.chatId, type: 'task', task })
       // Änderungen ohne Lauf (Freigabe, Push, Warteschlange): das Fenster soll das Team nicht für beschäftigt halten.
       if (!busy.has(task.team)) emit({ team: task.team, type: 'idle' })
     },
@@ -1217,16 +1344,42 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     }, 300)
   })
 
-  ipcMain.handle('chat:history', (_e, team: unknown) => (isTeam(team) ? chat(team).messages : []))
-  ipcMain.handle('chat:send', (_e, team: unknown, text: unknown, options: unknown) => {
-    if (isTeam(team) && typeof text === 'string' && text.trim()) void send(team, text.trim(), undefined, parseSendOptions(options))
+  ipcMain.handle('chat:history', (_e, team: unknown) => {
+    const c = isTeam(team) ? chats.lastUsed(team) : null
+    return c ? chats.messages(c.id) : []
   })
-  ipcMain.handle('chat:cancel', (_e, team: unknown) => {
-    if (isTeam(team)) workers.get(team)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  ipcMain.handle('chat:send', (_e, team: unknown, text: unknown, options: unknown, chatId: unknown) => {
+    if (isTeam(team) && typeof text === 'string' && text.trim()) void send(team, text.trim(), undefined, parseSendOptions(options), 'du', isChatId(chatId) ? chatId : undefined)
   })
+  ipcMain.handle('chat:cancel', (_e, team: unknown, chatId: unknown) => {
+    if (!isTeam(team)) return
+    // Aus einem Chat: nur, wenn gerade dessen Aufgabe läuft.
+    if (isChatId(chatId) && pipeline.task(team)?.chatId !== chatId) return
+    workers.get(team)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  })
+  ipcMain.handle('chats:list', () => {
+    const running = new Map<TeamId, string | undefined>([...busy].map((t) => [t, pipeline.task(t)?.chatId]))
+    const needs = new Set(attention.list().filter((i) => !i.resolved && i.chatId && i.kind !== 'fehler' && i.kind !== 'neustart').map((i) => i.chatId!))
+    return chatViews(chats.all(), { running, taskOf: (id) => pipeline.byChat(id), needs, queue: queue.all() })
+  })
+  ipcMain.handle('chats:history', (_e, id: unknown) => (isChatId(id) ? chats.messages(id) : []))
+  ipcMain.handle('chats:task', (_e, id: unknown) => (isChatId(id) ? pipeline.byChat(id) : null))
+  ipcMain.handle('chats:new', (_e, text: unknown, target: unknown): NewChatResult => {
+    if (target !== 'master' && !isTeam(target)) return { chatId: '', error: 'Unbekanntes Team.' }
+    return newChat(typeof text === 'string' ? text : '', target)
+  })
+  ipcMain.handle('chats:rename', (_e, id: unknown, title: unknown) => {
+    if (isChatId(id) && typeof title === 'string') chats.rename(id, title)
+  })
+  ipcMain.handle('chats:archive', (_e, id: unknown, archived: unknown) => {
+    if (isChatId(id)) chats.archive(id, archived === true)
+  })
+  ipcMain.handle('chats:view', (_e, id: unknown) => chats.view(isChatId(id) ? id : null))
+  ipcMain.handle('chats:move', (_e, id: unknown, team: unknown) => (isChatId(id) && isTeam(team) ? moveChat(id, team) : 'Unbekanntes Team.'))
   ipcMain.handle('chat:busy', () => [...busy])
   ipcMain.handle('chat:unqueue', (_e, team: unknown, id: unknown) => {
-    if (isTeam(team) && typeof id === 'string' && queue.remove(team, id)) say(team, 'note', 'Master', 'Aus der Warteschlange genommen.')
+    const entry = isTeam(team) && typeof id === 'string' ? queue.all().find((q) => q.team === team && q.id === id) : undefined
+    if (entry && queue.remove(entry.team, entry.id)) say(entry.team, 'note', 'Master', 'Aus der Warteschlange genommen.', entry.chatId)
   })
   ipcMain.handle('task:get', (_e, team: unknown) => (isTeam(team) ? pipeline.task(team) : null))
   ipcMain.handle('usage:today', () => {
@@ -1245,6 +1398,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!item) return
     if (action === 'open-connections') {
       win?.webContents.send('menu:command', 'connections')
+      return
+    }
+    // Rückfrage „Welches Team soll das machen?“: die Wahl startet den wartenden Auftrag.
+    if (action.startsWith('team:') && item.chatId) {
+      const team = action.slice(5)
+      if (isTeam(team)) assignChat(item.chatId, team, { by: 'du', reason: 'von dir gewählt' })
       return
     }
     if (item.kind === 'freigabe') {
@@ -1284,9 +1443,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       let err = await pushTask(pipeline.byId(task.id))
       if (!err && action === 'approve-pr') err = await pullRequestFor(pipeline.byId(task.id))
       if (err) {
-        say(task.team, 'error', '', err)
-        attention.add({ team: task.team, taskId: task.id, kind: item.kind, title: item.title, detail: `${item.detail}\n\nLetzter Versuch ging nicht: ${err}`, actions: item.actions })
-      } else say(task.team, 'note', 'Master', action === 'approve-pr' ? 'Gepusht und Pull Request erstellt.' : 'Gepusht.')
+        say(task.team, 'error', '', err, task.chatId)
+        attention.add({ team: task.team, taskId: task.id, chatId: item.chatId, kind: item.kind, title: item.title, detail: `${item.detail}\n\nLetzter Versuch ging nicht: ${err}`, actions: item.actions })
+      } else say(task.team, 'note', 'Master', action === 'approve-pr' ? 'Gepusht und Pull Request erstellt.' : 'Gepusht.', task.chatId)
       return
     }
     if (item.kind === 'neustart') {
@@ -1294,7 +1453,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (action === 'restart') {
         pipeline.discard(task.id, 'Durch Neustart beendet. Die Aufgabe startet neu.')
         // Gleicher Text. Die Zeile mit den Skills setzt send wieder aus den /namen zusammen.
-        void send(task.team, task.text.split('\n\nVerbindliche Skills für diese Aufgabe:')[0])
+        void send(task.team, task.text.split('\n\nVerbindliche Skills für diese Aufgabe:')[0], undefined, {}, 'du', task.chatId)
       }
       return
     }
@@ -1304,7 +1463,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         // Das Team arbeitet an etwas anderem: der Eintrag bleibt offen.
         const { id: _id, at: _at, resolved: _r, ...rest } = item
         attention.add(rest)
-        say(item.team, 'note', 'Master', 'Das Team arbeitet gerade an einer anderen Aufgabe. Der Eintrag bleibt im Master offen.')
+        say(item.team, 'note', 'Master', 'Das Team arbeitet gerade an einer anderen Aufgabe. Der Eintrag bleibt im Master offen.', item.chatId)
         return
       }
       busy.add(item.team)
@@ -1587,9 +1746,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     st.projects = st.projects.filter((x) => x.id !== id)
     saveSettings(SETTINGS_FILE, st)
   })
-  ipcMain.handle('task:changes', async (_e, team: unknown): Promise<TaskChanges | null> => {
+  ipcMain.handle('task:changes', async (_e, team: unknown, taskId: unknown): Promise<TaskChanges | null> => {
     if (!isTeam(team)) return null
-    const task = pipeline.task(team)
+    const task = taskFor(team, taskId)
     if (!task?.workspace) return null
     const p = projectOf(task)
     const s0 = task.shipped ?? { pushed: false }
@@ -1604,13 +1763,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     }
   })
   // Push und Pull Request löst nur der Nutzer aus, nie ein Agent.
-  ipcMain.handle('task:push', async (_e, team: unknown) => {
+  ipcMain.handle('task:push', async (_e, team: unknown, taskId: unknown) => {
     if (!isTeam(team)) return 'Unbekanntes Team.'
-    return pushTask(pipeline.task(team))
+    return pushTask(taskFor(team, taskId))
   })
-  ipcMain.handle('task:pullRequest', async (_e, team: unknown) => {
+  ipcMain.handle('task:pullRequest', async (_e, team: unknown, taskId: unknown) => {
     if (!isTeam(team)) return 'Unbekanntes Team.'
-    return pullRequestFor(pipeline.task(team))
+    return pullRequestFor(taskFor(team, taskId))
   })
   // Kalender: direkte Aktionen des Nutzers, ohne Master.
   ipcMain.handle('calendar:status', (): CalendarStatus => ({ ics: !!secretOr('GCAL_ICS_URL'), client: !!(secretOr('GOOGLE_CLIENT_ID') && secretOr('GOOGLE_CLIENT_SECRET')), google: google.connected(), tz: TZ, secureStorage: secrets.available() }))
@@ -1673,19 +1832,19 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!bin) return 'VS Code wurde auf diesem Rechner nicht gefunden.'
     return p ? openIn(() => openFolderCommand(bin, p.path)) : 'Projekt nicht gefunden.'
   })
-  ipcMain.handle('editor:openTask', (_e, team: unknown, file: unknown, line: unknown) => {
+  ipcMain.handle('editor:openTask', (_e, team: unknown, file: unknown, line: unknown, taskId: unknown) => {
     const bin = findCode()
     if (!bin) return 'VS Code wurde auf diesem Rechner nicht gefunden.'
-    const task = isTeam(team) ? pipeline.task(team) : null
+    const task = isTeam(team) ? taskFor(team, taskId) : null
     const dir = workPath(task, projectOf(task))
     if (!dir) return 'Zu dieser Aufgabe gehört kein Projekt.'
     return openIn(() => (typeof file === 'string' && file ? openFileCommand(bin, dir, file, typeof line === 'number' ? line : 1) : openFolderCommand(bin, dir)))
   })
-  ipcMain.handle('task:removeWorktree', async (_e, team: unknown, confirmed: unknown) => {
-    const task = isTeam(team) ? pipeline.task(team) : null
+  ipcMain.handle('task:removeWorktree', async (_e, team: unknown, confirmed: unknown, taskId: unknown) => {
+    const task = isTeam(team) ? taskFor(team, taskId) : null
     const p = projectOf(task)
     if (!task?.workspace?.worktree || !p || !task.workspace.path) return 'Zu dieser Aufgabe gehört keine Arbeitskopie.'
-    if (isTeam(team) && busy.has(team)) return 'Das Team arbeitet noch in der Arbeitskopie.'
+    if (isTeam(team) && busy.has(team) && pipeline.task(team)?.id === task.id) return 'Das Team arbeitet noch in der Arbeitskopie.'
     try {
       await projects.removeWorktree(p.path, task.workspace.path, p.defaultBranch, confirmed === true)
       pipeline.ship(task.id, { removed: true })
@@ -1731,7 +1890,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   // Nachrichten, die vor dem Neustart in der Warteschlange standen, starten jetzt.
   for (const t of queue.teams()) {
     const n = !busy.has(t) ? queue.next(t) : null
-    if (n) void send(t, n.text, undefined, n.options ?? {}, true)
+    if (n) void send(t, n.text, undefined, n.options ?? {}, 'queue', n.chatId)
   }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

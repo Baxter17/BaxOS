@@ -45,6 +45,7 @@ const LABELS: [RegExp, string][] = [
   [/attention\.json$/, 'die Einträge im Master'],
   [/compact\.json$/, 'die Pflege des Gedächtnisses'],
   [/stats\.json$/, 'die Erfolgsquote eines Skills'],
+  [/chats\.json$/, 'die Liste der Chats'],
   [/[\\/]chats[\\/][^\\/]+\.json$/, 'den Chatverlauf']
 ]
 
