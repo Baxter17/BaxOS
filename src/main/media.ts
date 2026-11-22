@@ -113,7 +113,8 @@ const ORIGINS: [RegExp, string][] = [
   [/(^|\.)(x\.com|twitter\.com|t\.co|fxtwitter\.com|vxtwitter\.com)$/, 'x'],
   [/(^|\.)(reddit\.com|redd\.it|redditmedia\.com)$/, 'reddit'],
   [/(^|\.)(pinterest\.[a-z.]+|pin\.it|pinimg\.com)$/, 'pinterest'],
-  [/(^|\.)mobbin\.com$/, 'mobbin']
+  [/(^|\.)mobbin\.com$/, 'mobbin'],
+  [/(^|\.)figma\.com$/, 'figma']
 ]
 
 /** Herkunft aus einer Adresse: x, reddit, pinterest, mobbin oder der Seitenname ohne www. */

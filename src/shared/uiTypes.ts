@@ -58,6 +58,7 @@ export interface UiApi {
   budgetLevel(): Promise<'knapp' | 'normal' | 'gross'>
   setBudgetLevel(level: 'knapp' | 'normal' | 'gross'): Promise<'knapp' | 'normal' | 'gross'>
   autoApprove(): Promise<boolean>
+  figmaSet(): Promise<boolean>
   setAutoApprove(on: boolean): Promise<boolean>
   userName(): Promise<string>
   /** Speichert den Namen (leer löscht ihn) und gibt den bereinigten Namen zurück. */

@@ -17,5 +17,6 @@ export const uiApi: UiApi = {
   autoApprove: () => ipcRenderer.invoke('settings:autoApprove'),
   setAutoApprove: (on) => ipcRenderer.invoke('settings:setAutoApprove', on),
   userName: () => ipcRenderer.invoke('settings:name'),
+  figmaSet: () => ipcRenderer.invoke('settings:figmaSet'),
   setUserName: (name) => ipcRenderer.invoke('settings:setName', name)
 }

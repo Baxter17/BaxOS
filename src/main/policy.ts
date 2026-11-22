@@ -583,7 +583,7 @@ export function bashVerdict(command: string, roots: Roots): Decision {
 // ── Umgebung der Agent-Prozesse ─────────────────────────────────────────────
 
 /** Diese Namen verlassen den Main-Prozess nie. */
-export const SECRET_ENV = ['GITHUB_TOKEN', 'GH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'META_ADS_TOKEN', 'LEXWARE_API_TOKEN', 'MOTION_MCP_TOKEN', 'MOTION_MCP_URL', 'GCAL_ICS_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN']
+export const SECRET_ENV = ['FIGMA_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'META_ADS_TOKEN', 'LEXWARE_API_TOKEN', 'MOTION_MCP_TOKEN', 'MOTION_MCP_URL', 'GCAL_ICS_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN']
 /** Anmeldung bei Claude selbst muss bleiben, sonst läuft kein Agent. */
 const KEEP = new Set(['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'])
 const SECRETISH = /(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|APIKEY|PRIVATE_KEY|CREDENTIAL|ACCESS_KEY)/i

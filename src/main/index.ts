@@ -15,6 +15,7 @@ import { assetResponse } from './assetProtocol'
 import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
+import { exportFigma, parseFigmaUrl } from './figma'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage } from './imports'
@@ -1682,8 +1683,28 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (typeof text !== 'string' || !text.trim()) return null
     return added(board.addText(typeof title === 'string' ? title : '', text, source === 'chat' ? 'chat' : 'paste', { team: isTeam(team) ? team : undefined }), true)
   })
-  ipcMain.handle('board:addUrl', (_e, url: unknown) => {
+  ipcMain.handle('settings:figmaSet', () => !!secretOr('FIGMA_TOKEN'))
+  ipcMain.handle('board:addUrl', async (_e, url: unknown) => {
     if (typeof url !== 'string') return null
+    // Figma: Frames kommen als Bilder ins Board, mit Link zurück in die Datei. Ohne Token bleibt es ein Link mit Hinweis.
+    const fig = parseFigmaUrl(url.trim())
+    if (fig) {
+      const token = secretOr('FIGMA_TOKEN')
+      const imgs = token ? await exportFigma(fig, token, { apiFetch: (u, init) => net.fetch(String(u), init as RequestInit), fetchFn: (u, init) => net.fetch(u, init) }) : 'Für Figma fehlt das Token. Trag es unter Verbindungen ein, dann holt BaxOS die Bilder.'
+      if (typeof imgs === 'string') {
+        const card = board.addUrl(url, 'url', { title: 'Figma' })
+        if (card) board.update(card.id, { note: imgs })
+        boardChanged()
+        return card
+      }
+      let first: Card | null = null
+      for (const im of imgs) {
+        const r = board.addFile(`${im.name}.png`, im.data, 'url', { title: im.name, url: url.trim(), origin: 'figma', only: 'image' })
+        if (typeof r !== 'string' && !first) first = r
+      }
+      boardChanged()
+      return first
+    }
     const before = board.cards().length
     const card = board.addUrl(url, 'url')
     const fresh = board.cards().length > before

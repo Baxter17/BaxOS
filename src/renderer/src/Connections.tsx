@@ -166,6 +166,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
           {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
           <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
           <GoogleCalendar />
+          <FigmaRow />
           <Programs health={health} checking={checking} onRecheck={recheck} />
         </div>
 
@@ -1004,6 +1005,23 @@ function RoleModelsCard(): React.JSX.Element {
             </form>
           )
         })}
+    </ConnRow>
+  )
+}
+
+/** Figma: Links ins Board einfügen, BaxOS holt die Frames als Bilder. */
+function FigmaRow(): React.JSX.Element {
+  const [set, setSet] = useState(false)
+  const load = useCallback(() => void window.bax.figmaSet().then(setSet), [])
+  useEffect(load, [load])
+  return (
+    <ConnRow
+      id="figma"
+      title="Figma"
+      tip="Füge im Board einen Figma-Link ein (Rechtsklick auf einen Frame, „Link zur Auswahl kopieren“). BaxOS holt den Frame als Bild, du kannst ihn im Canvas weiterverwenden. Token: Figma, Einstellungen, Sicherheit, Persönliche Zugriffstoken, nur Lesezugriff auf Dateien. Das Token bleibt in BaxOS und geht an keinen Agenten."
+      state={<span className={set ? 'chip ok' : 'chip state-wartet'}>{set ? 'verbunden' : 'Token fehlt'}</span>}
+    >
+      <Secret name="FIGMA_TOKEN" label="Token" set={set} onChange={load} />
     </ConnRow>
   )
 }

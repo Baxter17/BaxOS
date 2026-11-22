@@ -109,7 +109,7 @@ export class Board {
    * Bild, Video oder 3D-Modell. Die Art erkennt BaxOS am Inhalt, eine fremde Endung oder zu große Datei
    * wird abgelehnt (Fehlersatz). Dieselbe Datei ergibt keine zweite Karte.
    */
-  addFile(name: string, data: Buffer, source: Card['source'], opts: { title?: string; note?: string; category?: Category; tags?: string[]; team?: TeamId; only?: MediaKind; poster?: Buffer; ratio?: number } = {}): Card | string {
+  addFile(name: string, data: Buffer, source: Card['source'], opts: { title?: string; note?: string; category?: Category; tags?: string[]; team?: TeamId; only?: MediaKind; poster?: Buffer; ratio?: number; url?: string; origin?: string } = {}): Card | string {
     const m = checkMedia(name, data)
     if ('error' in m) return m.error
     if (opts.only && m.kind !== opts.only) return `„${name}“ ist kein Bild.`
@@ -133,7 +133,7 @@ export class Board {
       if (typeof opts.ratio === 'number' && Number.isFinite(opts.ratio) && opts.ratio > 0) extra.ratio = ratioOf({ w: opts.ratio, h: 1 })
     }
     if (INBOX_SOURCES.has(source)) extra.inbox = true
-    return this.add({ kind: m.kind, title, note: (opts.note ?? '').slice(0, 2000), asset, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category, ...extra })
+    return this.add({ kind: m.kind, title, note: (opts.note ?? '').slice(0, 2000), asset, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category, ...(opts.url ? { url: opts.url } : {}), ...(opts.origin ? { origin: opts.origin } : {}), ...extra })
   }
 
   /** Speichert ein Vorschaubild, wenn es ein echtes Bild bis 25 MB ist. */
