@@ -731,3 +731,57 @@ export function projectAllows(command: string, allowed: string[] | undefined, ro
   if (persistableReason(text, roots)) return false
   return bashVerdict(text, roots).verdict === 'ask'
 }
+
+// ── Erst Entwurf, dann Code ─────────────────────────────────────────────────
+
+/*
+ * Für Aufgaben, die Oberfläche bauen oder sichtbar ändern, gilt: erst ein Entwurf auf dem Canvas,
+ * dann die Freigabe durch Thomas, dann Code. Solange kein Entwurf freigegeben ist (und keine Ausnahme
+ * „Ohne Entwurf“ gilt), werden Schreibzugriffe auf Oberflächen-Dateien abgewiesen. Diese Prüfung kommt
+ * zu den Regeln oben dazu und macht sie nur strenger: sie kann ein „deny“ nie in ein „allow“ wandeln.
+ */
+
+/** Dateiarten der Oberfläche. Dart nur unter üblichen Oberflächen-Ordnern. */
+export const UI_EXT = /\.(tsx|jsx|vue|svelte|css|scss|sass|less|html?)$/i
+export const UI_DART_DIRS = new Set(['ui', 'screens', 'screen', 'widgets', 'widget', 'pages', 'page', 'views', 'view', 'components', 'presentation', 'theme', 'layouts'])
+
+/** true, wenn der Pfad eine Oberflächen-Datei ist. */
+export function isUiFile(path: string): boolean {
+  const parts = path.split(/[\\/]+/).filter(Boolean)
+  const name = parts[parts.length - 1] ?? ''
+  if (UI_EXT.test(name)) return true
+  if (/\.dart$/i.test(name)) return parts.slice(0, -1).some((p) => UI_DART_DIRS.has(p.toLowerCase())) || /(screen|page|widget|view)\.dart$/i.test(name) || /^design_?tokens\.dart$/i.test(name)
+  return false
+}
+
+/**
+ * Oberflächen-Dateien, die ein Werkzeugaufruf schreiben würde. Edit, Write, MultiEdit: die Zieldatei.
+ * Bash: nur Befehle, die nicht ohnehin als rein lesend oder lokal gelten; dann jedes Wort, das wie
+ * eine Oberflächen-Datei aussieht (auch Umleitungsziele). Lesen trifft die Sperre nie.
+ */
+export function uiWriteTargets(tool: string, input: Record<string, unknown>, roots: Roots): string[] {
+  if (WRITE_TOOLS.has(tool) || tool === 'NotebookEdit') {
+    const f = typeof input.file_path === 'string' ? input.file_path : typeof input.notebook_path === 'string' ? input.notebook_path : ''
+    return f && isUiFile(f) ? [f] : []
+  }
+  if (tool === 'Bash') {
+    const command = typeof input.command === 'string' ? input.command : ''
+    if (!command.trim() || bashVerdict(command, roots).verdict === 'allow') return []
+    const words = command.split(/[\s;|&<>()'"`=]+/).filter(Boolean)
+    return [...new Set(words.filter((w) => isUiFile(w)))]
+  }
+  return []
+}
+
+/** Meldung, wenn die Sperre greift. */
+export const DRAFT_LOCK_REASON = 'Erst Entwurf, dann Code: Für diese Aufgabe muss zuerst ein Entwurf auf dem Canvas freigegeben sein. Lege ihn mit canvas_add an und frag mit ask_approval (mit den Element-IDs) um Freigabe.'
+
+/**
+ * Urteil der Entwurfs-Sperre. locked = für die Aufgabe ist noch kein Entwurf freigegeben und keine
+ * Ausnahme gegeben. Ergebnis immer mit dem bisherigen Urteil über strictest verbinden.
+ */
+export function draftLockVerdict(tool: string, input: Record<string, unknown>, roots: Roots, locked: boolean): Decision {
+  if (!locked) return ok()
+  const targets = uiWriteTargets(tool, input, roots)
+  return targets.length ? deny(`${DRAFT_LOCK_REASON} (${targets.map((t) => basename(t)).join(', ')})`) : ok()
+}

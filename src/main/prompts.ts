@@ -1,6 +1,7 @@
 import { BAXOS_EXECUTOR_RULES, BAXOS_PLAN_RULE } from './baxosTeam'
 import { MAX_SEND_CARDS, type Account, type Plan, type SendOptions, type Task, type TeamDef } from '../shared/types'
 import { SUMMARY_RULE } from '../shared/facts'
+import { canvasRule, uiPlanRule } from './draftGate'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
 // Wechselnde Inhalte (Aufgabe, Gedächtnis-Index, Mängel) stehen immer in der Nutzernachricht.
@@ -21,7 +22,8 @@ export function orchestratorSystem(team: TeamDef): string {
     '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.',
     '- Stehen Bausteine der Marke in der Aufgabe, nenne die passenden mit ID im auftrag, Standard-Bausteine immer. Der Agent liest sie mit baustein_get.',
     '- kritiker: nur bei komplexitaet "L", zwei bis drei verschiedene Blickwinkel, aus denen Kritiker das Ergebnis streng prüfen (zum Beispiel „Sicherheit“, „Nutzen für Thomas“). Sonst null.',
-    team.id === 'baxos' ? BAXOS_PLAN_RULE : ''
+    team.id === 'baxos' ? BAXOS_PLAN_RULE : '',
+    uiPlanRule(team.id)
   ]
     .filter(Boolean)
     .join('\n')
@@ -87,6 +89,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
         : '- Kein Kalender verbunden. Sag Thomas, dass er unter Verbindungen Google Kalender einrichten muss.'
       : '',
     team.id === 'baxos' ? BAXOS_EXECUTOR_RULES : '',
+    canvasRule(team.id),
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.',
     SUMMARY_RULE
@@ -95,8 +98,9 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     .join('\n')
 }
 
-export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace']): string {
+export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace'], ui?: string): string {
   const parts = [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
+  if (ui) parts.push(ui)
   if (workspace) parts.push(`Projekt: ${workspace.project}\nArbeits-Branch: ${workspace.branch}${workspace.path ? `\nOrdner: ${workspace.path}${workspace.worktree ? ' (eigene Arbeitskopie, der Ordner von Thomas bleibt unberührt)' : ''}` : ''}${workspace.note ? `\nHinweis: ${workspace.note}` : ''}`)
   if (defects?.length) parts.push(`Dein letztes Ergebnis wurde abgelehnt. Behebe genau diese Mängel und liefere das vollständige Ergebnis neu:\n${defects.map((d) => `- ${d}`).join('\n')}`)
   return parts.join('\n\n')

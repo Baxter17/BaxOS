@@ -8,8 +8,10 @@ import { categoryFromTeam } from './labels'
 import { CARD_KIND, CARD_SOURCE, IconButton, InfoTip, PageHeader, teamName, Tip } from './ui'
 import { addBoardFile, asset, CardMedia, fileExt, fmtSize, hostOf, KIND_MARK, thumbOf, tileAspect, useMasonry, useReducedMotion } from './boardMedia'
 import { BlockEditor, BlocksView, type BlockDraft } from './BoardBlocks'
+import { CanvasView } from './Canvas'
+import { RebuildButton } from './canvas/Rebuild'
 
-type View = 'sammlung' | 'eingang' | 'bausteine'
+type View = 'sammlung' | 'eingang' | 'bausteine' | 'canvas'
 const KIND_FILTERS: { id: string; label: string }[] = [
   { id: 'alle', label: 'Alle Arten' },
   { id: 'image', label: 'Bilder' },
@@ -24,7 +26,7 @@ const STYLE_TASK =
   'Leite aus den angehängten Referenz-Karten einen Baustein der Art Stil für unsere Marke ab: Bildsprache, Farben (mit Hex-Werten, wenn erkennbar), Schrift, Komposition und was wir vermeiden. Sieh dir jede Karte mit board_get an. Lege das Ergebnis mit baustein_vorschlag als Entwurf ab (art stil, karten = die angehängten Karten) und nenne in der Antwort Name und Kernaussage.'
 
 /** focus: Karte, die beim Öffnen des Boards direkt im Tab erscheinen soll (aus Palette oder Übersicht). */
-export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number }; onOpenTeam?: (team: TeamId) => void }): React.JSX.Element {
+export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number }; onOpenTeam?: (team: TeamId, chatId?: string) => void }): React.JSX.Element {
   const [all, setAll] = useState<Card[] | null>(null)
   const [blocks, setBlocks] = useState<Block[]>([])
   const [view, setView] = useState<View>('sammlung')
@@ -46,6 +48,7 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<BlockDraft | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [reveal, setReveal] = useState<{ id: string; at: number } | undefined>(undefined)
   const lastFocus = useRef<HTMLElement | null>(null)
 
   const load = useCallback(() => {
@@ -72,6 +75,16 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
   useEffect(() => {
     if (focus) open(focus.id)
   }, [focus, open])
+  // Sprung aus dem Master („Entwurf ansehen“): Canvas zeigen und das Element wählen.
+  useEffect(
+    () =>
+      window.bax.onCanvasReveal((id) => {
+        setActive(null)
+        setView('canvas')
+        setReveal({ id, at: Date.now() })
+      }),
+    []
+  )
   useEffect(
     () =>
       window.bax.onBoardChanged((opened) => {
@@ -202,7 +215,8 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
   const views: { id: View; label: string; count: number }[] = [
     { id: 'sammlung', label: 'Sammlung', count: cards.length - inbox.length },
     { id: 'eingang', label: 'Eingang', count: inbox.length },
-    { id: 'bausteine', label: 'Bausteine', count: blocks.length }
+    { id: 'bausteine', label: 'Bausteine', count: blocks.length },
+    { id: 'canvas', label: 'Canvas', count: -1 }
   ]
 
   return (
@@ -222,7 +236,7 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
             }}
           >
             {v.label}
-            <span className={v.id === 'eingang' && v.count > 0 ? 'bo-count hot mono' : 'bo-count mono'}>{v.count}</span>
+            {v.count >= 0 && <span className={v.id === 'eingang' && v.count > 0 ? 'bo-count hot mono' : 'bo-count mono'}>{v.count}</span>}
           </button>
         ))}
         {tabs.map((id) => {
@@ -240,6 +254,8 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
       </div>
       {current ? (
         <Detail key={current.id} card={current} blocks={blockOf.get(current.id) ?? []} onRemoved={() => close(current.id)} />
+      ) : view === 'canvas' ? (
+        <CanvasView reveal={reveal} cards={cards} onOpenCard={open} onOpenTeam={onOpenTeam} />
       ) : (
         <div
           className={over ? 'board bo drop' : 'board bo'}
@@ -788,6 +804,7 @@ function Detail({ card, blocks, onRemoved }: { card: Card; blocks: Block[]; onRe
           ))}
       </section>
       <aside className="panel fields" aria-label="Angaben zur Karte">
+        {(card.kind === 'image' || !!card.poster) && <RebuildButton card={card} />}
         <label>
           Titel
           <input value={title} onChange={(e) => setTitle(e.target.value)} onBlur={() => title.trim() && title !== card.title && save({ title })} />

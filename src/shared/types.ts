@@ -1,5 +1,6 @@
 import type { ChatMark, MarkColor } from './chatmarks'
 import type { UiApi } from './uiTypes'
+import type { CanvasApi } from './canvasTypes'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
 
@@ -40,6 +41,8 @@ export interface Plan {
   auftrag: string
   /** Blickwinkel der Kritiker bei großen Aufgaben, höchstens drei. Fehlt es, gilt die Staffelung in critic.ts. */
   kritiker?: { blickwinkel: string }[]
+  /** Baut neue Oberfläche oder ändert sie sichtbar: erst Entwurf auf dem Canvas, Freigabe, dann Code. */
+  oberflaeche?: boolean
 }
 
 /** Ein Punkt des Kritikers. „hoch“ löst eine Nachbesserung aus. */
@@ -120,6 +123,8 @@ export interface Task {
   outputs?: TaskOutput[]
   /** Bausteine der Marke, die die Aufgabe benutzt hat (baustein_get oder image_generate mit Baustein). */
   blocksUsed?: { id: string; name: string }[]
+  /** Canvas-Elemente, die die Aufgabe gelesen oder geschrieben hat. */
+  canvasUsed?: { id: string; name: string }[]
 }
 
 /** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
@@ -603,7 +608,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi {
+export interface BaxApi extends UiApi, CanvasApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>

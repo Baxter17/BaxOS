@@ -43,9 +43,13 @@ export function useAttention(): { items: AttentionItem[] | null; reload: () => v
 export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { item: AttentionItem; onOpenTeam: (team: TeamId, chatId?: string) => void; compact?: boolean; lead?: boolean }): React.JSX.Element {
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState('')
+  // „Ändern“ bei einem Entwurf: kurze Anweisung an das Team.
+  const [change, setChange] = useState<string | null>(null)
   const today = new Date(item.at).toDateString() === new Date().toDateString()
   const act = (id: string): void => {
     if (LOCAL.has(id)) return onOpenTeam(item.team, item.chatId)
+    if (id.startsWith('draft-open:')) return void window.bax.canvasReveal(id.slice('draft-open:'.length))
+    if (id === 'draft-change') return setChange((c) => (c === null ? '' : c))
     setPending(id)
     setError('')
     window.bax.resolveAttention(item.id, id).then(
@@ -106,6 +110,28 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
         <span className="grow" />
         <span className="muted mono">{today ? clock.format(new Date(item.at)) : time.format(new Date(item.at))}</span>
       </div>
+      {change !== null && (
+        <form
+          className="card-actions"
+          onSubmit={(e) => {
+            e.preventDefault()
+            setPending('draft-change')
+            void window.bax.draftAnswer({ itemId: item.id, action: 'change', text: change }).then((r) => {
+              setPending(null)
+              if (r) setError(r)
+              else setChange(null)
+            })
+          }}
+        >
+          <input className="grow" aria-label="Was soll das Team ändern" placeholder="Knopf größer, mehr Abstand oben" value={change} onChange={(e) => setChange(e.target.value)} autoFocus />
+          <button className="btn" type="submit" disabled={!!pending}>
+            Senden
+          </button>
+          <button className="btn ghost" type="button" onClick={() => setChange(null)}>
+            Abbrechen
+          </button>
+        </form>
+      )}
       {error && (
         <p className="error-text" role="alert">
           {error}

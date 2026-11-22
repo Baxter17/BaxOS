@@ -1,7 +1,8 @@
 import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
-import { agentEnv, toolVerdict, type Roots } from './policy'
+import { agentEnv, draftLockVerdict, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
+import { canvasTools } from './canvasTools'
 import { skillRead } from '../shared/facts'
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
@@ -12,14 +13,32 @@ const pending = new Map<string, (allow: boolean) => void>()
 const rpcs = new Map<string, (result: string) => void>()
 let rpcSeq = 0
 
+/** Anfrage an den Main-Prozess. Endet der Lauf vorher, kommt „Abgebrochen.“. */
+function rpc(runId: string, method: string, params: Record<string, unknown>): Promise<string> {
+  const rpcId = `${runId}-${rpcSeq++}`
+  return new Promise<string>((resolve) => {
+    rpcs.set(rpcId, resolve)
+    port.postMessage({ type: 'rpc', runId, rpcId, method, params })
+  })
+}
+
+/**
+ * Erst Entwurf, dann Code: schreibt der Aufruf eine Oberflächen-Datei, fragt der Worker beim Main-Prozess,
+ * ob für die Aufgabe ein Entwurf freigegeben ist. Alles außer „frei“ gilt als gesperrt.
+ */
+async function draftLock(runId: string, tool: string, input: Record<string, unknown>, roots: Roots): Promise<Decision | null> {
+  const targets = uiWriteTargets(tool, input, roots)
+  if (!targets.length) return null
+  const state = await rpc(runId, 'canvas_gate', { files: targets })
+  const d = draftLockVerdict(tool, input, roots, state !== 'frei')
+  if (d.verdict === 'deny') await rpc(runId, 'canvas_blocked', { files: targets.map((t) => t.split(/[\\/]/).pop() ?? t) })
+  return d
+}
+
 /** BaxOS-eigene Werkzeuge. Die Daten liegen im Main-Prozess, der Worker fragt dort an. */
 function boardServer(runId: string): Options['mcpServers'] {
   const call = (method: string) => async (params: Record<string, unknown>) => {
-    const rpcId = `${runId}-${rpcSeq++}`
-    const result = await new Promise<string>((resolve) => {
-      rpcs.set(rpcId, resolve)
-      port.postMessage({ type: 'rpc', runId, rpcId, method, params })
-    })
+    const result = await rpc(runId, method, params)
     return { content: [{ type: 'text' as const, text: result }] }
   }
   const kategorie = z.enum(['UI-Design', 'Content', 'Marketing', 'Motion', 'Coding', 'Sonstiges'])
@@ -48,6 +67,7 @@ function boardServer(runId: string): Options['mcpServers'] {
             tool('calendar_delete', 'Löscht einen Termin (id aus calendar_list). Thomas gibt das Löschen im Master frei.', { id: z.string() }, call('calendar_delete'))
           ]
         })(),
+        ...canvasTools(call),
         tool('image_import', 'Holt ein Bild von einer https-Adresse ins Referenz-Board, z. B. ein in ChatGPT oder Gemini erzeugtes Bild. Nur PNG, JPEG, WebP oder GIF bis 25 MB.', { url: z.string().url(), titel: z.string().max(120), kategorie }, call('image_import'))
       ]
     })
@@ -108,6 +128,8 @@ async function run(req: RunRequest): Promise<void> {
               async (input) => {
                 if (input.hook_event_name !== 'PreToolUse' || !BUILTIN.has(input.tool_name)) return {}
                 const d = toolVerdict(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, roots)
+                const lock = d.verdict === 'deny' ? null : await draftLock(runId, input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, roots)
+                if (lock?.verdict === 'deny') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `BaxOS: ${lock.reason}` } }
                 if (d.verdict === 'allow') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow' } }
                 if (d.verdict === 'deny') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `BaxOS: ${d.reason}` } }
                 return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: d.reason } }
@@ -125,6 +147,8 @@ async function run(req: RunRequest): Promise<void> {
         if (BUILTIN.has(toolName)) {
           if (!req.tools.includes(toolName)) return denied('In BaxOS nicht freigegeben.')
           const d = toolVerdict(toolName, input, roots)
+          const lock = d.verdict === 'deny' ? null : await draftLock(runId, toolName, input, roots)
+          if (lock?.verdict === 'deny') return denied(`BaxOS: ${lock.reason}`)
           if (d.verdict === 'allow') return allowed
           if (d.verdict === 'deny') return denied(`BaxOS: ${d.reason}`)
           const command = typeof input.command === 'string' ? input.command : JSON.stringify(input)

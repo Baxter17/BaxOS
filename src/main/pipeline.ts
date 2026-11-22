@@ -1,5 +1,6 @@
 import type { AgentRole, AttentionItem, ChatMessage, Critique, Plan, Role, Task, TaskAgent, TaskOutput, TaskStep, TeamId, Verdict } from '../shared/types'
 import { BAXOS_DONE_NOTE } from './baxosTeam'
+import { UI_CRITERION, uiPlanField } from './draftGate'
 import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritique } from './critic'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
 
@@ -84,6 +85,8 @@ export interface PipelineDeps {
   outcome?: (o: TaskOutcome) => void
   /** Verbindungen, die die Aufgabe dem Text nach braucht und die dem Team fehlen. */
   missing?(team: TeamId, text: string): string[]
+  /** Oberflächen-Aufgaben: Design-System, Handänderungen und feste Schritte für den Ausführer. */
+  uiBrief?(task: Task): string
 }
 
 /** Token je Stufe, nur noch zur Anzeige im Aufgabenpanel. Die Bremse rechnet in US-Dollar (BUDGET_USD). */
@@ -115,18 +118,20 @@ export function extractJson<T>(text: string): T | null {
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : [])
 
-export function parsePlan(text: string, task: string): Plan {
+export function parsePlan(text: string, task: string, team?: TeamId): Plan {
   const j = extractJson<Record<string, unknown>>(text)
   const kriterien = strings(j?.kriterien)
   const rueckfrage = typeof j?.rueckfrage === 'string' && j.rueckfrage.trim() ? j.rueckfrage.trim() : undefined
   const kritiker = cleanAngles(j?.kritiker)
+  const ui = uiPlanField(j, task, team)
   return {
     rueckfrage,
     komplexitaet: j?.komplexitaet === 'S' || j?.komplexitaet === 'L' ? j.komplexitaet : 'M',
     modell: j?.modell === 'stark' ? 'stark' : 'standard',
-    kriterien: kriterien.length ? kriterien.slice(0, 5) : ['Die Aufgabe ist vollständig und korrekt bearbeitet.'],
+    kriterien: [...(kriterien.length ? kriterien.slice(0, 5) : ['Die Aufgabe ist vollständig und korrekt bearbeitet.']), ...(ui.oberflaeche ? [UI_CRITERION] : [])],
     auftrag: typeof j?.auftrag === 'string' && j.auftrag.trim() ? j.auftrag.trim() : task,
-    ...(kritiker ? { kritiker } : {})
+    ...(kritiker ? { kritiker } : {}),
+    ...ui
   }
 }
 
@@ -330,7 +335,7 @@ export class Pipeline {
       tools: false,
       stream: false
     })
-    const parsed = parsePlan(planned.text, task.text)
+    const parsed = parsePlan(planned.text, task.text, team)
     const plan = parsed.rueckfrage || !choice.modell ? parsed : { ...parsed, modell: choice.modell }
     if (plan.rueckfrage) {
       this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
@@ -365,7 +370,7 @@ export class Pipeline {
         role: 'executor',
         model: task.model!,
         system: this.d.executorSystem(task.team),
-        prompt: executorPrompt(plan, task.verdict?.verletzt, task.workspace),
+        prompt: executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined),
         tools: true,
         // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
         resume: task.attempts > 1 ? task.sessionId : undefined,
