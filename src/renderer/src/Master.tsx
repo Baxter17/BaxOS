@@ -40,12 +40,12 @@ export function useAttention(): { items: AttentionItem[] | null; reload: () => v
  * lead: dieser Eintrag trägt die eine pinke Hauptaktion der Ansicht. Alle anderen bleiben neutral,
  * damit die gefüllte Stärke des Akzents selten bleibt (docs/DESIGN.md, „Akzente in drei Stärken“).
  */
-export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { item: AttentionItem; onOpenTeam: (team: TeamId) => void; compact?: boolean; lead?: boolean }): React.JSX.Element {
+export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { item: AttentionItem; onOpenTeam: (team: TeamId, chatId?: string) => void; compact?: boolean; lead?: boolean }): React.JSX.Element {
   const [pending, setPending] = useState<string | null>(null)
   const [error, setError] = useState('')
   const today = new Date(item.at).toDateString() === new Date().toDateString()
   const act = (id: string): void => {
-    if (LOCAL.has(id)) return onOpenTeam(item.team)
+    if (LOCAL.has(id)) return onOpenTeam(item.team, item.chatId)
     setPending(id)
     setError('')
     window.bax.resolveAttention(item.id, id).then(
@@ -93,9 +93,15 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
             {a.label}
           </button>
         ))}
-        <button className="btn ghost" onClick={() => onOpenTeam(item.team)}>
-          <span className="dot" aria-hidden="true" style={{ background: teamColor(item.team) }} />
-          Zum {teamName(item.team)}-Chat
+        <button className="btn ghost" onClick={() => onOpenTeam(item.team, item.chatId)}>
+          {item.actions.some((a) => a.id.startsWith('team:')) ? (
+            'Zum Chat'
+          ) : (
+            <>
+              <span className="dot" aria-hidden="true" style={{ background: teamColor(item.team) }} />
+              Zum {teamName(item.team)}-Chat
+            </>
+          )}
         </button>
         <span className="grow" />
         <span className="muted mono">{today ? clock.format(new Date(item.at)) : time.format(new Date(item.at))}</span>
@@ -109,7 +115,7 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false }: { ite
   )
 }
 
-export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId) => void }): React.JSX.Element {
+export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId, chatId?: string) => void }): React.JSX.Element {
   const { items } = useAttention()
   const open = items?.filter((i) => !i.resolved) ?? []
   const done = items?.filter((i) => i.resolved).slice(0, 10) ?? []

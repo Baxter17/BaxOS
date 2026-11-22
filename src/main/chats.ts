@@ -192,7 +192,7 @@ export interface MovePlan {
 }
 
 /** Auftragstext ohne die angehängten Abschnitte für Karten und Skills. */
-export const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board|Verbindliche Skills für diese Aufgabe):/)[0]
+export const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board:|Verbindliche Skills für diese Aufgabe:|Bausteine der Marke \()/)[0]
 
 /**
  * „Anderes Team“ für einen Chat: task ist die jüngste Aufgabe des Chats, waiting das Eingereihte des Chats,

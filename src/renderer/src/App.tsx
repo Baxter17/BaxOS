@@ -8,7 +8,7 @@ import { ChatLampDot, ChatsScreen, useChats } from './Chats'
 import { TopBar } from './TopBar'
 import { ClaudeTab } from './ClaudeTab'
 import { Connections } from './Connections'
-import { Master } from './Master'
+import { Master, needsYou } from './Master'
 import { Images } from './Images'
 import { Memory } from './Memory'
 import { Motion } from './Motion'
@@ -54,6 +54,8 @@ export function App(): React.JSX.Element {
   const chatsRef = useRef<ChatView[] | null>(null)
   chatsRef.current = chats
   const itemsRef = useRef<AttentionItem[]>([])
+  /** Teams, bei denen etwas auf Thomas wartet (Rückfrage, Freigabe, Ergebnis). */
+  const [waiting, setWaiting] = useState<Set<string>>(new Set())
   const openConnections = useCallback((focus?: string) => {
     setConnFocus(focus ? { id: focus, at: Date.now() } : undefined)
     setScreen({ kind: 'connections' })
@@ -122,6 +124,8 @@ export function App(): React.JSX.Element {
       void window.bax.attention().then((items) => {
         itemsRef.current = items
         setOpen(items.filter((i) => !i.resolved).length)
+        // Die Frage „Welches Team?“ gehört noch keinem Team, sie steht nur beim Master.
+        setWaiting(new Set(needsYou(items).filter((i) => !i.actions.some((a) => a.id.startsWith('team:'))).map((i) => i.team)))
       }),
     []
   )
@@ -242,10 +246,16 @@ export function App(): React.JSX.Element {
                       <span className="dot lamp" style={{ background: `var(${t.colorVar})` }} />
                     </span>
                     <span className="grow ellipsis">{t.name}</span>
-                    {busy[t.id] && (
-                      <span className="nav-status" role="status">
-                        arbeitet
+                    {waiting.has(t.id) ? (
+                      <span className="nav-status wait" role="status">
+                        wartet<span className="sr-only"> auf dich</span>
                       </span>
+                    ) : (
+                      busy[t.id] && (
+                        <span className="nav-status" role="status">
+                          arbeitet
+                        </span>
+                      )
                     )}
                   </button>
                   {(list.length > 0 || archived) && !active && (
@@ -299,7 +309,7 @@ export function App(): React.JSX.Element {
         {screen.kind === 'memory' && <Memory />}
         {screen.kind === 'master' && <Master onOpenTeam={openFromMaster} />}
         {screen.kind === 'connections' && <Connections focus={connFocus} />}
-        {screen.kind === 'board' && <Board focus={boardFocus} />}
+        {screen.kind === 'board' && <Board focus={boardFocus} onOpenTeam={openTeam} />}
         {screen.kind === 'images' && <Images onOpenConnections={() => openConnections('bilder')} onOpenCard={openCard} onOpenTeam={openTeam} onSent={markBusy} />}
         {screen.kind === 'skills' && <SkillsScreen onOpenTeam={openTeam} />}
         {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} onOpenConnections={() => openConnections('motion')} />}

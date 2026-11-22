@@ -61,7 +61,7 @@ const withCommands = (text: string): React.ReactNode[] => {
   return out
 }
 /** Aufgabentext ohne die angehängten Abschnitte für Karten und Skills. */
-const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board|Verbindliche Skills für diese Aufgabe):/)[0]
+const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board:|Verbindliche Skills für diese Aufgabe:|Bausteine der Marke \()/)[0]
 
 /** Entwürfe je Chat, damit ein Wechsel nichts verliert. */
 const drafts = new Map<string, string>()
@@ -1107,6 +1107,31 @@ function DiffView({ title, diff, truncated, onClose, onOpenFile }: { title: stri
   )
 }
 
+const SEV: Record<string, string> = { wichtig: 'hoch', mittel: 'mittel', klein: 'niedrig' }
+
+/** Kritik im Verlauf: die Schwere jedes Punkts als Marke mit Wort, damit Wichtiges auffällt. */
+function CritiqueText({ text }: { text: string }): React.JSX.Element {
+  return (
+    <>
+      {text.split('\n').map((line, i) => {
+        const m = /^•\s*(wichtig|mittel|klein):\s*(.*)$/.exec(line)
+        return (
+          <span key={i}>
+            {i > 0 && '\n'}
+            {m ? (
+              <>
+                <span className={`sev ${SEV[m[1]]}`}>{m[1]}</span> {m[2]}
+              </>
+            ) : (
+              line
+            )}
+          </span>
+        )
+      })}
+    </>
+  )
+}
+
 /** Kurze Meldung im Verlauf. Technische Angaben (Stufe, Modell, Branch) stehen aufklappbar unter „Details“. */
 function NoteLine({ who, text, master }: { who: string; text: string; master: boolean }): React.JSX.Element {
   const { main, details } = splitDetails(text)
@@ -1116,7 +1141,7 @@ function NoteLine({ who, text, master }: { who: string; text: string; master: bo
       <span className="grow">
         {/* „Plan steht“ braucht kein zweites „Plan“ davor. */}
         {!main.toLowerCase().startsWith(who.toLowerCase()) && <strong>{who} </strong>}
-        {main}
+        {who === 'Kritik' ? <CritiqueText text={main} /> : main}
         {details.length > 0 && (
           <details className="tech">
             <summary>Details</summary>

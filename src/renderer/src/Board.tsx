@@ -269,7 +269,7 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
             >
               <input type="search" className="search" aria-label="Board durchsuchen" placeholder="Suchen" value={query} onChange={(e) => setQuery(e.target.value)} />
               <input className="grow" aria-label="Links oder Text hinzufügen" placeholder="https://x.com/… https://mobbin.com/…" value={draft} onChange={(e) => setDraft(e.target.value)} />
-              <InfoTip label="So kommt etwas ins Board" text="Bilder, Videos und 3D-Dateien ziehst du auf diese Fläche oder fügst sie überall mit Einfügen ein, auch mehrere Links auf einmal. Neues landet im Eingang." />
+              <InfoTip label="So kommt etwas ins Board" text="Bilder, Videos und 3D-Dateien ziehst du auf diese Fläche oder fügst sie überall mit Einfügen ein, auch mehrere Links auf einmal. Neues landet im Eingang. Im Eingang wählt ein Klick aus, Doppelklick oder Enter öffnet die große Ansicht." />
               <button className={view === 'sammlung' ? 'btn primary' : 'btn'} type="submit" disabled={!draft.trim() || adding}>
                 {adding ? 'Fügt hinzu' : 'Hinzufügen'}
               </button>

@@ -12,7 +12,7 @@ import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
 import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
 import { assetResponse } from './assetProtocol'
-import { noteBlocksUsed } from './blocks'
+import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
@@ -362,7 +362,7 @@ const cross = (): CrossDeps => ({
       .filter((t) => t.team === team)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 10)
-      .map((t) => t.text.split(/\n\n(?:Referenz-Karten im Board|Verbindliche Skills für diese Aufgabe):/)[0].slice(0, 300))
+      .map((t) => t.text.split(/\n\n(?:Referenz-Karten im Board:|Verbindliche Skills für diese Aufgabe:|Bausteine der Marke \()/)[0].slice(0, 300))
 })
 
 /** Verbindungen, die ein Team gerade hat, mit denselben Namen wie in der Leiste. */
@@ -967,7 +967,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     }
     // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
     const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
-    const task = taskText(text, cards, skills.list(team))
+    const task = taskText(text, cards, skills.list(team), blockBrief(board.blocks(), team))
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
     await pipeline.start(team, task, preset, { modell: options.model }, chatIdResolved)
