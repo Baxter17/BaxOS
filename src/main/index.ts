@@ -1931,22 +1931,52 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return wc.mainFrame.framesInSubtree.filter((f) => isArtifactFrameUrl(f.url))
   }
   /** Bild des Artifact-Rahmens, so wie er im Claude-Tab gezeichnet ist. Null, wenn er nicht sichtbar ist. */
-  const captureFrame = async (wcId: unknown, frame: Electron.WebFrameMain): Promise<Buffer | null> => {
+  // Lage eines Rahmens im Fenster: durch alle verschachtelten Rahmen nach oben, die Abstände zählen zusammen.
+  const rectIn = async (parent: Electron.WebFrameMain, child: Electron.WebFrameMain): Promise<{ x: number; y: number; w: number; h: number } | null> => {
+    const raw = String(await parent.executeJavaScript(`JSON.stringify([...document.querySelectorAll('iframe')].map((f) => { const r = f.getBoundingClientRect(); return { src: f.src, x: r.x, y: r.y, w: r.width, h: r.height } }))`))
+    const list = JSON.parse(raw) as { src: string; x: number; y: number; w: number; h: number }[]
+    const base = child.url.split(/[?#]/)[0]
+    const hit = list.find((r) => r.src === child.url) ?? list.find((r) => r.src.split(/[?#]/)[0] === base) ?? (list.length === 1 ? list[0] : undefined)
+    return hit ?? null
+  }
+  /** Bild dessen, was du im Claude-Tab siehst: erst nur der Artifact-Rahmen, sonst der ganze sichtbare Tab. */
+  const captureFrame = async (wcId: unknown, frame: Electron.WebFrameMain): Promise<{ png: Buffer; whole: boolean } | null> => {
     const wc = typeof wcId === 'number' ? webContents.fromId(wcId) : null
     if (!wc || wc.isDestroyed()) return null
     try {
-      const raw = String(await wc.mainFrame.executeJavaScript(`JSON.stringify({ vw: innerWidth, vh: innerHeight, list: [...document.querySelectorAll('iframe')].map((f) => { const r = f.getBoundingClientRect(); return { src: f.src, x: r.x, y: r.y, w: r.width, h: r.height } }) })`))
-      const v = JSON.parse(raw) as { vw: number; vh: number; list: { src: string; x: number; y: number; w: number; h: number }[] }
-      const base = frame.url.split(/[?#]/)[0]
-      const hit = v.list.find((r) => r.src === frame.url) ?? v.list.find((r) => r.src.split(/[?#]/)[0] === base) ?? (isArtifactFrameUrl(frame.url) && v.list.filter((r) => isArtifactFrameUrl(r.src)).length === 1 ? v.list.find((r) => isArtifactFrameUrl(r.src)) : undefined)
-      if (!hit) return null
-      const x = Math.max(0, Math.round(hit.x))
-      const y = Math.max(0, Math.round(hit.y))
-      const width = Math.min(Math.round(hit.x + hit.w), v.vw) - x
-      const height = Math.min(Math.round(hit.y + hit.h), v.vh) - y
-      if (width < 40 || height < 40) return null
-      const img = await wc.capturePage({ x, y, width, height })
-      return img.isEmpty() ? null : img.toPNG()
+      const vp = JSON.parse(String(await wc.mainFrame.executeJavaScript('JSON.stringify({ vw: innerWidth, vh: innerHeight })'))) as { vw: number; vh: number }
+      let x = 0
+      let y = 0
+      let w = 0
+      let h = 0
+      let ok = true
+      let cur: Electron.WebFrameMain = frame
+      while (cur.parent) {
+        const r = await rectIn(cur.parent, cur).catch(() => null)
+        if (!r) {
+          ok = false
+          break
+        }
+        if (cur === frame) {
+          w = r.w
+          h = r.h
+        }
+        x += r.x
+        y += r.y
+        cur = cur.parent
+      }
+      if (ok && w >= 40 && h >= 40) {
+        const cx = Math.max(0, Math.round(x))
+        const cy = Math.max(0, Math.round(y))
+        const cw = Math.min(Math.round(x + w), vp.vw) - cx
+        const ch = Math.min(Math.round(y + h), vp.vh) - cy
+        if (cw >= 40 && ch >= 40) {
+          const img = await wc.capturePage({ x: cx, y: cy, width: cw, height: ch })
+          if (!img.isEmpty()) return { png: img.toPNG(), whole: false }
+        }
+      }
+      const all = await wc.capturePage()
+      return all.isEmpty() ? null : { png: all.toPNG(), whole: true }
     } catch {
       return null
     }
@@ -1987,8 +2017,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const s = snaps[at].snap
     const title = s.title || 'Artifact'
     // Bild des Rahmens: zeigt das Artifact so, wie Claude es zeichnet. Das HTML-Abbild stimmt bei Apps mit eigenem Stil oft nicht.
-    const png = await captureFrame(wcId, snaps[at].frame)
-    const picture = png ? board.addFile(`${title}.png`, png, 'claude', { title, url: url.slice(0, 300), origin: 'claude', only: 'image' }) : null
+    const shot = await captureFrame(wcId, snaps[at].frame)
+    const picture = shot ? board.addFile(`${title}.png`, shot.png, 'claude', { title, url: url.slice(0, 300), origin: 'claude', only: 'image' }) : null
     const asset = picture && typeof picture !== 'string' ? picture.asset : undefined
     const page = standalonePage(s)
     const known = artifactLinks.get(key)
@@ -2009,12 +2039,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Mit Bild: das Element zeigt das Bild. Ohne Bild: das HTML-Abbild.
     const html = asset ? `<img src="bax-asset://a/${asset}" alt="${title.replace(/[<>&"]/g, '')}" style="display:block;width:100%;height:auto">` : s.html
     const css = asset ? '' : s.css
-    const r = existing ? cv.update(existing.id, { html, css, ...size, label: 'Von Claude neu geladen' }, 'du') : cv.add(cv.defaultPage().id, { name: title, html, css, ...size, note: `Aus Claude: ${from}` }, 'du')
+    // Ohne Bild kommt nichts ins Canvas: das HTML-Abbild sah kaputt aus und hilft niemandem.
+    const r = !asset ? 'Es gibt kein Bild vom Artifact.' : existing ? cv.update(existing.id, { html, css, ...size, label: 'Von Claude neu geladen' }, 'du') : cv.add(cv.defaultPage().id, { name: title, html, css, ...size, note: `Aus Claude: ${from}` }, 'du')
     if (typeof r !== 'string') elementId = r.id
     artifactLinks.set(key, { artifactId, ...(elementId ? { elementId } : {}), chatUrl: from, at: new Date().toISOString() })
     boardChanged()
     win?.webContents.send('canvas:changed')
-    const how = asset ? '' : ' Ohne Bild, nur als HTML-Abbild: Der Rahmen war nicht sichtbar.'
+    const how = !asset ? '' : shot?.whole ? ' Als Bild des ganzen sichtbaren Tabs, der Artifact-Rahmen allein war nicht zu finden.' : ''
     return (typeof r === 'string' ? `Im Board gespeichert. Im Canvas ging es nicht: ${r}` : known ? 'Neue Fassung im Board und im Canvas.' : 'Liegt jetzt im Board und im Canvas.') + how
   })
   ipcMain.handle('board:addChatRef', (_e, ref: unknown) => {
