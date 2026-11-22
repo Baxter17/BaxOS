@@ -16,7 +16,7 @@ import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { exportFigma, parseFigmaUrl } from './figma'
-import { ArtifactLinks, artifactKey, isArtifactFrameUrl, parseSnapshot, SNAPSHOT_JS, standalonePage } from './claudeArtifacts'
+import { ArtifactLinks, frameKeys, isArtifactFrameUrl, parseSnapshot, scopeOf, SNAPSHOT_JS, standalonePage } from './claudeArtifacts'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage } from './imports'
@@ -1928,57 +1928,61 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!wc || wc.isDestroyed() || !/^https:\/\/claude\.ai\//.test(wc.getURL())) return []
     return wc.mainFrame.framesInSubtree.filter((f) => isArtifactFrameUrl(f.url))
   }
-  ipcMain.handle('claude:artifacts', async (_e, wcId: unknown, chatUrlRaw: unknown) => {
-    const chat = typeof chatUrlRaw === 'string' ? chatIdFromUrl(chatUrlRaw) : null
-    if (!chat) return []
-    const out: { key: string; title: string; saved: boolean }[] = []
+  ipcMain.handle('claude:artifacts', async (_e, wcId: unknown, urlRaw: unknown) => {
+    const url = typeof urlRaw === 'string' ? urlRaw : ''
+    const scope = scopeOf(url, chatIdFromUrl(url))
+    if (!scope) return []
+    const snaps: { title: string }[] = []
     for (const f of artifactFrames(wcId)) {
       try {
         const s = parseSnapshot(await f.executeJavaScript(SNAPSHOT_JS))
-        if (!s) continue
-        const key = artifactKey(chat, s.title)
-        if (!out.some((x) => x.key === key)) out.push({ key, title: s.title || 'Artifact', saved: !!artifactLinks.get(key) })
+        if (s) snaps.push({ title: s.title })
       } catch {
         /* Rahmen noch im Aufbau */
       }
     }
-    return out
+    const keys = frameKeys(scope, snaps.map((x) => x.title))
+    return snaps.map((x, i) => ({ key: keys[i], title: x.title || 'Artifact', saved: !!artifactLinks.get(keys[i]) }))
   })
-  ipcMain.handle('claude:artifactSave', async (_e, wcId: unknown, chatUrlRaw: unknown, key: unknown) => {
-    const chat = typeof chatUrlRaw === 'string' ? chatIdFromUrl(chatUrlRaw) : null
-    if (!chat || typeof key !== 'string') return 'Öffne einen Chat mit dem Artifact.'
-    for (const f of artifactFrames(wcId)) {
-      let s
+  ipcMain.handle('claude:artifactSave', async (_e, wcId: unknown, urlRaw: unknown, key: unknown) => {
+    const url = typeof urlRaw === 'string' ? urlRaw : ''
+    const scope = scopeOf(url, chatIdFromUrl(url))
+    if (!scope || typeof key !== 'string') return 'Öffne einen Chat oder ein Design mit dem Artifact.'
+    const frames = artifactFrames(wcId)
+    const snaps: { snap: NonNullable<ReturnType<typeof parseSnapshot>> }[] = []
+    for (const f of frames) {
       try {
-        s = parseSnapshot(await f.executeJavaScript(SNAPSHOT_JS))
+        const snap = parseSnapshot(await f.executeJavaScript(SNAPSHOT_JS))
+        if (snap) snaps.push({ snap })
       } catch {
-        continue
+        /* Rahmen noch im Aufbau */
       }
-      if (!s || artifactKey(chat, s.title) !== key) continue
-      const title = s.title || 'Artifact'
-      const page = standalonePage(s)
-      const known = artifactLinks.get(key)
-      let artifactId = known?.artifactId
-      if (artifactId && board.addVersion(artifactId, page)) {
-        /* neue Fassung im Board */
-      } else {
-        const saved = board.saveArtifact(title, 'html', page)
-        board.update(saved.card.id, { note: `Aus dem Claude-Chat: ${chatUrl(chat)}`, tags: ['claude'] })
-        artifactId = saved.artifact.id
-      }
-      // Canvas: neues Element oder neue Fassung des bekannten Elements. Alte Fassungen bleiben im Verlauf des Elements.
-      const cv = canvasHub.canvas
-      let elementId = known?.elementId
-      const size = { w: Math.max(240, Math.min(s.w || 800, 1200)), h: Math.max(160, Math.min(s.h || 600, 2000)) }
-      const existing = elementId ? cv.get(elementId) : null
-      const r = existing ? cv.update(existing.id, { html: s.html, css: s.css, ...size, label: 'Von Claude neu geladen' }, 'du') : cv.add(cv.defaultPage().id, { name: title, html: s.html, css: s.css, ...size, note: `Aus dem Claude-Chat: ${chatUrl(chat)}` }, 'du')
-      if (typeof r !== 'string') elementId = r.id
-      artifactLinks.set(key, { artifactId, ...(elementId ? { elementId } : {}), chatUrl: chatUrl(chat), at: new Date().toISOString() })
-      boardChanged()
-      win?.webContents.send('canvas:changed')
-      return typeof r === 'string' ? `Im Board gespeichert. Im Canvas ging es nicht: ${r}` : known ? 'Neue Fassung im Board und im Canvas.' : 'Liegt jetzt im Board und im Canvas.'
     }
-    return 'Das Artifact ist nicht mehr offen. Öffne es im Chat und versuch es noch einmal.'
+    const keys = frameKeys(scope, snaps.map((x) => x.snap.title))
+    const at = keys.indexOf(key)
+    if (at < 0) return 'Das Artifact ist nicht mehr offen. Öffne es noch einmal und versuch es erneut.'
+    const s = snaps[at].snap
+    const title = s.title || 'Artifact'
+    const page = standalonePage(s)
+    const known = artifactLinks.get(key)
+    const from = url.slice(0, 300)
+    let artifactId = known?.artifactId
+    if (!(artifactId && board.addVersion(artifactId, page))) {
+      const saved = board.saveArtifact(title, 'html', page)
+      board.update(saved.card.id, { note: `Aus Claude: ${from}`, tags: ['claude'] })
+      artifactId = saved.artifact.id
+    }
+    // Canvas: neues Element oder neue Fassung des bekannten Elements. Alte Fassungen bleiben im Verlauf des Elements.
+    const cv = canvasHub.canvas
+    let elementId = known?.elementId
+    const size = { w: Math.max(240, Math.min(s.w || 800, 1200)), h: Math.max(160, Math.min(s.h || 600, 2000)) }
+    const existing = elementId ? cv.get(elementId) : null
+    const r = existing ? cv.update(existing.id, { html: s.html, css: s.css, ...size, label: 'Von Claude neu geladen' }, 'du') : cv.add(cv.defaultPage().id, { name: title, html: s.html, css: s.css, ...size, note: `Aus Claude: ${from}` }, 'du')
+    if (typeof r !== 'string') elementId = r.id
+    artifactLinks.set(key, { artifactId, ...(elementId ? { elementId } : {}), chatUrl: from, at: new Date().toISOString() })
+    boardChanged()
+    win?.webContents.send('canvas:changed')
+    return typeof r === 'string' ? `Im Board gespeichert. Im Canvas ging es nicht: ${r}` : known ? 'Neue Fassung im Board und im Canvas.' : 'Liegt jetzt im Board und im Canvas.'
   })
   ipcMain.handle('board:addChatRef', (_e, ref: unknown) => {
     const r = ref as { url?: unknown; title?: unknown; text?: unknown; color?: unknown } | null

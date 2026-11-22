@@ -47,6 +47,34 @@ export function parseSnapshot(raw: unknown): Snapshot | null {
 /** Schlüssel eines Artifacts: der Chat und sein Titel. Gleicher Schlüssel heißt: neue Fassung statt neuer Karte. */
 export const artifactKey = (chatId: string, title: string): string => `${chatId}:${title.trim().toLowerCase().slice(0, 80) || 'artifact'}`
 
+/**
+ * Bereich, zu dem Artifacts gehören: der Chat, sonst jede andere Seite von claude.ai (zum Beispiel ein Design) über ihren Pfad.
+ * Die Startseite und die Anmeldung gehören zu keinem Bereich.
+ */
+export function scopeOf(url: string, chatId: string | null): string | null {
+  if (chatId) return chatId
+  try {
+    const u = new URL(url)
+    if (u.hostname !== 'claude.ai') return null
+    const path = u.pathname.replace(/\/+$/, '')
+    if (!path || /^\/(login|logout|magic-link|onboarding)/.test(path)) return null
+    return `seite${path.replace(/[^A-Za-z0-9]+/g, '-').slice(0, 80)}`
+  } catch {
+    return null
+  }
+}
+
+/** Schlüssel je Rahmen: gleiche Titel auf einer Seite (viele Bildschirme eines Designs) bekommen eine Nummer. */
+export function frameKeys(scope: string, titles: string[]): string[] {
+  const seen = new Map<string, number>()
+  return titles.map((t) => {
+    const base = artifactKey(scope, t)
+    const n = seen.get(base) ?? 0
+    seen.set(base, n + 1)
+    return n ? `${base}#${n}` : base
+  })
+}
+
 /** Eigenständige Seite für das Board, damit das Artifact dort allein lesbar ist. */
 export const standalonePage = (s: Snapshot): string =>
   `<!doctype html>\n<html><head><meta charset="utf-8"><title>${s.title.replace(/[<>&]/g, '')}</title><style>${s.css.replace(/<\/style/gi, '')}</style></head><body>${s.html}</body></html>`

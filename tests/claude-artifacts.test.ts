@@ -34,3 +34,20 @@ describe('Claude-Artifacts', () => {
     expect(new ArtifactLinks(dir).get('fremd')).toBeUndefined()
   })
 })
+
+import { frameKeys, scopeOf } from '../src/main/claudeArtifacts'
+
+describe('Bereich einer Claude-Seite', () => {
+  it('nimmt den Chat, sonst den Pfad, nie Startseite oder Anmeldung', () => {
+    expect(scopeOf('https://claude.ai/chat/x', 'chat-1')).toBe('chat-1')
+    expect(scopeOf('https://claude.ai/design/abc-123', null)).toBe('seite-design-abc-123')
+    expect(scopeOf('https://claude.ai/', null)).toBeNull()
+    expect(scopeOf('https://claude.ai/login', null)).toBeNull()
+    expect(scopeOf('https://example.com/design/x', null)).toBeNull()
+  })
+  it('nummeriert gleiche Titel, damit jeder Bildschirm eines Designs einen eigenen Schlüssel hat', () => {
+    const k = frameKeys('s', ['Start', 'Start', 'Login', ''])
+    expect(new Set(k).size).toBe(4)
+    expect(k[0]).toBe(frameKeys('s', ['Start'])[0])
+  })
+})

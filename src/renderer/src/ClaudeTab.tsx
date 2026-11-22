@@ -25,7 +25,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
   const [skipped, setSkipped] = useState<string[]>([])
   const [saving, setSaving] = useState('')
   useEffect(() => {
-    if (hidden || !chatId || page !== 'bereit') return void setFound([])
+    if (hidden || page !== 'bereit' || !url.startsWith('https://claude.ai/')) return void setFound([])
     let stop = false
     const look = (): void => {
       const w = view.current
@@ -38,7 +38,17 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
       stop = true
       clearInterval(t)
     }
-  }, [hidden, chatId, page, url])
+  }, [hidden, page, url])
+  const saveAll = async (): Promise<void> => {
+    const w = view.current
+    if (!w) return
+    const todo = found.filter((a) => !a.saved)
+    setSaving('alle')
+    for (const a of todo) await window.bax.claudeArtifactSave(w.getWebContentsId(), url, a.key)
+    setSaving('')
+    setHint(`${todo.length} Artifacts liegen im Board und im Canvas.`)
+    setFound((l) => l.map((a) => ({ ...a, saved: true })))
+  }
   const saveArtifact = async (key: string): Promise<void> => {
     const w = view.current
     if (!w) return
@@ -192,11 +202,16 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
           {offer ? (
             <>
               <span className="statusline-text">
-                Artifact „{offer.title || 'ohne Titel'}“ erkannt. Als Referenz ins Board und ins Canvas speichern?
+                Artifact „{offer.title || 'ohne Titel'}“ erkannt{found.length > 1 ? ` (${found.length} auf dieser Seite)` : ''}. Als Referenz ins Board und ins Canvas speichern?
               </span>
               <button className="btn primary" disabled={!!saving} onClick={() => void saveArtifact(offer.key)}>
                 Speichern
               </button>
+              {found.filter((a) => !a.saved).length > 1 && (
+                <button className="btn" disabled={!!saving} onClick={() => void saveAll()}>
+                  Alle {found.filter((a) => !a.saved).length} speichern
+                </button>
+              )}
               <button className="btn ghost" onClick={() => setSkipped((s) => [...s, offer.key])}>
                 Nicht jetzt
               </button>
