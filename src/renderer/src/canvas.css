@@ -91,7 +91,8 @@
 .cv-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok); }
 .cv-offlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .cv-offhead { color: var(--warn); }
-.cv-offlist li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-12); }
+.cv-offlist li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); font-size: var(--text-12); }
+.cv-offlist .code { min-width: 0; overflow-wrap: anywhere; word-break: normal; }
 .cv-link { color: var(--text); text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 3px; padding: 0; text-align: left; }
 .cv-link:hover { text-decoration-color: var(--text); }
 .cv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }

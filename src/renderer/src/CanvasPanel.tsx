@@ -147,7 +147,9 @@ export function CanvasPanel(p: Props): React.JSX.Element {
     void window.bax.canvasTeamDiff(full.id, diffTeam).then(setDiff)
   }, [full, diffTeam])
 
-  const off = useMemo(() => (v ? offSystem(v.html, v.css, tokens) : []), [v, tokens])
+  // Aus Claude übernommene Entwürfe haben ihr eigenes Design: ein Abgleich mit deinem System passt dort nicht.
+  const foreign = (full?.note ?? '').startsWith('Aus Claude:')
+  const off = useMemo(() => (v && !foreign ? offSystem(v.html, v.css, tokens) : []), [v, tokens, foreign])
   const used = useMemo(() => (v ? usedTokens(v.html, v.css, tokens) : []), [v, tokens])
   const fonts = useMemo(() => (v ? usedFonts(v.html, v.css, tokens) : []), [v, tokens])
 
@@ -417,7 +419,9 @@ export function CanvasPanel(p: Props): React.JSX.Element {
           <dd>{fonts.length ? fonts.join(', ') : <span className="muted">Systemschrift</span>}</dd>
           <dt>Außerhalb</dt>
           <dd>
-            {!system ? (
+            {foreign ? (
+              <span className="muted">aus Claude übernommen, hat ein eigenes Design und wird nicht geprüft</span>
+            ) : !system ? (
               <span className="muted">ohne Design-System nicht geprüft</span>
             ) : off.length === 0 ? (
               <span className="cv-ok">

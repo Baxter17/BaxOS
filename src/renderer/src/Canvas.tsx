@@ -278,7 +278,7 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
           selected: selected.includes(e.id),
           ariaLabel: `${e.name}, ${STATE_LABEL[e.state]}`,
           style: { width: e.version.w, height: e.version.h + HEAD },
-          data: { el: e, vars: tokenCss(tokens), off: offSystem(e.version.html, e.version.css, tokens).length, mode, interactive: entered === e.id, sel: pick?.id === e.id ? pick.path : null, onPick, onPoint, onResize, onOpen, onEnter, onLeave, onBlocked }
+          data: { el: e, vars: tokenCss(tokens), off: e.note.startsWith('Aus Claude:') ? 0 : offSystem(e.version.html, e.version.css, tokens).length, mode, interactive: entered === e.id, sel: pick?.id === e.id ? pick.path : null, onPick, onPoint, onResize, onOpen, onEnter, onLeave, onBlocked }
         }
       })
     )
