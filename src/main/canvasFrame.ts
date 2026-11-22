@@ -96,7 +96,11 @@ const FRAME_SCRIPT = `(() => {
     send({ type: 'bx-pick', path: pathOf(el), info: info(el) })
   }, true)
   document.addEventListener('submit', (e) => e.preventDefault(), true)
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') send({ type: 'bx-escape' }) })
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') send({ type: 'bx-escape' })
+    const k = e.key.toLowerCase()
+    if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y')) { e.preventDefault(); send({ type: 'bx-undo', redo: k === 'y' || e.shiftKey }) }
+  })
   send({ type: 'bx-ready' })
 })()`
 

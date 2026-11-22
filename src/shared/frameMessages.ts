@@ -17,6 +17,7 @@ export type FrameMessage =
   | { type: 'bx-point'; x: number; y: number }
   | { type: 'bx-csp'; count: number; directive: string }
   | { type: 'bx-escape' }
+  | { type: 'bx-undo'; redo: boolean }
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const STYLE_KEYS = ['color', 'background-color', 'border-radius', 'padding', 'font-size', 'font-weight', 'font-family']
@@ -29,6 +30,8 @@ export function parseFrameMessage(data: unknown): FrameMessage | null {
     case 'bx-ready':
     case 'bx-escape':
       return { type: m.type }
+    case 'bx-undo':
+      return { type: 'bx-undo', redo: m.redo === true }
     case 'bx-rendered':
       return num(m.w) && num(m.h) ? { type: 'bx-rendered', w: m.w, h: m.h } : null
     case 'bx-point':

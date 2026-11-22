@@ -27,6 +27,8 @@ interface Step {
   before: Snap
   after: Snap
   label: string
+  /** Eingefügtes Element: Rückgängig entfernt es wieder. */
+  created?: boolean
 }
 
 export interface Pick {
@@ -48,6 +50,7 @@ type NodeData = {
   onOpen: (id: string) => void
   onEnter: (id: string) => void
   onLeave: () => void
+  onUndo: (redo: boolean) => void
   onBlocked: (count: number) => void
 }
 
@@ -91,6 +94,7 @@ function ElementNode({ data, selected }: NodeProps<Node<NodeData>>): React.JSX.E
           onPoint={(x, y) => data.onPoint(e.id, x, y)}
           onBlocked={data.onBlocked}
           onEscape={data.onLeave}
+          onUndo={data.onUndo}
         />
         {!live && <div className="cv-cover cv-drag" aria-hidden="true" onDoubleClick={() => data.onEnter(e.id)} />}
         {e.pins.map((p, i) =>
@@ -227,12 +231,76 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
   const step = async (from: React.MutableRefObject<Step[]>, to: React.MutableRefObject<Step[]>, back: boolean): Promise<void> => {
     const s = from.current.pop()
     if (!s) return
+    if (s.created) {
+      if (back) {
+        await window.bax.canvasRemove(s.id)
+        setSelected([])
+        setHint(`Rückgängig: ${s.label}`)
+      }
+      bump((n) => n + 1)
+      return
+    }
     const target = back ? s.before : s.after
     await window.bax.canvasUpdate(s.id, { ...target, label: back ? 'Rückgängig' : 'Wiederholt' })
     to.current.push(s)
     bump((n) => n + 1)
     setHint(`${back ? 'Rückgängig' : 'Wiederholt'}: ${s.label}`)
   }
+
+  // Tastenkürzel wie in Figma: Strg+Z, Strg+Y / Strg+Umschalt+Z, Strg+C, Strg+X, Strg+V, Strg+D. In Eingabefeldern bleibt es beim normalen Verhalten.
+  const clip = useRef<string[]>([])
+  const keys = useRef<(e: KeyboardEvent) => void>(() => undefined)
+  keys.current = (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey || showSystem) return
+    const t = e.target as HTMLElement | null
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+    const k = e.key.toLowerCase()
+    const paste = async (ids: string[]): Promise<void> => {
+      const made: string[] = []
+      for (const id of ids) {
+        const src = await window.bax.canvasElement(id)
+        if (!src || !pageId) continue
+        const v = src.versions[src.versions.length - 1]
+        const r = await window.bax.canvasAdd(pageId, { name: `${src.name.replace(/ · Kopie$/, '')} · Kopie`.slice(0, 80), html: v.html, css: v.css, w: v.w, h: v.h, x: src.x + 48, y: src.y + 48 })
+        if (typeof r === 'string') setHint(r)
+        else {
+          made.push(r.id)
+          undo.current.push({ id: r.id, before: { html: '', css: '', w: 0, h: 0 }, after: { html: '', css: '', w: 0, h: 0 }, label: 'Element eingefügt', created: true })
+          undo.current = undo.current.slice(-50)
+          redo.current = []
+        }
+      }
+      if (made.length) {
+        setSelected(made)
+        bump((n) => n + 1)
+      }
+    }
+    if (k === 'z' && !e.shiftKey) {
+      e.preventDefault()
+      void step(undo, redo, true)
+    } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+      e.preventDefault()
+      void step(redo, undo, false)
+    } else if (k === 'c' && selected.length) {
+      e.preventDefault()
+      clip.current = [...selected]
+      setHint(`${selected.length === 1 ? 'Element' : `${selected.length} Elemente`} kopiert. Strg+V fügt ein.`)
+    } else if (k === 'v' && clip.current.length) {
+      e.preventDefault()
+      void paste(clip.current)
+    } else if (k === 'd' && selected.length) {
+      e.preventDefault()
+      void paste(selected)
+    } else if (k === 'a') {
+      e.preventDefault()
+      setSelected(onPage.map((x) => x.id))
+    }
+  }
+  useEffect(() => {
+    const h = (e: KeyboardEvent): void => keys.current(e)
+    window.addEventListener('keydown', h)
+    return () => window.removeEventListener('keydown', h)
+  }, [])
 
   const onPick = useCallback((id: string, path: number[] | null, info?: PickInfo, silent?: boolean) => {
     if (!path) return silent ? undefined : setPick(null)
@@ -262,6 +330,9 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
     setPick(null)
     setPoint(null)
   }, [])
+  const doUndo = useRef<(again: boolean) => void>(() => undefined)
+  doUndo.current = (again) => void (again ? step(redo, undo, false) : step(undo, redo, true))
+  const onUndo = useCallback((again: boolean) => doUndo.current(again), [])
   const onBlocked = useCallback((n: number) => setBlocked((b) => Math.max(b, n)), [])
 
   // Knoten aus dem Stand bauen; Lage und Auswahl bleiben beim Ziehen lokal.
@@ -278,11 +349,11 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
           selected: selected.includes(e.id),
           ariaLabel: `${e.name}, ${STATE_LABEL[e.state]}`,
           style: { width: e.version.w, height: e.version.h + HEAD },
-          data: { el: e, vars: tokenCss(tokens), off: e.note.startsWith('Aus Claude:') ? 0 : offSystem(e.version.html, e.version.css, tokens).length, mode, interactive: entered === e.id, sel: pick?.id === e.id ? pick.path : null, onPick, onPoint, onResize, onOpen, onEnter, onLeave, onBlocked }
+          data: { el: e, vars: tokenCss(tokens), off: e.note.startsWith('Aus Claude:') ? 0 : offSystem(e.version.html, e.version.css, tokens).length, mode, interactive: entered === e.id, sel: pick?.id === e.id ? pick.path : null, onPick, onPoint, onResize, onOpen, onEnter, onLeave, onUndo, onBlocked }
         }
       })
     )
-  }, [onPage, systemOf, selected, mode, pick, entered, onPick, onPoint, onResize, onOpen, onEnter, onLeave, onBlocked])
+  }, [onPage, systemOf, selected, mode, pick, entered, onPick, onPoint, onResize, onOpen, onEnter, onLeave, onUndo, onBlocked])
 
   const moved = useRef(new Map<string, { x: number; y: number }>())
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)

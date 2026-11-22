@@ -22,6 +22,7 @@ export interface FrameProps {
   onPick?: (path: number[] | null, info?: PickInfo, silent?: boolean) => void
   onPoint?: (x: number, y: number) => void
   onEscape?: () => void
+  onUndo?: (again: boolean) => void
   onBlocked?: (count: number, directive: string) => void
 }
 
@@ -42,6 +43,7 @@ export function ElementFrame(p: FrameProps): React.JSX.Element {
       else if (m.type === 'bx-pick') cb.current.onPick?.(m.path, m.info, m.silent)
       else if (m.type === 'bx-point') cb.current.onPoint?.(m.x, m.y)
       else if (m.type === 'bx-escape') cb.current.onEscape?.()
+      else if (m.type === 'bx-undo') cb.current.onUndo?.(m.redo)
       else if (m.type === 'bx-csp') cb.current.onBlocked?.(m.count, m.directive)
     }
     window.addEventListener('message', onMsg)
