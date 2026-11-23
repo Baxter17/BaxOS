@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, ExternalLink, FolderInput, FolderOpen, Layers, Maximize2, Plus, Search, Sparkles, X } from 'lucide-react'
 import { CATEGORIES, TEAMS, type ArtifactView, type Block, type Card, type Category, type TeamId } from '../../shared/types'
 import { BLOCK_LABEL, MAIN_ORIGINS, linksIn, originLabel } from '../../shared/boardShared'
@@ -16,6 +16,7 @@ import { LinkVideoButton, ScreenRecordButton, WatchPanel } from './Watch'
 import { isVideoLink } from '../../shared/watch'
 import { CloudNote } from './Cloud' // Cloud-Eingang
 import './board.css'
+import { prefillChat } from './Chat'
 
 /*
  * Referenz-Board (0.29, freigegebener Entwurf „Sammlung“ und „Karte geöffnet“): Kopf mit Zahlen und Bereichs-Leiste,
@@ -38,11 +39,14 @@ const isEditable = (t: EventTarget | null): boolean => t instanceof HTMLElement 
 const STYLE_TASK =
   'Leite aus den angehängten Referenz-Karten einen Baustein der Art Stil für unsere Marke ab: Bildsprache, Farben (mit Hex-Werten, wenn erkennbar), Schrift, Komposition und was wir vermeiden. Sieh dir jede Karte mit board_get an. Lege das Ergebnis mit baustein_vorschlag als Entwurf ab (art stil, karten = die angehängten Karten) und nenne in der Antwort Name und Kernaussage.'
 const giveTask = (c: Card): string =>
-  `Thomas gibt dir die Referenz-Karte „${c.title}“ (Karte ${c.id}). Sieh sie dir mit board_get an und sag kurz, was du davon für deine Arbeit übernimmst.${c.note.trim() ? ` Seine Notiz dazu: ${c.note.trim()}` : ''}`
+  `Sieh dir die Referenz-Karte „${c.title || 'ohne Titel'}“ an und sag kurz, was du davon für deine Arbeit übernimmst.${c.note.trim() ? ` Meine Notiz dazu: ${c.note.trim()}` : ''}`
 const n = (k: number, one: string, many: string): string => (k === 1 ? `1 ${one}` : `${k} ${many}`)
 const VIEW_LABEL: Record<View, string> = { sammlung: 'Sammlung', eingang: 'Eingang', bausteine: 'Bausteine', canvas: 'Canvas', dreid: '3D' }
 
 /** focus: Karte, die beim Öffnen des Boards direkt im Tab erscheinen soll (aus Palette oder Übersicht). */
+/** Wo die zuletzt geöffnete Karte im Raster lag: Ausgangspunkt der Öffnen-Bewegung. */
+let openOrigin: DOMRect | null = null
+
 export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number }; onOpenTeam?: (team: TeamId, chatId?: string) => void }): React.JSX.Element {
   const [all, setAll] = useState<Card[] | null>(null)
   const [blocks, setBlocks] = useState<Block[]>([])
@@ -74,6 +78,8 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
     void window.bax.blocks().then(setBlocks)
   }, [])
   const open = useCallback((id: string) => {
+    // Übergang: die geöffnete Karte wächst aus der angeklickten Kachel heraus (Detail, useLayoutEffect).
+    openOrigin = (document.activeElement as HTMLElement | null)?.closest('.bo-card, .bo-inbox-card')?.getBoundingClientRect() ?? null
     setBig(null)
     setTabs((t) => (t.includes(id) ? t : [...t, id]))
     setActive(id)
@@ -242,8 +248,9 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
       team: 'design'
     })
   }
+  // „Einem Team geben“: öffnet den Chat des Teams mit vorausgefülltem Auftrag und angehängter Karte, ohne zu senden.
   const give = async (c: Card, team: TeamId): Promise<void> => {
-    await window.bax.send(team, giveTask(c), { cards: [c.id] })
+    prefillChat(team, giveTask(c), [c])
     onOpenTeam?.(team)
   }
   const bigIndex = big ? visible.findIndex((c) => c.id === big) : -1
@@ -899,6 +906,22 @@ function Detail({
   const videoRef = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const stripRef = useRef<HTMLDivElement>(null)
+  // Öffnen: aus der Kachel heraus skalieren (Ursprung = Mitte der Kachel), sonst nur einblenden. Bei „weniger
+  // Bewegung“ schaltet ui2.css die Animation ab.
+  useLayoutEffect(() => {
+    const el = root.current
+    if (!el) return
+    const from = openOrigin
+    openOrigin = null
+    const box = el.getBoundingClientRect()
+    el.style.transformOrigin = from ? `${from.left + from.width / 2 - box.left}px ${from.top + from.height / 2 - box.top}px` : 'center top'
+    el.classList.add(from ? 'opening' : 'fading')
+    const done = (e: AnimationEvent): void => {
+      if (e.target === el) el.classList.remove('opening', 'fading')
+    }
+    el.addEventListener('animationend', done)
+    return () => el.removeEventListener('animationend', done)
+  }, [])
   // Nach dem Öffnen per Klick liegt der Fokus nirgends: auf die Karte setzen, damit Pfeiltasten und Esc wirken.
   useEffect(() => {
     if (!document.activeElement || document.activeElement === document.body) root.current?.focus({ preventScroll: true })
@@ -1038,7 +1061,7 @@ function Detail({
         <div className="bo-side-actions">
           {canRebuild && <RebuildButton card={card} label="Auf dem Canvas weiterbauen" className="bo-btn-main wide" icon={<Plus size={16} strokeWidth={2} aria-hidden="true" />} />}
           <div className="bo-side-pair">
-            <MenuButton text="Einem Team geben" label="Einem Team geben" className="bo-btn" items={TEAMS.map((t) => ({ id: t.id, label: t.name }))} onSelect={(t) => onGive(t as TeamId)} tip="Das Team bekommt die Karte und sagt, was es davon übernimmt." />
+            <MenuButton text="Einem Team geben" label="Einem Team geben" className="bo-btn" items={TEAMS.map((t) => ({ id: t.id, label: t.name }))} onSelect={(t) => onGive(t as TeamId)} tip="Öffnet den Chat des Teams mit einem vorausgefüllten Auftrag zu dieser Karte. Gesendet wird erst, wenn du willst." />
             <button type="button" className="bo-btn" onClick={onBlock}>
               Als Baustein
             </button>

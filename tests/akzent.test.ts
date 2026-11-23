@@ -128,6 +128,82 @@ describe('Referenz-Board (0.29): Tokens und Kontraste', () => {
   })
 })
 
+describe('App-weit (0.30): Board-Optik in allen Bereichen', () => {
+  const c = (n: string): RGBA => parse(token(n))
+  const bg = c('bg')
+  const nav = c('bg-nav')
+  const navActive = over(c('nav-active'), nav)
+  const navHover = over(c('nav-hover'), nav)
+  const field = over(c('bo-field'), bg)
+  const raisedField = over(c('bo-raised'), field)
+
+  it('Grund und Karte entsprechen dem Board, die Schrift ist Inter', () => {
+    expect(token('bg')).toBe(token('bo-bg'))
+    // --surface liegt so nah an der gläsernen Board-Karte, dass beide gleich wirken (Leuchtdichte ±25 %).
+    const glass = lum(over(c('bo-card'), bg))
+    expect(Math.abs(lum(c('surface')) - glass) / glass).toBeLessThan(0.25)
+    expect(token('font')).toMatch(/^'Inter Variable'/)
+  })
+
+  it('Seitenleiste: Text, Abschnittstitel und gewählte Zeile halten 4,5:1', () => {
+    for (const base of [nav, navActive, navHover]) for (const fg of ['text', 'text-soft', 'text-muted', 'bo-meta']) expect(ratio(c(fg), base), fg).toBeGreaterThanOrEqual(4.5)
+    // Zähler in der Leiste: Akzentschrift auf ihrem Schimmer
+    for (const base of [nav, navActive]) expect(ratio(c('accent-text'), over(c('accent-soft'), base))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('Knöpfe: Schrift auf Feld und Feld beim Überfahren hält 4,5:1, Hauptknopf hell auf Weinrot', () => {
+    for (const base of [field, raisedField, over(c('bo-field'), c('surface')), over(c('bo-raised'), over(c('bo-field'), c('surface')))])
+      for (const fg of ['text', 'text-soft', 'text-muted']) expect(ratio(c(fg), base), fg).toBeGreaterThanOrEqual(4.5)
+    for (const fill of ['accent-grad-from', 'accent-grad-to']) expect(ratio(c('on-accent'), c(fill))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('Master-Abzeichen: „N warten“ in Akzentschrift auf dem Weinrot-Schimmer, ruhig in weicher Schrift', () => {
+    const calm = over(c('bo-card'), bg)
+    const waiting = over(c('bo-pill-on'), bg)
+    expect(ratio(c('text-soft'), calm)).toBeGreaterThanOrEqual(4.5)
+    expect(ratio(c('accent-text'), waiting)).toBeGreaterThanOrEqual(4.5)
+    expect(ratio(c('text'), waiting)).toBeGreaterThanOrEqual(4.5)
+    // Figur auf dem Abzeichen: Symbol, 3:1 genügt
+    for (const fill of ['accent-grad-from', 'accent-grad-to']) expect(ratio(c('on-accent'), c(fill))).toBeGreaterThanOrEqual(3)
+  })
+
+  it('Hervorgehobene Karten (Wartet auf dich, Vorschläge): Text auf Schimmer über der Karte hält 4,5:1', () => {
+    const lit = over(c('accent-soft'), c('surface'))
+    for (const fg of ['text', 'text-soft', 'text-muted', 'accent-text']) expect(ratio(c(fg), lit), fg).toBeGreaterThanOrEqual(4.5)
+    const litBtn = over(c('btn-on-shimmer'), lit)
+    for (const fg of ['text', 'text-soft']) expect(ratio(c(fg), litBtn), fg).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('Eigene Nachricht im Chat und schlanke Leiste: Text hält 4,5:1', () => {
+    const mine = over(c('bo-raised'), bg)
+    for (const fg of ['text', 'text-soft', 'text-muted']) expect(ratio(c(fg), mine), fg).toBeGreaterThanOrEqual(4.5)
+    expect(ratio(c('accent-text'), over(c('accent-soft'), c('surface')))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('Übergänge bleiben kurz (150 bis 220 ms) und gleiten nur leicht', () => {
+    for (const n of ['view-in', 'open-in']) {
+      const ms = Number(token(n).replace('ms', ''))
+      expect(ms).toBeGreaterThanOrEqual(150)
+      expect(ms).toBeLessThanOrEqual(220)
+    }
+    expect(Number(token('view-shift').replace('px', ''))).toBeLessThanOrEqual(8)
+  })
+})
+
+describe('Übergänge respektieren „weniger Bewegung“', () => {
+  const ui2 = readFileSync(join(__dirname, '..', 'src', 'renderer', 'src', 'ui2.css'), 'utf8')
+  it('ui2.css schaltet Animationen und Übergänge bei prefers-reduced-motion ab', () => {
+    const block = ui2.slice(ui2.indexOf('@media (prefers-reduced-motion: reduce)'))
+    expect(block).toMatch(/animation-duration:\s*0\.01ms !important/)
+    expect(block).toMatch(/transition-duration:\s*0\.01ms !important/)
+  })
+  it('ui2.css nutzt für Farben nur Tokens', () => {
+    const body = ui2.replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(body).not.toMatch(/#[0-9a-f]{3,8}\b/i)
+    expect(body).not.toMatch(/rgba?\(/i)
+  })
+})
+
 describe('Was leuchtet', () => {
   const t = (status: Parameters<typeof isRunning>[0]['status'], extra: object = {}) => ({ status, ...extra })
 

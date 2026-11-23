@@ -14,13 +14,6 @@
 .nav-head { font-size: var(--text-12); font-weight: var(--weight-strong); letter-spacing: 0.02em; color: var(--text-muted); }
 .brand-mark { background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom)); border-color: transparent; color: var(--on-accent); font-weight: var(--weight-strong); box-shadow: var(--accent-glow); border-radius: var(--radius-m); }
 .nav-pill { display: inline-flex; flex: none; }
-/* Auf der hellen aktiven Pille: dunkle Pille mit dunkler Schrift, Symbol und Lampe in der Kontrastfarbe der Pille */
-.nav-item[aria-current='page'] .state-pill { background: var(--on-light-fill); box-shadow: inset 0 0 0 1px var(--on-light-line); color: var(--on-light); }
-.nav-item[aria-current='page'] .state-pill svg { color: var(--on-light-soft); }
-.nav-item[aria-current='page'] .state-pill .pill-lamp { background: var(--on-light-soft); }
-.nav-item[aria-current='page'] .team-tile { box-shadow: 0 0 0 1px var(--on-light-line); }
-.usage { background: var(--surface-raised); border-color: var(--border); box-shadow: inset 0 1px 0 var(--edge-light); }
-.usage:hover { background: var(--surface-active); }
 
 /* ── Kopfleiste: dieselben Formen, Flächen mit Lichtkante ── */
 .top-chip { background: var(--surface); border-color: var(--border-strong); box-shadow: inset 0 1px 0 var(--edge-light); }

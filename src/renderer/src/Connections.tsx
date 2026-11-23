@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { ChevronDown, FileCog, FolderOpen, Plug, SlidersHorizontal, Smartphone, Users, Wrench, type LucideIcon } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
+import type { UpdateInfo } from '../../shared/updateTypes'
+import { checkNow } from './UpdateButton'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
 import { ImplementSettings } from './ImplementSettings'
@@ -9,39 +11,104 @@ import { CloudRow } from './Cloud' // Cloud-Eingang
 // REMOTE: Cloud-Server
 import { CloudServerRow } from './Remote'
 
-type GroupId = 'noetig' | 'empfohlen' | 'optional'
-const GROUP_LABEL: Record<GroupId, string> = { noetig: 'Nötig', empfohlen: 'Empfohlen', optional: 'Optional' }
+/**
+ * Einstellungen (0.30): eine Seite mit linker Unternavigation. Jede Zeile bleibt die bewährte Komponente von
+ * „Verbindungen“, nur die Ordnung ist neu. Sprünge von außen (focus) nennen entweder einen Bereich oder eine Zeile.
+ */
+export type SettingsSection = 'allgemein' | 'teams' | 'verbindungen' | 'handy' | 'erweitert'
+
+export const SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon; intro: string }[] = [
+  { id: 'allgemein', label: 'Allgemein', icon: SlidersHorizontal, intro: 'Wie BaxOS mit dir arbeitet: Freigaben, Diktat und Updates.' },
+  { id: 'teams', label: 'Teams und Modelle', icon: Users, intro: 'Welches Claude-Modell in den Teams plant, ausführt, prüft und kritisiert.' },
+  { id: 'verbindungen', label: 'Konten und Verbindungen', icon: Plug, intro: 'Anmeldungen und Dienste, mit denen die Teams arbeiten.' },
+  { id: 'handy', label: 'Handy und Cloud', icon: Smartphone, intro: 'BaxOS von unterwegs erreichen und Aufgaben auf deinem Server laufen lassen.' },
+  { id: 'erweitert', label: 'Erweitert', icon: Wrench, intro: 'Browser, weitere Dienste und die Dateien von BaxOS.' }
+]
+
+/** Bereich jeder bekannten Zeile. Alles andere (weitere Dienste) steht unter „Erweitert“. */
+const ROW_SECTION: Record<string, SettingsSection> = {
+  automatik: 'allgemein',
+  diktat: 'allgemein',
+  updates: 'allgemein',
+  modelle: 'teams',
+  claude: 'verbindungen',
+  github: 'verbindungen',
+  kalender: 'verbindungen',
+  figma: 'verbindungen',
+  bilder: 'verbindungen',
+  programme: 'verbindungen',
+  cloud: 'handy',
+  'cloud-server': 'handy'
+}
+
+/** Bereich zu einem Sprungziel: ein Bereich selbst oder der Bereich einer Zeile. */
+export const sectionOf = (id: string | undefined): SettingsSection => (!id ? 'allgemein' : SECTIONS.some((x) => x.id === id) ? (id as SettingsSection) : (ROW_SECTION[id] ?? 'erweitert'))
+
+/** Ein Satz je Einstellung: was sie bewirkt. Einzelheiten stehen im Hinweis daneben. */
+const DESC: Record<string, string> = {
+  automatik: 'Tests, Analysen und Installationen gibt BaxOS selbst frei. Alles andere fragt dich vorher.',
+  diktat: 'Wandelt Gesprochenes im Eingabefeld in Text um, wenn du auf das Mikrofon klickst.',
+  updates: 'Neue Fassungen von BaxOS laden ohne Installer. Danach reicht ein Neustart.',
+  modelle: 'Legt fest, welches Modell plant, ausführt, prüft und kritisiert. Die Voreinstellung passt fast immer.',
+  claude: 'Alle Teams arbeiten mit deiner Anmeldung bei Claude. Ohne sie startet keine Aufgabe.',
+  github: 'Repos und Ordner, in denen das Coding-Team arbeitet, pusht und Pull Requests anlegt.',
+  kalender: 'Zeigt deine Termine in BaxOS. Mit Google-Anmeldung kann die Assistenz sie auch pflegen.',
+  figma: 'Holt Frames aus Figma-Links als Bilder ins Board.',
+  bilder: 'Legt fest, womit Bilder entstehen und wie viele es am Tag höchstens werden.',
+  programme: 'Prüft, ob Git und die übrigen Werkzeuge der Teams auf diesem Rechner bereitliegen.',
+  cloud: 'Schickt Bilder und Links vom Handy ins Board und zeigt das Board unterwegs.',
+  'cloud-server': 'Lässt Coding-Aufgaben auf deinem eigenen Server weiterlaufen, auch wenn der PC aus ist.',
+  chrome: 'Die Teams nutzen deinen Chrome mit deinen Anmeldungen, etwa für Recherche oder Formulare.',
+  konten: 'Konten wie Instagram oder YouTube, die die Teams über Chrome bedienen dürfen.',
+  dateien: 'Öffnet die Ordner, in denen BaxOS dein Gedächtnis und seine Einstellungen ablegt.'
+}
+const descOf = (id: string): string | undefined => DESC[id] ?? CONNECTOR_HINT[id]?.split(/(?<=\.)\s/)[0]
 
 /** Zeile, die aufgeklappt werden soll: aus einem anderen Bereich angesprungen oder innerhalb der Seite. */
 const FocusCtx = createContext<{ id: string; at: number } | undefined>(undefined)
 
 /**
- * Eine Verbindung als Zeile: Name, Zustand und die eine Aktion. Einzelheiten erst beim Aufklappen.
- * status bleibt auch eingeklappt sichtbar: Fehler, laufende Vorgänge, Warnungen.
+ * Eine Einstellung als Zeile: Name, ein Satz, was sie bewirkt, Zustand und die eine Aktion. Einzelheiten erst beim
+ * Aufklappen. status bleibt auch eingeklappt sichtbar: Fehler, laufende Vorgänge, Warnungen. Ohne Inhalt kein Pfeil.
  */
-function ConnRow({ id, title, tip, state, action, status, children }: { id: string; title: string; tip?: ReactNode; state?: ReactNode; action?: ReactNode; status?: ReactNode; children?: ReactNode }): React.JSX.Element {
+function ConnRow({ id, title, tip, state, action, status, children, desc, defaultOpen = false }: { id: string; title: string; tip?: ReactNode; state?: ReactNode; action?: ReactNode; status?: ReactNode; children?: ReactNode; desc?: string; defaultOpen?: boolean }): React.JSX.Element {
   const focus = useContext(FocusCtx)
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(defaultOpen)
   useEffect(() => {
     if (focus?.id === id) setOpen(true)
   }, [focus, id])
+  const text = desc ?? descOf(id)
+  const hasBody = children !== undefined && children !== null && children !== false
   return (
-    <section className="conn-row" id={`conn-${id}`} aria-labelledby={`conn-${id}-title`}>
+    <section className={hasBody ? 'conn-row' : 'conn-row flat'} id={`conn-${id}`} aria-labelledby={`conn-${id}-title`}>
       <div className="conn-line">
-        <h3 className="conn-name" id={`conn-${id}-title`}>
-          <button type="button" className="conn-toggle" aria-expanded={open} aria-controls={`conn-${id}-body`} onClick={() => setOpen((o) => !o)}>
-            <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
-            <span className="ellipsis">{title}</span>
-          </button>
-          {tip && <InfoTip text={tip} label={`Hinweis zu ${title}`} />}
-        </h3>
+        <div className="conn-head">
+          <h3 className="conn-name" id={`conn-${id}-title`}>
+            {hasBody ? (
+              <button type="button" className="conn-toggle" aria-expanded={open} aria-controls={`conn-${id}-body`} aria-describedby={text ? `conn-${id}-desc` : undefined} onClick={() => setOpen((o) => !o)}>
+                <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span className="ellipsis">{title}</span>
+              </button>
+            ) : (
+              <span className="conn-plain ellipsis">{title}</span>
+            )}
+            {tip && <InfoTip text={tip} label={`Hinweis zu ${title}`} />}
+          </h3>
+          {text && (
+            <p className="conn-desc" id={`conn-${id}-desc`}>
+              {text}
+            </p>
+          )}
+        </div>
         {state}
         {action}
       </div>
       {status && <div className="conn-status">{status}</div>}
-      <div className="conn-body" id={`conn-${id}-body`} hidden={!open}>
-        {children}
-      </div>
+      {hasBody && (
+        <div className="conn-body" id={`conn-${id}-body`} hidden={!open}>
+          {children}
+        </div>
+      )}
     </section>
   )
 }
@@ -52,10 +119,10 @@ export const LOGIN_STEPS: [string, string][] = [
   ['Zurück in BaxOS prüfen', 'Im Browser mit deinem Claude-Konto anmelden, dann hier „Erneut prüfen“. Ohne Neustart.']
 ]
 
-/** Bereit-Zustand je Karte für die Zusammenfassung oben. */
+/** Bereit-Zustand je Zeile für den Stand im Kopf eines Bereichs. */
 interface Readiness {
   id: string
-  group: GroupId
+  section: SettingsSection
   ready: boolean
 }
 
@@ -69,7 +136,11 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
   const [voice, setVoice] = useState<VoiceStatus | null>(null)
   const [cal, setCal] = useState<CalendarStatus | null>(null)
   const [opened, setOpened] = useState(focus)
-  useEffect(() => setOpened(focus), [focus])
+  const [section, setSection] = useState<SettingsSection>(() => sectionOf(focus?.id))
+  useEffect(() => {
+    setOpened(focus)
+    if (focus) setSection(sectionOf(focus.id))
+  }, [focus])
   const page = useRef<HTMLDivElement>(null)
   const load = useCallback(() => {
     void window.bax.connectors().then(setList)
@@ -94,11 +165,18 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
     const off = [window.bax.onImagesChanged(load), window.bax.onCalendarChanged(load)]
     return () => off.forEach((f) => f())
   }, [load, loadProjects, recheck])
+  // Zur angesprungenen Zeile rollen, sobald ihr Bereich steht. Ein Bereich als Ziel beginnt oben.
+  const handled = useRef(0)
   useEffect(() => {
-    if (!focus) return
-    const t = setTimeout(() => page.current?.querySelector(`#conn-${focus.id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 80)
+    if (!focus || handled.current === focus.at || sectionOf(focus.id) !== section) return
+    handled.current = focus.at
+    const t = setTimeout(() => {
+      const row = page.current?.querySelector(`#conn-${CSS.escape(focus.id)}`)
+      if (row) row.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      else page.current?.scrollTo({ top: 0 })
+    }, 80)
     return () => clearTimeout(t)
-  }, [focus])
+  }, [focus, section])
 
   const claude = health?.items.find((i) => i.id === 'claude')
   const git = health?.items.find((i) => i.id === 'git')
@@ -106,104 +184,214 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
   const ghIssues = list?.find((c) => c.id === 'github')
   const others = list?.filter((c) => c.id !== 'chrome' && c.id !== 'github') ?? []
   const imgReady = !!img && (img.provider === 'chatgpt' ? img.codexInstalled : img.provider === 'openai' ? img.openaiKey : img.provider === 'gemini' ? img.geminiKey : !img.browser[img.provider])
+  const claudeReady = claude?.state === 'ok'
   const ready: Readiness[] = [
-    { id: 'claude', group: 'noetig', ready: claude?.state === 'ok' },
-    { id: 'github', group: 'empfohlen', ready: !!projects?.length },
-    { id: 'diktat', group: 'empfohlen', ready: !!voice?.active },
-    { id: 'kalender', group: 'empfohlen', ready: !!(cal?.google || cal?.ics) },
-    { id: 'programme', group: 'empfohlen', ready: git?.state === 'ok' },
-    { id: 'bilder', group: 'optional', ready: imgReady },
-    { id: 'chrome', group: 'optional', ready: !!chrome?.enabled },
-    { id: 'konten', group: 'optional', ready: !!accounts?.some((a) => a.enabled && a.chrome) },
-    ...others.map((c) => ({ id: c.id, group: 'optional' as const, ready: c.enabled && c.ready }))
+    { id: 'claude', section: 'verbindungen', ready: claudeReady },
+    { id: 'github', section: 'verbindungen', ready: !!projects?.length },
+    { id: 'kalender', section: 'verbindungen', ready: !!(cal?.google || cal?.ics) },
+    { id: 'programme', section: 'verbindungen', ready: git?.state === 'ok' },
+    { id: 'bilder', section: 'verbindungen', ready: imgReady },
+    { id: 'chrome', section: 'erweitert', ready: !!chrome?.enabled },
+    { id: 'konten', section: 'erweitert', ready: !!accounts?.some((a) => a.enabled && a.chrome) },
+    ...others.map((c) => ({ id: c.id, section: 'erweitert' as const, ready: c.enabled && c.ready }))
   ]
-  const count = (g: GroupId): [number, number] => [ready.filter((r) => r.group === g && r.ready).length, ready.filter((r) => r.group === g).length]
+  const count = (g: SettingsSection): [number, number] => [ready.filter((r) => r.section === g && r.ready).length, ready.filter((r) => r.section === g).length]
   const jump = (id: string): void => {
+    setSection(sectionOf(id))
     setOpened({ id, at: Date.now() })
-    page.current?.querySelector(`#conn-${id}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    setTimeout(() => page.current?.querySelector(`#conn-${CSS.escape(id)}`)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 60)
   }
   const secure = img?.secureStorage
+  const current = SECTIONS.find((x) => x.id === section)!
+  const [done, all] = count(section)
 
   return (
     <FocusCtx.Provider value={opened}>
       <PageHeader
-        crumb="Werkzeuge / Verbindungen"
-        title="Verbindungen"
+        crumb="Werkzeuge / Einstellungen"
+        title="Einstellungen"
         info={
           secure === false
-            ? 'Lesende Aktionen laufen direkt, alles andere fragt im Master nach.'
-            : 'Zugangsdaten liegen verschlüsselt im Schlüsselbund deines Systems und werden nie wieder angezeigt. Lesende Aktionen laufen direkt, alles andere fragt im Master nach.'
+            ? 'Lesende Aktionen laufen direkt, alles andere fragt nach.'
+            : 'Zugangsdaten liegen verschlüsselt im Schlüsselbund deines Systems und werden nie wieder angezeigt. Lesende Aktionen laufen direkt, alles andere fragt nach.'
         }
       />
-      <div className="scroll conn-page" ref={page}>
-        <nav className="conn-summary" aria-label="Stand der Verbindungen">
-          {(Object.keys(GROUP_LABEL) as GroupId[]).map((g) => {
-            const [done, all] = count(g)
-            const full = done === all
+      <div className="set-layout">
+        <nav className="set-nav" aria-label="Bereiche der Einstellungen">
+          {SECTIONS.map((x) => {
+            const warn = x.id === 'verbindungen' && health && !claudeReady
             return (
-              <button key={g} className="conn-sum" onClick={() => jump(g)}>
-                <span className="dot" aria-hidden="true" style={{ background: g === 'noetig' && !full ? 'var(--warn)' : full ? 'var(--ok)' : 'var(--text-muted)' }} />
-                <span className="conn-sum-name">{GROUP_LABEL[g]}</span>
-                <span className="muted">
-                  <span className="num">{done}</span> von <span className="num">{all}</span> {g === 'noetig' && !full ? 'erledigt, fehlt noch' : 'bereit'}
-                </span>
+              <button
+                key={x.id}
+                type="button"
+                className="set-nav-item"
+                aria-current={x.id === section ? 'page' : undefined}
+                onClick={() => {
+                  setSection(x.id)
+                  page.current?.scrollTo({ top: 0 })
+                }}
+              >
+                <x.icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                <span className="grow ellipsis">{x.label}</span>
+                {warn && (
+                  <span className="set-nav-warn" role="img" aria-label="Claude ist nicht angemeldet">
+                    <span className="dot" aria-hidden="true" />
+                  </span>
+                )}
               </button>
             )
           })}
         </nav>
-        {secure === false && (
-          <p className="panel empty-card notice" role="alert">
-            <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
-            Keine sichere Ablage auf diesem Rechner. Zugangsdaten lassen sich nicht speichern.
-          </p>
-        )}
+        <div className="scroll conn-page set-body" ref={page} key={section}>
+          <div className="set-head">
+            <h2 className="set-title">{current.label}</h2>
+            <p className="set-intro">{current.intro}</p>
+            {all > 0 && (
+              <p className="set-count">
+                <span className="num">{done}</span> von <span className="num">{all}</span> bereit
+              </p>
+            )}
+          </div>
+          {secure === false && (section === 'verbindungen' || section === 'erweitert' || section === 'handy') && (
+            <p className="panel empty-card notice" role="alert">
+              <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
+              Keine sichere Ablage auf diesem Rechner. Zugangsdaten lassen sich nicht speichern.
+            </p>
+          )}
 
-        <GroupHead id="noetig" count={count('noetig')} />
-        {/* Fehlt in „Nötig“ noch etwas, trägt die Gruppe den Schimmer der Warnfarbe; Bereites bleibt ruhig. */}
-        <div className={count('noetig')[0] < count('noetig')[1] ? 'panel conn-list conn-need' : 'panel conn-list'}>
-          <ClaudeCard health={health} checking={checking} onRecheck={recheck} />
-        </div>
+          {section === 'allgemein' && (
+            <div className="panel conn-list">
+              <AutoApproveRow />
+              <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
+              <UpdatesRow />
+            </div>
+          )}
 
-        <GroupHead id="empfohlen" count={count('empfohlen')} />
-        <div className="panel conn-list">
-          {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
-          {/* REMOTE: Cloud-Coding auf dem eigenen Server */}
-          <CloudServerRow Row={ConnRow} />
-          <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
-          <GoogleCalendar />
-          <FigmaRow />
-          <Programs health={health} checking={checking} onRecheck={recheck} />
-        </div>
+          {section === 'teams' && (
+            <div className="panel conn-list">
+              <RoleModelsCard />
+            </div>
+          )}
 
-        <GroupHead id="optional" count={count('optional')} />
-        <div className="panel conn-list">
-          <CloudRow Row={ConnRow} /> {/* Cloud-Eingang */}
-          {img && <ImageSettings img={img} ready={imgReady} onChange={load} onJump={jump} />}
-          <RoleModelsCard />
-          {chrome && <Connector c={chrome} onChange={load} />}
-          {accounts && <Accounts accounts={accounts} onChange={load} onJump={jump} />}
-          {others.map((c) => (
-            <Connector key={c.id} c={c} onChange={load} />
-          ))}
+          {section === 'verbindungen' && (
+            <>
+              {/* Fehlt die Anmeldung, trägt sie den Schimmer der Warnfarbe; Bereites bleibt ruhig. */}
+              <div className={health && !claudeReady ? 'panel conn-list conn-need' : 'panel conn-list'}>
+                <ClaudeCard health={health} checking={checking} onRecheck={recheck} />
+              </div>
+              <div className="panel conn-list">
+                {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
+                <GoogleCalendar />
+                <FigmaRow />
+                {img && <ImageSettings img={img} ready={imgReady} onChange={load} onJump={jump} />}
+                <Programs health={health} checking={checking} onRecheck={recheck} />
+              </div>
+            </>
+          )}
+
+          {section === 'handy' && (
+            <div className="panel conn-list">
+              <CloudRow Row={ConnRow} /> {/* Cloud-Eingang */}
+              {/* REMOTE: Cloud-Coding auf dem eigenen Server */}
+              <CloudServerRow Row={ConnRow} />
+            </div>
+          )}
+
+          {section === 'erweitert' && (
+            <div className="panel conn-list">
+              {chrome && <Connector c={chrome} onChange={load} />}
+              {accounts && <Accounts accounts={accounts} onChange={load} onJump={jump} />}
+              {others.map((c) => (
+                <Connector key={c.id} c={c} onChange={load} />
+              ))}
+              <FilesRow />
+            </div>
+          )}
+          {!list && (
+            <p className="muted" role="status">
+              Lädt
+            </p>
+          )}
         </div>
-        {!list && (
-          <p className="muted" role="status">
-            Lädt
-          </p>
-        )}
       </div>
     </FocusCtx.Provider>
   )
 }
 
-function GroupHead({ id, count }: { id: GroupId; count: [number, number] }): React.JSX.Element {
+/** Automatik-Freigaben: ein Schalter, gleiche Logik wie bisher in „Rollen und Modelle“. */
+function AutoApproveRow(): React.JSX.Element {
+  const [auto, setAuto] = useState(false)
+  useEffect(() => void window.bax.autoApprove().then(setAuto), [])
   return (
-    <div className="conn-group" id={`conn-${id}`}>
-      <h2>{GROUP_LABEL[id]}</h2>
-      <span className="muted">
-        <span className="num">{count[0]}</span> von <span className="num">{count[1]}</span> bereit
-      </span>
-    </div>
+    <ConnRow
+      id="automatik"
+      title="Unriskantes automatisch freigeben"
+      tip="BaxOS gibt Test-, Analyse- und Installationsbefehle (zum Beispiel flutter analyze oder npm test) selbst frei und schreibt es in den Chat. Alles andere fragt weiter bei dir nach: andere Befehle, Browser, Kalender, Push und Zusammenführen. Gesperrte Befehle bleiben gesperrt."
+      action={<Switch checked={auto} label="Unriskantes automatisch freigeben" onChange={(v) => void window.bax.setAutoApprove(v).then(setAuto)} />}
+    />
+  )
+}
+
+/** Updates: aktuelle Fassung und „Jetzt suchen“. Der Knopf zum Laden steht wie bisher unten in der Seitenleiste. */
+function UpdatesRow(): React.JSX.Element {
+  const [info, setInfo] = useState<UpdateInfo | null>(null)
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => void window.bax.updateCheck().then(setInfo, () => setInfo(null)), [])
+  const label = !info ? 'wird geprüft' : info.state === 'aktuell' ? `${info.current} aktuell` : info.state === 'fehler' ? 'Suche fehlgeschlagen' : info.latest ? `${info.latest} bereit` : info.current
+  return (
+    <ConnRow
+      id="updates"
+      title="Updates"
+      state={<span className={info?.state === 'aktuell' ? 'chip ok' : info && info.state !== 'fehler' ? 'chip state-wartet' : 'chip'}>{label}</span>}
+      action={
+        <button
+          type="button"
+          className="btn ghost"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true)
+            void checkNow()
+              .then((m) => {
+                setNote(m)
+                return window.bax.updateCheck().then(setInfo)
+              })
+              .finally(() => setBusy(false))
+          }}
+        >
+          {busy ? 'Sucht' : 'Jetzt suchen'}
+        </button>
+      }
+      status={
+        note && (
+          <p className="muted" role="status">
+            {note}
+          </p>
+        )
+      }
+    />
+  )
+}
+
+/** Dateien von BaxOS: Gedächtnis-Ordner und Einstellungsdatei öffnen (wie im Menü oben links). */
+function FilesRow(): React.JSX.Element {
+  return (
+    <ConnRow
+      id="dateien"
+      title="Dateien von BaxOS"
+      action={
+        <span className="conn-actions">
+          <button type="button" className="btn ghost" onClick={() => void window.bax.openVault()}>
+            <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+            Gedächtnis-Ordner
+          </button>
+          <button type="button" className="btn ghost" onClick={() => void window.bax.openSettings()}>
+            <FileCog size={16} strokeWidth={1.5} aria-hidden="true" />
+            Einstellungsdatei
+          </button>
+        </span>
+      }
+    />
   )
 }
 
@@ -959,17 +1147,8 @@ function RoleModelsCard(): React.JSX.Element {
   const [msg, setMsg] = useState<Partial<Record<keyof RoleModels, string>>>({})
   const load = useCallback(() => void window.bax.roleModels().then(setModels), [])
   useEffect(load, [load])
-  const [auto, setAuto] = useState(false)
-  useEffect(() => void window.bax.autoApprove().then(setAuto), [])
   return (
-    <ConnRow id="modelle" title="Rollen und Modelle" tip="Jede Aufgabe läuft durch dieselben Rollen. Hier legst du fest, welches Claude-Modell welche Rolle übernimmt. Die Voreinstellung passt für fast alles.">
-      <div className="secret role-row">
-        <span className="field-label with-tip">
-          <span id="auto-label">Unriskantes automatisch freigeben</span>
-          <InfoTip label="Hinweis zur Automatik" text="BaxOS gibt Test-, Analyse- und Installationsbefehle (zum Beispiel flutter analyze oder npm test) selbst frei und schreibt es in den Chat. Alles andere fragt weiter bei dir nach: andere Befehle, Browser, Kalender, Push und Zusammenführen. Gesperrte Befehle bleiben gesperrt." />
-        </span>
-        <Switch checked={auto} label="Unriskantes automatisch freigeben" onChange={(v) => void window.bax.setAutoApprove(v).then(setAuto)} />
-      </div>
+    <ConnRow id="modelle" defaultOpen title="Rollen und Modelle" tip="Jede Aufgabe läuft durch dieselben Rollen. Hier legst du fest, welches Claude-Modell welche Rolle übernimmt. Die Voreinstellung passt für fast alles.">
       <datalist id="model-aliases">
         {MODEL_ALIASES.map((m) => (
           <option key={m} value={m} />

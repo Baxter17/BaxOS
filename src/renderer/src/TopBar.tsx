@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { GraduationCap, Lightbulb, Plus } from 'lucide-react'
 import type { Suggestion, TeamId } from '../../shared/types'
-import { needsYou, useAttention } from './Master'
+import { MasterAvatar, needsYou, useAttention } from './Master'
 import { NewChatDialog } from './NewChat'
 import { teamColor, teamName, Tip, useMedia, useOutside } from './ui'
 import './topbar.css'
@@ -30,8 +30,8 @@ const kindLabel = (s: Suggestion): string => {
 
 /**
  * Feste Leiste oben rechts im Hauptbereich, auf jeder Ansicht gleich: Master, Vorschläge, Neuer Chat.
- * Von den beiden Zählern leuchtet höchstens einer (Master vor Vorschlägen). In der Übersicht (calm) bleibt der
- * Master-Knopf ruhig mit pinker Zahl, weil dort schon der Block „Braucht dich“ leuchtet. Die Breite steht als
+ * Der Master ist ein Abzeichen mit Figur (0.30): „Master ist ruhig“ oder „N warten“ mit Akzent. Die Vorschläge
+ * leuchten nur, wenn beim Master nichts wartet. Die Breite steht als
  * --topbar-w am Hauptbereich, damit die Kopfzeile der Ansicht ihre Aktionen links daneben stellt.
  */
 export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenChat, onOpenConnections, team, calm }: { calm?: boolean; newChat: boolean; onNewChat: (open: boolean) => void; onOpenMaster: () => void; onOpenSkills: () => void; onOpenChat: (chatId: string) => void; onOpenConnections: () => void; team?: TeamId }): React.JSX.Element {
@@ -76,11 +76,12 @@ export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenC
 
   return (
     <div ref={bar} className="topbar" role="toolbar" aria-label="Kopfleiste">
-      <Tip text={masterTip}>
-        <button type="button" className={open ? (calm ? 'top-chip calm' : 'top-chip lit') : 'top-chip'} aria-label={`Master, ${open ? `${open} offen` : 'nichts offen'}`} onClick={onOpenMaster}>
-          <span className={open ? 'dot live' : 'dot'} aria-hidden="true" />
-          <span>Master</span>
-          {open > 0 && <span className="count">{open}</span>}
+      {/* Master als kleines Status-Abzeichen mit eigener Figur: ruhig, oder wie viele Punkte auf dich warten. */}
+      <Tip text={`${masterTip} Klick öffnet den Master.`}>
+        <button type="button" className={open ? 'master-badge waiting' : 'master-badge'} aria-label={`Master: ${open ? `${open} ${open === 1 ? 'wartet' : 'warten'} auf dich` : 'ist ruhig'}${faults ? `, ${faults} Fehler` : ''}`} onClick={onOpenMaster}>
+          <MasterAvatar active={open > 0} />
+          <span className="master-badge-text">{open ? `${open} ${open === 1 ? 'wartet' : 'warten'}` : narrow ? 'ruhig' : 'Master ist ruhig'}</span>
+          {faults > 0 && <span className="master-badge-fault" aria-hidden="true" />}
         </button>
       </Tip>
       <div className="top-anchor">

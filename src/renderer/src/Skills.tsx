@@ -4,7 +4,7 @@ import { TEAMS, type SkillInfo, type Suggestion, type TeamId, type Workflow } fr
 import { lineDiff, outcomeText } from '../../shared/diff'
 import { placeholderLabel } from '../../shared/placeholders'
 import { Markdown, stripFrontmatter } from './Markdown'
-import { AutoTextarea, Disclosure, InfoTip, niceDate, PageHeader, Select, teamName as nameOf } from './ui'
+import { AutoTextarea, Disclosure, InfoTip, niceDate, PageHeader, Select, TeamTile, teamName as nameOf } from './ui'
 import { rateLevel } from './accent'
 import './skills.css'
 
@@ -30,41 +30,84 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
       Lädt
     </p>
   )
+  // Skills je Team, in der Reihenfolge der Teams; Lernmaterial und Unbekanntes am Ende.
+  const groups = [...TEAMS.map((t) => t.id as string), ...new Set((skills ?? []).map((x) => x.team).filter((t) => !TEAMS.some((x) => x.id === t)))]
+    .map((team) => ({ team, list: (skills ?? []).filter((x) => x.team === team) }))
+    .filter((g) => g.list.length > 0)
   return (
     <>
       <PageHeader crumb="Werkzeuge / Skills und Lernen" title="Skills und Lernen" />
-      <div className="scroll">
-        {/* Offene Vorschläge sind der eine Schimmer-Block der Seite. */}
-        <section className={open.length > 0 ? 'panel card skill-sugs' : 'panel card'}>
-          <div className="card-head">
-            <h2 className="group-title grow">
-              Vorschläge
-              {open.length > 0 && <span className="count">{open.length}</span>}
-            </h2>
-          </div>
+      <div className="scroll sk-page">
+        <nav className="sk-jump" aria-label="Abschnitte">
+          <a href="#sk-wait">
+            Wartet auf dich{open.length > 0 && <span className="count">{open.length}</span>}
+          </a>
+          <a href="#sk-teams">Skills je Team</a>
+          <a href="#sk-flows">Workflows</a>
+          <a href="#sk-learn">Lernen</a>
+        </nav>
+
+        {/* Offene Vorschläge stehen oben und sind der eine Schimmer-Block der Seite. */}
+        <section id="sk-wait" className="sk-sec" aria-labelledby="sk-wait-h">
+          <h2 id="sk-wait-h" className="sk-h">
+            Wartet auf dich
+            {open.length > 0 && <span className="count">{open.length}</span>}
+          </h2>
           {!sugs && loading}
-          {sugs && open.length === 0 && <p className="card-text muted">Keine offenen Vorschläge, neue und geänderte Skills erscheinen hier, bevor sie gelten.</p>}
-          {open.map((s) => (
-            <SuggestionRow key={s.id} s={s} onDone={load} />
-          ))}
+          {sugs && open.length === 0 && <p className="sk-empty">Keine offenen Vorschläge. Neue und geänderte Skills erscheinen hier, bevor sie gelten.</p>}
+          {open.length > 0 && (
+            <ul className="sk-sugs">
+              {open.map((x) => (
+                <li key={x.id}>
+                  <SuggestionRow s={x} onDone={load} />
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
-        <section className="panel card">
-          <h2>Skills der Teams</h2>
+        <section id="sk-teams" className="sk-sec" aria-labelledby="sk-teams-h">
+          <h2 id="sk-teams-h" className="sk-h">
+            Skills je Team
+            {skills && skills.length > 0 && <span className="count quiet">{skills.length}</span>}
+          </h2>
           {!skills && loading}
-          {skills?.length === 0 && <p className="card-text muted">Noch keine Skills, sie entstehen aus wiederholbaren Abläufen der Teams.</p>}
-          {skills?.map((s) => (
-            <SkillRow key={`${s.team}/${s.slug}`} skill={s} onDone={load} />
+          {skills?.length === 0 && <p className="sk-empty">Noch keine Skills. Sie entstehen, wenn du ein Team darum bittest.</p>}
+          {groups.map((g) => (
+            <Disclosure
+              key={g.team}
+              className="panel sk-team"
+              summary={
+                <>
+                  {TEAMS.some((t) => t.id === g.team) ? <TeamTile team={g.team as TeamId} size="s" /> : null}
+                  <span>{teamName(g.team)}</span>
+                  <span className="count quiet">{g.list.length}</span>
+                </>
+              }
+            >
+              <div className="sk-team-body">
+                {g.list.map((x) => (
+                  <SkillRow key={`${x.team}/${x.slug}`} skill={x} onDone={load} />
+                ))}
+              </div>
+            </Disclosure>
           ))}
         </section>
 
-        <section className="panel card">
-          <h2>Workflows</h2>
+        <section id="sk-flows" className="sk-sec" aria-labelledby="sk-flows-h">
+          <h2 id="sk-flows-h" className="sk-h">
+            Workflows
+            {flows && flows.length > 0 && <span className="count quiet">{flows.length}</span>}
+          </h2>
           {!flows && loading}
-          {flows?.length === 0 && <p className="card-text muted">Noch keine Workflows, du speicherst sie im Chat nach einer freigegebenen Aufgabe.</p>}
-          {flows?.map((w) => (
-            <FlowRow key={w.id} flow={w} onOpenTeam={onOpenTeam} />
-          ))}
+          {flows?.length === 0 && <p className="sk-empty">Noch keine Workflows. Du speicherst sie im Chat nach einer freigegebenen Aufgabe.</p>}
+          {flows && flows.length > 0 && (
+            <div className="panel card">
+              {flows.map((w) => (
+                <FlowRow key={w.id} flow={w} onOpenTeam={onOpenTeam} />
+              ))}
+            </div>
+          )}
         </section>
 
         <Learn />
@@ -121,32 +164,38 @@ function SuggestionRow({ s, onDone }: { s: Suggestion; onDone: () => void }): Re
       onDone()
     })
   }
+  const hasDiff = (s.kind === 'skill-update' || s.kind === 'skill') && before !== null && after !== null
   return (
-    <div className="row">
-      <div className="grow stack">
-        <div className="inline">
-          <span className="dot live" aria-hidden="true" />
-          <strong>{s.title}</strong>
-        </div>
-        <div className="muted">{own ? `Für das ${teamName(s.toTeam)}-Team` : `${teamName(s.fromTeam)} an ${teamName(s.toTeam)}`}</div>
-        <div className="card-text">{s.why}</div>
-        {s.kind === 'skill-update' && before !== null && after !== null && <Diff before={before} after={after} />}
-        {s.kind === 'skill' && before !== null && after !== null && (before.trim() ? <Diff before={before} after={after} /> : <div className="skill-body"><Markdown text={stripFrontmatter(after)} /></div>)}
-        {s.kind === 'skill-neu' && after !== null && (
-          <div className="skill-body">
-            <Markdown text={stripFrontmatter(after)} />
-          </div>
-        )}
+    <article className="sk-sug" aria-label={`Vorschlag: ${s.title}`}>
+      <div className="sk-sug-head">
+        <span className="sk-sug-team">
+          {TEAMS.some((t) => t.id === s.toTeam) && <TeamTile team={s.toTeam} size="s" />}
+          {own ? `Für ${teamName(s.toTeam)}` : `${teamName(s.fromTeam)} an ${teamName(s.toTeam)}`}
+        </span>
+        <span className="sk-sug-kind">{s.kind === 'skill-update' ? 'Änderung' : s.kind === 'notiz' ? 'Notiz' : 'Neuer Skill'}</span>
       </div>
-      <div className="card-actions">
-        <button className="btn" disabled={busy} onClick={() => decide(true)}>
+      <h3 className="sk-sug-title">{s.title}</h3>
+      {s.why && <p className="sk-sug-why">{s.why}</p>}
+      {(hasDiff || (s.kind === 'skill-neu' && after !== null)) && (
+        <Disclosure small className="sk-sug-more" summary={hasDiff && before?.trim() ? 'Änderung ansehen' : 'Anleitung ansehen'}>
+          {s.kind === 'skill-update' && before !== null && after !== null && <Diff before={before} after={after} />}
+          {s.kind === 'skill' && before !== null && after !== null && (before.trim() ? <Diff before={before} after={after} /> : <div className="skill-body"><Markdown text={stripFrontmatter(after)} /></div>)}
+          {s.kind === 'skill-neu' && after !== null && (
+            <div className="skill-body">
+              <Markdown text={stripFrontmatter(after)} />
+            </div>
+          )}
+        </Disclosure>
+      )}
+      <div className="sk-sug-actions">
+        <button className="btn primary" disabled={busy} onClick={() => decide(true)}>
           Übernehmen
         </button>
-        <button className="btn" disabled={busy} onClick={() => decide(false)}>
+        <button className="btn ghost" disabled={busy} onClick={() => decide(false)}>
           {s.kind === 'skill' && !own ? 'Nicht für dieses Team' : 'Verwerfen'}
         </button>
       </div>
-    </div>
+    </article>
   )
 }
 
@@ -336,34 +385,47 @@ function Learn(): React.JSX.Element {
   const [status, setStatus] = useState('')
   useEffect(() => window.bax.onLearnStatus(setStatus), [])
   return (
-    <section className="panel card">
-      <h2 className="with-tip">
-        Aus Videos und Texten lernen
+    <section id="sk-learn" className="sk-sec" aria-labelledby="sk-learn-h">
+      <h2 id="sk-learn-h" className="sk-h with-tip">
+        Lernen
         <InfoTip label="Hinweis zum Lernen" text="Aus Transkript oder Datei entsteht eine Notiz im Gedächtnis und, wenn ein Vorgehen beschrieben ist, ein Skill-Vorschlag. Video und Audio brauchen Whisper auf diesem Rechner." />
       </h2>
-      <div className="flow-run">
-        <Select label="Ziel" value={team} onChange={(v) => setTeam(v as TeamId | 'shared')} options={[{ value: 'shared', label: 'Alle Teams' }, ...TEAMS.map((t) => ({ value: t.id, label: t.name, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))]} />
-        <input className="grow" aria-label="Titel" placeholder="Titel" value={title} onChange={(e) => setTitle(e.target.value)} />
-        <button className="btn" onClick={() => void window.bax.learnFile(team).then((m) => m && setStatus(m))}>
-          Datei wählen
-        </button>
+      <p className="sk-empty">Gib den Teams Material: ein Video, eine Aufnahme oder ein Transkript. Daraus entsteht Wissen und, wenn es passt, ein Vorschlag oben.</p>
+      <div className="panel card sk-learn">
+        <div className="flow-run">
+          <Select label="Ziel" value={team} onChange={(v) => setTeam(v as TeamId | 'shared')} options={[{ value: 'shared', label: 'Alle Teams' }, ...TEAMS.map((t) => ({ value: t.id, label: t.name, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))]} />
+          <input className="grow" aria-label="Titel" placeholder="Titel" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <button className="btn" onClick={() => void window.bax.learnFile(team).then((m) => m && setStatus(m))}>
+            Video oder Datei wählen
+          </button>
+        </div>
+        <AutoTextarea className="tall" aria-label="Transkript" rows={4} placeholder="Oder Transkript einfügen" value={text} onChange={(e) => setText(e.target.value)} />
+        <div className="card-actions">
+          <button
+            className="btn primary"
+            disabled={!text.trim()}
+            onClick={() =>
+              void window.bax.learnText(team, title, text).then((m) => {
+                setStatus(m)
+                if (m.startsWith('Auswertung')) setText('')
+              })
+            }
+          >
+            Auswerten
+          </button>
+          <span className="grow" />
+          <span className="sk-learn-status" role="status">
+            {status ? (
+              <>
+                <span className="dot live" aria-hidden="true" />
+                {status}
+              </>
+            ) : (
+              <span className="muted">Noch nichts in Arbeit</span>
+            )}
+          </span>
+        </div>
       </div>
-      <AutoTextarea className="tall" aria-label="Transkript" rows={5} placeholder="Transkript einfügen" value={text} onChange={(e) => setText(e.target.value)} />
-      <div className="card-actions">
-        <button
-          className="btn primary"
-          disabled={!text.trim()}
-          onClick={() =>
-            void window.bax.learnText(team, title, text).then((m) => {
-              setStatus(m)
-              if (m.startsWith('Auswertung')) setText('')
-            })
-          }
-        >
-          Auswerten
-        </button>
-      </div>
-      {status && <div className="muted" role="status">{status}</div>}
     </section>
   )
 }

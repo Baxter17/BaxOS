@@ -1,30 +1,34 @@
 /*
  * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
- * Richtung (0.16): eine Werkstatt bei Abendlicht. Mittleres Dunkelgrau in fünf sichtbaren Stufen, Karten mit
- * Lichtkante und weichem Schatten, Weinrot als Akzent in drei Stärken plus Leuchten an festen Orten
+ * Richtung (0.30): fast schwarzer Grund wie im Referenz-Board, darüber gestufte dunkle Flächen, Karten mit Haarlinie, Weinrot als Akzent in drei Stärken plus Leuchten an festen Orten
  * (docs/DESIGN.md, „Akzente“ und „Licht“). Teamfarben als pastellene Kacheln mit dunkler Schrift.
- * Kontrast auf --surface (#222226): Text 14,4:1, Text weich 10,7:1, Text gedämpft 6,7:1, Akzent 5,0:1.
- * Auf --surface-raised: gedämpft 6,0:1, Akzentschrift 5,8:1. Auf --surface-active: gedämpft 5,2:1.
+ * Kontraste auf allen Flächen (Text, weich, gedämpft je ab 4,5:1) rechnen tests/akzent.test.ts und tests/licht.test.ts nach.
  * Aktive Pille der Seitenleiste: --on-light auf --text 16,0:1, --on-light-soft auf --text 7,9:1.
  * Dunkle Schrift (--on-tile) auf jeder Teamkachel ab 9:1. Nachgerechnet in tests/akzent.test.ts.
  */
 :root {
   color-scheme: dark;
 
-  /* Eine neutrale Grauskala */
-  --bg: #18181b;
-  --bg-nav: #1c1c20;
-  --surface: #222226;
-  --surface-raised: #2b2b30;
-  --surface-active: #35353b;
-  /* Haarlinien: Textfarbe mit geringer Deckkraft */
-  --border: rgba(242, 242, 243, 0.08);
-  --border-strong: rgba(242, 242, 243, 0.16);
+  /*
+   * Grund (0.30, app-weit nach dem Referenz-Board): fast schwarz, darüber gestufte dunkle Flächen. --surface entspricht
+   * der gläsernen Karte des Boards (Weiß 3,5 % über --bg), damit Board und übrige Bereiche gleich aussehen.
+   */
+  --bg: #0b0b0e;
+  --bg-nav: #0e0e12;
+  --surface: #141418;
+  --surface-raised: #1c1c21;
+  --surface-active: #26262c;
+  /* Haarlinien: Weiß mit geringer Deckkraft, wie im Board */
+  --border: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.11);
   /* Haarlinie beim Überfahren und um ein Feld mit Fokus in einer Karte */
-  --border-hover: rgba(242, 242, 243, 0.28);
-  --border-focus-soft: rgba(242, 242, 243, 0.32);
+  --border-hover: rgba(255, 255, 255, 0.18);
+  --border-focus-soft: rgba(255, 255, 255, 0.28);
   /* Überfahren auf einem Schimmer oder einer Fläche, die schon --surface-raised ist */
-  --hover: rgba(242, 242, 243, 0.06);
+  --hover: rgba(255, 255, 255, 0.05);
+  /* Seitenleiste (Entwurf): Zeile beim Überfahren und die gewählte Zeile mit feiner Innenkante */
+  --nav-hover: rgba(255, 255, 255, 0.04);
+  --nav-active: rgba(255, 255, 255, 0.06);
   /* Textauswahl im Eingabefeld */
   --selection: rgba(242, 242, 243, 0.2);
 
@@ -143,6 +147,12 @@
   /* Bedienelemente: normal 32, kompakt 28 (Leisten, Karten in der rechten Leiste, Prüfer-Raster) */
   --control: 32px;
   --control-s: 28px;
+  /* Board-Optik (0.30): Knopf 34, kompakter Knopf und Zeile im Untermenü 30 */
+  --control-m: 34px;
+  --control-c: 30px;
+  /* Einzug der Zeilen in Seitenleiste und Untermenü (Entwurf: 10) und Polster kleiner Zähler-Pillen (6) */
+  --nav-pad: 10px;
+  --pill-pad: 6px;
   /* Schriftskala (0.16): 11 Meta, 12 Beschriftung, 13 und 14 Inhalt, 15 Abschnittstitel (600), 20 Titel im leeren Chat,
      24 Seitentitel (600), 28 Kennzahlen (600, tabular-nums) und die Begrüßung der Übersicht. */
   --text-11: 11px;
@@ -161,8 +171,8 @@
   --nav-row: 36px;
   /* Abstand der freistehenden Seitenleiste zum Fensterrand */
   --frame: 8px;
-  --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
-  /* Referenz-Board (0.29): Inter und Inter Tight liegen lokal gebündelt bei (fonts/, SIL OFL), kein Netz zur Laufzeit */
+  /* Inter und Inter Tight liegen lokal gebündelt bei (fonts/, SIL OFL), kein Netz zur Laufzeit. Seit 0.30 app-weit. */
+  --font: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-board: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --font-display: 'Inter Tight Variable', 'Inter Variable', system-ui, -apple-system, sans-serif;
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
@@ -170,11 +180,24 @@
   --fast: 120ms;
   --slow: 160ms;
   --menu: 180ms;
+  /* Übergänge (0.30): Bereich oder Tab blendet ein und gleitet leicht hoch; Karte und Leiste öffnen etwas langsamer.
+     Bei „weniger Bewegung“ entfällt alles (ui2.css). */
+  --view-in: 200ms;
+  --open-in: 220ms;
+  --view-shift: 6px;
+  /* Seitenleiste: Spaltenbreite der Unternavigation in den Einstellungen und die schlanke Info-Leiste im Chat */
+  --subnav-width: 240px;
+  --rail-width: 52px;
+  --facts-width: 296px;
+  /* Große Eingabekarte (Bilder): breit genug für alle Chips in einer Zeile */
+  --compose-max: 800px;
+  /* Lesebreite von Fließtext in einer Nachricht */
+  --read-max: 76ch;
 
   /*
    * Referenz-Board (0.29, freigegebener Entwurf): fast schwarzer Grund mit weichem Weinrot-Licht oben, gläserne
-   * Karten mit Haarlinie, große Radien, Hauptknopf als Weinrot-Verlauf mit Leuchten. Gilt nur im Board, die
-   * übrigen Bereiche behalten die Grauskala oben. Kontraste in tests/akzent.test.ts („Referenz-Board“):
+   * Karten mit Haarlinie, große Radien, Hauptknopf als Weinrot-Verlauf mit Leuchten. Seit 0.30 gilt diese Optik
+   * app-weit (ui2.css), die bo-Tokens bleiben die Quelle. Kontraste in tests/akzent.test.ts („Referenz-Board“):
    * --text-muted auf Karte 7,8:1, --bo-meta auf Karte 6,2:1, Abzeichen-Schrift auch über weißem Bild ab 5,4:1.
    */
   --bo-bg: #0b0b0e;

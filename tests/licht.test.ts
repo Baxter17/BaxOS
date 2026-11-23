@@ -89,10 +89,14 @@ describe('Licht: Kontraste', () => {
     for (const col of colors) expect(ratio(parse(col), c('surface'))).toBeGreaterThanOrEqual(3)
   })
 
-  it('die Flächen sind sichtbar gestuft und dunkelgrau, nicht schwarz', () => {
+  it('die Flächen sind sichtbar gestuft: fast schwarzer Grund wie im Board, nie reines Schwarz', () => {
     const steps = ['bg', 'bg-nav', 'surface', 'surface-raised', 'surface-active'].map((n) => lum(c(n)))
     for (let i = 1; i < steps.length; i++) expect(steps[i]).toBeGreaterThan(steps[i - 1])
-    expect(lum(c('bg'))).toBeGreaterThan(lum(parse('#111113')))
+    // Jede Stufe hebt sich sichtbar von der darunter ab (Leuchtdichte mindestens 8 % höher).
+    for (let i = 1; i < steps.length; i++) expect((steps[i] + 0.05) / (steps[i - 1] + 0.05)).toBeGreaterThan(1.02)
+    expect(lum(c('bg'))).toBeGreaterThan(lum(parse('#08080a')))
+    // Grund der App und des Boards sind dieselbe Fläche.
+    expect(token('bg')).toBe(token('bo-bg'))
   })
 
   it('das Leuchten bleibt Stimmung: höchstens 24 % Deckkraft', () => {

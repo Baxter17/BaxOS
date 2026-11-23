@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Plug, Search, UserRound, Workflow, type LucideIcon } from 'lucide-react'
-import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId, type UsageSummary } from '../../shared/types'
+import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
+import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { Board } from './Board'
 import { Chat } from './Chat'
@@ -20,7 +20,7 @@ import { Termine } from './Termine'
 import { ImplementDialog } from './ImplementDialog'
 import { checkNow, UpdateButton } from './UpdateButton'
 import { TabBar, type TabInfo } from './TabBar'
-import { AREA_LABEL, Dialog, fmt, Menu, saveUserName, StatePill, TeamTile, Tip, useUserName, type Area } from './ui'
+import { AREA_LABEL, Dialog, Menu, saveUserName, StatePill, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
 import { CloudThumbs } from './Cloud' // Cloud-Eingang
@@ -81,7 +81,6 @@ export function App(): React.JSX.Element {
   }, [])
   const [boardFocus, setBoardFocus] = useState<{ id: string; at: number } | undefined>(undefined)
   const [busy, setBusy] = useState<Record<string, boolean>>({})
-  const [usage, setUsage] = useState<UsageSummary | null>(null)
   const [open, setOpen] = useState(0)
   const [claudeUsed, setClaudeUsed] = useState(false)
   const [newArtifact, setNewArtifact] = useState(false)
@@ -100,6 +99,8 @@ export function App(): React.JSX.Element {
     setConnFocus(focus ? { id: focus, at: Date.now() } : undefined)
     setScreen({ kind: 'connections' })
   }, [])
+  const openConnRef = useRef(openConnections)
+  openConnRef.current = openConnections
 
   // Befehle aus der Menüleiste: jeder Bereich ist per Tastenkürzel erreichbar.
   useEffect(
@@ -111,6 +112,8 @@ export function App(): React.JSX.Element {
         else if (TEAMS.some((t) => t.id === cmd)) setScreen({ kind: 'chat', team: cmd as TeamId, chatId: lastUsed(chatsRef.current ?? [], cmd as TeamId)?.id })
         else if (isArea(cmd)) setScreen({ kind: cmd })
         else if (cmd.startsWith('chat:')) setScreen({ kind: 'chat', chatId: cmd.slice(5) })
+        // Einstellungen an einer bestimmten Stelle: Bereich (z. B. verbindungen) oder Zeile (z. B. github).
+        else if (cmd.startsWith('connections:')) openConnRef.current(cmd.slice(12))
       }),
     []
   )
@@ -159,7 +162,6 @@ export function App(): React.JSX.Element {
     [openCard, openTeam, openChat]
   )
 
-  const refreshUsage = useCallback(() => void window.bax.usageToday().then(setUsage), [])
   const refreshOpen = useCallback(
     () =>
       void window.bax.attention().then((items) => {
@@ -172,17 +174,11 @@ export function App(): React.JSX.Element {
   )
 
   useEffect(() => {
-    refreshUsage()
     refreshOpen()
     void window.bax.busy().then((teams) => setBusy(Object.fromEntries(teams.map((t) => [t, true]))))
     const offAgent = window.bax.onAgentEvent((e) => {
-      if (e.type === 'idle') {
-        setBusy((b) => ({ ...b, [e.team]: false }))
-        refreshUsage()
-      } else if (e.type === 'task') {
-        setBusy((b) => (b[e.team] ? b : { ...b, [e.team]: true }))
-        refreshUsage()
-      }
+      if (e.type === 'idle') setBusy((b) => ({ ...b, [e.team]: false }))
+      else if (e.type === 'task') setBusy((b) => (b[e.team] ? b : { ...b, [e.team]: true }))
     })
     const offAttention = window.bax.onAttention(refreshOpen)
     const loadProposals = (): void => void window.bax.suggestions().then((x) => setProposals(x.filter((i) => i.status === 'offen').length))
@@ -195,7 +191,7 @@ export function App(): React.JSX.Element {
       offBoard()
       offLibrary()
     }
-  }, [refreshUsage, refreshOpen])
+  }, [refreshOpen])
 
   // Der aktive Eintrag der Seitenleiste ist immer ganz sichtbar, auch wenn die Liste scrollt (sechs Teams, kleines Fenster).
   useEffect(() => {
@@ -320,7 +316,7 @@ export function App(): React.JSX.Element {
                 <div key={t.id} className={active ? 'nav-team has-active' : 'nav-team'}>
                   <button className="nav-item" aria-current={teamCurrent ? 'page' : undefined} onClick={() => openTeam(t.id)}>
                     <span className="nav-icon" aria-hidden="true">
-                      <TeamTile team={t.id} size="s" />
+                      <span className="nav-dot" style={{ background: `var(${t.colorVar})` }} />
                     </span>
                     <span className="grow ellipsis">{t.name}</span>
                     {!expanded && <TodoMark n={(chats ?? []).reduce((k, c) => k + (c.team === t.id && !c.archived ? (c.todos ?? 0) : 0), 0)} />}
@@ -370,24 +366,18 @@ export function App(): React.JSX.Element {
             {item('motion', 'Motion', Workflow)}
             {item('memory', 'Gedächtnis', Network)}
             {item('skills', 'Skills und Lernen', GraduationCap, proposals)}
-            {item('connections', 'Verbindungen', Plug)}
+            {item('connections', 'Einstellungen', Settings)}
           </div>
         </div>
         <div className="nav-foot">
           <UpdateButton />
-          <Tip text={usage ? `${fmt.format(usage.runs)} Modell-Läufe, ${fmt.format(usage.cacheReadTokens)} Token aus dem Cache. Klick öffnet die Übersicht.` : 'Klick öffnet die Übersicht.'}>
-            <button className="usage" onClick={() => setScreen({ kind: 'overview' })}>
-              <span className="usage-num">{usage ? fmt.format(usage.inputTokens + usage.outputTokens) : '–'}</span>
-              <span>Token heute</span>
-            </button>
-          </Tip>
         </div>
       </nav>
       <main className={`${PAGES.has(screen.kind) ? 'main page' : 'main'}${screen.kind === 'overview' ? ' lit-main' : ''}${screen.kind === 'board' ? ' bo-main' : ''}`}>
         <TopBar calm={screen.kind === 'overview'} newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
         {screen.kind === 'chat' && (shownTeam || shown) && <Chat key={shown?.id ?? `neu-${shownTeam?.id}`} team={shownTeam} chat={shown} busy={!!(shownTeam && busy[shownTeam.id])} onSend={markBusy} onOpenConnections={openConnections} />}
         {screen.kind === 'chats' && <ChatsScreen team={TEAMS.find((t) => t.id === screen.team)!} chats={chats} onOpen={openChat} onNew={() => setNewChat(true)} />}
-        {screen.kind === 'overview' && <Overview busy={busy} usage={usage} chats={chats} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
+        {screen.kind === 'overview' && <Overview busy={busy} chats={chats} onNewChat={() => setNewChat(true)} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
         {screen.kind === 'termine' && <Termine onOpenConnections={() => openConnections('kalender')} />}
         {screen.kind === 'memory' && <Memory />}
         {screen.kind === 'master' && <Master onOpenTeam={openFromMaster} />}
@@ -433,7 +423,7 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
           className="identity-menu"
           items={[
             { id: 'name', label: 'Wie soll ich dich nennen?', icon: UserRound, hint: name || undefined },
-            { id: 'connections', label: 'Verbindungen', icon: Plug },
+            { id: 'connections', label: 'Einstellungen', icon: Settings },
             { id: 'update', label: 'Nach Updates suchen', icon: ArrowDownToLine, hint: updateNote || undefined },
             { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: FolderOpen },
             { id: 'settings', label: 'Einstellungsdatei öffnen', icon: FileCog },

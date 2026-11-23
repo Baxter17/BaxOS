@@ -318,7 +318,7 @@ export const AREA_LABEL: Record<Area, string> = {
   motion: 'Motion',
   memory: 'Gedächtnis',
   skills: 'Skills und Lernen',
-  connections: 'Verbindungen'
+  connections: 'Einstellungen'
 }
 
 /** Kurzer Klartext aus Markdown für Vorschauen in Kacheln. */

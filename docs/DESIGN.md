@@ -2,6 +2,18 @@
 
 Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/renderer/src/tokens.css`.
 
+## Optik 0.30 (gilt vor den älteren Angaben unten)
+
+Die Sprache des Referenz-Boards gilt in der ganzen App (`ui2.css`, zuletzt geladen):
+
+- **Grund und Flächen:** fast schwarzer Grund `--bg` #0b0b0e mit weichem Weinrot-Licht oben rechts, Seitenleiste `--bg-nav`, Karten `--surface` mit Haarlinie und Radius 18 (`--radius-tile`), Bühne und Eingabekarten 22 (`--radius-stage`). Kein schwerer Schatten, nur die Lichtkante.
+- **Schrift:** Inter (Text) und Inter Tight (Titel, 700), lokal gebündelt (`fonts.css`). Gleich breite Ziffern nur mit `.num`.
+- **Knöpfe:** Feldfläche mit Haarlinie, Höhe 34, Radius 10; Hauptaktion als Weinrot-Verlauf mit Leuchten.
+- **Seitenleiste:** am Fensterrand, Teams als Farbpunkte, gewählte Zeile als leichte Fläche mit Innenkante (keine helle Pille).
+- **Master:** kleines Abzeichen mit eigener Figur oben rechts („Master ist ruhig“ oder „N warten“ in Akzentschrift).
+- **Übergänge:** Bereich und Tab blenden ein und gleiten 6 px hoch (`--view-in` 200 ms), Karten im Board wachsen aus der Kachel (`--open-in` 220 ms), die Info-Leiste im Chat gleitet von rechts. Bei „weniger Bewegung“ entfällt alles.
+- **Chats:** Verlauf und Eingabe über die volle Breite, Lesebreite (`--read-max`) nur im Text der Nachrichten. Die Info-Leiste ist standardmäßig schlank und merkt sich, wenn du sie aufklappst.
+
 ## Richtung
 
 - **Produkt:** Das Arbeits-OS eines Solo-Gründers. Agent-Teams erledigen Coding, Design, Marketing und Content, er entscheidet nur, wo es ihn braucht.

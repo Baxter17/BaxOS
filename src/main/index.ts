@@ -1246,7 +1246,7 @@ function buildMenu(): void {
         go('Gedächtnis', 'memory', 'CmdOrCtrl+Shift+G'),
         go('Termine', 'termine', 'CmdOrCtrl+Shift+T'),
         go('Skills und Lernen', 'skills', 'CmdOrCtrl+Shift+L'),
-        go('Verbindungen', 'connections')
+        go('Verbindungen', 'connections:verbindungen')
       ]
     },
     { label: 'Fenster', submenu: [{ role: 'minimize' }, { role: 'zoom' }] }
@@ -1260,10 +1260,10 @@ function createWindow(): void {
     height: 860,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: '#111113',
+    backgroundColor: '#0b0b0e',
     // Keine eigene Titelleiste: die Tab-Leiste der App ersetzt sie, die Fensterknöpfe zeichnet das System darüber.
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
-    ...(process.platform === 'darwin' ? {} : { titleBarOverlay: { color: '#18181b', symbolColor: '#d8d8de', height: 40 } }),
+    ...(process.platform === 'darwin' ? {} : { titleBarOverlay: { color: '#0e0e12', symbolColor: '#d8d8de', height: 44 } }),
     autoHideMenuBar: true,
     webPreferences: {
       preload: join(import.meta.dirname, '../preload/index.mjs'),
@@ -1737,7 +1737,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (action.startsWith('umsetzung:')) return implementer.resolve(item, action)
     if (canvasHub.resolveFromMaster(item, action)) return
     if (action === 'open-connections') {
-      win?.webContents.send('menu:command', 'connections')
+      win?.webContents.send('menu:command', 'connections:github')
       return
     }
     // Rückfrage „Welches Team soll das machen?“: die Wahl startet den wartenden Auftrag.

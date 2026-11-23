@@ -153,7 +153,7 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId, chatId?: str
 
   return (
     <>
-      <PageHeader crumb="Master" title="Braucht deine Aufmerksamkeit" />
+      <PageHeader crumb="Master" title="Braucht deine Aufmerksamkeit" lead={<MasterAvatar size="l" />} />
       <div className="scroll">
         {!items && (
           <p className="muted" role="status">
@@ -161,11 +161,12 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId, chatId?: str
           </p>
         )}
         {items && open.length === 0 && (
-          <div className="panel master-empty">
-            <StatePill tone="ok">Nichts offen</StatePill>
-            <h2>Gerade braucht dich niemand</h2>
-            <p className="muted">Freigaben, Rückfragen und Ergebnisse der Teams erscheinen hier.</p>
-          </div>
+          <p className="master-calm" role="status">
+            <MasterAvatar size="m" />
+            <span>
+              <strong>Gerade braucht dich niemand.</strong> Freigaben, Rückfragen und Ergebnisse der Teams erscheinen hier.
+            </span>
+          </p>
         )}
         {GROUPS.map((g) => {
           const list = open.filter((i) => g.kinds.includes(i.kind))
@@ -185,22 +186,21 @@ export function Master({ onOpenTeam }: { onOpenTeam: (team: TeamId, chatId?: str
           )
         })}
         {done.length > 0 && (
-          <section className="panel card">
-            <h2>Zuletzt erledigt</h2>
-            <div className="rows">
+          <Disclosure className="master-done" summary={<>Zuletzt erledigt <span className="count quiet">{done.length}</span></>}>
+            <ul className="rows master-done-list">
               {done.map((i) => (
-                <div key={i.id} className="done-row">
+                <li key={i.id} className="done-row">
                   <TeamTile team={i.team} size="s" />
-                  <span className="grow">
+                  <span className="grow ellipsis" title={i.title}>
                     {teamName(i.team)} · {i.title}
                   </span>
                   <StatePill tone="ok" small>
-                    {i.actions.find((a) => a.id === i.resolved)?.label ?? ENDED[i.resolved ?? ''] ?? i.resolved}
+                    {i.actions.find((a) => a.id === i.resolved)?.label ?? ENDED[i.resolved ?? ''] ?? 'erledigt'}
                   </StatePill>
-                </div>
+                </li>
               ))}
-            </div>
-          </section>
+            </ul>
+          </Disclosure>
         )}
       </div>
     </>
@@ -283,5 +283,24 @@ export function ChatApprovals({ team, chatId }: { team: TeamId; chatId?: string 
         <AttentionCard key={i.id} item={i} onOpenTeam={() => undefined} compact inChat lead={k === 0} />
       ))}
     </div>
+  )
+}
+
+/**
+ * Figur des Masters: kleines rundes Abzeichen im Weinrot-Verlauf mit stilisierter Figur (Kopf, Schultern, Krone aus
+ * drei Punkten). Rein dekorativ; die Bedeutung trägt immer der Text daneben.
+ */
+export function MasterAvatar({ size = 's', active = false }: { size?: 's' | 'm' | 'l'; active?: boolean }): React.JSX.Element {
+  const px = size === 's' ? 22 : size === 'm' ? 28 : 32
+  return (
+    <span className={`master-avatar ${size}${active ? ' active' : ''}`} aria-hidden="true">
+      <svg width={px} height={px} viewBox="0 0 32 32" fill="none">
+        <circle cx="16" cy="13" r="4.6" fill="currentColor" />
+        <path d="M7.5 26.5c.9-4.6 4.4-7.6 8.5-7.6s7.6 3 8.5 7.6" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+        <circle cx="11.5" cy="5.6" r="1.25" fill="currentColor" opacity="0.75" />
+        <circle cx="16" cy="4.4" r="1.45" fill="currentColor" />
+        <circle cx="20.5" cy="5.6" r="1.25" fill="currentColor" opacity="0.75" />
+      </svg>
+    </span>
   )
 }

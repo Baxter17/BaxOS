@@ -71,6 +71,22 @@ const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im 
 /** Entwürfe je Chat, damit ein Wechsel nichts verliert. */
 const drafts = new Map<string, string>()
 
+/**
+ * Vorausgefüllter Auftrag für den nächsten Chat eines Teams, etwa aus „Einem Team geben“ im Board. Er wird beim
+ * Öffnen ins Eingabefeld gelegt, die Karte hängt an; gesendet wird erst, wenn du es willst.
+ */
+const prefills = new Map<TeamId, { text: string; cards: Card[] }>()
+export function prefillChat(team: TeamId, text: string, cards: Card[] = []): void {
+  prefills.set(team, { text, cards: cards.slice(0, MAX_SEND_CARDS) })
+}
+
+/** Rechte Leiste im Chat: standardmäßig schlank, aufgeklappt gemerkt (über alle Chats). */
+const RAIL_KEY = 'baxos.chat.leiste'
+const loadRail = (): boolean | null => {
+  const v = localStorage.getItem(RAIL_KEY)
+  return v === 'offen' ? true : v === 'schlank' ? false : null
+}
+
 export function Chat({ team, chat, busy, onSend, onOpenConnections }: Props): React.JSX.Element | null {
   if (!team) return chat ? <MasterChat chat={chat} /> : null
   return <TeamChat team={team} chat={chat} busy={busy} onSend={onSend} onOpenConnections={onOpenConnections} />
@@ -97,7 +113,11 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
   const [live, setLive] = useState('')
   // In schmalen Fenstern bekommt der Chat den Platz, der Ablauf ist einen Klick entfernt.
   const narrow = useMedia('(max-width: 1099px)')
-  const [choice, setChoice] = useState<boolean | null>(null)
+  const [choice, setChoiceState] = useState<boolean | null>(loadRail)
+  const setChoice = (v: boolean): void => {
+    localStorage.setItem(RAIL_KEY, v ? 'offen' : 'schlank')
+    setChoiceState(v)
+  }
   const [project, setProject] = useState<{ name: string; mode: string } | null>(null)
   const [debug, setDebug] = useState(false)
   const [skills, setSkills] = useState<SkillInfo[]>([])
@@ -114,7 +134,10 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
   }
   const [error, setError] = useState('')
   const [flowAsk, setFlowAsk] = useState<{ flow: Workflow; values: Record<string, string> } | null>(null)
-  const panel = choice ?? !narrow
+  // Ohne eigene Wahl bleibt die Leiste schlank; in schmalen Fenstern immer, bis du sie öffnest.
+  const [narrowOpen, setNarrowOpen] = useState(false)
+  const panel = narrow ? narrowOpen : (choice ?? false)
+  const togglePanel = (v: boolean): void => (narrow ? setNarrowOpen(v) : setChoice(v))
   const end = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
 
@@ -167,10 +190,21 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
     if (!hidden) end.current?.scrollIntoView({ block: 'end' })
   }, [messages, live, hidden])
 
-  // Beim Öffnen des Chats steht der Cursor im Eingabefeld.
+  // Beim Öffnen des Chats steht der Cursor im Eingabefeld. Ein vorausgefüllter Auftrag (Board) kommt zuerst hinein.
   useEffect(() => {
-    if (!hidden) input.current?.focus()
-  }, [hidden])
+    if (hidden) return
+    const pre = prefills.get(team.id)
+    if (pre) {
+      prefills.delete(team.id)
+      setDraft(pre.text)
+      setAttached(pre.cards)
+      requestAnimationFrame(() => {
+        input.current?.focus()
+        input.current?.setSelectionRange(pre.text.length, pre.text.length)
+      })
+    } else input.current?.focus()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hidden, team.id])
 
   const commands = useMemo<Command[]>(
     () => [
@@ -238,7 +272,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
           n={chat?.todos}
           onClick={() => {
             // Leiste zeigen und zu den Todos springen.
-            setChoice(true)
+            togglePanel(true)
             requestAnimationFrame(() => {
               const h = document.getElementById(`fk-${team.id}-todos-h`)
               h?.scrollIntoView({ block: 'start' })
@@ -276,7 +310,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
             )}
           </div>
         )}
-        <IconButton icon={PanelRight} label={panel ? 'Leiste ausblenden' : 'Leiste einblenden'} aria-pressed={panel} onClick={() => setChoice(!panel)} />
+        <IconButton icon={PanelRight} label={panel ? 'Leiste einklappen' : 'Leiste aufklappen'} aria-pressed={panel} aria-controls="chat-side" onClick={() => togglePanel(!panel)} />
       </PageHeader>
       <div className="chat-layout">
         <section className="chat" aria-label={`Chat ${chat?.title ?? team.name}, ${team.name}`}>
@@ -404,7 +438,13 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
             onOpenConnections={onOpenConnections}
           />
         </section>
-        {panel && <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} chatId={chatId} busy={busy} onWorkTodos={() => send(TODO_WORK_TEXT)} />}
+        <div id="chat-side" className={panel ? 'chat-side open' : 'chat-side'}>
+          {panel ? (
+            <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} chatId={chatId} busy={busy} onWorkTodos={() => send(TODO_WORK_TEXT)} />
+          ) : (
+            <FactsRail team={team} task={task} running={running} todos={chat?.todos ?? 0} onOpen={() => togglePanel(true)} />
+          )}
+        </div>
       </div>
       {flowAsk && (
         <FlowForm
@@ -816,7 +856,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
               onClose={close}
               onSelect={(id) => {
                 close(id !== 'open')
-                if (id === 'open') p.onOpenConnections()
+                if (id === 'open') p.onOpenConnections('verbindungen')
               }}
             />
           )}
@@ -1395,5 +1435,32 @@ function DebugForm({ project, onClose, onSubmit }: { project: string; onClose: (
         <AutoTextarea value={erwartet} onChange={(e) => setErwartet(e.target.value)} placeholder="Hinweis „Passwort fehlt“ erscheint" />
       </label>
     </Dialog>
+  )
+}
+
+/**
+ * Schlanke Info-Leiste (Standard): Teamkachel, Zustand als Lampe und neue Todos. Ein Klick klappt die volle Leiste
+ * mit Team, Besetzung und Stand auf.
+ */
+function FactsRail({ team, task, running, todos, onOpen }: { team: TeamDef; task: Task | null; running: boolean; todos: number; onOpen: () => void }): React.JSX.Element {
+  const state = task?.paused ? 'wartet auf dich' : running ? (task ? STATUS_LABEL[task.status] : 'arbeitet') : 'in Ruhe'
+  const tone = task?.paused ? 'wait' : running ? 'live' : 'idle'
+  return (
+    <aside className="facts-rail" aria-label={`Team ${team.name}, Leiste eingeklappt`}>
+      <Tip text={`${team.name}: ${state}. Klick zeigt Team, Besetzung und Stand.`}>
+        <button type="button" className="rail-btn" aria-label={`Leiste aufklappen: ${team.name}, ${state}`} aria-expanded={false} aria-controls="chat-side" onClick={onOpen}>
+          <PanelRight size={16} strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      </Tip>
+      <span className="rail-team" aria-hidden="true">
+        <TeamTile team={team.id} />
+        <span className={`rail-lamp ${tone}`} />
+      </span>
+      {todos > 0 && (
+        <button type="button" className="rail-todos num" onClick={onOpen} aria-label={`${todos} neue Todos, Leiste aufklappen`}>
+          {todos}
+        </button>
+      )}
+    </aside>
   )
 }

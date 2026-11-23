@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, MessagesSquare, Mic, Network, PanelLeft, Play, Plug, Plus, Search, Send, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, MessagesSquare, Mic, Network, PanelLeft, Play, Plus, Search, Send, Settings, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type ChatView, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { LAMP_LABEL } from '../../shared/chats'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, IconButton, teamColor, teamName, type Area } from './ui'
@@ -31,7 +31,7 @@ interface Item {
 
 type Mode = { kind: 'root' } | { kind: 'task'; team: TeamId } | { kind: 'flow'; flow: Workflow }
 
-const AREA_ICON: Record<Area, LucideIcon> = { overview: Gauge, master: Bell, claude: MessageSquare, termine: CalendarDays, board: LayoutGrid, images: ImageIcon, motion: WorkflowIcon, memory: Network, skills: GraduationCap, connections: Plug }
+const AREA_ICON: Record<Area, LucideIcon> = { overview: Gauge, master: Bell, claude: MessageSquare, termine: CalendarDays, board: LayoutGrid, images: ImageIcon, motion: WorkflowIcon, memory: Network, skills: GraduationCap, connections: Settings }
 const norm = (s: string): string => s.toLocaleLowerCase('de-DE').normalize('NFD').replace(/[̀-ͯ]/g, '')
 
 /** Chats zur Suche: ohne Suchtext die fünf jüngsten, sonst alle mit passendem Titel oder Team (Archiv zuletzt). */
@@ -95,7 +95,7 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
   const items = useMemo((): Item[] => {
     const go = (target: PaletteTarget) => () => onGo(target)
     const all: Item[] = [
-      ...(Object.keys(AREA_LABEL) as Area[]).map((a) => ({ id: `area-${a}`, group: 'Gehe zu', label: AREA_LABEL[a], icon: AREA_ICON[a], run: go({ kind: 'area', area: a }) })),
+      ...(Object.keys(AREA_LABEL) as Area[]).map((a) => ({ id: `area-${a}`, group: 'Gehe zu', label: AREA_LABEL[a], icon: AREA_ICON[a], ...(a === 'connections' ? { keywords: 'verbindungen konten modelle cloud diktat updates' } : {}), run: go({ kind: 'area', area: a }) })),
       ...TEAMS.map((t) => ({ id: `team-${t.id}`, group: 'Gehe zu', label: `${t.name}-Chat`, team: t.id, hint: busy[t.id] ? 'arbeitet' : undefined, keywords: `team ${t.focus}`, run: go({ kind: 'team', team: t.id }) })),
       // In der Gruppe „Aufgabe“, direkt vor „Aufgabe an …“: Gruppen müssen zusammenhängen, ihr Name ist der Schlüssel.
       { id: 'new-chat', group: 'Aufgabe', label: 'Neuer Chat', icon: Plus, hint: window.bax.platform === 'darwin' ? '⌘N' : 'Strg+N', keywords: 'chat anlegen master team', run: go({ kind: 'new-chat' }) },
