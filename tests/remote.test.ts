@@ -572,7 +572,7 @@ describe('RemoteHub: optionaler Push vom Server', () => {
     const status: RemoteJobStatus = { id: 't-p-1', taskKey: 't-p', state: 'fertig', startedAt: '', updatedAt: '', result: { text: 'ok', costUsd: 0.1, tokens: 1, commits: 1, head, pushed: true } }
     const { h, log } = hub({ ready: true, tasks: [t], ssh: (cmd) => (cmd.includes('status') ? { out: JSON.stringify({ ok: true, jobs: [status] }) } : cmd.includes('bundle') ? { out: bundle } : { out: '{"ok":true}' }) })
     await h.poll()
-    for (let i = 0; i < 150 && t.remote?.pushedHead !== head && !log.failed.length; i++) await new Promise((res) => setTimeout(res, 100))
+    for (let i = 0; i < 150 && !log.said.join(' ').includes('schon auf GitHub gepusht') && !log.failed.length; i++) await new Promise((res) => setTimeout(res, 100))
     expect(git(r.dir, 'rev-parse', 'refs/remotes/origin/baxos/abc')).toBe(head)
     expect(t.remote?.pushedHead).toBe(head)
     expect(log.said.join(' ')).toContain('schon auf GitHub gepusht')
