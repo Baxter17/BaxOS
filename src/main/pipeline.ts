@@ -1,4 +1,5 @@
 import type { AgentRole, AttentionItem, ChatMessage, Critique, Plan, Role, Task, TaskAgent, TaskOutput, TaskStep, TeamId, Verdict } from '../shared/types'
+import type { RemoteTaskState } from '../shared/remoteTypes'
 import { BAXOS_DONE_NOTE } from './baxosTeam'
 import { UI_CRITERION, uiPlanField } from './draftGate'
 import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritique } from './critic'
@@ -107,6 +108,13 @@ export interface PipelineDeps {
   hasChanges?(task: Task): Promise<boolean>
   /** Oberflächen-Aufgaben: Design-System, Handänderungen und feste Schritte für den Ausführer. */
   uiBrief?(task: Task): string
+  // ── REMOTE: Cloud-Coding auf dem eigenen Server (remote.ts) ──
+  /** true = der Cloud-Server ist eingerichtet. Ohne läuft eine Cloud-Wahl lokal. */
+  remoteReady?(): boolean
+  /** System-Prompt und Aufgabenordner des Ausführers auf dem Server. */
+  remoteExecutor?(task: Task): { system: string; dir: string }
+  /** Schickt die Ausführung als Job auf den Server und wartet nicht auf das Ergebnis. */
+  runRemote?(task: Task, req: StepRequest): Promise<{ jobId: string }>
 }
 
 /** Token je Stufe, nur noch zur Anzeige im Aufgabenpanel. Die Bremse rechnet in US-Dollar (BUDGET_USD). */
@@ -266,11 +274,7 @@ export class Pipeline {
 
   private async step(task: Task, req: StepRequest): Promise<StepResult> {
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
-    const s = STEP_OF_ROLE[req.role]
-    if (s) this.stage.set(task.id, s)
-    const role = AGENT_OF_ROLE[req.role]
-    // Live: wer gerade arbeitet, steht sofort in der Leiste.
-    if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'arbeitet', model: req.model }), req.model) })
+    const role = this.begin(task, req)
     let r: StepResult
     try {
       r = await this.d.run(task.team, req)
@@ -279,6 +283,21 @@ export class Pipeline {
       throw err
     }
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
+    return this.book(task, req, r)
+  }
+
+  /** Schritt und Agent der Rolle als „arbeitet“ markieren. Live: wer gerade arbeitet, steht sofort in der Leiste. */
+  private begin(task: Task, req: Pick<StepRequest, 'role' | 'angle' | 'model'>): AgentRole | undefined {
+    const s = STEP_OF_ROLE[req.role]
+    if (s) this.stage.set(task.id, s)
+    const role = AGENT_OF_ROLE[req.role]
+    if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'arbeitet', model: req.model }), req.model) })
+    return role
+  }
+
+  /** Verbrauch, Webinhalte, Verbindungen und Agentenstand eines beendeten Laufs an der Aufgabe buchen. */
+  private book(task: Task, req: Pick<StepRequest, 'role' | 'angle' | 'model'>, r: StepResult): StepResult {
+    const role = AGENT_OF_ROLE[req.role]
     task.tokens += r.tokens
     task.costUsd = (task.costUsd ?? 0) + (r.costUsd ?? 0)
     if (r.webContent) {
@@ -336,8 +355,10 @@ export class Pipeline {
    * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell'] } = {}, chatId?: string): Promise<void> {
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}) }
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean } = {}, chatId?: string): Promise<void> {
+    // REMOTE: „Cloud“ im Eingabefeld. Nur mit eingerichtetem Server, sonst läuft die Aufgabe lokal (Hinweis unten).
+    const cloud = !!choice.cloud && !!this.d.remoteReady?.()
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}) }
     const previous = this.task(team)
     this.tasks.set(task.id, task)
     this.current.set(team, task.id)
@@ -345,6 +366,7 @@ export class Pipeline {
     const missing = this.d.missing?.(team, text) ?? []
     if (missing.length) task.missing = missing
     this.d.onTask({ ...task })
+    if (choice.cloud && !cloud) this.note(task, 'note', 'Master', 'Der Cloud-Server ist nicht eingerichtet. Die Aufgabe läuft lokal.')
     try {
       if (preset) {
         const m = this.d.models()
@@ -409,7 +431,6 @@ export class Pipeline {
 
   /** Ausführen, prüfen und kritisieren, bis freigegeben oder eine Abbruchgrenze greift. */
   private async loop(task: Task): Promise<void> {
-    const plan = task.plan!
     if (task.attempts === 0 && !task.workspace && this.d.prepare) {
       const ws = await this.d.prepare(task)
       if (ws) {
@@ -418,48 +439,159 @@ export class Pipeline {
       }
     }
     for (;;) {
-      this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1, failedStep: undefined })
-      const left = this.budgetUsd(task) - (task.costUsd ?? 0)
-      const planCost = (task.agents ?? []).filter((x) => x.role === 'plan').reduce((sum, x) => sum + x.costUsd, 0)
-      const exec = await this.step(task, {
-        role: 'executor',
-        model: task.model!,
-        system: this.d.executorSystem(task.team),
-        prompt: [executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : task.text), this.safe(() => this.d.executorContext?.(task))].filter(Boolean).join('\n\n'),
-        tools: true,
-        // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
-        resume: task.attempts > 1 ? task.sessionId : undefined,
-        stream: true,
-        // Auch wenn frühere Schritte viel verbraucht haben, bekommt die Ausführung genug Raum für ein Ergebnis.
-        maxBudgetUsd: Math.max(left, (this.budgetUsd(task) - planCost) * EXEC_FLOOR)
-      })
-      this.update(task, { result: exec.text || task.result, sessionId: exec.sessionId ?? task.sessionId, status: 'pruefung' })
-      if (exec.stopped === 'budget') {
-        const empty = !task.result?.trim() && !task.outputs?.length
-        return this.budgetPause(task, [empty ? 'Die Kostengrenze war erreicht, bevor ein Ergebnis da war.' : 'Die Kostengrenze wurde während der Ausführung erreicht, das Ergebnis ist eventuell unvollständig.'], empty)
-      }
-
-      // Bei Projekt-Aufgaben sehen Prüfung und Kritik, was sich im Code wirklich geändert hat.
-      const changes = task.workspace && this.d.review ? await this.d.review(task).catch((e: unknown) => `Änderungen konnten nicht gelesen werden: ${e instanceof Error ? e.message : String(e)}`) : ''
-      const artifacts = this.d.artifacts?.(task) ?? ''
-      // UMSETZUNG: Projektprüfung durch BaxOS vor Prüfung und Kritik. Rot geht ohne Modellaufruf als Mangel zurück.
-      const gated = this.d.gate ? await this.d.gate(task) : []
-      const { verdict, critiques } = gated.length ? { verdict: { pass: false, verletzt: gated, hinweise: '' }, critiques: [] as Critique[] } : await this.check(task, plan, exec.text, changes, artifacts)
-      const fromCritic = defectsFrom(critiques)
-      const defects = [...verdict.verletzt, ...fromCritic]
-      const ok = verdict.pass && fromCritic.length === 0
-      const fp = fingerprint(defects)
-      const repeated = !ok && fp === task.lastFingerprint
-      this.update(task, { verdict: { ...verdict, pass: ok, verletzt: defects }, lastFingerprint: fp, critiques })
-
-      if (ok) return this.approve(task, false)
-      const reasonOf = verdict.pass ? 'Der Kritiker hat einen schweren Einwand.' : ''
-      if (repeated) return this.escalate(task, `Derselbe Mangel trat zweimal auf.${reasonOf ? ` ${reasonOf}` : ''}`)
-      if (task.attempts >= MAX_ATTEMPTS) return this.escalate(task, `Zwei Nachbesserungen haben nicht gereicht.${reasonOf ? ` ${reasonOf}` : ''}`)
-      if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) return this.budgetPause(task, defects)
-      this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...defects])
-      this.note(task, 'note', gated.length ? 'BaxOS' : verdict.pass ? 'Kritik' : 'Haiku', `Nachbesserung nötig:\n${defects.map((v) => `• ${v}`).join('\n')}`)
+      const exec = await this.runExecutor(task)
+      // REMOTE: der Job läuft auf dem Server weiter, resumeRemote setzt fort.
+      if (!exec) return
+      if (!(await this.afterExecute(task, exec))) return
     }
+  }
+
+  /**
+   * REMOTE: Läuft dieser Versuch in der Cloud? Aufgaben mit Oberflächen-Entwurf oder Umsetzung brauchen den
+   * Canvas und bleiben lokal: sie enden mit einer klaren Meldung, „Erneut versuchen“ läuft dann lokal.
+   * Ohne Projekt gibt es nichts, was auf dem Server laufen könnte: lokal mit Hinweis.
+   */
+  private remoteFor(task: Task): { system: string; dir: string } | null {
+    if (!task.remote) return null
+    const plan = task.plan!
+    if (plan.oberflaeche || plan.umsetzung || task.implement) {
+      this.stage.set(task.id, 'ausfuehrung')
+      this.update(task, { remote: undefined })
+      throw new Error('Aufgaben mit Oberflächen-Entwurf laufen nur lokal, nicht in der Cloud: der Entwurf auf dem Canvas braucht deine Freigabe. Mit „Erneut versuchen“ läuft sie lokal.')
+    }
+    const where = task.workspace && this.d.runRemote ? this.d.remoteExecutor?.(task) : undefined
+    if (!where) {
+      this.update(task, { remote: undefined })
+      this.note(task, 'note', 'Master', 'Für die Cloud fehlt ein Projekt oder der Server. Die Aufgabe läuft lokal.')
+      return null
+    }
+    return where
+  }
+
+  /**
+   * Ein Ausführungsversuch. Lokal: das Ergebnis des Laufs. In der Cloud: null, sobald der Job auf dem Server
+   * gestartet ist. Die Aufgabe steht dann auf „cloud“, belegt das Team nicht und wartet auf resumeRemote.
+   */
+  private async runExecutor(task: Task): Promise<StepResult | null> {
+    const plan = task.plan!
+    const remote = this.remoteFor(task)
+    this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1, failedStep: undefined })
+    const left = this.budgetUsd(task) - (task.costUsd ?? 0)
+    const planCost = (task.agents ?? []).filter((x) => x.role === 'plan').reduce((sum, x) => sum + x.costUsd, 0)
+    // In der Cloud nennt der Auftrag den Aufgabenordner auf dem Server, nicht den lokalen.
+    const workspace = remote && task.workspace ? { ...task.workspace, path: remote.dir, worktree: false } : task.workspace
+    const req: StepRequest = {
+      role: 'executor',
+      model: task.model!,
+      system: remote ? remote.system : this.d.executorSystem(task.team),
+      prompt: [executorPrompt(plan, task.verdict?.verletzt, workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : task.text), this.safe(() => this.d.executorContext?.(task))].filter(Boolean).join('\n\n'),
+      tools: true,
+      // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
+      resume: task.attempts > 1 ? task.sessionId : undefined,
+      stream: true,
+      // Auch wenn frühere Schritte viel verbraucht haben, bekommt die Ausführung genug Raum für ein Ergebnis.
+      maxBudgetUsd: Math.max(left, (this.budgetUsd(task) - planCost) * EXEC_FLOOR)
+    }
+    if (!remote) return this.step(task, req)
+    if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
+    const role = this.begin(task, req)
+    let job: { jobId: string }
+    try {
+      job = await this.d.runRemote!(task, req)
+    } catch (err) {
+      if (role) this.update(task, { agents: withAgent(task.agents, role, undefined, () => ({ state: 'fehler' }), req.model) })
+      throw err
+    }
+    const jobs = (task.remote?.jobs ?? 0) + 1
+    this.update(task, { status: 'cloud', remote: { ...task.remote, state: 'laeuft', jobId: job.jobId, jobs, since: new Date().toISOString(), lines: undefined, error: undefined, cleaned: undefined } })
+    this.note(task, 'note', 'Master', jobs === 1 ? 'Läuft jetzt in der Cloud auf deinem Server. BaxOS darf geschlossen werden, das Ergebnis wird beim nächsten Abgleich abgeholt.' : 'Die Nachbesserung läuft in der Cloud.')
+    return null
+  }
+
+  /**
+   * Nach der Ausführung: Prüfung, Kritik, dann Freigabe, Eskalation oder Pause. true = nachbessern, also
+   * ein weiterer Versuch der Ausführung.
+   */
+  private async afterExecute(task: Task, exec: StepResult): Promise<boolean> {
+    const plan = task.plan!
+    this.update(task, { result: exec.text || task.result, sessionId: exec.sessionId ?? task.sessionId, status: 'pruefung' })
+    if (exec.stopped === 'budget') {
+      const empty = !task.result?.trim() && !task.outputs?.length
+      this.budgetPause(task, [empty ? 'Die Kostengrenze war erreicht, bevor ein Ergebnis da war.' : 'Die Kostengrenze wurde während der Ausführung erreicht, das Ergebnis ist eventuell unvollständig.'], empty)
+      return false
+    }
+
+    // Bei Projekt-Aufgaben sehen Prüfung und Kritik, was sich im Code wirklich geändert hat.
+    const changes = task.workspace && this.d.review ? await this.d.review(task).catch((e: unknown) => `Änderungen konnten nicht gelesen werden: ${e instanceof Error ? e.message : String(e)}`) : ''
+    const artifacts = this.d.artifacts?.(task) ?? ''
+    // UMSETZUNG: Projektprüfung durch BaxOS vor Prüfung und Kritik. Rot geht ohne Modellaufruf als Mangel zurück.
+    const gated = this.d.gate ? await this.d.gate(task) : []
+    const { verdict, critiques } = gated.length ? { verdict: { pass: false, verletzt: gated, hinweise: '' }, critiques: [] as Critique[] } : await this.check(task, plan, exec.text, changes, artifacts)
+    const fromCritic = defectsFrom(critiques)
+    const defects = [...verdict.verletzt, ...fromCritic]
+    const ok = verdict.pass && fromCritic.length === 0
+    const fp = fingerprint(defects)
+    const repeated = !ok && fp === task.lastFingerprint
+    this.update(task, { verdict: { ...verdict, pass: ok, verletzt: defects }, lastFingerprint: fp, critiques })
+
+    if (ok) {
+      await this.approve(task, false)
+      return false
+    }
+    const reasonOf = verdict.pass ? 'Der Kritiker hat einen schweren Einwand.' : ''
+    if (repeated) {
+      this.escalate(task, `Derselbe Mangel trat zweimal auf.${reasonOf ? ` ${reasonOf}` : ''}`)
+      return false
+    }
+    if (task.attempts >= MAX_ATTEMPTS) {
+      this.escalate(task, `Zwei Nachbesserungen haben nicht gereicht.${reasonOf ? ` ${reasonOf}` : ''}`)
+      return false
+    }
+    if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) {
+      this.budgetPause(task, defects)
+      return false
+    }
+    this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...defects])
+    this.note(task, 'note', gated.length ? 'BaxOS' : verdict.pass ? 'Kritik' : 'Haiku', `Nachbesserung nötig:\n${defects.map((v) => `• ${v}`).join('\n')}`)
+    return true
+  }
+
+  // ── REMOTE: Fortsetzung nach dem Cloud-Job ──────────────────────────────────
+
+  /**
+   * Der Cloud-Job ist fertig und sein Branch liegt in der lokalen Arbeitskopie (remote.ts). Ab hier läuft alles
+   * wie lokal: Projektprüfung, Prüfung, Kritik, Freigabe; bei Mängeln eine Nachbesserung als neuer Job. Der
+   * Aufrufer reiht das als Auftrag des Teams ein (busy/Warteschlange), nie parallel zu einem lokalen Lauf.
+   */
+  async resumeRemote(taskId: string, exec: StepResult): Promise<void> {
+    const task = this.tasks.get(taskId)
+    if (!task || task.status !== 'cloud' || !task.plan) return
+    this.current.set(task.team, task.id)
+    try {
+      this.book(task, { role: 'executor', model: task.model ?? '' }, exec)
+      this.update(task, { remote: { ...task.remote, state: 'fertig', lines: undefined, error: undefined, costUsd: (task.remote?.costUsd ?? 0) + (exec.costUsd ?? 0) } })
+      if (await this.afterExecute(task, exec)) await this.loop(task)
+    } catch (err) {
+      this.fail(task, err)
+    }
+  }
+
+  /** Der Cloud-Job ist gescheitert, abgebrochen oder lief nicht mehr: die Aufgabe endet mit Fehler (erneut versuchbar). */
+  remoteFailed(taskId: string, message: string, state: 'fehler' | 'abgebrochen' = 'fehler'): void {
+    const task = this.tasks.get(taskId)
+    if (!task || task.status !== 'cloud') return
+    this.stage.set(task.id, 'ausfuehrung')
+    this.update(task, { agents: withAgent(task.agents, 'ausfuehrung', undefined, () => ({ state: 'fehler' }), task.model ?? ''), remote: { ...task.remote, state } })
+    this.fail(task, new Error(message))
+  }
+
+  /** Stand des Cloud-Jobs an der Aufgabe merken (letzte Zeilen, Abgleichsfehler, Aufräumen). */
+  setRemote(taskId: string, patch: Partial<RemoteTaskState>): void {
+    const task = this.tasks.get(taskId)
+    if (!task?.remote) return
+    const next = { ...task.remote, ...patch }
+    if (JSON.stringify(next) === JSON.stringify(task.remote)) return
+    this.update(task, { remote: next })
   }
 
   /**

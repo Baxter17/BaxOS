@@ -4,6 +4,8 @@ import type { UpdateApi } from './updateTypes'
 import type { Handoff, HandoverApi } from './handover'
 import type { ImplementApi, ImplementState, ProjectImplement } from './implementTypes'
 import type { CanvasApi } from './canvasTypes'
+// ── REMOTE: Cloud-Coding (remoteTypes.ts) ──
+import type { RemoteApi, RemoteTaskState } from './remoteTypes'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
 
@@ -34,7 +36,8 @@ export interface ChatMessage {
 
 export type Role = 'orchestrator' | 'executor' | 'analyzer' | 'critic' | 'consolidator' | 'categorizer'
 
-export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' | 'freigegeben' | 'wartet' | 'eskaliert' | 'verworfen' | 'fehler'
+// REMOTE: 'cloud' = die Ausführung läuft als Job auf dem Server, kein lokaler Lauf (nicht in RUNNING).
+export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' | 'freigegeben' | 'wartet' | 'eskaliert' | 'verworfen' | 'fehler' | 'cloud'
 
 export interface Plan {
   rueckfrage?: string
@@ -140,6 +143,9 @@ export interface Task {
   implement?: ImplementState
   /** Canvas-Elemente, die die Aufgabe gelesen oder geschrieben hat. */
   canvasUsed?: { id: string; name: string }[]
+  // ── REMOTE: Cloud-Coding auf dem eigenen Server (remote.ts) ──
+  /** Gesetzt beim Start, wenn im Chat „Cloud“ gewählt war. Danach Stand des Jobs auf dem Server. */
+  remote?: RemoteTaskState
 }
 
 /** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
@@ -608,6 +614,8 @@ export interface Note extends NoteMeta {
 export interface SendOptions {
   model?: Plan['modell']
   cards?: string[]
+  // REMOTE: Umschalter „Lokal | Cloud“ im Eingabefeld des Coding-Chats.
+  where?: 'lokal' | 'cloud'
 }
 
 /** Kurzname für /befehle, wie bei Skills: klein, ohne Umlaute und Leerzeichen. */
@@ -627,7 +635,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, RemoteApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>

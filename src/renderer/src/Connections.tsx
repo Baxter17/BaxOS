@@ -5,6 +5,8 @@ import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../sh
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
 import { ImplementSettings } from './ImplementSettings'
+// REMOTE: Cloud-Server
+import { CloudServerRow } from './Remote'
 
 type GroupId = 'noetig' | 'empfohlen' | 'optional'
 const GROUP_LABEL: Record<GroupId, string> = { noetig: 'Nötig', empfohlen: 'Empfohlen', optional: 'Optional' }
@@ -164,6 +166,8 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
         <GroupHead id="empfohlen" count={count('empfohlen')} />
         <div className="panel conn-list">
           {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
+          {/* REMOTE: Cloud-Coding auf dem eigenen Server */}
+          <CloudServerRow Row={ConnRow} />
           <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
           <GoogleCalendar />
           <FigmaRow />

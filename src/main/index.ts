@@ -54,6 +54,10 @@ import { Updater, UPDATE_REPO } from './updater'
 import { registerImplement } from './implementIpc'
 import { execCheck, runChecks, scanProject } from './projectChecks'
 import { openFolderIfFound } from './editor'
+// ── REMOTE: Cloud-Coding auf dem eigenen Server ──
+import { registerRemote, RemoteHub, serverRepo } from './remote'
+import { remoteExecutorSystem } from './prompts'
+import { claudeBinary } from './health'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -1038,7 +1042,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'))
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
-    await pipeline.start(team, task, preset, { modell: options.model }, chatIdResolved)
+    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */ }, chatIdResolved)
   } finally {
     release(team)
   }
@@ -1047,11 +1051,37 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
 function release(team: TeamId): void {
   busy.delete(team)
   emit({ team, type: 'idle' })
+  // REMOTE: eingereihte Team-Aufträge (Cloud-Ergebnis übernehmen) vor der nächsten Nachricht.
+  if (runTeamJob(team)) return
   // Nächste Nachricht aus der Warteschlange. Wartet die Aufgabe auf eine Entscheidung, geht es trotzdem weiter:
   // die neue Nachricht ist eine neue Aufgabe, die alte bleibt im Master bedienbar.
   const next = queue.next(team)
   if (next) void send(team, next.text, undefined, next.options ?? {}, 'queue', next.chatId)
 }
+
+// ── REMOTE: Team-Aufträge ohne Nachricht ────────────────────────────────────
+/** Cloud-Coding (remote.ts): Arbeit, die wie eine Nachricht auf das Team wartet, aber keinen Chattext hat. */
+const teamJobs = new Map<TeamId, (() => Promise<void>)[]>()
+let remoteHub: RemoteHub | null = null
+
+/** Reiht einen Auftrag ein. Ist das Team frei, startet er sofort, sonst nach dem laufenden Schritt (release). */
+function enqueueTeamJob(team: TeamId, job: () => Promise<void>): void {
+  teamJobs.set(team, [...(teamJobs.get(team) ?? []), job])
+  if (!busy.has(team)) runTeamJob(team)
+}
+
+/** Nächsten Team-Auftrag starten. false = keiner da. */
+function runTeamJob(team: TeamId): boolean {
+  const list = teamJobs.get(team)
+  const job = list?.shift()
+  if (!job) return false
+  busy.add(team)
+  void job()
+    .catch(() => {})
+    .finally(() => release(team))
+  return true
+}
+// ── Ende REMOTE ──
 
 /** Profile der Teams für die Verteilung: Schwerpunkt, Skills, Titel der jüngsten Chats. */
 function teamProfiles(): TeamProfile[] {
@@ -1494,7 +1524,17 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     executorContext: (task) => handover?.executorContext(task) ?? '',
     consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
     planned: (task, plan) => handover?.planned(task, plan),
-    chatDone: (task, j, noteId) => handover?.afterTask(task, j, noteId)
+    chatDone: (task, j, noteId) => handover?.afterTask(task, j, noteId),
+    // ── REMOTE: Cloud-Coding (remote.ts) ──
+    remoteReady: () => !!remoteHub?.ready(),
+    remoteExecutor: (task) => {
+      const p = projectOf(task)
+      if (!p || !remoteHub) return { system: '', dir: '' }
+      const dir = serverRepo(remoteHub.home(), task.id)
+      const skillNames = skills.list(task.team).map((x) => `  - ${x.name}: ${x.description}`).join('\n')
+      return { dir, system: remoteExecutorSystem(teamDef(task.team), dir, { name: p.name, repo: p.repo, flutter: existsSync(join(p.path, 'pubspec.yaml')) }, skillNames) }
+    },
+    runRemote: (task, req) => (remoteHub ? remoteHub.start(task, req) : Promise.reject(new Error('Der Cloud-Server ist nicht eingerichtet.')))
   })
   // Neustart: gespeicherte Aufgaben abgleichen. Was nicht mehr bedienbar ist, steht klar im Master.
   const fixed = reconcile(store.tasks(), attention.list())
@@ -1537,6 +1577,36 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   registerImplement(implementer, () => {})
   implementer.resume()
+  // ── REMOTE: Cloud-Server (Verbindungen → Cloud-Server, Abgleich alle 30 s, sofort beim Start) ──
+  remoteHub = new RemoteHub({
+    root: ROOT,
+    runnerDir: import.meta.dirname,
+    sdkVersion: () => readJson<{ version?: string }>(join(app.getAppPath(), 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'package.json'), {}).version ?? '',
+    secret: (name) => secrets.get(name),
+    setSecret: (name, value) => secrets.set(name, value),
+    tasks: () => store.tasks(),
+    task: (id) => pipeline.byId(id),
+    projectOf: (task) => projectOf(task),
+    workPath: (task) => workPath(task, projectOf(task)),
+    env: () => agentEnv(process.env),
+    enqueue: enqueueTeamJob,
+    resume: (id, r) => pipeline.resumeRemote(id, r),
+    failed: (id, message, state) => pipeline.remoteFailed(id, message, state),
+    setRemote: (id, patch) => pipeline.setRemote(id, patch),
+    discard: (id, note) => pipeline.discard(id, note),
+    say: (t, role, who, text) => void say(t.team, role, who, text, t.chatId),
+    attention: (item) => void attention.add(item),
+    book: (team, usage) => {
+      const at = new Date().toISOString()
+      for (const u of usage) ledger.add({ at, team, role: 'executor', ...u })
+    },
+    autoApprove: () => loadSettings(SETTINGS_FILE).autoApprove === true,
+    probeModel: () => loadSettings(SETTINGS_FILE).models.executorDefault,
+    claude: () => claudeBinary(),
+    changed: () => win?.webContents.send('remote:changed')
+  })
+  registerRemote(ipcMain, remoteHub)
+  // ── Ende REMOTE ──
 
   let timer: NodeJS.Timeout | null = null
   watch(VAULT_DIR, { ignoreInitial: true }).on('all', () => {

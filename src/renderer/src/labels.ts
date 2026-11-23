@@ -100,7 +100,7 @@ export interface StepView {
   note?: string
 }
 
-const RUNNING_AT: Partial<Record<Task['status'], number>> = { planung: 0, ausfuehrung: 1, nachbessern: 1, pruefung: 2, wartet: 2, eskaliert: 2 }
+const RUNNING_AT: Partial<Record<Task['status'], number>> = { planung: 0, ausfuehrung: 1, nachbessern: 1, pruefung: 2, wartet: 2, eskaliert: 2, cloud: 1 }
 
 /** true, wenn für diese Aufgabe Kritiker laufen oder gelaufen sind. */
 export const hasCritics = (t: Task): boolean => !!(t.critiques?.length || t.plan?.kritiker?.length)
@@ -138,6 +138,7 @@ export function taskSteps(t: Task): StepView[] {
     if (failed !== null) return { label, state: 'failed', note: t.failedStep === 'kritik' ? 'gescheitert in der Kritik' : 'gescheitert' }
     if (t.paused) return { label, state: 'wait', note: /^wartet/i.test(t.paused.reason) ? t.paused.reason : `wartet auf dich: ${t.paused.reason}` }
     if (t.status === 'wartet' || t.status === 'eskaliert') return { label, state: 'wait', note: 'wartet auf dich' }
+    if (t.status === 'cloud') return { label, state: 'now', note: 'in der Cloud' }
     if (t.status === 'nachbessern') return { label, state: 'now', note: `Nachbesserung, Versuch ${Math.max(1, t.attempts)}` }
     return { label, state: 'now' }
   })
