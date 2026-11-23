@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { board, CATEGORIES, cleanBoard, file, fileKind, inbox, LIMITS, safeName, sameKey, setStore, thumb, upload } from '../cloud/api/_lib.js'
+import { board, CATEGORIES, cleanBoard, file, fileKind, inbox, LIMITS, ORPHAN_MS, safeName, sameKey, setStore, thumb, upload, uploadName } from '../cloud/api/_lib.js'
 import { memoryStore } from '../cloud/dev/memoryStore.js'
 import { CATEGORIES as BOARD_CATEGORIES } from '../src/shared/types'
 
@@ -174,6 +174,35 @@ describe('Board und Vorschaubilder', () => {
     expect(r.pruned).toBe(1)
     expect(store.blobs.has(`thumbs/${hashOf(JPEG)}.jpg`)).toBe(true)
     expect(store.blobs.has(`thumbs/${hashOf(other)}.jpg`)).toBe(false)
+  })
+  it('prune=1 löscht verwaiste Uploads ohne Eintrag erst nach 24 h, Dateien mit Eintrag nie', async () => {
+    await send('mit.png', PNG)
+    const slot = (await (await upload(post('/api/upload', { name: 'ohne.png', size: PNG.length, type: '' }), env)).json()) as { pathname: string; url: string }
+    store.acceptPut(new URL(slot.url).searchParams.get('token')!, PNG)
+    const fresh = (await (await upload(post('/api/upload', { name: 'neu.png', size: PNG.length, type: '' }), env)).json()) as { pathname: string; url: string }
+    store.acceptPut(new URL(fresh.url).searchParams.get('token')!, PNG)
+    const old = new Date(Date.now() - ORPHAN_MS - 60_000)
+    for (const [p, b] of store.blobs) if (p.startsWith('inbox/files/') && p !== fresh.pathname) b.uploadedAt = old
+    const r = (await (await board(req('/api/board?prune=1', { method: 'PUT', body: JSON.stringify({ cards: [] }) }), env)).json()) as { orphaned: number }
+    expect(r.orphaned).toBe(1)
+    const files = [...store.blobs.keys()].filter((k) => k.startsWith('inbox/files/'))
+    expect(files).toHaveLength(2)
+    expect(files).not.toContain(slot.pathname)
+    expect(files).toContain(fresh.pathname)
+    // Ohne prune bleibt alles.
+    expect(((await (await board(req('/api/board', { method: 'PUT', body: JSON.stringify({ cards: [] }) }), env)).json()) as { orphaned: number }).orphaned).toBe(0)
+  })
+  it('Endung beim Upload immer aus dem Inhaltstyp, das Eintragen klappt danach', async () => {
+    expect(uploadName('foto.heic', 'image/jpeg')).toBe('foto.jpg')
+    expect(uploadName('kamera', 'image/jpeg')).toBe('kamera.jpg')
+    expect(uploadName('a.JPEG', 'image/jpeg')).toBe('a.JPEG')
+    expect(uploadName('clip.mov', 'video/quicktime')).toBe('clip.mov')
+    expect(uploadName('x'.repeat(200) + '.bin', 'video/mp4')).toMatch(/^x{74}\.mp4$/)
+    const slot = (await (await upload(post('/api/upload', { name: 'foto.heic', size: JPEG.length, type: 'image/jpeg' }), env)).json()) as { pathname: string; url: string; contentType: string }
+    expect(slot.pathname).toMatch(/\/foto\.jpg$/)
+    expect(slot.contentType).toBe('image/jpeg')
+    store.acceptPut(new URL(slot.url).searchParams.get('token')!, JPEG)
+    expect((await inbox(post('/api/inbox', { file: { pathname: slot.pathname, name: 'foto.heic' } }), env)).status).toBe(201)
   })
   it('cleanBoard begrenzt die Kartenzahl und verwirft Unbekanntes', () => {
     const cards = Array.from({ length: LIMITS.cards + 5 }, (_, i) => ({ id: `c${i}`, kind: 'url', title: 't', category: 'Coding', tags: [], url: 'javascript:x' }))

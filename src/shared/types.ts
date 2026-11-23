@@ -792,5 +792,5 @@ export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
   | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
-  | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget'; skills?: string[] }
+  | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget'; skills?: string[]; reads?: string[] }
   | { type: 'error'; runId: string; message: string }

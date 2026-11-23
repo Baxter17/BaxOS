@@ -30,8 +30,11 @@ export interface CloudApi {
   cloudRedeploy(): Promise<string>
   /** Neuer Schlüssel: alte Geräte sind danach entkoppelt. */
   cloudRotate(): Promise<string>
-  /** Vergisst Adresse, Schlüssel und Token auf diesem Rechner. Das Vercel-Projekt bleibt. */
-  cloudDisconnect(): Promise<void>
+  /**
+   * Leert den Board-Auszug in der Cloud, sperrt gekoppelte Geräte aus (mit Vercel-Token) und vergisst Adresse,
+   * Schlüssel und Token auf diesem Rechner. Das Vercel-Projekt bleibt. '' = gesperrt, sonst der Hinweis, was offen bleibt.
+   */
+  cloudDisconnect(): Promise<string>
   cloudSyncNow(): Promise<CloudStatus>
   /** Kopplungs-Link mit Schlüssel, nur für QR-Code und Kopieren. */
   cloudPairLink(): Promise<string>

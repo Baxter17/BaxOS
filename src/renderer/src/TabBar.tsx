@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Plus, X } from 'lucide-react'
 import type { TeamId } from '../../shared/types'
 import { TeamTile } from './ui'
@@ -12,7 +13,7 @@ export interface TabInfo {
  * Tab-Leiste in der Fensterleiste, wie im Browser: jede Ansicht ist ein Tab, du wechselst ohne die Seitenleiste.
  * Die Leiste zieht das Fenster, nur Tabs und Knöpfe sind anklickbar. Die Fensterknöpfe zeichnet das System rechts daneben.
  */
-export function TabBar({ tabs, active, onSelect, onClose, onAdd }: { tabs: TabInfo[]; active: string; onSelect: (id: string) => void; onClose: (id: string) => void; onAdd: () => void }): React.JSX.Element {
+export function TabBar({ tabs, active, onSelect, onClose, onAdd, extra }: { tabs: TabInfo[]; active: string; onSelect: (id: string) => void; onClose: (id: string) => void; onAdd: () => void; extra?: ReactNode }): React.JSX.Element {
   return (
     <div className={window.bax.platform === 'darwin' ? 'tabbar mac' : 'tabbar'} role="tablist" aria-label="Offene Ansichten">
       {tabs.map((t) => (
@@ -54,6 +55,7 @@ export function TabBar({ tabs, active, onSelect, onClose, onAdd }: { tabs: TabIn
       <button type="button" className="tab-add" aria-label="Neuer Tab" title="Neuer Tab (Strg+T)" onClick={onAdd}>
         <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
       </button>
+      {extra}
     </div>
   )
 }

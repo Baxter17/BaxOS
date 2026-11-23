@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from './store'
-import { ytdlpArgs } from '../shared/watch'
+import { isYoutube, YOUTUBE_HINT, ytdlpArgs } from '../shared/watch'
 
 /*
  * Videos von Links (YouTube, Instagram, TikTok) über yt-dlp. BaxOS lädt die Einzelbinärdatei bei Bedarf
@@ -74,8 +74,8 @@ export const execYtdlp: Exec = (cmd, args, opts) =>
     })
   )
 
-/** Ehrlicher Satz zu einer Ausgabe von yt-dlp, immer mit Ausweg. */
-export function ytdlpError(out: string, timedOut = false): string {
+/** Ehrlicher Satz zu einer Ausgabe von yt-dlp, immer mit Ausweg. youtube: Hinweis auf die fehlende JS-Laufzeit. */
+export function ytdlpError(out: string, timedOut = false, youtube = false): string {
   const s = out.toLowerCase()
   const why = timedOut
     ? 'Der Download hat zu lange gedauert.'
@@ -90,7 +90,7 @@ export function ytdlpError(out: string, timedOut = false): string {
             : /rate.?limit|\b429\b|too many/.test(s)
               ? 'Die Plattform blockt gerade zu viele Abrufe.'
               : 'Die Plattform hat den Download abgelehnt.'
-  return `${why} ${LINK_WAY_OUT}`
+  return `${why}${youtube ? ` ${YOUTUBE_HINT}` : ''} ${LINK_WAY_OUT}`
 }
 
 /** Lädt ein Video nach outDir/video.<ext>. Gibt den Dateinamen zurück oder wirft mit Satz und Ausweg. */
@@ -102,10 +102,10 @@ export async function downloadVideo(bin: string, url: string, outDir: string, en
   } catch (err) {
     const e = err as { stdout?: string; stderr?: string; killed?: boolean; code?: string }
     if (e.code === 'ENOENT') throw new Error(`yt-dlp ließ sich nicht starten. ${LINK_WAY_OUT}`)
-    throw new Error(ytdlpError(`${e.stdout ?? ''}\n${e.stderr ?? ''}`, !!e.killed))
+    throw new Error(ytdlpError(`${e.stdout ?? ''}\n${e.stderr ?? ''}`, !!e.killed, isYoutube(url)))
   }
   const file = list(outDir).find((f) => /^video\.(mp4|webm|mov|m4v)$/i.test(f))
   // Filter (Länge) oder Größe greifen ohne Fehlercode: dann liegt keine Datei da.
-  if (!file) throw new Error(ytdlpError(out))
+  if (!file) throw new Error(ytdlpError(out, false, isYoutube(url)))
   return file
 }

@@ -9,7 +9,7 @@ export function memoryStore(base = 'http://blob.local') {
     blobs,
     async put(pathname, data, contentType, overwrite) {
       if (!overwrite && blobs.has(pathname)) throw new Error('Gibt es schon.')
-      blobs.set(pathname, { data: Buffer.from(data), contentType })
+      blobs.set(pathname, { data: Buffer.from(data), contentType, uploadedAt: new Date() })
     },
     async get(pathname) {
       const b = blobs.get(pathname)
@@ -20,7 +20,7 @@ export function memoryStore(base = 'http://blob.local') {
       return b ? { size: b.data.length, contentType: b.contentType } : null
     },
     async list(prefix) {
-      return [...blobs.entries()].filter(([p]) => p.startsWith(prefix)).map(([pathname, b]) => ({ pathname, size: b.data.length }))
+      return [...blobs.entries()].filter(([p]) => p.startsWith(prefix)).map(([pathname, b]) => ({ pathname, size: b.data.length, uploadedAt: b.uploadedAt }))
     },
     async del(pathnames) {
       for (const p of pathnames) blobs.delete(p)
@@ -37,7 +37,7 @@ export function memoryStore(base = 'http://blob.local') {
       if (data.length > p.maxBytes) return { status: 400, body: { error: 'file_too_large' } }
       if (blobs.has(p.pathname)) return { status: 400, body: { error: 'Gibt es schon.' } }
       pending.delete(token)
-      blobs.set(p.pathname, { data: Buffer.from(data), contentType: p.contentType })
+      blobs.set(p.pathname, { data: Buffer.from(data), contentType: p.contentType, uploadedAt: new Date() })
       return { status: 200, body: { pathname: p.pathname, url: `${base}/${p.pathname}`, contentType: p.contentType } }
     }
   }

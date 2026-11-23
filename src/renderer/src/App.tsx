@@ -24,6 +24,7 @@ import { AREA_LABEL, Dialog, fmt, Menu, saveUserName, StatePill, TeamTile, Tip, 
 import './ui-v11.css'
 import './ui-v12.css'
 import { CloudThumbs } from './Cloud' // Cloud-Eingang
+import { RecorderBar } from './Watch' // Bildschirmaufnahme App-weit
 
 /** Chat: mit chatId genau dieser, sonst der zuletzt benutzte Chat des Teams (oder ein leerer Anfang). chats: „Alle“ eines Teams. */
 type Screen = { kind: 'chat'; team?: TeamId; chatId?: string } | { kind: 'chats'; team: TeamId } | { kind: Area }
@@ -279,7 +280,7 @@ export function App(): React.JSX.Element {
 
   return (
     <div className="shell">
-    <TabBar tabs={tabInfos} active={tabState.active} onSelect={selectTab} onClose={closeTab} onAdd={() => addTab()} />
+    <TabBar tabs={tabInfos} active={tabState.active} onSelect={selectTab} onClose={closeTab} onAdd={() => addTab()} extra={<RecorderBar />} />
     <div className="app">
       <nav className={window.bax.platform === 'darwin' ? 'nav mac' : 'nav'} aria-label="Hauptnavigation" hidden={navHidden}>
         <Identity onConnections={() => setScreen({ kind: 'connections' })} onHide={() => setNavHidden(true)} />

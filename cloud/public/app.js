@@ -20,13 +20,13 @@ function keyFrom(text) {
   return /^[A-Za-z0-9_-]{32,128}$/.test(t) ? t : ''
 }
 
+/** Schlüssel aus dem Kopplungs-Link holen und den Link sofort aus Adresse und Verlauf nehmen. Gespeichert wird er erst nach der Prüfung. */
 function takeKeyFromHash() {
   const k = keyFrom(location.hash)
-  if (!k) return
-  key = k
-  localStorage.setItem(KEY_NAME, k)
+  if (!k) return ''
   // Den Schlüssel nicht im Verlauf oder in Lesezeichen stehen lassen.
   history.replaceState(null, '', location.pathname + location.search)
+  return k
 }
 
 async function api(path, init = {}) {
@@ -88,6 +88,7 @@ $('pair-form').addEventListener('submit', async (e) => {
 $('unpair').addEventListener('click', () => {
   localStorage.removeItem(KEY_NAME)
   key = ''
+  releaseThumbs(new Set())
   showPairing('Entkoppelt.')
 })
 
@@ -224,6 +225,7 @@ async function loadBoard() {
     if (!res.ok) throw new Error(await errorText(res, 'Das Board ließ sich nicht laden.'))
     const b = await res.json()
     boardCards = b.cards ?? []
+    releaseThumbs(new Set(boardCards.map((c) => c.thumb).filter(Boolean)))
     $('board-msg').textContent = boardCards.length ? (b.updatedAt ? `Stand ${new Date(b.updatedAt).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}` : '') : 'Noch nichts da. BaxOS schickt das Board, sobald es läuft.'
     renderFilters()
     renderGrid()
@@ -256,9 +258,25 @@ const KIND = { image: 'Bild', url: 'Link', text: 'Text', artifact: 'Artifact', v
 
 async function thumbUrl(h) {
   if (thumbUrls.has(h)) return thumbUrls.get(h)
-  const p = api(`/api/thumb?h=${h}`).then(async (r) => (r.ok ? URL.createObjectURL(await r.blob()) : ''))
+  const p = api(`/api/thumb?h=${h}`)
+    .then(async (r) => (r.ok ? URL.createObjectURL(await r.blob()) : ''))
+    .catch(() => '')
+    .then((u) => {
+      // Fehler nicht dauerhaft merken: beim nächsten Anzeigen noch einmal versuchen.
+      if (!u) thumbUrls.delete(h)
+      return u
+    })
   thumbUrls.set(h, p)
   return p
+}
+
+/** Gibt die Object-URLs der Vorschaubilder frei, die nicht mehr im Board stehen. */
+function releaseThumbs(keep) {
+  for (const [h, p] of thumbUrls) {
+    if (keep.has(h)) continue
+    thumbUrls.delete(h)
+    void p.then((u) => u && URL.revokeObjectURL(u))
+  }
 }
 
 const seen = new IntersectionObserver(
@@ -327,9 +345,30 @@ async function openDetail(c) {
 // ── Start ──────────────────────────────────────────────────────────────────
 
 async function start() {
-  takeKeyFromHash()
+  const fresh = takeKeyFromHash()
   if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {})
   await takeShared().catch(() => {})
+  if (fresh) {
+    // Neuer Kopplungs-Link: erst gegen /api/inbox prüfen, dann speichern. Sonst bleibt der bisherige Schlüssel.
+    const before = key
+    key = fresh
+    try {
+      const res = await api('/api/inbox')
+      if (res.ok) {
+        localStorage.setItem(KEY_NAME, fresh)
+        showApp()
+        void refreshWaiting(await res.json())
+        return
+      }
+      key = before
+      return showPairing(await errorText(res, 'Der Kopplungs-Link wurde nicht angenommen.'))
+    } catch (err) {
+      key = before
+      // 401: api() zeigt die Kopplung schon an.
+      if (err.message !== '401') showPairing('Keine Verbindung. Öffne den Kopplungs-Link noch einmal, sobald du online bist.')
+      return
+    }
+  }
   if (!key) return showPairing()
   try {
     const res = await api('/api/inbox')

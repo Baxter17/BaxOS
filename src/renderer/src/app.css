@@ -537,4 +537,14 @@ p.studio-note { text-align: center; }
 .tab-close:hover { opacity: 1; background: var(--surface-active); }
 .tab-add { -webkit-app-region: no-drag; align-self: center; display: grid; place-items: center; width: 28px; height: 28px; margin-left: 4px; border: 0; border-radius: 8px; background: transparent; color: var(--text-muted, #a1a1aa); cursor: pointer; }
 .tab-add:hover { background: var(--surface); color: var(--text, #f4f4f5); }
+/* Bildschirmaufnahme: Stopp und Meldung in jedem Bereich (Watch.tsx, RecorderBar) */
+.rec-bar { -webkit-app-region: no-drag; align-self: center; margin-left: auto; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 50%; }
+.rec-stop { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--error-line); border-radius: 8px; background: transparent; color: var(--text, #f4f4f5); font-size: 13px; cursor: pointer; }
+.rec-stop:hover { background: var(--surface); }
+.rec-stop:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+.rec-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--error); animation: rec-pulse 1.6s ease-in-out infinite; }
+@keyframes rec-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .rec-dot { animation: none; } }
+.rec-msg { min-width: 0; font-size: 12px; color: var(--text-muted, #a1a1aa); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec-msg.error-text { color: var(--error); }
 .nav.mac { padding-top: 0; }

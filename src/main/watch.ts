@@ -1,8 +1,8 @@
 import { desktopCapturer, ipcMain, session, type BrowserWindow } from 'electron'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { TEAMS, type Card, type RunRequest, type TeamId } from '../shared/types'
+import { isAbsolute, join, relative, resolve } from 'node:path'
+import { TEAMS, type Card, type Category, type RunRequest, type TeamId } from '../shared/types'
 import { blockDraft, CARD_ID, frameName, isVideoLink, nearestFrame, parseWatchResult, stripName, WATCH, WATCH_FILE, WATCH_SYSTEM, watchNote, watchPrompt, type CardWatch, type WatchFrames, type WatchSource, type WatchTarget, type WatchUpload } from '../shared/watch'
 import { ASSET_NAME, type Board } from './board'
 import type { Vault } from './vault'
@@ -35,6 +35,49 @@ export interface WatchDeps {
   vaultChanged: () => void
   libraryChanged: () => void
   fetch: (url: string, init?: RequestInit) => Promise<Response>
+  /** Bricht den laufenden Auswerte-Lauf im Worker 'watch' ab (nach der Zeitgrenze). */
+  cancelStep?: () => void
+  /** Zeitgrenzen, nur für Tests anders. */
+  limits?: Partial<typeof WATCH_LIMITS>
+}
+
+/** Ohne Lebenszeichen des Zerlegens (Fortschritt) gilt es nach 5 Minuten als gescheitert, eine Auswertung nach 15 Minuten. */
+export const WATCH_LIMITS = { splitIdleMs: 5 * 60_000, evaluateMs: 15 * 60_000, cancelWaitMs: 30_000 }
+
+/** Ziel des Skill-Vorschlags: das gewählte Team, bei „Alle Teams“ das Team der Karte, sonst das zur Kategorie passende. */
+const CATEGORY_TEAM: Record<Category, TeamId> = { 'UI-Design': 'design', Motion: 'design', Content: 'content', Marketing: 'marketing', Coding: 'coding', Sonstiges: 'design' }
+export function skillTarget(team: WatchTarget, card: Pick<Card, 'team' | 'category'>): TeamId {
+  if (team !== 'shared') return team
+  return card.team ?? CATEGORY_TEAM[card.category] ?? 'design'
+}
+
+/**
+ * true = unter den gelesenen Pfaden ist eine Seh-Notiz (type: watching) im Vault. Solche Läufe gelten wie
+ * Webinhalt: ein daraus gelernter Skill wird nie ohne Rückfrage übernommen. Relative Pfade gelten ab dem Vault.
+ */
+export function readsWatchingNote(paths: string[], vaultDir: string): boolean {
+  const root = resolve(vaultDir)
+  for (const p of paths.slice(0, 500)) {
+    if (typeof p !== 'string' || !p.toLowerCase().endsWith('.md')) continue
+    const file = isAbsolute(p) ? resolve(p) : resolve(root, p)
+    const rel = relative(root, file)
+    if (!rel || rel.startsWith('..') || isAbsolute(rel)) continue
+    let head = ''
+    try {
+      const fd = openSync(file, 'r')
+      try {
+        const buf = Buffer.alloc(800)
+        head = buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString('utf8')
+      } finally {
+        closeSync(fd)
+      }
+    } catch {
+      continue
+    }
+    const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(head)
+    if (fm && /^type:\s*["']?watching["']?\s*$/m.test(fm[1])) return true
+  }
+  return false
 }
 
 /** Rechte des Auswerte-Laufs: nur Read, nur der Bildordner, kein Vault, keine Board-Werkzeuge. */
@@ -42,7 +85,7 @@ export function watchRunOptions(dir: string): Pick<RunRequest, 'cwd' | 'vaultDir
   return { cwd: dir, vaultDir: dir, tools: ['Read'], roots: { read: [dir], write: [] }, maxTurns: 40, boardTools: false, extraDirs: [] }
 }
 
-/** Datei im Bildordner einer Karte für bax-asset://a/watch/<karte>/<datei>. null = nicht erlaubt. */
+/** Bild im Ordner einer Karte für bax-asset://a/watch/<karte>/<datei>. Nur JPEGs, frames.json (Abschrift) nie. null = nicht erlaubt. */
 export function watchAssetFile(assets: string, pathname: string): string | null {
   const m = /^\/watch\/([a-z0-9]{4,40})\/([\w.-]+)$/.exec(pathname)
   if (!m || !WATCH_FILE.test(m[2])) return null
@@ -79,8 +122,32 @@ export class Watcher {
   private splitting = new Map<string, NodeJS.Timeout>()
   private active = new Set<string>()
   private queue: Promise<void> = Promise.resolve()
+  private readonly limits: typeof WATCH_LIMITS
 
-  constructor(private readonly d: WatchDeps) {}
+  constructor(private readonly d: WatchDeps) {
+    this.limits = { ...WATCH_LIMITS, ...d.limits }
+  }
+
+  /** (Neu-)Start des Zeitgebers fürs Zerlegen: ohne Lebenszeichen nach splitIdleMs gescheitert. */
+  private arm(cardId: string): void {
+    clearTimeout(this.splitting.get(cardId))
+    const t = setTimeout(() => this.fail(cardId, 'Das Zerlegen hat sich 5 Minuten lang nicht gemeldet und wurde abgebrochen.'), this.limits.splitIdleMs)
+    t.unref?.()
+    this.splitting.set(cardId, t)
+  }
+
+  /** Lebenszeichen des Zerlegens (Fortschritt im Renderer): setzt die Zeitgrenze zurück. */
+  heartbeat(cardId: string): void {
+    if (this.splitting.has(cardId)) this.arm(cardId)
+  }
+
+  /**
+   * Der Renderer meldet beim Start seines Zerlegers „bereit“. Was dann noch als „zerlegen“ offen ist, gehört zu
+   * einer früheren Seite (Fenster neu geladen) und kommt nie mehr: sofort als gescheitert melden.
+   */
+  ready(): void {
+    for (const id of [...this.splitting.keys()]) this.fail(id, 'Das Fenster wurde neu geladen, das Zerlegen ist abgebrochen. Starte „Teams zeigen“ noch einmal.')
+  }
 
   dir(cardId: string): string {
     return join(this.d.board.assets, 'watch', cardId)
@@ -132,8 +199,8 @@ export class Watcher {
       return 'Zum Zerlegen muss das BaxOS-Fenster offen sein.'
     }
     this.set(cardId, { state: 'zerlegen', team, at: new Date().toISOString(), message: 'Bilder und Ton werden herausgelöst.' })
-    // Bleibt das Zerlegen aus (Fenster neu geladen), gilt es nach 30 Minuten als gescheitert.
-    this.splitting.set(cardId, setTimeout(() => this.fail(cardId, 'Das Zerlegen hat nicht geantwortet.'), 30 * 60_000))
+    // Bleibt das Zerlegen ohne Lebenszeichen, gilt es nach 5 Minuten als gescheitert (Fortschritt setzt zurück).
+    this.arm(cardId)
     w.webContents.send('watch:split', cardId)
     return ''
   }
@@ -193,7 +260,20 @@ export class Watcher {
     const dir = this.dir(cardId)
     this.set(cardId, { state: 'auswerten', team, at: new Date().toISOString(), message: 'Claude sieht sich die Bilder an.' })
     try {
-      const r = await this.d.runStep(dir, { role: 'analyzer', model: this.d.model(), system: WATCH_SYSTEM, prompt: watchPrompt(card.title, frames, dir), tools: true, stream: false, maxBudgetUsd: 2 })
+      const run = this.d.runStep(dir, { role: 'analyzer', model: this.d.model(), system: WATCH_SYSTEM, prompt: watchPrompt(card.title, frames, dir), tools: true, stream: false, maxBudgetUsd: 2 })
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<'zeit'>((ok) => (timer = setTimeout(() => ok('zeit'), this.limits.evaluateMs)))
+      const r = await Promise.race([run, late]).finally(() => clearTimeout(timer))
+      if (r === 'zeit') {
+        // Lauf abbrechen und kurz auf sein Ende warten, damit der nächste nicht in denselben Worker fällt.
+        this.d.cancelStep?.()
+        const settled = run.then(
+          () => undefined,
+          () => undefined
+        )
+        await Promise.race([settled, new Promise((ok) => setTimeout(ok, this.limits.cancelWaitMs).unref?.())])
+        return this.fail(cardId, `Die Auswertung hat länger als ${Math.round(this.limits.evaluateMs / 60_000)} Minuten gedauert und wurde abgebrochen. Versuch es noch einmal.`)
+      }
       const result = parseWatchResult(r.text, frames.duration)
       if (!result) return this.fail(cardId, 'Die Auswertung kam nicht im erwarteten Format zurück. Versuch es noch einmal.')
       const web = !!card.url
@@ -218,9 +298,8 @@ export class Watcher {
         if (typeof b !== 'string') blockId = b.id
       }
       if (result.schritte.length >= 3) {
-        for (const t of team === 'shared' ? TEAMS.map((x) => x.id) : [team]) {
-          this.d.library.suggest({ kind: 'skill-neu', title: `Neuer Skill aus dem Video „${card.title.slice(0, 60)}“`, fromTeam: 'lernen', toTeam: t, why: `Das Video zeigt ein Vorgehen in ${result.schritte.length} Schritten.`, ref: `gesehen/${slugify(card.title)}`, payload: { description: `Vorgehen aus dem Video „${card.title.slice(0, 60)}“`, body: result.schritte.map((x, i) => `${i + 1}. ${x}`).join('\n') } })
-        }
+        // Ein Vorschlag, nicht einer je Team: bei „Alle Teams“ an das Team der Karte (sonst passend zur Kategorie).
+        this.d.library.suggest({ kind: 'skill-neu', title: `Neuer Skill aus dem Video „${card.title.slice(0, 60)}“`, fromTeam: 'lernen', toTeam: skillTarget(team, card), why: `Das Video zeigt ein Vorgehen in ${result.schritte.length} Schritten.`, ref: `gesehen/${slugify(card.title)}`, payload: { description: `Vorgehen aus dem Video „${card.title.slice(0, 60)}“`, body: result.schritte.map((x, i) => `${i + 1}. ${x}`).join('\n') } })
         this.d.libraryChanged()
       }
       this.set(cardId, {
@@ -311,16 +390,19 @@ export function registerWatch(d: WatchDeps): Watcher {
   ipcMain.handle('watch:fail', (e, cardId: unknown, message: unknown) => {
     if (own(e) && typeof cardId === 'string') w.fail(cardId, typeof message === 'string' ? message : 'Zerlegen fehlgeschlagen.')
   })
-  // Nur Karten, die gerade zerlegt werden, und nur die Datei aus dem Asset-Ordner.
+  ipcMain.handle('watch:ready', (e) => {
+    if (own(e)) w.ready()
+  })
+  ipcMain.on('watch:progress', (e, cardId: unknown) => {
+    if (e.sender.id === d.window()?.webContents.id && typeof cardId === 'string') w.heartbeat(cardId)
+  })
+  // Nur Karten, die gerade zerlegt werden. Statt der Bytes geht die Adresse des Board-Assets zurück: der Renderer
+  // lädt das Video selbst über bax-asset:// (CORS fürs eigene Fenster, siehe assetProtocol.ts), ohne Kopie im Speicher.
   ipcMain.handle('watch:video', (e, cardId: unknown) => {
     if (!own(e) || typeof cardId !== 'string' || !w.isSplitting(cardId)) return null
     const c = d.board.card(cardId)
-    if (!c || c.kind !== 'video' || !c.asset || !ASSET_NAME.test(c.asset)) return null
-    try {
-      return readFileSync(join(d.board.assets, c.asset))
-    } catch {
-      return null
-    }
+    if (!c || c.kind !== 'video' || !c.asset || !ASSET_NAME.test(c.asset) || !existsSync(join(d.board.assets, c.asset))) return null
+    return `bax-asset://a/${c.asset}`
   })
   ipcMain.handle('watch:loadLink', (e, cardId: unknown, accept: unknown) => (own(e) && typeof cardId === 'string' ? w.loadLink(cardId, accept === true) : { error: 'Nicht erlaubt.' }))
 
@@ -351,6 +433,8 @@ export function registerWatch(d: WatchDeps): Watcher {
     const p = pending
     pending = null
     const fromMain = !!main && !!req.frame && req.frame.processId === main.processId && req.frame.routingId === main.routingId
+    // Die Freigabe gilt für genau eine Anfrage: sofort zurücknehmen, auch wenn diese abgelehnt wird.
+    armScreenCapture(0, false)
     if (!fromMain || !p || p.until < Date.now() || !req.videoRequested) return callback({})
     const known = listed.find((x) => x.id === p.id)
     if (known) return callback({ video: known })

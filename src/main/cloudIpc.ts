@@ -31,6 +31,24 @@ export interface CloudHandle {
   boardChanged(): void
 }
 
+/** Text, wenn gekoppelte Geräte nach dem Trennen weiter hineinkommen (ohne Token oder bei einem Fehler bei Vercel). */
+export const DISCONNECT_OPEN = 'Gekoppelte Geräte haben weiter Zugriff, bis du das Projekt bei Vercel löschst.'
+
+/**
+ * Trennen: zuerst Board-Auszug und Vorschaubilder in der Cloud leeren, dann (mit Vercel-Token) BAXOS_KEY auf
+ * einen unbekannten Zufallswert setzen und neu ausrollen, erst danach alles Lokale vergessen.
+ * '' = getrennt und gesperrt, sonst der Hinweis, was offen bleibt.
+ */
+export async function disconnect(o: { sync: Pick<CloudSync, 'wipe' | 'reset'>; vercel: Pick<VercelCloud, 'lockOut'>; hasToken: () => boolean; forget: () => void }): Promise<string> {
+  const notes: string[] = []
+  if (!(await o.sync.wipe().catch(() => false))) notes.push('Der Board-Auszug in der Cloud ließ sich nicht leeren.')
+  const locked = o.hasToken() ? (await o.vercel.lockOut().catch(() => 'Fehler')) === '' : false
+  if (!locked) notes.push(DISCONNECT_OPEN)
+  o.forget()
+  o.sync.reset()
+  return notes.join(' ')
+}
+
 export function registerCloud(d: CloudIpcDeps): CloudHandle {
   const notify = (): void => d.window()?.webContents.send('cloud:changed')
   // Wie bei den anderen Zugangsdaten: ersatzweise aus der Umgebung (Entwicklung, Probelauf ohne Schlüsselbund).
@@ -68,11 +86,10 @@ export function registerCloud(d: CloudIpcDeps): CloudHandle {
   })
   ipcMain.handle('cloud:redeploy', () => (d.secrets.has(VERCEL_TOKEN) ? vercel.redeploy() : 'Für das Ausrollen braucht BaxOS das Vercel-Token. Füg es unter Einrichten ein.'))
   ipcMain.handle('cloud:rotate', () => (d.secrets.has(VERCEL_TOKEN) ? vercel.rotate() : 'Für einen neuen Schlüssel braucht BaxOS das Vercel-Token. Füg es unter Einrichten ein.'))
-  ipcMain.handle('cloud:disconnect', () => {
+  ipcMain.handle('cloud:disconnect', () => disconnect({ sync, vercel, hasToken: () => d.secrets.has(VERCEL_TOKEN), forget: () => {
     d.secrets.set(CLOUD_KEY, '')
     d.secrets.set(VERCEL_TOKEN, '')
-    sync.reset()
-  })
+  } }))
   ipcMain.handle('cloud:syncNow', async () => {
     await sync.sync()
     sync.boardChanged()

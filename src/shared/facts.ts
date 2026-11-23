@@ -17,6 +17,13 @@ export function skillRead(tool: string, input: unknown): string | null {
   return m ? `${m[1].toLowerCase()}/${m[2].toLowerCase()}` : null
 }
 
+/** Text eines Werkzeugergebnisses (Zeichenkette oder Liste von Textblöcken). */
+export const toolText = (c: unknown): string =>
+  typeof c === 'string' ? c : Array.isArray(c) ? c.map((x) => (x && typeof x === 'object' && typeof (x as { text?: unknown }).text === 'string' ? (x as { text: string }).text : '')).join('\n') : ''
+
+/** Pfade von .md-Dateien in einer Ausgabe von Grep oder Glob (auch „pfad:zeile:treffer“). */
+export const mdPaths = (text: string): string[] => [...new Set([...text.matchAll(/(?:^|[\s"'(])((?:[A-Za-z]:)?[^\s"':()]*\.md)(?=$|[\s:"')])/gm)].map((m) => m[1]))].slice(0, 200)
+
 /** Verständliche Namen bekannter Verbindungen (ID in den Einstellungen). */
 const KNOWN: Record<string, string> = { 'meta-ads': 'Meta Ads', lexware: 'Lexware', github: 'GitHub', chrome: 'Browser' }
 

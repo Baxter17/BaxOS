@@ -3,7 +3,7 @@ import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
 import { agentEnv, draftLockVerdict, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
 import { canvasTools } from './canvasTools'
-import { skillRead } from '../shared/facts'
+import { mdPaths, skillRead, toolText } from '../shared/facts'
 import { chatTools } from './chatTools'
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
@@ -100,6 +100,9 @@ async function run(req: RunRequest): Promise<void> {
   const used = new Set<string>()
   /** Gelesene Skills als „team/slug“, für „Benutzt“ in der rechten Leiste. */
   const skillReads = new Set<string>()
+  /** Gelesene Dateien (Read) und Fundstellen aus Grep/Glob: das Main prüft daran, ob eine Seh-Notiz dabei war. */
+  const reads = new Set<string>()
+  const searches = new Set<string>()
   const byServer = Object.fromEntries(Object.entries(req.autoAllow ?? {}).map(([k, v]) => [k, new RegExp(v, 'i')]))
   const chromeAllow = req.chromeAllow ? new RegExp(req.chromeAllow, 'i') : null
   // Ohne Angaben darf ein Lauf nur in seinem Arbeitsordner und im Vault lesen.
@@ -192,6 +195,16 @@ async function run(req: RunRequest): Promise<void> {
           used.add(b.name)
           const read = skillRead(b.name, b.input)
           if (read) skillReads.add(read)
+          const file = (b.input as { file_path?: unknown } | null)?.file_path
+          if (b.name === 'Read' && typeof file === 'string' && reads.size < 500) reads.add(file)
+          if (b.name === 'Grep' || b.name === 'Glob') searches.add(b.id)
+        }
+      } else if (msg.type === 'user') {
+        // Ergebnisse von Grep/Glob: Pfade von Markdown-Dateien merken (Gedächtnissuche im Vault).
+        const content = (msg.message as { content?: unknown }).content
+        for (const b of Array.isArray(content) ? content : []) {
+          if (!b || typeof b !== 'object' || (b as { type?: unknown }).type !== 'tool_result' || !searches.has(String((b as { tool_use_id?: unknown }).tool_use_id))) continue
+          for (const path of mdPaths(toolText((b as { content?: unknown }).content))) if (reads.size < 500) reads.add(path)
         }
       } else if (msg.type === 'stream_event') {
         const ev = msg.event
@@ -202,7 +215,7 @@ async function run(req: RunRequest): Promise<void> {
       } else if (msg.type === 'result') {
         if (msg.subtype === 'error_max_budget_usd') {
           // Kein Fehler: die Aufgabe pausiert und Thomas entscheidet über mehr Budget.
-          port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'budget', skills: [...skillReads] })
+          port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'budget', skills: [...skillReads], reads: [...reads] })
           return
         }
         if (msg.subtype !== 'success') {
@@ -214,7 +227,7 @@ async function run(req: RunRequest): Promise<void> {
           port.postMessage({ type: 'error', runId, message: `${msg.result}${hint}` })
           return
         }
-        port.postMessage({ type: 'done', runId, text: msg.result || text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], skills: [...skillReads] })
+        port.postMessage({ type: 'done', runId, text: msg.result || text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], skills: [...skillReads], reads: [...reads] })
         return
       }
     }

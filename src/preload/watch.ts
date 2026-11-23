@@ -7,6 +7,8 @@ export const watchApi: WatchApi = {
   watchSave: (cardId, upload) => ipcRenderer.invoke('watch:save', cardId, upload),
   watchFail: (cardId, message) => ipcRenderer.invoke('watch:fail', cardId, message),
   watchVideo: (cardId) => ipcRenderer.invoke('watch:video', cardId),
+  watchReady: () => ipcRenderer.invoke('watch:ready'),
+  watchProgress: (cardId) => ipcRenderer.send('watch:progress', cardId),
   onWatchSplit: (cb) => {
     const fn = (_e: IpcRendererEvent, cardId: string): void => cb(cardId)
     ipcRenderer.on('watch:split', fn)

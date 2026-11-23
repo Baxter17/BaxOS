@@ -76,6 +76,20 @@ export function safeName(name) {
   return base || 'datei'
 }
 
+/**
+ * Dateiname für den Upload: die Endung kommt immer aus dem Inhaltstyp. Sonst bekäme etwa „foto.heic“ mit Typ
+ * image/jpeg zwar eine Upload-Adresse, beim Eintragen (fileKind nach Endung) hieße es dann „nicht angekommen“.
+ */
+export function uploadName(name, contentType) {
+  const exts = Object.entries({ ...IMAGE_EXT, ...VIDEO_EXT }).filter(([, t]) => t === contentType).map(([e]) => e)
+  if (!exts.length) return safeName(name)
+  const base = safeName(name)
+  const m = /^(.*)\.([a-z0-9]{1,8})$/i.exec(base)
+  if (m && exts.includes(m[2].toLowerCase())) return base
+  const stem = (m ? m[1] : base).slice(0, 74) || 'datei'
+  return `${stem}.${exts[0]}`
+}
+
 const newId = () => `${Date.now().toString(36)}-${randomBytes(8).toString('hex')}`
 
 async function readJson(request, max) {
@@ -143,8 +157,7 @@ export async function upload(request, env = process.env) {
   const n = Number(size)
   if (!Number.isFinite(n) || n <= 0) return fail(400, 'Die Datei ist leer.')
   if (n > k.max) return fail(413, k.kind === 'image' ? 'Bilder höchstens 25 MB.' : 'Videos höchstens 200 MB.')
-  let file = safeName(name)
-  if (!/\.[a-z0-9]{2,5}$/i.test(file)) file += `.${Object.entries({ ...IMAGE_EXT, ...VIDEO_EXT }).find(([, t]) => t === k.contentType)[0]}`
+  const file = uploadName(name, k.contentType)
   const pathname = `${FILE_DIR}${randomBytes(16).toString('hex')}/${file}`
   const s = await store()
   const put = await s.presignPut(pathname, { maxBytes: k.max, contentType: k.contentType })
@@ -233,7 +246,29 @@ export function cleanBoard(v) {
   return { updatedAt: clip(v.updatedAt, 40) || new Date().toISOString(), cards }
 }
 
-/** GET liest den Auszug (Handy), PUT schreibt ihn (BaxOS). PUT ?prune=1 räumt nicht mehr benutzte Vorschaubilder ab. */
+/** Hochgeladene Dateien ohne Eintrag (Upload abgebrochen, Eintrag nie gesendet) bleiben so lange liegen. */
+export const ORPHAN_MS = 24 * 60 * 60 * 1000
+
+/** Dateien unter inbox/files/, auf die kein Eintrag zeigt und die älter als 24 h sind. */
+async function orphanFiles(s, now = Date.now()) {
+  const files = await s.list(FILE_DIR)
+  if (!files.length) return []
+  const used = new Set()
+  for (const b of await s.list(ENTRY_DIR)) {
+    const e = await readEntry(s, b.pathname.slice(ENTRY_DIR.length, -5))
+    if (typeof e?.file?.pathname === 'string') used.add(e.file.pathname)
+  }
+  return files
+    .filter((f) => !used.has(f.pathname))
+    .filter((f) => {
+      const at = f.uploadedAt ? new Date(f.uploadedAt).getTime() : NaN
+      // Ohne bekannte Zeit nicht löschen: könnte ein Upload sein, der gerade läuft.
+      return Number.isFinite(at) && now - at > ORPHAN_MS
+    })
+    .map((f) => f.pathname)
+}
+
+/** GET liest den Auszug (Handy), PUT schreibt ihn (BaxOS). PUT ?prune=1 räumt nicht mehr benutzte Vorschaubilder und verwaiste Uploads ab. */
 export async function board(request, env = process.env) {
   const denied = guard(request, env)
   if (denied) return denied
@@ -250,13 +285,17 @@ export async function board(request, env = process.env) {
     if (!b) return fail(400, 'Unlesbarer Auszug.')
     await s.put(BOARD_FILE, Buffer.from(JSON.stringify(b)), 'application/json', true)
     let pruned = 0
+    let orphaned = 0
     if (new URL(request.url).searchParams.get('prune') === '1') {
       const used = new Set(b.cards.map((c) => c.thumb).filter(Boolean))
       const stale = (await s.list(THUMB_DIR)).map((x) => x.pathname).filter((p) => !used.has(p.slice(THUMB_DIR.length, -4)))
       if (stale.length) await s.del(stale)
       pruned = stale.length
+      const orphans = await orphanFiles(s)
+      if (orphans.length) await s.del(orphans)
+      orphaned = orphans.length
     }
-    return json(200, { ok: true, cards: b.cards.length, pruned })
+    return json(200, { ok: true, cards: b.cards.length, pruned, orphaned })
   }
   return fail(405, 'Methode nicht erlaubt.')
 }

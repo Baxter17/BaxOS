@@ -12,7 +12,7 @@ import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chat
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
 import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
-import { assetResponse } from './assetProtocol'
+import { assetCors, assetResponse, ownOrigin } from './assetProtocol'
 import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
@@ -56,7 +56,7 @@ import { registerImplement } from './implementIpc'
 import { execCheck, runChecks, scanProject } from './projectChecks'
 import { openFolderIfFound } from './editor'
 // ZUSCHAUEN: Videos zerlegen und auswerten (watch.ts)
-import { registerWatch, watchAssetFile, watchRunOptions, type Watcher } from './watch'
+import { readsWatchingNote, registerWatch, watchAssetFile, watchRunOptions, type Watcher } from './watch'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -105,7 +105,8 @@ function debugPlan(project: string, fehler: string, schritte: string, erwartet: 
 
 // Bilder aus dem Asset-Ordner laufen über ein eigenes Schema, damit das Fenster keinen Dateizugriff braucht.
 // stream: Videos spielen über Teilabrufe.
-protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true, stream: true } }, { scheme: FRAME_SCHEME, privileges: { standard: true, secure: true } }])
+// corsEnabled + supportFetchAPI: das Zerlegen lädt Videos mit crossOrigin und den Ton per fetch (CORS nur fürs eigene Fenster).
+protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true, stream: true, corsEnabled: true, supportFetchAPI: true } }, { scheme: FRAME_SCHEME, privileges: { standard: true, secure: true } }])
 
 interface ActiveRun {
   runId: string
@@ -345,7 +346,8 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
         costUsd += usageCost(u)
       }
       // ZUSCHAUEN: Inhalte aus Videos (video_ansehen) gelten wie Webinhalt.
-      const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser|video_ansehen/i.test(t))
+      // Eine gelesene Seh-Notiz (type watching, per Read oder als Fundstelle der Gedächtnissuche) zählt genauso.
+      const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser|video_ansehen/i.test(t)) || readsWatchingNote(ev.reads ?? [], VAULT_DIR)
       // Für „Benutzt“ in der Leiste: Werkzeugnamen als verständliche Verbindungen, gelesene Skills.
       const known = Object.entries(loadSettings(SETTINGS_FILE).connectors).map(([id, c]) => ({ id, label: c.label }))
       run.resolve({ text: ev.text, sessionId: ev.sessionId, tokens, costUsd, webContent, stopped: ev.stopped, connections: connectionNames(ev.tools ?? [], known), skills: ev.skills ?? [] })
@@ -1315,13 +1317,14 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     (x) => void skills.create(BAXOS_TEAM, x.name, x.description, x.body)
   )
   protocol.handle(FRAME_SCHEME, (request) => frameResponse(request.url))
+  const appOrigin = ownOrigin(process.env.ELECTRON_RENDERER_URL)
   protocol.handle('bax-asset', (request) => {
     // ZUSCHAUEN: Schlüsselbilder unter bax-asset://a/watch/<karte>/<datei>.
     const watchFile = watchAssetFile(board.assets, new URL(request.url).pathname)
     if (watchFile) return assetResponse(watchFile, request.headers.get('range'))
     const name = basename(new URL(request.url).pathname)
     if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
-    return assetResponse(join(board.assets, name), request.headers.get('range'))
+    return assetResponse(join(board.assets, name), request.headers.get('range'), assetCors(request.headers.get('origin'), appOrigin))
   })
 
   attention = new Attention(join(ROOT, 'attention.json'), (open, added) => {
@@ -2444,7 +2447,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     boardChanged: () => boardChanged(),
     vaultChanged: () => win?.webContents.send('vault:changed'),
     libraryChanged,
-    fetch: (u, init) => net.fetch(u, init)
+    fetch: (u, init) => net.fetch(u, init),
+    cancelStep: () => workers.get('watch')?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
   })
   registerUi({ root: ROOT, window: () => win, openaiKey: () => secrets.get('OPENAI_API_KEY'), fetch: (u, init) => net.fetch(u, init), path: loginPath })
   // ── Cloud-Eingang (Vercel): Abgleich, Board-Auszug, Einrichtung ──

@@ -187,10 +187,20 @@ export class CloudSync {
   sync(): Promise<void> {
     if (!this.configured()) return Promise.resolve()
     if (this.running) return this.running
-    this.running = this.doSync().finally(() => {
-      this.running = null
-      this.changed()
-    })
+    // Nie eine unbehandelte Ablehnung: Aufrufer rufen oft nur void sync() auf.
+    this.running = this.doSync()
+      .catch(() => {
+        this.state.lastError = 'Der Abgleich ist unerwartet abgebrochen. BaxOS versucht es später wieder.'
+        try {
+          this.save()
+        } catch {
+          // Zustand ließ sich nicht schreiben: beim nächsten Abgleich erneut.
+        }
+      })
+      .finally(() => {
+        this.running = null
+        this.changed()
+      })
     this.changed()
     return this.running
   }
@@ -211,10 +221,18 @@ export class CloudSync {
       return this.failWith(res)
     }
     let added = 0
+    let importError = ''
     const rejected: string[] = []
     for (const e of entries) {
       if (!this.state.done.includes(e.id)) {
-        const r = await this.importEntry(e)
+        let r: Awaited<ReturnType<CloudSync['importEntry']>>
+        try {
+          r = await this.importEntry(e)
+        } catch {
+          // Etwa voller Datenträger beim Ablegen: Eintrag bleibt in der Cloud, nächster Abgleich versucht es wieder.
+          r = 'retry'
+          importError = 'Ein Eintrag aus der Cloud ließ sich nicht ins Board übernehmen. BaxOS versucht es beim nächsten Abgleich wieder.'
+        }
         if (r === 'retry') continue
         if (typeof r === 'string') rejected.push(r)
         else if (r) added++
@@ -232,7 +250,8 @@ export class CloudSync {
     const ids = new Set(entries.map((e) => e.id))
     this.state.done = this.state.done.filter((x) => ids.has(x))
     this.state.lastSync = new Date(this.now()).toISOString()
-    delete this.state.lastError
+    if (importError) this.state.lastError = importError
+    else delete this.state.lastError
     // Die Meldung gilt für den letzten Abgleich, der etwas zu tun hatte.
     if (entries.length) this.state.rejected = rejected.slice(0, 5)
     this.save()
@@ -412,6 +431,23 @@ export class CloudSync {
     this.boardChanged()
   }
 
+  /**
+   * Vor dem Trennen: Board-Auszug in der Cloud leeren und alle Vorschaubilder abräumen (PUT leer mit prune).
+   * true = erledigt oder nichts zu tun, false = die Cloud hat nicht bestätigt.
+   */
+  async wipe(): Promise<boolean> {
+    if (!this.configured()) return true
+    if (this.boardTimer) clearTimeout(this.boardTimer)
+    this.boardTimer = null
+    await this.pushing.catch(() => undefined)
+    try {
+      const res = await this.call('/api/board?prune=1', { method: 'PUT', body: JSON.stringify({ updatedAt: new Date(this.now()).toISOString(), cards: [] }), headers: { 'Content-Type': 'application/json' } })
+      return res.ok
+    } catch {
+      return false
+    }
+  }
+
   /** Trennen: alles Lokale zur Cloud vergessen. */
   reset(): void {
     if (this.boardTimer) clearTimeout(this.boardTimer)
@@ -451,6 +487,14 @@ export interface VercelDeps {
 }
 
 class SetupError extends Error {}
+
+/** Fehlertext von Vercel, gekürzt und ohne Token oder Schlüssel, falls Vercel sie zurückspiegelt. */
+export function vercelReason(message: unknown, secrets: (string | undefined)[]): string {
+  if (typeof message !== 'string') return ''
+  let m = message.replace(/\s+/g, ' ').trim()
+  for (const x of secrets) if (x && x.length >= 8) m = m.split(x).join('***')
+  return m.replace(/\.+$/, '').slice(0, 200)
+}
 
 /** Neuer Schlüssel: 32 Byte Zufall, URL-sicher. */
 export const newCloudKey = (): string => randomBytes(32).toString('base64url')
@@ -554,14 +598,18 @@ export class VercelCloud {
       this.setStep('Speicher anlegen')
       let storeId = cfg.storeId
       if (!storeId) {
-        const r = await this.api<{ store?: { id?: string } }>('/v1/storage/stores/blob', { method: 'POST', body: { name: CLOUD_PROJECT, access: 'private', region: 'fra1' } }, [400, 409])
+        const r = await this.api<{ store?: { id?: string }; error?: { message?: unknown } }>('/v1/storage/stores/blob', { method: 'POST', body: { name: CLOUD_PROJECT, access: 'private', region: 'fra1' } }, [400, 409])
         storeId = r.body.store?.id
         if (!storeId) {
           // Gibt es schon (etwa nach einer Neuinstallation): den vorhandenen Store gleichen Namens nehmen.
           const all = await this.api<{ stores?: { id?: string; name?: string; type?: string }[] }>('/v1/storage/stores')
           storeId = all.body.stores?.find((x) => x.name === CLOUD_PROJECT && (x.type ?? 'blob') === 'blob')?.id
+          // Kein Store gleichen Namens: Vercels eigene Begründung zeigen (etwa Kontingent erreicht), ohne Geheimnisse.
+          if (!storeId) {
+            const why = vercelReason(r.body.error?.message, [this.d.token(), this.d.key()])
+            throw new SetupError(`Vercel hat keinen Speicher angelegt${why ? `: ${why}` : ''}.`)
+          }
         }
-        if (!storeId) throw new SetupError('Vercel hat keinen Speicher zurückgegeben.')
         cfg = sync.saveConfig({ storeId, storeConnected: false })
       }
       if (!cfg.storeConnected) {
@@ -608,6 +656,20 @@ export class VercelCloud {
       const e = this.d.setKey(key)
       if (e) throw new SetupError(e)
       await this.check()
+    })
+  }
+
+  /**
+   * Trennen: gekoppelte Geräte aussperren. BAXOS_KEY bekommt einen Zufallswert, den niemand kennt, und die
+   * Seite wird neu ausgerollt (neue Umgebungswerte gelten erst danach). '' = gesperrt, sonst ein Fehlersatz.
+   */
+  lockOut(): Promise<string> {
+    return this.run(async () => {
+      const projectId = this.d.sync.config().projectId
+      if (!projectId) throw new SetupError('Die Cloud ist noch nicht eingerichtet.')
+      this.setStep('Zugang sperren')
+      await this.setEnvKey(projectId, newCloudKey())
+      await this.deploy(projectId)
     })
   }
 

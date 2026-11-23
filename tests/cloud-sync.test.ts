@@ -4,9 +4,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '../cloud/api/_lib.js'
+
+vi.mock('electron', () => ({ app: { on: vi.fn() }, ipcMain: { handle: vi.fn() } }))
 import { memoryStore } from '../cloud/dev/memoryStore.js'
 import { Board } from '../src/main/board'
-import { BOARD_DEBOUNCE_MS, BOARD_GAP_MS, CLOUD_PROJECT, cloudFiles, CloudSync, pickAlias, VercelCloud, type CloudSyncDeps } from '../src/main/cloud'
+import { BOARD_DEBOUNCE_MS, BOARD_GAP_MS, CLOUD_PROJECT, cloudFiles, CloudSync, pickAlias, VercelCloud, vercelReason, type CloudSyncDeps } from '../src/main/cloud'
+import { disconnect, DISCONNECT_OPEN } from '../src/main/cloudIpc'
 import { safePath } from '../src/main/updater'
 import { qrMatrix } from '../src/shared/qr'
 
@@ -172,6 +175,32 @@ describe('Import in den Eingang', () => {
     expect(w.sync.status().lastError).toContain('nicht erreichbar')
   })
 
+  it('wirft das Ablegen im Board, bleibt der Eintrag für später und der Fehler steht im Status', async () => {
+    const w = world()
+    await phoneSends(w, 'a.png', PNG(8))
+    const spy = vi.spyOn(w.board, 'addFile').mockImplementation(() => {
+      throw new Error('ENOSPC')
+    })
+    await expect(w.sync.sync()).resolves.toBeUndefined()
+    expect(w.sync.status().lastError).toContain('nicht ins Board übernehmen')
+    expect(cloudKeys(w)).toHaveLength(2)
+    spy.mockRestore()
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(1)
+    expect(w.sync.status().lastError).toBeUndefined()
+  })
+
+  it('sync() lehnt nie ab, auch wenn etwas Unerwartetes wirft', async () => {
+    const w = world()
+    await phoneSends(w, '', null, { link: 'https://example.com/x' })
+    // Die Meldung an die Oberfläche wirft nach dem Import (außerhalb von importEntry).
+    const sync = new CloudSync({ dir: join(w.root, 'cloud'), fetch: cloudFetch(w), board: w.board, key: () => KEY, onBoardChanged: () => {
+      throw new Error('kaputt')
+    } })
+    await expect(sync.sync()).resolves.toBeUndefined()
+    expect(sync.status().lastError).toContain('unerwartet')
+  })
+
   it('ohne Einrichtung passiert nichts', async () => {
     const w = world(null)
     await w.sync.sync()
@@ -184,6 +213,21 @@ describe('Import in den Eingang', () => {
     await phoneSends(w, 'a.png', PNG(7))
     await Promise.all([w.sync.sync(), w.sync.sync()])
     expect(w.calls.filter((c) => c === 'GET /api/inbox')).toHaveLength(1)
+  })
+})
+
+describe('Trennen', () => {
+  it('wipe leert den Auszug in der Cloud und räumt alle Vorschaubilder ab', async () => {
+    const w = world()
+    await w.store.put('board/board.json', Buffer.from(JSON.stringify({ cards: [{ id: 'a' }] })), 'application/json', true)
+    await w.store.put(`thumbs/${'a'.repeat(32)}.jpg`, JPEG(1), 'image/jpeg', true)
+    expect(await w.sync.wipe()).toBe(true)
+    expect(w.calls).toContain('PUT /api/board?prune=1')
+    expect(JSON.parse(w.store.blobs.get('board/board.json')!.data.toString()).cards).toEqual([])
+    expect([...w.store.blobs.keys()].some((k) => k.startsWith('thumbs/'))).toBe(false)
+    w.breakIf.fn = () => true
+    expect(await w.sync.wipe()).toBe(false)
+    expect(await world(null).sync.wipe()).toBe(true)
   })
 })
 
@@ -266,7 +310,7 @@ describe('Board-Auszug', () => {
 
 describe('Einrichtung über Vercel (nachgebaute API)', () => {
   const TOKEN = 'vercel_token_1234567890abc'
-  function vercel(opts: { failDeploy?: boolean; storeExists?: boolean } = {}) {
+  function vercel(opts: { failDeploy?: boolean; storeExists?: boolean; storeError?: string; noStores?: boolean } = {}) {
     const calls: { method: string; path: string; body?: Record<string, unknown> }[] = []
     let env = ''
     let deployed = ''
@@ -286,6 +330,8 @@ describe('Einrichtung über Vercel (nachgebaute API)', () => {
       if (key === `GET /v9/projects/${CLOUD_PROJECT}`) return j({ error: { code: 'not_found' } }, 404)
       if (key === 'POST /v11/projects') return j({ id: 'prj_1' })
       if (key === 'GET /v9/projects/prj_1') return j({ id: 'prj_1' })
+      if (key === 'POST /v1/storage/stores/blob' && opts.storeError) return j({ error: { message: opts.storeError } }, 400)
+      if (key === 'GET /v1/storage/stores' && opts.noStores) return j({ stores: [] })
       if (key === 'POST /v1/storage/stores/blob') return opts.storeExists ? j({ error: { message: 'exists' } }, 409) : j({ store: { id: 'store_1' } })
       if (key === 'GET /v1/storage/stores') return j({ stores: [{ id: 'store_alt', name: CLOUD_PROJECT, type: 'blob' }] })
       if (key === 'POST /v1/storage/stores/store_1/connections' || key === 'POST /v1/storage/stores/store_alt/connections') return j({})
@@ -357,6 +403,45 @@ describe('Einrichtung über Vercel (nachgebaute API)', () => {
     expect(await t.v.rotate()).toBe('')
     expect(t.saved.CLOUD_INBOX_TOKEN).not.toBe(old)
     expect(t.env()).toBe(t.saved.CLOUD_INBOX_TOKEN)
+  })
+
+  it('Store-Anlage scheitert ohne gleichnamigen Store: Vercels Begründung, ohne Token', async () => {
+    const t = vercel({ storeError: `Blob store limit reached for vercel_token_1234567890abc.`, noStores: true })
+    const err = await t.v.setup()
+    expect(err).toBe('Vercel hat keinen Speicher angelegt: Blob store limit reached for ***.')
+    expect(err).not.toContain(TOKEN)
+    expect(vercelReason(42, [])).toBe('')
+  })
+
+  it('Trennen mit Token: Auszug geleert, BAXOS_KEY zufällig, neu ausgerollt, alter Schlüssel kommt nicht mehr hinein', async () => {
+    const t = vercel()
+    await t.v.setup()
+    const old = t.saved.CLOUD_INBOX_TOKEN
+    const order: string[] = []
+    const wipe = vi.fn(async () => (order.push('wipe'), true))
+    const reset = vi.fn(() => order.push('reset'))
+    const forget = vi.fn(() => order.push('forget'))
+    t.calls.length = 0
+    const note = await disconnect({ sync: { wipe, reset }, vercel: { lockOut: () => (order.push('lock'), t.v.lockOut()) }, hasToken: () => true, forget })
+    expect(note).toBe('')
+    expect(order).toEqual(['wipe', 'lock', 'forget', 'reset'])
+    expect(t.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /v10/projects/prj_1/env', 'POST /v13/deployments', 'GET /v13/deployments/dpl_1'])
+    expect(t.env()).not.toBe(old)
+    expect(t.env()).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    // Der lokale Schlüssel bleibt der alte: niemand kennt den neuen.
+    expect(t.saved.CLOUD_INBOX_TOKEN).toBe(old)
+  })
+
+  it('Trennen ohne Token oder mit Fehler: klarer Hinweis, dass Geräte weiter hineinkommen', async () => {
+    const sync = { wipe: vi.fn(async () => true), reset: vi.fn() }
+    const forget = vi.fn()
+    expect(await disconnect({ sync, vercel: { lockOut: vi.fn() }, hasToken: () => false, forget })).toBe(DISCONNECT_OPEN)
+    expect(DISCONNECT_OPEN).toBe('Gekoppelte Geräte haben weiter Zugriff, bis du das Projekt bei Vercel löschst.')
+    expect(forget).toHaveBeenCalled()
+    expect(sync.reset).toHaveBeenCalled()
+    const failed = await disconnect({ sync: { wipe: async () => false, reset: () => {} }, vercel: { lockOut: async () => 'Vercel lehnt das Token ab.' }, hasToken: () => true, forget })
+    expect(failed).toContain('Board-Auszug')
+    expect(failed).toContain(DISCONNECT_OPEN)
   })
 
   it('wählt die kurze Produktionsadresse', () => {

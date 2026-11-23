@@ -16,6 +16,8 @@ export function sameKey(given: unknown, expected: unknown): boolean
 export function guard(request: Request, env?: Env): Response | null
 export function fileKind(name: unknown, type?: unknown): { kind: 'image' | 'video'; contentType: string; max: number } | null
 export function safeName(name: unknown): string
+export function uploadName(name: unknown, contentType: string): string
+export const ORPHAN_MS: number
 export function cleanBoard(v: unknown): { updatedAt: string; cards: Record<string, unknown>[] } | null
 export const upload: Route
 export const inbox: Route

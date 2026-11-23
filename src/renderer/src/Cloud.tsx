@@ -233,12 +233,22 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
             <span className="field-label">Trennen</span>
             {confirm === 'disconnect' ? (
               <>
-                <span className="conn-hint">Vergisst Adresse, Schlüssel und Token hier. Das Projekt bei Vercel bleibt, du kannst es dort löschen.</span>
+                <span className="conn-hint">
+                  {st.tokenSet
+                    ? 'Leert den Board-Auszug in der Cloud, sperrt gekoppelte Geräte aus (neuer Schlüssel bei Vercel, neu ausrollen) und vergisst Adresse, Schlüssel und Token hier. Das Projekt bei Vercel bleibt, du kannst es dort löschen.'
+                    : 'Leert den Board-Auszug in der Cloud und vergisst Adresse und Schlüssel hier. Ohne Vercel-Token: Gekoppelte Geräte haben weiter Zugriff, bis du das Projekt bei Vercel löschst.'}
+                </span>
                 <button
                   className="btn danger"
+                  disabled={working}
                   onClick={() => {
                     setConfirm(null)
-                    void window.bax.cloudDisconnect().then(() => done('Getrennt.')(''))
+                    setMsg(null)
+                    void window.bax.cloudDisconnect().then((note) => {
+                      setMsg(note ? { text: `Getrennt. ${note}`, error: true } : { text: 'Getrennt. Gekoppelte Geräte kommen nicht mehr hinein.', error: false })
+                      setLink('')
+                      load()
+                    })
                   }}
                 >
                   Trennen

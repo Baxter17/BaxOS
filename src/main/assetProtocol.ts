@@ -47,8 +47,28 @@ export function parseRange(header: string | null | undefined, size: number): { s
   return { start, end }
 }
 
-/** Antwort für eine Datei des Asset-Ordners, mit Teilabruf. */
-export function assetResponse(file: string, range: string | null | undefined): Response {
+/**
+ * CORS-Kopf nur für das eigene Fenster: Das Zerlegen lädt Videos mit crossOrigin='anonymous', damit der Canvas
+ * lesbar bleibt. Andere Herkünfte (Canvas-Rahmen, fremde Seiten) bekommen keinen Kopf und können Pixel nicht lesen.
+ * own: Herkunft der Oberfläche, im Paket „file://“, in der Entwicklung die Adresse des Vite-Servers.
+ */
+export function assetCors(origin: string | null | undefined, own: string): Record<string, string> {
+  if (!origin || !own || origin === 'null' || origin !== own) return {}
+  return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' }
+}
+
+/** Herkunft der eigenen Oberfläche, wie Chromium sie im Origin-Kopf schickt. */
+export function ownOrigin(devUrl: string | undefined): string {
+  if (!devUrl) return 'file://'
+  try {
+    return new URL(devUrl).origin
+  } catch {
+    return ''
+  }
+}
+
+/** Antwort für eine Datei des Asset-Ordners, mit Teilabruf. extra: zusätzliche Kopfzeilen (CORS). */
+export function assetResponse(file: string, range: string | null | undefined, extra: Record<string, string> = {}): Response {
   let size: number
   try {
     const st = statSync(file)
@@ -58,7 +78,7 @@ export function assetResponse(file: string, range: string | null | undefined): R
     return new Response('Nicht gefunden', { status: 404 })
   }
   const type = ASSET_MIME[extname(file).toLowerCase()] ?? 'application/octet-stream'
-  const base = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' }
+  const base = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff', ...extra }
   const r = parseRange(range, size)
   if (r === 'invalid') return new Response(null, { status: 416, headers: { ...base, 'Content-Range': `bytes */${size}` } })
   const stream = (start: number, end: number): ReadableStream => Readable.toWeb(createReadStream(file, { start, end })) as unknown as ReadableStream

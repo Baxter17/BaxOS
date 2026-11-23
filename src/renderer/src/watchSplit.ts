@@ -55,11 +55,13 @@ async function realDuration(v: HTMLVideoElement): Promise<number> {
   return Number.isFinite(d) && d > 0 ? d : v.currentTime
 }
 
-/** Ton als 16 kHz mono. null = kein Ton im Video. */
-async function audio16k(bytes: ArrayBuffer, seconds: number): Promise<Float32Array | null> {
+/** Ton als 16 kHz mono. null = kein Ton im Video. Die Datei kommt erst hier (einmal) in den Speicher. */
+async function audio16k(url: string, seconds: number): Promise<Float32Array | null> {
   let decoded: AudioBuffer
   try {
-    decoded = await new OfflineAudioContext(1, 1, WATCH.sampleRate).decodeAudioData(bytes)
+    const res = await fetch(url)
+    if (!res.ok) return null
+    decoded = await new OfflineAudioContext(1, 1, WATCH.sampleRate).decodeAudioData(await res.arrayBuffer())
   } catch {
     return null
   }
@@ -91,11 +93,12 @@ async function transcribe(samples: Float32Array, progress: Progress): Promise<{ 
 
 /** Zerlegt das Video einer Karte in Schlüsselbilder, Bewegungsstreifen und Abschrift. */
 export async function splitVideo(cardId: string, progress: Progress = () => {}): Promise<WatchUpload> {
-  const raw = await window.bax.watchVideo(cardId)
-  if (!raw) throw new Error('Die Videodatei wurde nicht gefunden.')
-  const bytes = raw.slice().buffer as ArrayBuffer
-  const url = URL.createObjectURL(new Blob([bytes]))
+  // Das Video kommt über bax-asset:// direkt aus dem Board-Ordner, gestreamt statt als ganze Bytes per IPC.
+  // crossOrigin + CORS-Kopf des eigenen Fensters (assetProtocol.ts): der Canvas bleibt lesbar.
+  const url = await window.bax.watchVideo(cardId)
+  if (!url) throw new Error('Die Videodatei wurde nicht gefunden.')
   const v = document.createElement('video')
+  v.crossOrigin = 'anonymous'
   v.muted = true
   v.playsInline = true
   v.preload = 'auto'
@@ -115,7 +118,7 @@ export async function splitVideo(cardId: string, progress: Progress = () => {}):
     let prev: Uint8ClampedArray | null = null
     const times = probeTimes(duration)
     for (const [i, t] of times.entries()) {
-      if (i % 20 === 0) progress(`Szenen werden gesucht, ${Math.round((i / times.length) * 100)} %`)
+      if (i % 10 === 0) progress(`Szenen werden gesucht, ${Math.round((i / times.length) * 100)} %`)
       await seek(v, t)
       small.g.drawImage(v, 0, 0, small.c.width, small.c.height)
       const data = small.g.getImageData(0, 0, small.c.width, small.c.height).data
@@ -156,13 +159,12 @@ export async function splitVideo(cardId: string, progress: Progress = () => {}):
 
     // 4. Ton → Abschrift.
     progress('Ton wird gelesen')
-    const samples = await audio16k(bytes, duration)
+    const samples = await audio16k(url, duration)
     const t = samples ? await transcribe(samples, progress) : { transcript: '', note: 'Das Video hat keinen Ton.' }
     return { duration, width: w, height: h, frames, strips, transcript: t.transcript, ...(t.note ? { transcriptNote: t.note } : {}) }
   } finally {
     v.removeAttribute('src')
     v.load()
-    URL.revokeObjectURL(url)
   }
 }
 
@@ -171,13 +173,26 @@ export const WATCH_PROGRESS = 'bax-watch-progress'
 
 let started = false
 let queue: Promise<void> = Promise.resolve()
+/** Karten, die hinter einem anderen Video warten: bekommen jede Minute ein Lebenszeichen. */
+const waiting = new Set<string>()
 /** Hört auf watch:split vom Main und zerlegt nacheinander. Einmal beim Start der Oberfläche. */
 export function startWatchRunner(): void {
   if (started || !window.bax?.onWatchSplit) return
   started = true
+  // Main: was jetzt noch als „zerlegen“ offen ist, stammt von einer früheren Seite und scheitert sofort.
+  void window.bax.watchReady?.()
+  setInterval(() => {
+    for (const id of waiting) window.bax.watchProgress?.(id)
+  }, 60_000)
   window.bax.onWatchSplit((cardId) => {
+    waiting.add(cardId)
     queue = queue.then(async () => {
-      const progress = (text: string): void => void window.dispatchEvent(new CustomEvent(WATCH_PROGRESS, { detail: { cardId, text } }))
+      waiting.delete(cardId)
+      // Jeder Fortschritt ist zugleich das Lebenszeichen fürs Main (Zeitgrenze ohne Meldung: 5 Minuten).
+      const progress = (text: string): void => {
+        window.bax.watchProgress?.(cardId)
+        window.dispatchEvent(new CustomEvent(WATCH_PROGRESS, { detail: { cardId, text } }))
+      }
       try {
         const up = await splitVideo(cardId, progress)
         progress('Bilder werden gespeichert')
