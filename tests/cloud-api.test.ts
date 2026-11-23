@@ -233,3 +233,15 @@ describe('Seite', () => {
     expect(readFileSync(join(pub, 'sw.js'), 'utf8')).toContain("url.pathname === '/share' && e.request.method === 'POST'")
   })
 })
+
+describe('Vercel-Einstiege', () => {
+  // Node-Laufzeit von Vercel: nur benannte HTTP-Methoden laufen im Web-Format. Ein default-Export mit einem
+  // Argument gilt als (req, res) und antwortet nie (504 bei Thomas am 23.11.2026).
+  it('jede Route exportiert GET/POST/PUT/DELETE und keinen default', async () => {
+    for (const n of ['board', 'file', 'inbox', 'thumb', 'upload']) {
+      const m = await import(`../cloud/api/${n}.js`)
+      expect(m.default, n).toBeUndefined()
+      for (const verb of ['GET', 'POST', 'PUT', 'DELETE']) expect(typeof m[verb], `${n} ${verb}`).toBe('function')
+    }
+  })
+})
