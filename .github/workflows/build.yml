@@ -27,8 +27,11 @@ jobs:
       - run: npm run dist
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # Ist der Artefakt-Speicher von GitHub voll, kommt trotzdem das Code-Update raus, nur ohne neuen Installer.
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
+          retention-days: 2
           name: BaxOS-${{ matrix.os }}
           path: |
             dist/*.dmg
@@ -51,6 +54,7 @@ jobs:
       - run: npm run build
       - run: node scripts/pack-update.mjs
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: installer
           merge-multiple: true

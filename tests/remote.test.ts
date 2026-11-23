@@ -408,7 +408,8 @@ describe('RemoteHub: Abgleich und Abholen', () => {
       }
     })
     await h.poll()
-    await new Promise((res) => setTimeout(res, 300))
+    // Windows-git ist langsamer: bis zu 15 s auf das Abholen warten statt fester 300 ms
+    for (let i = 0; i < 150 && !existsSync(join(r.dir, 'cloud.txt')) && !log.failed.length; i++) await new Promise((res) => setTimeout(res, 100))
     expect(log.failed).toEqual([])
     expect(existsSync(join(r.dir, 'cloud.txt'))).toBe(true)
     expect(git(r.dir, 'rev-parse', 'refs/remotes/baxos-cloud/baxos/abc')).toBe(git(r.dir, 'rev-parse', 'HEAD'))
@@ -571,7 +572,7 @@ describe('RemoteHub: optionaler Push vom Server', () => {
     const status: RemoteJobStatus = { id: 't-p-1', taskKey: 't-p', state: 'fertig', startedAt: '', updatedAt: '', result: { text: 'ok', costUsd: 0.1, tokens: 1, commits: 1, head, pushed: true } }
     const { h, log } = hub({ ready: true, tasks: [t], ssh: (cmd) => (cmd.includes('status') ? { out: JSON.stringify({ ok: true, jobs: [status] }) } : cmd.includes('bundle') ? { out: bundle } : { out: '{"ok":true}' }) })
     await h.poll()
-    await new Promise((res) => setTimeout(res, 300))
+    for (let i = 0; i < 150 && t.remote?.pushedHead !== head && !log.failed.length; i++) await new Promise((res) => setTimeout(res, 100))
     expect(git(r.dir, 'rev-parse', 'refs/remotes/origin/baxos/abc')).toBe(head)
     expect(t.remote?.pushedHead).toBe(head)
     expect(log.said.join(' ')).toContain('schon auf GitHub gepusht')

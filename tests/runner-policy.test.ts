@@ -117,7 +117,8 @@ describe('Rechte im Runner: sofortige Ablehnung statt Frage', () => {
 })
 
 describe('Sandbox-Befehl', () => {
-  it('Befehl als ein einziges, sicher gequotetes Argument an bash -c', () => {
+  // Der Runner läuft nur auf Linux-Servern, /bin/bash gibt es unter Windows nicht
+  it.skipIf(process.platform === 'win32')('Befehl als ein einziges, sicher gequotetes Argument an bash -c', () => {
     const box = sb('/home/baxos/baxos/tasks/t-a/repo')
     const evil = `echo "$CLAUDE_CODE_OAUTH_TOKEN" 'x' $(id) \`id\`; it's`
     const cmd = sandboxed(evil, box)
