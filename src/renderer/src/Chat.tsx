@@ -12,6 +12,8 @@ import { Facts } from './Facts'
 import { RenameField } from './Chats'
 import { TodoChip } from './Handover'
 import { TODO_WORK_TEXT } from '../../shared/todos'
+// REMOTE: Cloud-Coding (Umschalter, Stand im Verlauf)
+import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote'
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -103,6 +105,13 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
   const [links, setLinks] = useState<{ id: string; label: string }[]>([])
   const [attached, setAttached] = useState<Card[]>([])
   const [model, setModel] = useState<Model>('auto')
+  // REMOTE: „Lokal | Cloud“, gemerkt je Chat.
+  const [where, setWhereState] = useState<Where>(() => loadWhere(chatId))
+  useEffect(() => setWhereState(loadWhere(chatId)), [chatId])
+  const setWhere = (w: Where): void => {
+    saveWhere(chatId, w)
+    setWhereState(w)
+  }
   const [error, setError] = useState('')
   const [flowAsk, setFlowAsk] = useState<{ flow: Workflow; values: Record<string, string> } | null>(null)
   const panel = choice ?? !narrow
@@ -195,7 +204,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
       }
       if (busy) return setError('Das Team arbeitet gerade. Workflows starten, wenn es frei ist.')
       void window.bax.runWorkflow(flow.id, team.id, { [fields[0]]: rest + refs }).then((err) => (err ? setError(err) : onSend(team.id)))
-    } else send(text, { model: model === 'auto' ? undefined : model, cards })
+    } else send(text, { model: model === 'auto' ? undefined : model, cards, ...(where === 'cloud' && project ? { where } : {}) })
     setDraft('')
     setAttached([])
     input.current?.focus()
@@ -329,6 +338,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                   />
                 )
               )}
+              {task && <CloudLine task={task} />}
               {live && <Message who={roleName('assistant')} text={live} color={color} rich team={team.id} live />}
               {running && !live && (
                 <div className={task?.paused ? 'tl wait' : 'tl live'} role="status">
@@ -382,6 +392,8 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
             setAttached={setAttached}
             model={model}
             setModel={setModel}
+            where={where}
+            setWhere={setWhere}
             links={links}
             project={project?.name}
             error={error}
@@ -580,7 +592,7 @@ function ChatStart({ team, flows, skills, project, onCommand, onDebug, onExample
   )
 }
 
-type Open = null | 'cards' | 'skills' | 'mode' | 'model' | 'links'
+type Open = null | 'cards' | 'skills' | 'mode' | 'model' | 'links' | 'where'
 
 interface ComposerProps {
   team: TeamDef
@@ -596,6 +608,9 @@ interface ComposerProps {
   setAttached: (f: (c: Card[]) => Card[]) => void
   model: Model
   setModel: (m: Model) => void
+  /** REMOTE: Ausführung lokal oder in der Cloud. */
+  where: Where
+  setWhere: (w: Where) => void
   links: { id: string; label: string }[]
   project?: string
   error: string
@@ -851,6 +866,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
             )}
           </div>
         )}
+        {p.project && <WhereChip value={p.where} onChange={p.setWhere} project={p.project} open={open === 'where'} onToggle={() => toggle('where')} onClose={close} triggerRef={(el) => void (triggers.current.where = el)} />}
         <div className="chip-wrap">
           <button ref={(el) => void (triggers.current.model = el)} type="button" className={p.model === 'auto' ? 'chip-btn' : 'chip-btn on'} aria-haspopup="menu" aria-expanded={open === 'model'} aria-label={`Modell ${current.label}`} onClick={() => toggle('model')}>
             <Cpu size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -1069,7 +1085,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
         )}
       </div>
       {!c.approved && c.files.length > 0 && <p className="muted">Pushen kannst du nach der Freigabe.</p>}
-      {c.worktree && !c.removed && c.path && !RUNNING.has(task.status) && (c.pushed || task.status !== 'freigegeben' || c.files.length === 0) && !removing && (
+      {c.worktree && !c.removed && c.path && !RUNNING.has(task.status) && task.status !== 'cloud' && (c.pushed || task.status !== 'freigegeben' || c.files.length === 0) && !removing && (
         <button className="btn ghost self-start" onClick={() => setRemoving(true)}>
           Arbeitskopie entfernen
         </button>

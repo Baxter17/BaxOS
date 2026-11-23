@@ -192,6 +192,15 @@ describe('Umgebung der Agent-Prozesse', () => {
   })
 })
 
+describe('REMOTE: Geheimnisse des Cloud-Servers', () => {
+  it('REMOTE_CLAUDE_TOKEN und REMOTE_SSH_TARGET stehen in SECRET_ENV und verlassen den Main-Prozess nie', () => {
+    expect(SECRET_ENV).toEqual(expect.arrayContaining(['REMOTE_CLAUDE_TOKEN', 'REMOTE_SSH_TARGET', 'REMOTE_GITHUB_TOKEN']))
+    const env = agentEnv({ PATH: '/bin', REMOTE_CLAUDE_TOKEN: 't', REMOTE_SSH_TARGET: 'baxos@h', REMOTE_GITHUB_TOKEN: 'g', OTHER_SSH_TARGET: 'x', MY_REMOTE_TOKEN: 'y' })
+    for (const k of ['REMOTE_CLAUDE_TOKEN', 'REMOTE_SSH_TARGET', 'REMOTE_GITHUB_TOKEN', 'OTHER_SSH_TARGET', 'MY_REMOTE_TOKEN']) expect(env[k], k).toBeUndefined()
+    expect(env.PATH).toBe('/bin')
+  })
+})
+
 describe('Freigaben für eine Aufgabe', () => {
   it('gelten nur für genau diesen Schlüssel und diese Aufgabe', () => {
     const g = new TaskGrants()

@@ -1,0 +1,19 @@
+/* Cloud-Coding: Stand im Verlauf und Zeile „Cloud-Server“. Farben und Abstände nur aus tokens.css. */
+.cloud-line .tl-icon { color: var(--accent-text); }
+.cloud-lines { list-style: none; margin: var(--space-1) 0 0; padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-0); border-radius: var(--radius-m); background: var(--bg); border: 1px solid var(--border); font-family: var(--mono); font-size: var(--text-12); color: var(--text-soft); max-width: 100%; }
+.cloud-lines li { min-width: 0; }
+.cloud-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.cloud-steps { margin: var(--space-2) 0 var(--space-3); }
+.cloud-steps .secret { margin-top: var(--space-2); }
+.cloud-num { flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: var(--radius-pill); background: var(--surface-raised); color: var(--text-soft); font-size: var(--text-12); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.cloud-cmd { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-1); min-width: 0; }
+.cloud-cmd code { font-family: var(--mono); overflow-x: auto; white-space: nowrap; min-width: 0; }
+.cloud-warn { margin: var(--space-2) 0 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); background: var(--warn-soft); border: 1px solid var(--warn-line); color: var(--text-soft); font-size: var(--text-12); }
+.cloud-doctor { gap: var(--space-1); margin: var(--space-2) 0; }
+.cloud-check { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-13); color: var(--text-soft); }
+.cloud-hint { margin: var(--space-3) 0 0; font-size: var(--text-12); }
+.cloud-hint p { margin: 0; }
+.cloud-hint ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
+.cloud-fingerprint { margin-top: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); background: var(--warn-soft); border: 1px solid var(--warn-line); display: grid; gap: var(--space-2); }
+.cloud-fingerprint p { margin: 0; }
+.cloud-fingerprint code { display: block; font-family: var(--mono); overflow-wrap: anywhere; margin-top: var(--space-1); }

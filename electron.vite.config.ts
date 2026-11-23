@@ -24,7 +24,9 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
-          agentWorker: resolve(__dirname, 'src/main/agentWorker.ts')
+          agentWorker: resolve(__dirname, 'src/main/agentWorker.ts'),
+          // REMOTE: Runner für den Cloud-Server (out/main/runner.js samt Chunks, kommt mit dem Code-Paket).
+          runner: resolve(__dirname, 'src/runner/index.ts')
         }
       }
     }

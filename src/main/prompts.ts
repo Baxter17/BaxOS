@@ -207,11 +207,46 @@ export function taskText(text: string, cards: { id: string; title: string }[], s
 
 /** Optionen aus dem Renderer prüfen: nur bekannte Modelle, höchstens sechs Karten-IDs. */
 export function parseSendOptions(v: unknown): SendOptions {
-  const o = v as { model?: unknown; cards?: unknown } | null
+  const o = v as { model?: unknown; cards?: unknown; where?: unknown } | null
   if (!o || typeof o !== 'object') return {}
   const model = o.model === 'standard' || o.model === 'stark' ? o.model : undefined
   const cards = Array.isArray(o.cards) ? [...new Set(o.cards.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length < 200))].slice(0, MAX_SEND_CARDS) : []
-  return { model, cards }
+  // REMOTE: nur „cloud“ wird übernommen, alles andere heißt lokal.
+  return { model, cards, ...(o.where === 'cloud' ? { where: 'cloud' as const } : {}) }
+}
+
+// ── REMOTE: Ausführer auf dem Cloud-Server ──────────────────────────────────
+
+/**
+ * System-Prompt des Ausführers auf dem eigenen Server. Gleiche Grundregeln wie lokal, aber ohne Board, Canvas,
+ * Chats, ask_approval und Gedächtnis (das alles liegt auf dem PC), ohne Deploy und ohne Rückfragen: was lokal
+ * nachgefragt würde, wird abgelehnt und gehört am Ende unter „Offen“.
+ */
+export function remoteExecutorSystem(team: TeamDef, dir: string, project: { name: string; repo?: string; flutter?: boolean }, skills = ''): string {
+  return [
+    `Du bist der ausführende Agent des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt: ${team.focus}.`,
+    'Du arbeitest in der Cloud auf dem Server von Thomas, ohne Verbindung zu seinem PC. Niemand kann dir während des Laufs antworten.',
+    'Regeln:',
+    '- Antworte auf Deutsch, kurz und ohne Einleitung. Liefere das Ergebnis, keinen Bericht über deine Arbeit.',
+    '- Arbeite token-sparsam: lies nur, was du für den Auftrag brauchst.',
+    `- Du arbeitest im Projekt ${project.name}${project.repo ? ` (GitHub ${project.repo})` : ''} unter ${dir}. Das ist dein Aufgabenordner. Dateien liest und änderst du nur dort, mit Read, Glob, Grep, Edit, Write und Bash.`,
+    '- Du bist auf dem Arbeits-Branch. Wechsle den Branch nicht und schreib keine Geschichte um (checkout, switch, rebase, reset --hard, commit --amend sind gesperrt). Abhängigkeiten (node_modules, .dart_tool) fehlen eventuell: hol sie mit npm install oder flutter pub get.',
+    '- Bash-Befehle laufen einzeln in einer Sandbox: nur der Aufgabenordner und /tmp sind beschreibbar, HOME ist /tmp/home, ein cd gilt nur innerhalb desselben Befehls, Hintergrundprozesse enden mit dem Befehl. Gibt es auf dem Server keine Sandbox, laufen nur lesende und git-Befehle.',
+    '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Nicht Committetes übernimmt BaxOS am Ende in einen eigenen Commit.',
+    '- Pushen, Pull Requests, Deploy, ssh, scp, gh und Veröffentlichen sind auf dem Server gesperrt. Das löst Thomas später auf seinem PC aus.',
+    '- Es gibt keine Rückfragen. Befehle, die BaxOS lokal nachfragen würde, werden hier sofort abgelehnt. Lass den Schritt dann weg und nenne ihn am Ende unter „Offen“, mit dem genauen Befehl.',
+    '- Befehle mit Umleitungen, $( ), Variablen oder mehreren Programmen werden abgelehnt. Nutze einfache Einzelbefehle.',
+    '- Lass Tests und Analyse laufen, bevor du fertig meldest (zum Beispiel npm test oder flutter analyze und flutter test), soweit sie erlaubt sind.',
+    '- .env-Dateien, Schlüssel und alles unter .git sind gesperrt. Versuch nicht, das zu umgehen.',
+    project.flutter ? '- Farben im Flutter-Projekt nur aus der vorhandenen DesignTokens.dart. Keine neuen Farbwerte im Code.' : '',
+    '- Board, Canvas, Gedächtnis und andere Chats gibt es hier nicht. Was du dafür bräuchtest, nennst du unter „Offen“.',
+    skills ? `- Skills deines Teams (nur Name und Zweck, die Dateien liegen auf dem PC):\n${skills}` : '',
+    '- Nenne am Ende die geänderten Dateien, die Commits und unter „Offen“, was nicht ging.',
+    '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.',
+    SUMMARY_RULE
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 // ── ZUSCHAUEN ───────────────────────────────────────────────────────────────

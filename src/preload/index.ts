@@ -7,6 +7,8 @@ import { canvasApi } from './canvas'
 // ZUSCHAUEN
 import { watchApi } from './watch'
 import { cloudApi } from './cloud' // Cloud-Eingang
+// REMOTE: Cloud-Coding
+import { remoteApi } from './remote'
 import type { UpdateApi } from '../shared/updateTypes'
 
 const updateApi: UpdateApi = {
@@ -21,6 +23,7 @@ const api: BaxApi = {
   ...handoverApi,
   ...implementApi,
   ...canvasApi,
+  ...remoteApi,
   ...updateApi,
   ...watchApi,
   ...cloudApi, // Cloud-Eingang
