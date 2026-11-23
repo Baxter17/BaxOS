@@ -858,6 +858,12 @@ function libraryChanged(): void {
  * Ohne Rückfrage nur, wenn die Aufgabe freigegeben wurde und nachweislich keinen Webinhalt gelesen hat (autoApplySkill).
  * Sonst entsteht ein Vorschlag unter „Skills und Lernen“, den du übernimmst oder verwirfst.
  */
+/** Hat Thomas in der Aufgabe ausdrücklich um einen Skill oder ein festes Vorgehen gebeten? Fragen nie. */
+export function wantsSkill(task: Pick<Task, 'text' | 'plan'>): boolean {
+  if (task.plan?.art === 'frage') return false
+  return /\bskills?\b|anleitung|vorgehen (merken|speichern)|merk dir|immer so (machen|vorgehen)|als standard/i.test(task.text)
+}
+
 function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: string | null): void {
   const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' ? (v as Record<string, unknown>) : null)
   const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
@@ -866,7 +872,9 @@ function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: str
   const why = `Aus der Aufgabe „${task.text.replace(/\s+/g, ' ').slice(0, 80)}“.`
   let changed: { slug: string; name: string } | null = null
   let proposed = false
-  const fresh = obj(j.skill)
+  // Neue Skills nur, wenn Thomas ausdrücklich darum gebeten hat. Sonst entstand nach fast jeder Aufgabe ein Skill
+  // oder Vorschlag und die Liste lief über (Thomas, 23.11.2026). Bestehende Skills dürfen weiter verbessert werden.
+  const fresh = wantsSkill(task) ? obj(j.skill) : null
   if (fresh && str(fresh.name) && str(fresh.anleitung)) {
     if (!auto) {
       const exists = skills.list(team).find((s) => s.slug === slugify(str(fresh.name)))

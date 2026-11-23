@@ -144,7 +144,7 @@ export const CONSOLIDATOR_SYSTEM = [
   '- zusammenfassung: höchstens 60 Wörter, was erledigt wurde und mit welchem Ergebnis.',
   '- fakten: höchstens 5 Aussagen, die auch in einem Monat noch nützlich sind. Keine Vermutungen. Leer, wenn es keine gibt.',
   '- links: nur Notiz-IDs aus der Liste, die inhaltlich zur Aufgabe gehören.',
-  '- skill: nur wenn die Aufgabe ein wiederholbares Vorgehen gezeigt hat, das in den vorhandenen Skills des Teams fehlt. anleitung als nummerierte Schritte, höchstens 150 Wörter. Sonst null.',
+  '- skill: nur wenn Thomas in der Aufgabe ausdrücklich einen Skill oder ein festes Vorgehen verlangt hat. anleitung als nummerierte Schritte, höchstens 150 Wörter. Sonst null (das ist der Normalfall).',
   '- skillUpdate: nur wenn ein vorhandener Skill des Teams zur Aufgabe gehört und die Mängel aus der Prüfung oder die Punkte der Kritiker zeigen, was ihm fehlt. anleitung ist der vollständige neue Text des Skills. Sonst null.',
   '- fuerTeams: andere Teams, denen der neue oder geänderte Skill oder diese Notiz bei ihrer Arbeit klar helfen würde, mit einem Satz Begründung. Im Zweifel leer.',
   HANDOVER_CONSOLIDATOR_RULES
