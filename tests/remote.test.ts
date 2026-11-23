@@ -409,7 +409,7 @@ describe('RemoteHub: Abgleich und Abholen', () => {
     })
     await h.poll()
     // Windows-git ist langsamer: bis zu 15 s auf das Abholen warten statt fester 300 ms
-    for (let i = 0; i < 150 && !existsSync(join(r.dir, 'cloud.txt')) && !log.failed.length; i++) await new Promise((res) => setTimeout(res, 100))
+    for (let i = 0; i < 150 && !log.resumed.length && !log.failed.length; i++) await new Promise((res) => setTimeout(res, 100))
     expect(log.failed).toEqual([])
     expect(existsSync(join(r.dir, 'cloud.txt'))).toBe(true)
     expect(git(r.dir, 'rev-parse', 'refs/remotes/baxos-cloud/baxos/abc')).toBe(git(r.dir, 'rev-parse', 'HEAD'))
