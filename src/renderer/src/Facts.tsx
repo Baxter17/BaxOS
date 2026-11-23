@@ -192,10 +192,8 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
           <dl className="fk-pairs">
             <dt>Versuch</dt>
             <dd className="num">{Math.max(1, task.attempts)}</dd>
-            <dt>Budget</dt>
-            <dd>
-              <ProgressBar value={use.share / 100} color={use.share >= 80 ? 'var(--warn)' : 'var(--accent)'} label={`${use.share} Prozent des Budgets verbraucht`} text={`${use.share} %`} />
-            </dd>
+            <dt>Kosten</dt>
+            <dd className="num">{(task.costUsd ?? 0).toLocaleString('de-DE', { style: 'currency', currency: 'USD' })}</dd>
           </dl>
           {!!task.plan?.kriterien.length && (
             <Disclosure small className="tech" summary={<>Geprüft wird ({task.plan.kriterien.length})</>}>

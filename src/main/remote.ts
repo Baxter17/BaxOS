@@ -712,7 +712,8 @@ export class RemoteHub {
       systemPrompt: req.system,
       prompt: req.prompt,
       ...(req.resume ? { resume: req.resume } : {}),
-      maxBudgetUsd: Math.max(0.5, req.maxBudgetUsd ?? 5),
+      // Keine echte Bremse mehr (Thomas' Wunsch), nur ein hoher Notanschlag gegen Endlosläufe auf dem Server.
+      maxBudgetUsd: req.maxBudgetUsd ?? 500,
       maxTurns: 60,
       allowedCommands: project.allowedCommands ?? [],
       autoApprove: this.d.autoApprove(),

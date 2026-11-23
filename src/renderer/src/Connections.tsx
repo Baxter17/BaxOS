@@ -959,28 +959,10 @@ function RoleModelsCard(): React.JSX.Element {
   const [msg, setMsg] = useState<Partial<Record<keyof RoleModels, string>>>({})
   const load = useCallback(() => void window.bax.roleModels().then(setModels), [])
   useEffect(load, [load])
-  const [budget, setBudget] = useState<'knapp' | 'normal' | 'gross'>('normal')
-  useEffect(() => void window.bax.budgetLevel().then(setBudget), [])
   const [auto, setAuto] = useState(false)
   useEffect(() => void window.bax.autoApprove().then(setAuto), [])
   return (
     <ConnRow id="modelle" title="Rollen und Modelle" tip="Jede Aufgabe läuft durch dieselben Rollen. Hier legst du fest, welches Claude-Modell welche Rolle übernimmt. Die Voreinstellung passt für fast alles.">
-      <div className="secret role-row">
-        <span className="field-label with-tip">
-          <span id="budget-label">Budget je Aufgabe</span>
-          <InfoTip label="Hinweis zum Budget" text="Bremse je Aufgabe, gemessen an den Kosten, die Claude für die Läufe meldet. Der Plan zählt nicht mit. Ist die Grenze erreicht, fragt der Master, ob es weitergehen soll. Normal: klein 1,50 $, mittel 5 $, groß 15 $." />
-        </span>
-        <Select
-          label="Budget je Aufgabe"
-          value={budget}
-          options={[
-            { value: 'knapp', label: 'Knapp (halb)' },
-            { value: 'normal', label: 'Normal' },
-            { value: 'gross', label: 'Großzügig (dreifach)' }
-          ]}
-          onChange={(v) => void window.bax.setBudgetLevel(v as 'knapp' | 'normal' | 'gross').then(setBudget)}
-        />
-      </div>
       <div className="secret role-row">
         <span className="field-label with-tip">
           <span id="auto-label">Unriskantes automatisch freigeben</span>

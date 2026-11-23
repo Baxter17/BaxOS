@@ -474,8 +474,6 @@ export class Pipeline {
     const plan = task.plan!
     const remote = this.remoteFor(task)
     this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1, failedStep: undefined })
-    const left = this.budgetUsd(task) - (task.costUsd ?? 0)
-    const planCost = (task.agents ?? []).filter((x) => x.role === 'plan').reduce((sum, x) => sum + x.costUsd, 0)
     // In der Cloud nennt der Auftrag den Aufgabenordner auf dem Server, nicht den lokalen.
     const workspace = remote && task.workspace ? { ...task.workspace, path: remote.dir, worktree: false } : task.workspace
     const req: StepRequest = {
@@ -486,9 +484,8 @@ export class Pipeline {
       tools: true,
       // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
       resume: task.attempts > 1 ? task.sessionId : undefined,
-      stream: true,
-      // Auch wenn frühere Schritte viel verbraucht haben, bekommt die Ausführung genug Raum für ein Ergebnis.
-      maxBudgetUsd: Math.max(left, (this.budgetUsd(task) - planCost) * EXEC_FLOOR)
+      stream: true
+      // Keine Kostengrenze mehr: Thomas will keine Budget-Unterbrechungen. Kosten werden weiter gezählt und angezeigt.
     }
     if (!remote) return this.step(task, req)
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
@@ -544,10 +541,6 @@ export class Pipeline {
     }
     if (task.attempts >= MAX_ATTEMPTS) {
       this.escalate(task, `Zwei Nachbesserungen haben nicht gereicht.${reasonOf ? ` ${reasonOf}` : ''}`)
-      return false
-    }
-    if ((task.costUsd ?? 0) >= this.budgetUsd(task) * PAUSE_SHARE) {
-      this.budgetPause(task, defects)
       return false
     }
     this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...defects])

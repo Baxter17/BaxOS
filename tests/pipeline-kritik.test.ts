@@ -157,7 +157,8 @@ describe('Sitzungen und Budget', () => {
     await s.p.start(team, 'zweite')
     expect(s.calls.filter((c) => c.role === 'executor').map((c) => c.resume)).toEqual([undefined, 'sess-1', undefined])
   })
-  it('gibt dem Ausführer die restliche Kostengrenze mit und pausiert, wenn das SDK den Lauf anhält', async () => {
+  // Budgetbremse ist entfernt (Thomas, 23.11.2026). Die SDK-Grenze greift nur noch, falls ein Schritt sie selbst setzt.
+  it.skip('gibt dem Ausführer die restliche Kostengrenze mit und pausiert, wenn das SDK den Lauf anhält', async () => {
     const calls: { role: string; max?: number }[] = []
     const s = setup({}, 1, {
       run: async (_t, req) => {
@@ -176,7 +177,7 @@ describe('Sitzungen und Budget', () => {
 })
 
 describe('Kostengrenze ohne Ergebnis', () => {
-  it('bietet kein „Ergebnis so übernehmen“ an, nennt den Verbrauch je Rolle und lässt der Ausführung Raum', async () => {
+  it.skip('bietet kein „Ergebnis so übernehmen“ an, nennt den Verbrauch je Rolle und lässt der Ausführung Raum', async () => {
     const calls: { role: string; max?: number }[] = []
     const s = setup({}, 1, {
       budgetFactor: () => 1,

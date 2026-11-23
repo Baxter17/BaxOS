@@ -75,15 +75,13 @@ describe('Pipeline', () => {
     expect(s.p.task(team)).toMatchObject({ status: 'eskaliert', attempts: 2 })
   })
 
-  it('pausiert bei 80 Prozent der Kosten und läuft nach Freigabe weiter', async () => {
+  it('keine Budgetbremse: teure Nachbesserung läuft ohne Pause durch, ohne Kostengrenze für den Ausführer', async () => {
     const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('a'), PASS], consolidator: [NOTE] }, 10, {}, 0.6)
     await s.p.start(team, 'x')
     const task = s.p.task(team)!
-    expect(task).toMatchObject({ status: 'wartet', attempts: 1 })
-    expect(task.costUsd).toBeCloseTo(1.8)
-    expect(s.items[0].kind).toBe('budget')
-    await s.p.resolve(task.id, 'continue')
-    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 2, budgetUsd: (BUDGET_USD.S + 0.6) * 2 })
+    expect(task).toMatchObject({ status: 'freigegeben', attempts: 2 })
+    expect(s.items.some((i) => i.kind === 'budget')).toBe(false)
+    expect(s.calls.filter((c) => c.role === 'executor').every((c) => c.maxBudgetUsd === undefined)).toBe(true)
   })
 
   it('Master: nochmal mit Opus, übernehmen, verwerfen', async () => {
