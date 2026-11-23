@@ -12,17 +12,25 @@ const thumbUrls = new Map()
 
 // ── Koppeln ────────────────────────────────────────────────────────────────
 
-/** Schlüssel aus einem Kopplungs-Link (#k=…) oder direkt eingefügt. */
+/** Schlüssel aus einem Kopplungs-Link (#k=…) oder direkt eingefügt. Tolerant gegen kodierte Zeichen (%23), Leerzeichen und Zeilenumbrüche, wie sie beim Kopieren auf dem Handy entstehen. */
 function keyFrom(text) {
-  const t = String(text ?? '').trim()
-  const m = /[#&]k=([A-Za-z0-9_-]{32,128})/.exec(t)
+  let t = String(text ?? '').replace(/\s+/g, '')
+  try {
+    t = decodeURIComponent(t)
+  } catch {
+    /* schon dekodiert */
+  }
+  const m = /(?:^|[#&?/])k=([A-Za-z0-9_-]{32,128})/i.exec(t)
   if (m) return m[1]
-  return /^[A-Za-z0-9_-]{32,128}$/.test(t) ? t : ''
+  if (/^[A-Za-z0-9_-]{32,128}$/.test(t)) return t
+  // Notfalls: der längste passende Block im Text (ein Schlüssel hat 43 Zeichen)
+  const blocks = t.match(/[A-Za-z0-9_-]{40,128}/g) ?? []
+  return blocks.sort((x, y) => y.length - x.length)[0] ?? ''
 }
 
 /** Schlüssel aus dem Kopplungs-Link holen und den Link sofort aus Adresse und Verlauf nehmen. Gespeichert wird er erst nach der Prüfung. */
 function takeKeyFromHash() {
-  const k = keyFrom(location.hash)
+  const k = keyFrom(location.hash) || keyFrom(location.search) || (/k=/i.test(location.pathname) ? keyFrom(location.pathname) : '')
   if (!k) return ''
   // Den Schlüssel nicht im Verlauf oder in Lesezeichen stehen lassen.
   history.replaceState(null, '', location.pathname + location.search)
@@ -32,7 +40,9 @@ function takeKeyFromHash() {
 async function api(path, init = {}) {
   const res = await fetch(path, { ...init, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${key}` } })
   if (res.status === 401) {
-    showPairing('Der Schlüssel passt nicht mehr. Koppel das Gerät in BaxOS neu.')
+    // Unsere Funktion antwortet mit JSON. HTML heißt: Vercel selbst sperrt (Deployment Protection).
+    const vercelLock = !(res.headers.get('content-type') ?? '').includes('application/json')
+    showPairing(vercelLock ? 'Vercel lässt die Anfrage nicht durch (Anmeldeschutz). In Vercel unter baxos-cloud → Settings → Deployment Protection „Vercel Authentication“ ausschalten.' : 'Der Schlüssel wurde abgelehnt. Erneuere ihn in BaxOS oder kopiere den Link dort noch einmal.')
     throw new Error('401')
   }
   return res
@@ -71,7 +81,7 @@ function setMsg(el, text, error = false) {
 $('pair-form').addEventListener('submit', async (e) => {
   e.preventDefault()
   const k = keyFrom($('pair-input').value)
-  if (!k) return setMsg($('pair-msg'), 'Das sieht nicht nach einem Kopplungs-Link aus.', true)
+  if (!k) return setMsg($('pair-msg'), `Darin steckt kein Schlüssel (${$('pair-input').value.trim().length} Zeichen erhalten). Füge den ganzen Link aus BaxOS ein, er endet auf #k= und 43 Zeichen.`, true)
   key = k
   try {
     const res = await api('/api/inbox')
