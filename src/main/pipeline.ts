@@ -113,8 +113,8 @@ export interface PipelineDeps {
   remoteReady?(): boolean
   /** System-Prompt und Aufgabenordner des Ausführers auf dem Server. */
   remoteExecutor?(task: Task): { system: string; dir: string }
-  /** Schickt die Ausführung als Job auf den Server und wartet nicht auf das Ergebnis. */
-  runRemote?(task: Task, req: StepRequest): Promise<{ jobId: string }>
+  /** Schickt die Ausführung als Job auf den Server und wartet nicht auf das Ergebnis. jobs = Nummer des Jobs. */
+  runRemote?(task: Task, req: StepRequest): Promise<{ jobId: string; jobs?: number }>
 }
 
 /** Token je Stufe, nur noch zur Anzeige im Aufgabenpanel. Die Bremse rechnet in US-Dollar (BUDGET_USD). */
@@ -448,23 +448,21 @@ export class Pipeline {
 
   /**
    * REMOTE: Läuft dieser Versuch in der Cloud? Aufgaben mit Oberflächen-Entwurf oder Umsetzung brauchen den
-   * Canvas und bleiben lokal: sie enden mit einer klaren Meldung, „Erneut versuchen“ läuft dann lokal.
-   * Ohne Projekt gibt es nichts, was auf dem Server laufen könnte: lokal mit Hinweis.
+   * Canvas und laufen lokal weiter, mit Hinweis. Ohne Projekt oder ohne eigene Arbeitskopie (worktree) gibt es
+   * nichts, was sicher auf dem Server laufen könnte: ebenfalls lokal mit Hinweis.
    */
   private remoteFor(task: Task): { system: string; dir: string } | null {
     if (!task.remote) return null
     const plan = task.plan!
-    if (plan.oberflaeche || plan.umsetzung || task.implement) {
-      this.stage.set(task.id, 'ausfuehrung')
+    const local = (why: string): null => {
       this.update(task, { remote: undefined })
-      throw new Error('Aufgaben mit Oberflächen-Entwurf laufen nur lokal, nicht in der Cloud: der Entwurf auf dem Canvas braucht deine Freigabe. Mit „Erneut versuchen“ läuft sie lokal.')
-    }
-    const where = task.workspace && this.d.runRemote ? this.d.remoteExecutor?.(task) : undefined
-    if (!where) {
-      this.update(task, { remote: undefined })
-      this.note(task, 'note', 'Master', 'Für die Cloud fehlt ein Projekt oder der Server. Die Aufgabe läuft lokal.')
+      this.note(task, 'note', 'Master', why)
       return null
     }
+    if (plan.oberflaeche || plan.umsetzung || task.implement) return local('Aufgaben mit Oberflächen-Entwurf laufen lokal, nicht in der Cloud: der Entwurf auf dem Canvas braucht deine Freigabe. Die Aufgabe läuft jetzt auf diesem PC.')
+    if (task.workspace && !task.workspace.worktree) return local('In die Cloud gehen nur Aufgaben mit eigener Arbeitskopie. Die Aufgabe läuft auf diesem PC.')
+    const where = task.workspace && this.d.runRemote ? this.d.remoteExecutor?.(task) : undefined
+    if (!where) return local('Für die Cloud fehlt ein Projekt oder der Server. Die Aufgabe läuft lokal.')
     return where
   }
 
@@ -495,14 +493,15 @@ export class Pipeline {
     if (!remote) return this.step(task, req)
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
     const role = this.begin(task, req)
-    let job: { jobId: string }
+    let job: { jobId: string; jobs?: number }
     try {
       job = await this.d.runRemote!(task, req)
     } catch (err) {
       if (role) this.update(task, { agents: withAgent(task.agents, role, undefined, () => ({ state: 'fehler' }), req.model) })
       throw err
     }
-    const jobs = (task.remote?.jobs ?? 0) + 1
+    // Die Nummer schreibt remote.ts vor dem Senden fest (task.remote.jobs); hier nur übernehmen.
+    const jobs = job.jobs ?? (task.remote?.jobs ?? 0) + 1
     this.update(task, { status: 'cloud', remote: { ...task.remote, state: 'laeuft', jobId: job.jobId, jobs, since: new Date().toISOString(), lines: undefined, error: undefined, cleaned: undefined } })
     this.note(task, 'note', 'Master', jobs === 1 ? 'Läuft jetzt in der Cloud auf deinem Server. BaxOS darf geschlossen werden, das Ergebnis wird beim nächsten Abgleich abgeholt.' : 'Die Nachbesserung läuft in der Cloud.')
     return null
@@ -577,11 +576,17 @@ export class Pipeline {
   }
 
   /** Der Cloud-Job ist gescheitert, abgebrochen oder lief nicht mehr: die Aufgabe endet mit Fehler (erneut versuchbar). */
-  remoteFailed(taskId: string, message: string, state: 'fehler' | 'abgebrochen' = 'fehler'): void {
+  remoteFailed(taskId: string, message: string, state: 'fehler' | 'abgebrochen' = 'fehler', partial?: { costUsd: number; tokens: number }): void {
     const task = this.tasks.get(taskId)
     if (!task || task.status !== 'cloud') return
     this.stage.set(task.id, 'ausfuehrung')
-    this.update(task, { agents: withAgent(task.agents, 'ausfuehrung', undefined, () => ({ state: 'fehler' }), task.model ?? ''), remote: { ...task.remote, state } })
+    // Teilkosten des gescheiterten Jobs zählen für die Aufgabe (und ihre Budgetbremse) wie lokal.
+    if (partial && (partial.costUsd > 0 || partial.tokens > 0)) {
+      task.tokens += partial.tokens
+      task.costUsd = (task.costUsd ?? 0) + partial.costUsd
+    }
+    const cost = (task.remote?.costUsd ?? 0) + (partial?.costUsd ?? 0)
+    this.update(task, { agents: withAgent(task.agents, 'ausfuehrung', undefined, () => ({ state: 'fehler' }), task.model ?? ''), remote: { ...task.remote, state, endedAt: new Date().toISOString(), ...(cost ? { costUsd: cost } : {}) } })
     this.fail(task, new Error(message))
   }
 

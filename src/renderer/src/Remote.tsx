@@ -84,10 +84,11 @@ export function WhereChip({ value, onChange, project, open, onToggle, onClose, t
 const clock = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' })
 const usd = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD' })
 
-/** Stand einer Cloud-Aufgabe im Verlauf: läuft seit, letzte Zeilen, Abbrechen. */
+/** Stand einer Cloud-Aufgabe im Verlauf: läuft seit, letzte Zeilen, Verwerfen (mit Rückfrage). */
 export function CloudLine({ task }: { task: Task }): React.JSX.Element | null {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [asking, setAsking] = useState(false)
   if (task.status !== 'cloud' || !task.remote) return null
   const r = task.remote
   const since = r.since ? clock.format(new Date(r.since)) : ''
@@ -117,25 +118,40 @@ export function CloudLine({ task }: { task: Task }): React.JSX.Element | null {
             {error}
           </span>
         )}
-        <span className="cloud-actions">
-          <button type="button" className="btn compact" onClick={() => void window.bax.remotePoll()}>
-            Jetzt abgleichen
-          </button>
-          <button
-            type="button"
-            className="btn ghost compact"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true)
-              void window.bax
-                .remoteCancel(task.id)
-                .then((e) => setError(e))
-                .finally(() => setBusy(false))
-            }}
-          >
-            Abbrechen
-          </button>
-        </span>
+        {asking ? (
+          <span className="cloud-actions" role="group" aria-label="Cloud-Aufgabe verwerfen">
+            <span className="muted">Job auf dem Server beenden und die Aufgabe verwerfen? Was er bisher gemacht hat, geht verloren.</span>
+            <button
+              type="button"
+              className="btn danger compact"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true)
+                void window.bax
+                  .remoteCancel(task.id)
+                  .then((e) => setError(e))
+                  .finally(() => {
+                    setBusy(false)
+                    setAsking(false)
+                  })
+              }}
+            >
+              {busy ? 'Wird beendet …' : 'Verwerfen'}
+            </button>
+            <button type="button" className="btn ghost compact" disabled={busy} onClick={() => setAsking(false)}>
+              Weiterlaufen lassen
+            </button>
+          </span>
+        ) : (
+          <span className="cloud-actions">
+            <button type="button" className="btn compact" onClick={() => void window.bax.remotePoll()}>
+              Jetzt abgleichen
+            </button>
+            <button type="button" className="btn ghost compact" onClick={() => setAsking(true)}>
+              Verwerfen …
+            </button>
+          </span>
+        )}
       </span>
     </div>
   )
@@ -194,7 +210,7 @@ export function CloudServerRow({ Row }: { Row: (p: RowProps) => React.JSX.Elemen
     <Row
       id="cloud-server"
       title="Cloud-Server"
-      tip="Coding-Aufgaben laufen auf deinem eigenen Server weiter, auch wenn der PC aus ist. Das Ergebnis ist ein Branch, den BaxOS abholt, hier prüft und wie gewohnt mit deiner Freigabe pusht. Auf dem Server liegt nur dein Claude-Token, kein GitHub-Token."
+      tip="Coding-Aufgaben laufen auf deinem eigenen Server weiter, auch wenn der PC aus ist. Das Ergebnis ist ein Branch, den BaxOS abholt, hier prüft und wie gewohnt mit deiner Freigabe pusht. Auf dem Server liegt dein Claude-Token und, nur wenn du es einträgst, ein GitHub-Token, das allein dem Push des Arbeits-Branches dient (und nur in Projekten, die das ausdrücklich erlauben)."
       state={chip}
       status={
         (s?.working || msg) && (
@@ -227,8 +243,8 @@ export function CloudServerRow({ Row }: { Row: (p: RowProps) => React.JSX.Elemen
           <li>
             <span className="num cloud-num">2</span>
             <div className="grow">
-              <strong>Node 20 oder neuer und git</strong> installieren (als root):
-              <Cmd label="Befehl" text="curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs git" />
+              <strong>Node 20 oder neuer, git und bubblewrap</strong> installieren (als root). bubblewrap ist die Sandbox, in der Tests und Installationen des Agenten laufen, ohne an Tokens und den Runner zu kommen:
+              <Cmd label="Befehl" text="curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && apt-get install -y nodejs git bubblewrap" />
             </div>
           </li>
           <li>
@@ -285,7 +301,15 @@ export function CloudServerRow({ Row }: { Row: (p: RowProps) => React.JSX.Elemen
                 </button>
                 <span className={s.token ? 'chip ok' : 'chip'}>{s.token ? 'gesetzt' : 'fehlt'}</span>
               </form>
-              <p className="muted cloud-hint">Optional: Mit einem GitHub-Token (nur Inhalte lesen und schreiben, nur dieses Repo) pusht der Server den Arbeits-Branch selbst, wenn das Projekt Pushen ohne Klick erlaubt. Pull Request und Zusammenführen bleiben auf diesem PC.</p>
+              <div className="muted cloud-hint">
+                <p>Optional: Mit einem GitHub-Token pusht der Server den Arbeits-Branch selbst, aber nur in Projekten, bei denen du unter Verbindungen → Projekte „Server darf vor der Prüfung pushen“ eingeschaltet hast. Pull Request und Zusammenführen bleiben auf diesem PC. So legst du das Token sicher an:</p>
+                <ul>
+                  <li>Fine-grained Personal Access Token (github.com → Settings → Developer settings), nur für das eine Repo.</li>
+                  <li>Einzige Berechtigung: „Contents: Read and write“. Kein „Workflows“, keine weiteren Rechte, kurze Laufzeit.</li>
+                  <li>Im Repo unter Settings → Rules ein Ruleset für den Standard-Branch: Force-Push verboten, Pull Request Pflicht. Dann kann auch ein gestohlenes Token nichts direkt in den Standard-Branch schreiben.</li>
+                  <li>Achtung: Ein Push startet GitHub Actions des Repos mit dem ungeprüften Stand. Änderungen an .github/ und anderen CI-Dateien pusht der Server nie.</li>
+                </ul>
+              </div>
               <form
                 className="secret"
                 onSubmit={(e) => {
@@ -310,7 +334,29 @@ export function CloudServerRow({ Row }: { Row: (p: RowProps) => React.JSX.Elemen
           <li>
             <span className="num cloud-num">6</span>
             <div className="grow">
-              <strong>Einrichten.</strong> BaxOS prüft Node, lädt den Runner hoch, installiert das Agent-SDK und überträgt das Token.
+              <strong>Einrichten.</strong> Beim ersten Mal zeigt BaxOS den Fingerabdruck des Servers. Erst wenn du ihn bestätigt hast, prüft BaxOS Node, lädt den Runner hoch, installiert das Agent-SDK und überträgt die Tokens.
+              {s.hostKey && !s.hostKey.confirmed && (
+                <div className="cloud-fingerprint" role="group" aria-label="Fingerabdruck des Servers prüfen">
+                  <p>
+                    Fingerabdruck des Servers:
+                    {s.hostKey.fingerprints.map((f) => (
+                      <code key={f.fingerprint} className="cmd-line">
+                        {f.fingerprint} ({f.type})
+                      </code>
+                    ))}
+                  </p>
+                  <p className="muted">Führ auf dem Server (als root, über die Konsole von Hetzner oder eine Verbindung, der du traust) diesen Befehl aus. Die Zeichenfolge nach SHA256: muss genau gleich sein:</p>
+                  <Cmd label="Befehl" text={s.hostKeyCommand} />
+                  <div className="cloud-actions">
+                    <button type="button" className="btn primary" disabled={!!s.working} onClick={() => run(() => window.bax.remoteConfirmHost(true))}>
+                      Stimmt überein, weiter
+                    </button>
+                    <button type="button" className="btn ghost" disabled={!!s.working} onClick={() => run(() => window.bax.remoteConfirmHost(false))}>
+                      Stimmt nicht
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="cloud-actions">
                 <button type="button" className="btn primary" disabled={!s.target || !!s.working} onClick={() => run(() => window.bax.remoteSetup())}>
                   {s.ready ? 'Runner aktualisieren' : 'Einrichten'}
@@ -321,6 +367,11 @@ export function CloudServerRow({ Row }: { Row: (p: RowProps) => React.JSX.Elemen
                 <button type="button" className="btn" disabled={!s.ready || !!s.working} onClick={() => run(() => window.bax.remoteProbe())}>
                   Probelauf
                 </button>
+                <Tip text="Löscht auf dem Server alle Aufgabenordner und Jobs, die zu keiner laufenden Cloud-Aufgabe gehören. Ordner von Aufgaben mit Fehler löscht BaxOS sonst nach 7 Tagen von selbst.">
+                  <button type="button" className="btn" disabled={!s.ready || !!s.working} onClick={() => run(() => window.bax.remotePrune())}>
+                    Server aufräumen
+                  </button>
+                </Tip>
                 {(s.target || key) && (
                   <button type="button" className="btn ghost" disabled={!!s.working} onClick={() => run(() => window.bax.remoteDisconnect())}>
                     Trennen
@@ -338,9 +389,16 @@ export function CloudServerRow({ Row }: { Row: (p: RowProps) => React.JSX.Elemen
           <Check ok={d.diskOk} text={`${Math.round(d.freeMb / 1024)} GB frei`} />
           <Check ok={d.sdkOk} text={d.sdk ? `Agent-SDK ${d.sdk}` : 'Agent-SDK fehlt'} />
           <Check ok={d.token} text={d.token ? 'Claude-Token vorhanden' : 'Claude-Token fehlt'} />
+          <Check ok={!!d.sandbox} text={d.sandbox ? `Sandbox (bubblewrap ${d.bwrap?.replace(/^bubblewrap\s*/, '') ?? ''})` : 'Keine Sandbox'} />
           {s?.githubToken && <Check ok={!!d.githubToken} text={d.githubToken ? 'GitHub-Token auf dem Server' : 'GitHub-Token fehlt auf dem Server'} />}
           <Check ok={!d.root} text={d.root ? 'läuft als root' : `Benutzer ${d.user}`} />
         </ul>
+      )}
+      {d && !d.sandbox && (
+        <p className="notice" role="note">
+          <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />
+          Ohne Sandbox laufen auf dem Server nur lesende und git-Befehle. Tests, Builds und Installationen lehnt der Server ab, auch wenn du sie für das Projekt immer erlaubt hast oder der Automatik-Modus an ist. {d.sandboxProblem ?? 'Als root: apt install bubblewrap'}
+        </p>
       )}
       {s?.message && !msg && <p className="muted">{s.message}</p>}
       {s?.probe && (

@@ -28,6 +28,17 @@ export interface RemoteTaskState {
   cleaned?: boolean
   /** Stand, den der Runner selbst auf GitHub gepusht hat. */
   pushedHead?: string
+  /** Ende des letzten Jobs mit Fehler oder Abbruch (ISO), für das Aufräumen nach 7 Tagen. */
+  endedAt?: string
+  /** Teilkosten eines gescheiterten oder abgebrochenen Jobs sind gebucht. */
+  booked?: string
+}
+
+/** Verbrauch eines Jobs, der nicht fertig wurde (Fehler, Abbruch, Zeitüberschreitung). costUsd 0 = unbekannt, aus den Token schätzen. */
+export interface RemotePartial {
+  costUsd: number
+  tokens: number
+  usage: { model: string; inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number; costUsd: number }[]
 }
 
 /** Erste Zeile auf stdin bei „runner start“, danach folgen bundleBytes Bytes Git-Bundle. */
@@ -93,9 +104,14 @@ export interface RemoteJobStatus {
   startedAt: string
   updatedAt: string
   pid?: number
+  /** Prozessgruppe des Laufs, bleibt nach dem Ende stehen (Aufräumen erst, wenn nichts mehr lebt). */
+  pgid?: number
+  /** Letzter Herzschlag; steht in einer eigenen Datei und wird bei „status“ eingesetzt. */
   heartbeat?: string
   error?: string
   result?: RemoteJobResult
+  /** Teilkosten bei Fehler, Abbruch oder Zeitüberschreitung. */
+  partial?: RemotePartial
   /** Letzte Protokollzeilen (nur bei „status“). */
   tail?: string[]
 }
@@ -120,6 +136,12 @@ export interface RemoteDoctor {
   user: string
   /** true = Runner läuft als root (nicht erlaubt). */
   root: boolean
+  /** Version von bubblewrap, leer = fehlt. */
+  bwrap?: string
+  /** Sandbox für Bash-Befehle geht. Ohne sie laufen nur lesende und git-Befehle (kein Test, keine Installation). */
+  sandbox?: boolean
+  /** Warum die Sandbox nicht geht, mit Befehl zur Abhilfe. */
+  sandboxProblem?: string
   problems: string[]
 }
 
@@ -151,6 +173,10 @@ export interface RemoteStatus {
   tokenCommand: string
   /** Ergebnis des letzten Probelaufs. */
   probe?: { state: RemoteJobState | 'gestartet'; text?: string; costUsd?: number; at: string }
+  /** Fingerabdruck des Servers. confirmed = false: wartet auf Bestätigung durch Thomas, vorher geht nichts hin. */
+  hostKey?: { fingerprints: { bits: string; fingerprint: string; type: string }[]; confirmed: boolean }
+  /** Befehl, der auf dem Server den echten Fingerabdruck zeigt. */
+  hostKeyCommand: string
 }
 
 export interface RemoteApi {
@@ -173,6 +199,10 @@ export interface RemoteApi {
   remoteCancel(taskId: string): Promise<string>
   /** Jetzt abgleichen statt in 30 Sekunden. */
   remotePoll(): Promise<void>
+  /** Fingerabdruck des Servers bestätigen (true) oder verwerfen (false). */
+  remoteConfirmHost(ok: boolean): Promise<string>
+  /** Aufgabenordner und Jobs auf dem Server löschen, die zu keiner laufenden Cloud-Aufgabe gehören. */
+  remotePrune(): Promise<string>
   onRemoteChanged(cb: () => void): () => void
 }
 

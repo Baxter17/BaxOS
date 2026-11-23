@@ -375,6 +375,11 @@ export interface Project {
   allowedCommands?: string[]
   /** UMSETZUNG: Zielzweig, Einwilligung zum Zusammenführen, Prüfbefehle. Fehlt = noch nicht gefragt. */
   implement?: ProjectImplement
+  /**
+   * REMOTE: Der Cloud-Server darf den Arbeits-Branch vor der Prüfung auf GitHub pushen (mit GitHub-Token auf
+   * dem Server). Standard aus: ein Push kann GitHub Actions oder andere CI mit ungeprüftem Code starten.
+   */
+  remotePush?: boolean
 }
 
 export interface ProjectInfo extends Project {
@@ -731,7 +736,7 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   /** Gibt eine Fehlermeldung zurück oder ''. */
   connectRepo(repo: string): Promise<string>
   connectFolder(): Promise<string>
-  updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'worktree' | 'direkt' }): Promise<void>
+  updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'worktree' | 'direkt'; remotePush?: boolean }): Promise<void>
   removeProject(id: string): Promise<void>
   taskChanges(team: TeamId, taskId?: string): Promise<TaskChanges | null>
   pushTask(team: TeamId, taskId?: string): Promise<string>

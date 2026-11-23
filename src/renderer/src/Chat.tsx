@@ -1085,7 +1085,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
         )}
       </div>
       {!c.approved && c.files.length > 0 && <p className="muted">Pushen kannst du nach der Freigabe.</p>}
-      {c.worktree && !c.removed && c.path && !RUNNING.has(task.status) && (c.pushed || task.status !== 'freigegeben' || c.files.length === 0) && !removing && (
+      {c.worktree && !c.removed && c.path && !RUNNING.has(task.status) && task.status !== 'cloud' && (c.pushed || task.status !== 'freigegeben' || c.files.length === 0) && !removing && (
         <button className="btn ghost self-start" onClick={() => setRemoving(true)}>
           Arbeitskopie entfernen
         </button>

@@ -1,20 +1,24 @@
 import { execFile, spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, posix } from 'node:path'
 import type { AttentionItem, ChatMessage, Project, Task, TeamId, UsageEntry } from '../shared/types'
-import { REMOTE_ID, type RemoteDoctor, type RemoteJob, type RemoteJobResult, type RemoteJobStatus, type RemoteStatus, type RemoteTaskState } from '../shared/remoteTypes'
+import { REMOTE_ID, type RemoteDoctor, type RemoteJob, type RemoteJobResult, type RemoteJobStatus, type RemotePartial, type RemoteStatus, type RemoteTaskState } from '../shared/remoteTypes'
 import type { StepRequest, StepResult } from './pipeline'
+import { usageCost } from './ledger'
 import { readJson, writeJson } from './store'
 
 /*
  * Cloud-Coding auf dem eigenen Server (Teil 3), PC-Seite.
  *
- * - SSH nur über das System-ssh, BatchMode, eigener Schlüssel und eigene known_hosts unter ROOT/ssh.
- * - Geheimnisse (Claude-Token) gehen nur über stdin, nie in argv, Protokolle oder Chats. Das Ziel
- *   (user@host:port) liegt als Geheimnis REMOTE_SSH_TARGET in secrets.ts, das Token als REMOTE_CLAUDE_TOKEN.
- * - Kein GitHub-Token auf dem Server: der Stand der lokalen Arbeitskopie geht als git bundle hin, das Ergebnis
- *   als git bundle zurück (refs/remotes/baxos-cloud/<branch>, dann merge --ff-only). Pushen nur vom PC über
- *   handOff mit Einwilligung.
+ * - SSH nur über das System-ssh, BatchMode, ohne Benutzer-Konfiguration (-F none), ohne Agent- und
+ *   Port-Weiterleitung, eigener Schlüssel und eigene known_hosts unter ROOT/ssh. Beim ersten Kontakt zeigt
+ *   BaxOS den Fingerabdruck des Servers; erst nach Bestätigung gilt er und erst dann gehen Tokens hin.
+ * - Geheimnisse gehen nur über stdin, nie in argv, Protokolle oder Chats. Das Ziel (user@host:port) liegt als
+ *   Geheimnis REMOTE_SSH_TARGET in secrets.ts, das Claude-Token als REMOTE_CLAUDE_TOKEN.
+ * - Der Stand der lokalen Arbeitskopie geht als git bundle hin, das Ergebnis als git bundle zurück
+ *   (refs/remotes/baxos-cloud/<branch>, dann merge --ff-only). Ein GitHub-Token auf dem Server ist optional
+ *   (REMOTE_GITHUB_TOKEN) und dient nur dem Push des Arbeits-Branches durch den Runner, und auch das nur mit
+ *   eigener Einwilligung des Projekts (remotePush). Pull Request und Zusammenführen bleiben auf dem PC.
  * - Abgleich alle 30 s, solange BaxOS läuft, und sofort beim Start. Ein fertiger Job wird als eingereihter
  *   Team-Auftrag übernommen (busy/Warteschlange in index.ts), nie parallel zu einem lokalen Lauf.
  */
@@ -24,6 +28,8 @@ export const TOKEN_SECRET = 'REMOTE_CLAUDE_TOKEN'
 /** Optional: GitHub-Token, damit der Runner den Arbeits-Branch pushen kann (nur mit Einwilligung des Projekts). */
 export const GITHUB_SECRET = 'REMOTE_GITHUB_TOKEN'
 export const POLL_MS = 30_000
+/** Aufgabenordner von Aufgaben, die mit Fehler endeten, bleiben so lange auf dem Server (für „Erneut versuchen“). */
+export const KEEP_FAILED_MS = 7 * 24 * 60 * 60_000
 /** Ordner der Läufe auf dem Server, relativ zum Heimatordner von baxos. */
 export const SERVER_DIR = 'baxos'
 const KEY_NAME = 'baxos_ed25519'
@@ -53,10 +59,14 @@ export interface SshPaths {
 
 /**
  * Argumente für ssh. Nur Optionen, Ziel und der feste Befehl für den Server, nie ein Geheimnis: Token und
- * Bundles gehen über stdin. accept-new nimmt den Server-Schlüssel beim ersten Mal an, danach muss er passen.
+ * Bundles gehen über stdin. -F none: keine Benutzer-Konfiguration (ProxyCommand, Weiterleitungen …).
+ * firstContact: nur beim allerersten Kontakt nimmt ssh den Server-Schlüssel an (in eine eigene Datei, die
+ * Thomas erst bestätigt); sonst muss er in known_hosts stehen.
  */
-export function sshArgs(t: Target, paths: SshPaths, command: string): string[] {
+export function sshArgs(t: Target, paths: SshPaths, command: string, firstContact = false): string[] {
   return [
+    '-F',
+    'none',
     '-i',
     paths.key,
     '-o',
@@ -64,9 +74,17 @@ export function sshArgs(t: Target, paths: SshPaths, command: string): string[] {
     '-o',
     'IdentitiesOnly=yes',
     '-o',
-    `UserKnownHostsFile=${paths.knownHosts}`,
+    `UserKnownHostsFile="${paths.knownHosts}"`,
     '-o',
-    'StrictHostKeyChecking=accept-new',
+    `StrictHostKeyChecking=${firstContact ? 'accept-new' : 'yes'}`,
+    '-o',
+    'UpdateHostKeys=no',
+    '-o',
+    'ForwardAgent=no',
+    '-o',
+    'ForwardX11=no',
+    '-o',
+    'ClearAllForwardings=yes',
     '-o',
     'ConnectTimeout=15',
     '-o',
@@ -80,6 +98,19 @@ export function sshArgs(t: Target, paths: SshPaths, command: string): string[] {
     command
   ]
 }
+
+/** Fingerabdrücke aus der Ausgabe von ssh-keygen -lf: „256 SHA256:… host (ED25519)“. */
+export function parseFingerprints(out: string): { bits: string; fingerprint: string; type: string }[] {
+  const list: { bits: string; fingerprint: string; type: string }[] = []
+  for (const line of out.split('\n')) {
+    const m = /^(\d+)\s+(SHA256:[A-Za-z0-9+/=]+)\s+.*\((\w+)\)\s*$/.exec(line.trim())
+    if (m) list.push({ bits: m[1], fingerprint: m[2], type: m[3] })
+  }
+  return list
+}
+
+/** Befehl, mit dem Thomas auf dem Server den echten Fingerabdruck liest. */
+export const HOST_KEY_COMMAND = 'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub'
 
 const SAFE_ARG = /^(--repo|[a-z0-9][a-z0-9.-]{0,63})$/
 
@@ -101,14 +132,26 @@ export function frameJob(job: RemoteJob, bundle: Buffer): Buffer {
 }
 
 /** Was mit einer Cloud-Aufgabe nach einem Abgleich passiert. */
-export type JobAction = { kind: 'laeuft'; lines: string[] } | { kind: 'fertig'; result: RemoteJobResult } | { kind: 'fehler'; message: string; state: 'fehler' | 'abgebrochen' }
+export type JobAction = { kind: 'laeuft'; lines: string[] } | { kind: 'fertig'; result: RemoteJobResult } | { kind: 'fehler'; message: string; state: 'fehler' | 'abgebrochen'; partial?: RemotePartial }
 
 export function jobAction(st: RemoteJobStatus | undefined): JobAction {
   if (!st) return { kind: 'fehler', message: 'Der Job ist auf dem Server nicht mehr da.', state: 'fehler' }
   if (st.state === 'laeuft') return { kind: 'laeuft', lines: (st.tail ?? []).slice(-6) }
   if (st.state === 'fertig' && st.result) return { kind: 'fertig', result: st.result }
-  if (st.state === 'abgebrochen') return { kind: 'fehler', message: 'Der Cloud-Job wurde abgebrochen.', state: 'abgebrochen' }
-  return { kind: 'fehler', message: `Der Cloud-Job ist gescheitert: ${st.error ?? 'ohne Meldung'}`, state: 'fehler' }
+  const partial = st.partial ? { partial: st.partial } : {}
+  if (st.state === 'abgebrochen') return { kind: 'fehler', message: 'Der Cloud-Job wurde abgebrochen.', state: 'abgebrochen', ...partial }
+  return { kind: 'fehler', message: `Der Cloud-Job ist gescheitert: ${st.error ?? 'ohne Meldung'}`, state: 'fehler', ...partial }
+}
+
+/** Teilkosten fürs Ledger und die Aufgabe. Meldet der Runner keine Kosten, wird aus den Token geschätzt (usageCost). */
+export function partialUsage(p: RemotePartial): { costUsd: number; tokens: number; usage: RemotePartial['usage'] } {
+  const usage = p.usage.map((u) => ({ ...u, costUsd: usageCost(u) }))
+  const fromUsage = usage.reduce((s, u) => s + u.costUsd, 0)
+  const costUsd = p.costUsd > 0 ? p.costUsd : fromUsage
+  // Kosten ohne Aufteilung je Modell (Attrappe, sehr frühe Fehler): eine Zeile ohne Modell.
+  if (!usage.length && costUsd > 0) usage.push({ model: 'unbekannt', inputTokens: 0, outputTokens: p.tokens, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd })
+  else if (p.costUsd > 0 && fromUsage > 0 && Math.abs(fromUsage - p.costUsd) > 1e-9) for (const u of usage) u.costUsd = (u.costUsd / fromUsage) * p.costUsd
+  return { costUsd, tokens: p.tokens, usage }
 }
 
 /** Ergebnis des Jobs als Schritt-Ergebnis für die Pipeline. */
@@ -118,6 +161,9 @@ export function stepResultOf(r: RemoteJobResult): StepResult {
 
 /** Aufräumen, wenn die Aufgabe nicht mehr in die Cloud zurückkehren kann. */
 export const finished = (t: Task): boolean => t.status === 'freigegeben' || t.status === 'verworfen'
+
+/** Aufgabe mit Fehler, deren letzter Job älter als 7 Tage ist: ihr Aufgabenordner auf dem Server darf weg. */
+export const staleFailure = (t: Task, at: number): boolean => t.status === 'fehler' && !!t.remote?.endedAt && at - Date.parse(t.remote.endedAt) > KEEP_FAILED_MS
 
 /** runner.js und die Chunks, die es (auch über Umwege) importiert, mit Pfaden relativ zu out/main. */
 export function runnerFiles(dir: string, read: (p: string) => Buffer = (p) => readFileSync(p)): { path: string; data: Buffer }[] {
@@ -226,7 +272,7 @@ export interface RemoteDeps {
   /** Auftrag des Teams einreihen (busy/Warteschlange), nie parallel zu einem lokalen Lauf. */
   enqueue(team: TeamId, job: () => Promise<void>): void
   resume(taskId: string, r: StepResult): Promise<void>
-  failed(taskId: string, message: string, state: 'fehler' | 'abgebrochen'): void
+  failed(taskId: string, message: string, state: 'fehler' | 'abgebrochen', partial?: { costUsd: number; tokens: number }): void
   setRemote(taskId: string, patch: Partial<RemoteTaskState>): void
   discard(taskId: string, note: string): void
   say(task: Task, role: ChatMessage['role'], who: string, text: string): void
@@ -252,6 +298,8 @@ interface Stored {
   at?: string
   home?: string
   probe?: RemoteStatus['probe']
+  /** Fingerabdruck des Servers beim ersten Kontakt; gilt erst nach Bestätigung durch Thomas. */
+  hostKey?: { fingerprints: { bits: string; fingerprint: string; type: string }[]; confirmed: boolean }
 }
 
 /** Cloud-Server: Einrichtung, Start, Abgleich, Abholen, Abbrechen. */
@@ -282,6 +330,16 @@ export class RemoteHub {
     return { key: join(this.sshDir, KEY_NAME), knownHosts: join(this.sshDir, 'known_hosts') }
   }
 
+  /** known_hosts vom ersten Kontakt, bis Thomas den Fingerabdruck bestätigt. */
+  private get pendingHosts(): string {
+    return join(this.sshDir, 'known_hosts.neu')
+  }
+
+  /** Server-Schlüssel bestätigt: nur dann verbindet BaxOS normal und überträgt Tokens. */
+  hostConfirmed(): boolean {
+    return existsSync(this.paths.knownHosts) && this.data.hostKey?.confirmed !== false
+  }
+
   private target(): Target | null {
     const raw = this.d.secret(TARGET_SECRET)
     return raw ? parseTarget(raw) : null
@@ -289,7 +347,7 @@ export class RemoteHub {
 
   /** Eingerichtet und doctor grün: nur dann bietet das Eingabefeld „Cloud“ an. */
   ready(): boolean {
-    return !!this.data.ready && !!this.target() && existsSync(this.paths.key)
+    return !!this.data.ready && !!this.target() && existsSync(this.paths.key) && this.hostConfirmed()
   }
 
   home(): string {
@@ -312,7 +370,9 @@ export class RemoteHub {
       ...(this.working ? { working: this.working } : {}),
       ...(this.message ? { message: this.message } : {}),
       tokenCommand: `${quoted} setup-token`,
-      ...(this.data.probe ? { probe: this.data.probe } : {})
+      ...(this.data.probe ? { probe: this.data.probe } : {}),
+      ...(this.data.hostKey ? { hostKey: { fingerprints: this.data.hostKey.fingerprints, confirmed: this.hostConfirmed() } } : existsSync(this.paths.knownHosts) ? { hostKey: { fingerprints: [], confirmed: true } } : {}),
+      hostKeyCommand: HOST_KEY_COMMAND
     }
   }
 
@@ -335,12 +395,22 @@ export class RemoteHub {
     const t = parseTarget(v)
     if (!t) return 'So sieht das Ziel aus: baxos@dein-server.de oder baxos@1.2.3.4:22.'
     if (t.user === 'root') return 'Nicht als root. Lege auf dem Server den Benutzer baxos ohne sudo an.'
+    const before = this.target()
     const err = this.d.setSecret(TARGET_SECRET, `${t.user}@${t.host}:${t.port}`)
     if (!err) {
+      // Anderer Server: der bestätigte Fingerabdruck gilt nicht mehr.
+      if (!before || before.host !== t.host || before.port !== t.port) this.forgetHost()
       this.data = { ...this.data, ready: false }
       this.save()
     }
     return err
+  }
+
+  private forgetHost(): void {
+    rmSync(this.paths.knownHosts, { force: true })
+    rmSync(this.pendingHosts, { force: true })
+    const { hostKey: _drop, ...rest } = this.data
+    this.data = rest
   }
 
   /** Token nur ablegen. Auf den Server geht es bei der Einrichtung, über stdin. */
@@ -358,8 +428,9 @@ export class RemoteHub {
   }
 
   /**
-   * Optionales GitHub-Token für den Push vom Server. Geht nur über stdin nach secret.env und wird dort nur
-   * vom Runner für git push benutzt, nie vom Agenten. Leer = löschen (auch auf dem Server).
+   * Optionales GitHub-Token nur für den Push des Arbeits-Branches vom Server. Geht nur über stdin nach
+   * secret.env und wird dort nur vom Runner für git push benutzt, nie vom Agenten. Leer = löschen: BaxOS
+   * versucht es immer auch auf dem Server und sagt ehrlich, wenn das nicht ging.
    */
   async setGithubToken(raw: string): Promise<string> {
     const v = raw.trim()
@@ -367,10 +438,12 @@ export class RemoteHub {
     const err = this.d.setSecret(GITHUB_SECRET, v)
     if (err) return err
     this.d.changed()
-    if (this.ready()) {
+    const reachable = !!this.target() && existsSync(this.paths.key) && this.hostConfirmed()
+    if (!reachable) return v ? '' : 'Lokal entfernt. Mit dem Server besteht keine Verbindung: lösch dort die Zeile GITHUB_TOKEN in ~/baxos/secret.env selbst oder entziehe das Token auf GitHub.'
+    if (!v || this.ready()) {
       const r = await this.runner('secret', ['github'], Buffer.from(v, 'utf8'))
-      if (!r.ok) return `Gespeichert, aber nicht auf den Server übertragen: ${r.error}`
-      await this.doctor()
+      if (!r.ok) return v ? `Gespeichert, aber nicht auf den Server übertragen: ${r.error}` : `Lokal entfernt, auf dem Server aber nicht gelöscht (${r.error}). Lösch dort die Zeile GITHUB_TOKEN in ~/baxos/secret.env selbst oder entziehe das Token auf GitHub.`
+      if (this.ready()) await this.doctor()
     }
     return ''
   }
@@ -394,14 +467,16 @@ export class RemoteHub {
     } else chmodSync(this.paths.key, 0o600)
   }
 
-  /** Befehl über ssh. Gibt stdout als Bytes, oder einen Fehlersatz. */
-  private async ssh(command: string, input?: Buffer, timeoutMs = 120_000): Promise<{ ok: true; out: Buffer; code: number } | { ok: false; error: string; code: number; out: Buffer }> {
+  /** Befehl über ssh. Gibt stdout als Bytes, oder einen Fehlersatz. firstContact: nur für die erste Prüfung ohne bestätigten Schlüssel. */
+  private async ssh(command: string, input?: Buffer, timeoutMs = 120_000, firstContact = false): Promise<{ ok: true; out: Buffer; code: number } | { ok: false; error: string; code: number; out: Buffer }> {
     const t = this.target()
     if (!t) return { ok: false, error: 'Kein Server eingetragen.', code: -1, out: Buffer.alloc(0) }
     if (!existsSync(this.paths.key)) return { ok: false, error: 'Es gibt noch keinen Schlüssel.', code: -1, out: Buffer.alloc(0) }
+    if (!firstContact && !this.hostConfirmed()) return { ok: false, error: 'Erst den Fingerabdruck des Servers bestätigen (Einrichten).', code: -1, out: Buffer.alloc(0) }
     const env = { ...this.d.env() }
     delete env.SSH_AUTH_SOCK
-    const r = await this.exec('ssh', sshArgs(t, this.paths, command), { input, timeoutMs, env })
+    const paths = firstContact ? { ...this.paths, knownHosts: this.pendingHosts } : this.paths
+    const r = await this.exec('ssh', sshArgs(t, paths, command, firstContact), { input, timeoutMs, env })
     if (r.code === 0) return { ok: true, out: r.stdout, code: 0 }
     // 255, 127, 124: ssh selbst (Verbindung, Programm, Frist). Sonst endete der Befehl auf dem Server mit Fehler.
     return { ok: false, error: r.code === 255 || r.code === 127 || r.code === 124 ? sshProblem(r.stderr, r.code) : r.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 400), code: r.code, out: r.stdout }
@@ -448,6 +523,18 @@ export class RemoteHub {
     } catch (err) {
       return done(err instanceof Error ? err.message : String(err))
     }
+    // Erster Kontakt: Schlüssel des Servers in eine eigene Datei, Fingerabdruck zeigen, sonst nichts übertragen.
+    if (!this.hostConfirmed()) {
+      rmSync(this.pendingHosts, { force: true })
+      const first = await this.step('Server zum ersten Mal kontaktieren', () => this.ssh(CHECK_COMMAND, undefined, 60_000, true))
+      if (!first.ok) return done(first.error || 'Die erste Verbindung ging nicht.')
+      const fp = await this.exec('ssh-keygen', ['-lf', this.pendingHosts], { timeoutMs: 15_000, env: this.d.env() })
+      const fingerprints = parseFingerprints(fp.stdout.toString('utf8'))
+      if (fp.code !== 0 || !fingerprints.length) return done('Den Fingerabdruck des Servers konnte BaxOS nicht lesen.')
+      this.data = { ...this.data, hostKey: { fingerprints, confirmed: false }, ready: false }
+      this.save()
+      return done('Vergleiche den Fingerabdruck mit dem auf dem Server und bestätige ihn. Erst danach überträgt BaxOS Runner und Tokens.')
+    }
     const check = await this.step('Verbindung und Node prüfen', () => this.ssh(CHECK_COMMAND, undefined, 60_000))
     if (!check.ok) return done(check.error || 'Die Prüfung auf dem Server ging nicht.')
     const c = parseCheck(check.out.toString('utf8'))
@@ -473,14 +560,31 @@ export class RemoteHub {
       const s = await this.step('Token übertragen', () => this.runner('secret', [], Buffer.from(token, 'utf8')))
       if (!s.ok) return done(`Token übertragen ging nicht: ${s.error}`)
     }
-    const gh = this.d.secret(GITHUB_SECRET)
-    if (gh) {
-      const s = await this.step('GitHub-Token übertragen', () => this.runner('secret', ['github'], Buffer.from(gh, 'utf8')))
-      if (!s.ok) return done(`GitHub-Token übertragen ging nicht: ${s.error}`)
-    }
+    // Immer senden: ohne Token in BaxOS löscht das leere Token ein altes auf dem Server.
+    const gh = this.d.secret(GITHUB_SECRET) ?? ''
+    const s = await this.step(gh ? 'GitHub-Token übertragen' : 'Altes GitHub-Token auf dem Server löschen', () => this.runner('secret', ['github'], Buffer.from(gh, 'utf8')))
+    if (!s.ok) return done(gh ? `GitHub-Token übertragen ging nicht: ${s.error}` : `Ein altes GitHub-Token auf dem Server ließ sich nicht löschen: ${s.error}`)
     const err = await this.doctor()
     if (err) return err
     return done(this.data.ready ? 'Eingerichtet. Mach einen Probelauf.' : 'Fast fertig, siehe Prüfung.')
+  }
+
+  /**
+   * Fingerabdruck bestätigen (ok) oder verwerfen. Bestätigt: er gilt ab jetzt, die Einrichtung läuft weiter.
+   * Verworfen: nichts wird übertragen, BaxOS vergisst den Schlüssel.
+   */
+  async confirmHost(ok: boolean): Promise<string> {
+    if (!existsSync(this.pendingHosts) || !this.data.hostKey || this.data.hostKey.confirmed) return 'Es gibt keinen Fingerabdruck zu bestätigen. Starte die Einrichtung.'
+    if (!ok) {
+      this.forgetHost()
+      this.message = 'Fingerabdruck verworfen. BaxOS hat nichts übertragen. Prüf, ob du mit dem richtigen Server verbunden bist.'
+      this.save()
+      return ''
+    }
+    renameSync(this.pendingHosts, this.paths.knownHosts)
+    this.data = { ...this.data, hostKey: { ...this.data.hostKey, confirmed: true } }
+    this.save()
+    return this.setup()
   }
 
   /** doctor auf dem Server, Ergebnis merken. */
@@ -575,12 +679,13 @@ export class RemoteHub {
    * Historie des Branches, danach nur der Zuwachs seit dem letzten Abholen. Fehlt dem Server etwas, folgt
    * einmal das volle Bundle.
    */
-  async start(task: Task, req: StepRequest): Promise<{ jobId: string }> {
+  async start(task: Task, req: StepRequest): Promise<{ jobId: string; jobs: number }> {
     if (!this.ready()) throw new Error('Der Cloud-Server ist nicht eingerichtet.')
     const ws = task.workspace
     const dir = this.d.workPath(task)
     const project = this.d.projectOf(task)
     if (!ws || !dir || !existsSync(dir) || !project) throw new Error('Für die Cloud fehlt die lokale Arbeitskopie.')
+    if (!ws.worktree) throw new Error('In die Cloud gehen nur Aufgaben mit eigener Arbeitskopie.')
     const branch = await this.gitText(['rev-parse', '--abbrev-ref', 'HEAD'], dir)
     if (branch !== ws.branch) throw new Error(`In der Arbeitskopie ist ${branch} ausgecheckt, nicht ${ws.branch}.`)
     if (!/^baxos\/[A-Za-z0-9._-]{1,64}$/.test(branch)) throw new Error('In die Cloud geht nur ein Arbeits-Branch von BaxOS (baxos/…).')
@@ -590,9 +695,12 @@ export class RemoteHub {
     const email = (await this.git(['config', 'user.email'], dir)).stdout.toString('utf8').trim()
     const n = (task.remote?.jobs ?? 0) + 1
     const id = jobIdOf(task.id, n)
-    // Push vom Server nur mit GitHub-Token und mit der Einwilligung des Projekts, ohne Klick zu pushen.
+    // Nummer vor dem Senden festschreiben: geht die Antwort verloren, nimmt ein neuer Versuch nicht dieselbe ID
+    // für einen anderen Auftrag, und der Abgleich kennt den Job schon.
+    this.d.setRemote(task.id, { jobs: n, jobId: id })
+    // Push vom Server nur mit GitHub-Token und der eigenen Einwilligung des Projekts (vor der Prüfung pushen).
     const pushUrl = this.d.originUrl ? this.d.originUrl(project) : project.repo ? `https://github.com/${project.repo}.git` : undefined
-    const push = !!this.d.secret(GITHUB_SECRET) && project.implement?.merge === true && !!pushUrl
+    const push = !!this.d.secret(GITHUB_SECRET) && project.remotePush === true && !!pushUrl
     const job: RemoteJob = {
       id,
       taskKey: taskKey(task.id),
@@ -612,7 +720,7 @@ export class RemoteHub {
       ...(name && email && !/[\r\n]/.test(name) && !/\s/.test(email) ? { author: { name: name.slice(0, 100), email: email.slice(0, 100) } } : {})
     }
     const send = async (full: boolean): Promise<Awaited<ReturnType<RemoteHub['runner']>>> => {
-      const known = task.remote?.serverHead
+      const known = task.remote?.cleaned ? undefined : task.remote?.serverHead
       let bundle: Buffer = Buffer.alloc(0)
       if (full || !known) {
         const b = await this.git(['bundle', 'create', '-q', '-', `refs/heads/${branch}`], dir)
@@ -627,15 +735,27 @@ export class RemoteHub {
       return this.runner('start', [], frameJob({ ...job, full }, bundle), 10 * 60_000)
     }
     let r = await send(false)
-    if (!r.ok && r.code === 'need-full' && task.remote?.serverHead) r = await send(true)
-    if (!r.ok) throw new Error(`Start in der Cloud ging nicht: ${r.error}`)
-    return { jobId: id }
+    if (!r.ok && r.code === 'need-full') r = await send(true)
+    // Verbindung abgerissen (Antwort verloren): einmal mit derselben ID nachfragen. „doppelt“ heißt, der Job
+    // läuft schon; dann wird er übernommen statt ein zweiter gestartet.
+    if (!r.ok && !r.code) r = await send(false)
+    if (!r.ok && r.code === 'doppelt') {
+      const st = await this.runner<{ jobs: RemoteJobStatus[] }>('status', [id])
+      if (st.ok && st.jobs[0]) return { jobId: id, jobs: n }
+    }
+    if (!r.ok) {
+      // Was eventuell doch gestartet ist, nicht unbeobachtet laufen lassen.
+      if (!r.code) void this.runner('cancel', [id]).catch(() => undefined)
+      throw new Error(`Start in der Cloud ging nicht: ${r.error}`)
+    }
+    return { jobId: id, jobs: n }
   }
 
   /** Abgleich aller Cloud-Aufgaben: Zeilen aktualisieren, Fertiges einreihen, Gescheitertes melden, Erledigtes aufräumen. */
   async poll(): Promise<void> {
-    if (this.polling || !this.target() || !existsSync(this.paths.key)) return
-    const open = this.d.tasks().filter((t) => t.remote?.jobId && (t.status === 'cloud' || (finished(t) && !t.remote.cleaned)))
+    if (this.polling || !this.target() || !existsSync(this.paths.key) || !this.hostConfirmed()) return
+    const at = (this.d.now ?? Date.now)()
+    const open = this.d.tasks().filter((t) => t.remote?.jobId && (t.status === 'cloud' || ((finished(t) || staleFailure(t, at)) && !t.remote.cleaned)))
     if (!open.length) return
     this.polling = true
     try {
@@ -650,6 +770,10 @@ export class RemoteHub {
         if (t.status !== 'cloud') {
           // Verworfen, während der Job noch lief: auf dem Server beenden. Sonst Aufgabenordner löschen.
           if (st?.state === 'laeuft') await this.runner('cancel', [jobId])
+          // Teilkosten eines abgebrochenen Jobs (Verwerfen) kommen erst jetzt an: ins Ledger.
+          const after = st?.state === 'laeuft' ? await this.runner<{ jobs: RemoteJobStatus[] }>('status', [jobId]) : null
+          const last = after?.ok ? after.jobs[0] : st
+          if (last?.partial) this.bookPartial(t, jobId, last.partial)
           const c = await this.runner('cleanup', [jobId, '--repo'])
           if (c.ok) this.d.setRemote(t.id, { cleaned: true, lines: undefined })
           continue
@@ -657,7 +781,8 @@ export class RemoteHub {
         const a = jobAction(st)
         if (a.kind === 'laeuft') this.d.setRemote(t.id, { state: 'laeuft', lines: a.lines, error: undefined })
         else if (a.kind === 'fehler') {
-          this.d.failed(t.id, a.message, a.state)
+          const p = a.partial ? this.bookPartial(t, jobId, a.partial) : undefined
+          this.d.failed(t.id, a.message, a.state, p)
           if (st) void this.runner('cleanup', [jobId])
         }
         else if (!this.collecting.has(jobId)) {
@@ -714,13 +839,38 @@ export class RemoteHub {
     await this.d.resume(taskId, stepResultOf(result))
   }
 
-  /** „Abbrechen“ an der Aufgabe: Job auf dem Server beenden, Aufgabe verwerfen. */
+  /** Teilkosten eines Jobs einmal ins Ledger buchen. Gibt Kosten und Token für die Aufgabe zurück (oder undefined, schon gebucht). */
+  private bookPartial(t: Task, jobId: string, partial: RemotePartial): { costUsd: number; tokens: number } | undefined {
+    if (t.remote?.booked === jobId) return undefined
+    const p = partialUsage(partial)
+    if (p.usage.length) this.d.book(t.team, p.usage)
+    this.d.setRemote(t.id, { booked: jobId })
+    return { costUsd: p.costUsd, tokens: p.tokens }
+  }
+
+  /**
+   * „Server aufräumen“: alle Aufgabenordner und Jobs löschen, die nicht zu einer laufenden Cloud-Aufgabe gehören.
+   * Laufende Jobs lässt der Runner immer stehen. Eine spätere Nachbesserung schickt dann wieder das volle Bundle.
+   */
+  async pruneServer(): Promise<string> {
+    if (!this.ready()) return 'Erst einrichten.'
+    const tasks = this.d.tasks()
+    const keep = tasks.filter((t) => t.status === 'cloud' && t.remote).map((t) => taskKey(t.id))
+    const r = await this.step('Server aufräumen', () => this.runner<{ jobs: number; tasks: number }>('prune', [], Buffer.from(JSON.stringify({ keep }), 'utf8')))
+    if (!r.ok) return r.error
+    for (const t of tasks) if (t.status !== 'cloud' && t.remote?.jobId && !t.remote.cleaned) this.d.setRemote(t.id, { cleaned: true, lines: undefined })
+    this.message = `Server aufgeräumt: ${r.tasks} Aufgabenordner und ${r.jobs} Jobs gelöscht.`
+    this.d.changed()
+    return ''
+  }
+
+  /** „Verwerfen“ an der Aufgabe: Job auf dem Server beenden, Aufgabe verwerfen. */
   async cancel(taskId: string): Promise<string> {
     const task = this.d.task(taskId)
     if (!task || task.status !== 'cloud' || !task.remote?.jobId) return 'Die Aufgabe läuft nicht in der Cloud.'
     const r = await this.runner('cancel', [task.remote.jobId])
     this.d.setRemote(taskId, { state: 'abgebrochen' })
-    this.d.discard(taskId, r.ok ? 'Cloud-Aufgabe abgebrochen.' : `Cloud-Aufgabe verworfen. Der Server war nicht erreichbar (${r.error}), BaxOS beendet den Job beim nächsten Abgleich.`)
+    this.d.discard(taskId, r.ok ? 'Cloud-Aufgabe verworfen, der Job auf dem Server ist beendet.' : `Cloud-Aufgabe verworfen. Der Server war nicht erreichbar (${r.error}), BaxOS beendet den Job beim nächsten Abgleich.`)
     return ''
   }
 }
@@ -745,6 +895,8 @@ export function registerRemote(ipc: { handle(channel: string, fn: (e: unknown, .
   ipc.handle('remote:probe', () => hub.probe())
   ipc.handle('remote:disconnect', () => hub.disconnect())
   ipc.handle('remote:cancel', (_e, id) => hub.cancel(str(id)))
+  ipc.handle('remote:confirmHost', (_e, ok) => hub.confirmHost(ok === true))
+  ipc.handle('remote:prune', () => hub.pruneServer())
   ipc.handle('remote:poll', () => hub.poll())
   const tick = (): void => void hub.poll().catch(() => {})
   tick()

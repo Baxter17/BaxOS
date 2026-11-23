@@ -12,3 +12,8 @@
 .cloud-doctor { gap: var(--space-1); margin: var(--space-2) 0; }
 .cloud-check { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-13); color: var(--text-soft); }
 .cloud-hint { margin: var(--space-3) 0 0; font-size: var(--text-12); }
+.cloud-hint p { margin: 0; }
+.cloud-hint ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); display: grid; gap: var(--space-1); }
+.cloud-fingerprint { margin-top: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); background: var(--warn-soft); border: 1px solid var(--warn-line); display: grid; gap: var(--space-2); }
+.cloud-fingerprint p { margin: 0; }
+.cloud-fingerprint code { display: block; font-family: var(--mono); overflow-wrap: anywhere; margin-top: var(--space-1); }

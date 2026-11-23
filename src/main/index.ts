@@ -467,6 +467,7 @@ function closeStalePermissions(team: TeamId): void {
 async function pushTask(task: Task | null): Promise<string> {
   const p = projectOf(task)
   if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
+  if (task.status === 'cloud') return 'Die Aufgabe läuft in der Cloud. Erst abbrechen.'
   if (task.status !== 'freigegeben' && !task.interrupted) return 'Gepusht wird erst nach der Freigabe der Aufgabe.'
   if (busy.has(task.team) && pipeline.task(task.team)?.id === task.id) return 'Das Team arbeitet noch.'
   try {
@@ -1449,7 +1450,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const p = (task.implement && loadSettings(SETTINGS_FILE).projects.find((x) => x.id === task.implement?.projectId)) || projectFor(loadSettings(SETTINGS_FILE).projects, task.team)
       if (!p) return undefined
       if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
-      if ((p.mode ?? 'worktree') === 'worktree' || task.implement) {
+      // REMOTE: Cloud-Aufgaben immer mit eigener Arbeitskopie, auch im Modus „Im Projektordner“.
+      if ((p.mode ?? 'worktree') === 'worktree' || task.implement || task.remote) {
         const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR)
         return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: w.note || undefined }
       }
@@ -1591,7 +1593,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     env: () => agentEnv(process.env),
     enqueue: enqueueTeamJob,
     resume: (id, r) => pipeline.resumeRemote(id, r),
-    failed: (id, message, state) => pipeline.remoteFailed(id, message, state),
+    failed: (id, message, state, partial) => pipeline.remoteFailed(id, message, state, partial),
     setRemote: (id, patch) => pipeline.setRemote(id, patch),
     discard: (id, note) => pipeline.discard(id, note),
     say: (t, role, who, text) => void say(t.team, role, who, text, t.chatId),
@@ -2308,10 +2310,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('projects:update', (_e, id: unknown, patch: unknown) => {
     const st = loadSettings(SETTINGS_FILE)
     const p = st.projects.find((x) => x.id === id)
-    const o = patch as { teams?: unknown; mode?: unknown } | null
+    const o = patch as { teams?: unknown; mode?: unknown; remotePush?: unknown } | null
     if (!p || !o) return
     if (Array.isArray(o.teams)) p.teams = o.teams.filter(isTeam)
     if (o.mode === 'worktree' || o.mode === 'direkt') p.mode = o.mode
+    // REMOTE: Einwilligung „Server darf vor der Prüfung pushen“, nur ausdrücklich true.
+    if (typeof o.remotePush === 'boolean') p.remotePush = o.remotePush
     saveSettings(SETTINGS_FILE, st)
   })
   ipcMain.handle('projects:revokeCommand', (_e, id: unknown, command: unknown) => {
@@ -2424,6 +2428,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const task = isTeam(team) ? taskFor(team, taskId) : null
     const p = projectOf(task)
     if (!task?.workspace?.worktree || !p || !task.workspace.path) return 'Zu dieser Aufgabe gehört keine Arbeitskopie.'
+    if (task.status === 'cloud') return 'Die Aufgabe läuft in der Cloud. Erst abbrechen.'
     if (isTeam(team) && busy.has(team) && pipeline.task(team)?.id === task.id) return 'Das Team arbeitet noch in der Arbeitskopie.'
     try {
       await projects.removeWorktree(p.path, task.workspace.path, p.defaultBranch, confirmed === true)

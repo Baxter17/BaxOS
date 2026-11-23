@@ -664,6 +664,22 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
         </p>
       )}
       <ImplementSettings projectId={p.id} name={p.name} />
+      {p.repo && (
+        <div className="secret">
+          <span className="field-label with-tip">
+            Push vom Cloud-Server
+            <InfoTip label="Hinweis zum Push vom Cloud-Server" text="Erlaubt dem Cloud-Server (mit GitHub-Token dort), den Arbeits-Branch schon vor der Prüfung auf GitHub zu pushen. Achtung: Das startet GitHub Actions und andere CI des Repos mit ungeprüftem Code. Änderungen an .github/ und anderen CI-Dateien pusht der Server nie. Standard: aus." />
+          </span>
+          <div className="segment" role="group" aria-label={`Push vom Cloud-Server für ${p.name}`}>
+            <button aria-pressed={p.remotePush !== true} onClick={() => void window.bax.updateProject(p.id, { remotePush: false }).then(onChange)}>
+              Aus
+            </button>
+            <button aria-pressed={p.remotePush === true} onClick={() => void window.bax.updateProject(p.id, { remotePush: true }).then(onChange)}>
+              Vor der Prüfung pushen
+            </button>
+          </div>
+        </div>
+      )}
       <TeamPills label={`Teams für ${p.name}`} teams={p.teams} onToggle={(id) => void window.bax.updateProject(p.id, { teams: toggled(p.teams, id) }).then(onChange)} />
       {p.allowedCommands && p.allowedCommands.length > 0 && (
         <div className="allowed">

@@ -5,11 +5,11 @@ import type { Task } from '../src/shared/types'
 import { fail, NOTE, PASS, PLAN, setup } from './pipelineSetup'
 
 /** Pipeline mit Projekt und Cloud-Server, Remote-Starts werden mitgeschrieben. */
-function cloud(script: Parameters<typeof setup>[0], over: { ready?: boolean; runRemote?: (t: Task, r: StepRequest) => Promise<{ jobId: string }> } = {}) {
+function cloud(script: Parameters<typeof setup>[0], over: { ready?: boolean; worktree?: boolean; runRemote?: (t: Task, r: StepRequest) => Promise<{ jobId: string; jobs?: number }> } = {}) {
   const remote: StepRequest[] = []
   let n = 0
   const s = setup(script, 1000, {
-    prepare: async () => ({ projectId: 'p1', project: 'immomvp', branch: 'baxos/abc', path: '/lokal/arbeitskopie', worktree: true }),
+    prepare: async () => ({ projectId: 'p1', project: 'immomvp', branch: 'baxos/abc', path: '/lokal/arbeitskopie', worktree: over.worktree ?? true }),
     remoteReady: () => over.ready ?? true,
     remoteExecutor: () => ({ system: 'REMOTE-SYSTEM', dir: '/home/baxos/baxos/tasks/t-x/repo' }),
     runRemote:
@@ -82,20 +82,30 @@ describe('Pipeline: Ausführung in der Cloud', () => {
     expect(s.calls.filter((c) => c.role === 'analyzer')).toHaveLength(1)
   })
 
-  it('Aufgaben mit Oberflächen-Entwurf gehen nicht in die Cloud: klare Meldung, „Erneut versuchen“ läuft lokal', async () => {
+  it('Aufgaben mit Oberflächen-Entwurf gehen nicht in die Cloud: sie laufen gleich lokal weiter, mit Hinweis', async () => {
     const ui = JSON.stringify({ komplexitaet: 'S', modell: 'standard', kriterien: ['Seite da'], auftrag: 'Neue Seite bauen.', oberflaeche: true })
     const s = cloud({ orchestrator: [ui], executor: ['lokal gebaut'], analyzer: [PASS], consolidator: [NOTE] })
     await s.p.start(team, 'Neue Einstellungsseite', undefined, { cloud: true })
-    let t = s.p.task(team)!
-    expect(t.status).toBe('fehler')
+    const t = s.p.task(team)!
     expect(t.remote).toBeUndefined()
-    expect(t.failedStep).toBe('ausfuehrung')
     expect(s.remote).toHaveLength(0)
-    expect(s.said.some((x) => x.includes('Oberflächen-Entwurf laufen nur lokal'))).toBe(true)
-    await s.p.resolve(t.id, 'retry')
-    t = s.p.byId(t.id)!
+    expect(s.said.some((x) => x.includes('Oberflächen-Entwurf laufen lokal'))).toBe(true)
     expect(s.calls.some((c) => c.role === 'executor')).toBe(true)
     expect(t.status).toBe('freigegeben')
+  })
+
+  it('ohne eigene Arbeitskopie (Projekt „Im Projektordner“) läuft eine Cloud-Wahl lokal, mit Hinweis', async () => {
+    const s = cloud({ orchestrator: [PLAN], executor: ['lokal'], analyzer: [PASS], consolidator: [NOTE] }, { worktree: false })
+    await s.p.start(team, 'X', undefined, { cloud: true })
+    expect(s.remote).toHaveLength(0)
+    expect(s.p.task(team)?.status).toBe('freigegeben')
+    expect(s.said.some((x) => x.includes('eigener Arbeitskopie'))).toBe(true)
+  })
+
+  it('übernimmt die Job-Nummer aus remote.ts', async () => {
+    const s = cloud({ orchestrator: [PLAN] }, { runRemote: async () => ({ jobId: 't-x-4', jobs: 4 }) })
+    await s.p.start(team, 'X', undefined, { cloud: true })
+    expect(s.p.task(team)?.remote).toMatchObject({ jobId: 't-x-4', jobs: 4 })
   })
 
   it('ohne eingerichteten Server läuft eine Cloud-Wahl lokal, mit Hinweis', async () => {
@@ -139,8 +149,11 @@ describe('Pipeline: Ausführung in der Cloud', () => {
     const s = cloud({ orchestrator: [PLAN, PLAN] })
     await s.p.start(team, 'A', undefined, { cloud: true })
     const a = s.p.task(team)!.id
-    s.p.remoteFailed(a, 'Der Cloud-Job ist gescheitert: npm fehlt')
-    expect(s.p.byId(a)).toMatchObject({ status: 'fehler', remote: { state: 'fehler' } })
+    const before = s.p.byId(a)!.costUsd ?? 0
+    s.p.remoteFailed(a, 'Der Cloud-Job ist gescheitert: npm fehlt', 'fehler', { costUsd: 0.7, tokens: 1000 })
+    expect(s.p.byId(a)).toMatchObject({ status: 'fehler', remote: { state: 'fehler', costUsd: 0.7, endedAt: expect.any(String) } })
+    // Teilkosten zählen für die Aufgabe.
+    expect(s.p.byId(a)!.costUsd).toBeCloseTo(before + 0.7)
     expect(s.said.some((x) => x.includes('npm fehlt'))).toBe(true)
     await s.p.start(team, 'B', undefined, { cloud: true })
     const b = s.p.task(team)!.id

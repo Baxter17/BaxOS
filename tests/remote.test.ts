@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import type { AttentionItem, Project, Task } from '../src/shared/types'
 import type { RemoteJob, RemoteJobStatus, RemoteTaskState } from '../src/shared/remoteTypes'
 import type { StepRequest, StepResult } from '../src/main/pipeline'
-import { CHECK_COMMAND, execBytes, GITHUB_SECRET, frameJob, INSTALL_COMMAND, jobAction, jobIdOf, parseCheck, parseTarget, RemoteHub, runnerCommand, runnerFiles, serverPackage, serverRepo, sshArgs, sshProblem, stepResultOf, taskKey, TARGET_SECRET, TOKEN_SECRET, UPLOAD_JS, type Exec } from '../src/main/remote'
+import { CHECK_COMMAND, execBytes, GITHUB_SECRET, frameJob, HOST_KEY_COMMAND, INSTALL_COMMAND, jobAction, jobIdOf, KEEP_FAILED_MS, parseCheck, parseFingerprints, parseTarget, partialUsage, RemoteHub, runnerCommand, runnerFiles, serverPackage, serverRepo, sshArgs, sshProblem, stepResultOf, taskKey, TARGET_SECRET, TOKEN_SECRET, UPLOAD_JS, type Exec } from '../src/main/remote'
 
 const TOKEN = 'sk-ant-oat01-GEHEIM_abcdefghijklmnopqrstuvwxyz0123456789'
 
@@ -17,12 +17,20 @@ describe('SSH-Argumente und Befehle', () => {
     for (const bad of ['server.de', '-oProxyCommand=x@h', 'baxos@-oProxyCommand=x', 'baxos@h;rm', 'baxos@h:0', 'baxos@h:99999', 'ba xos@h', 'baxos@h $(id)']) expect(parseTarget(bad), bad).toBeNull()
   })
 
-  it('BatchMode, eigener Schlüssel, eigene known_hosts, kein Geheimnis in argv', () => {
-    const args = sshArgs({ user: 'baxos', host: 'h.de', port: 2222 }, { key: '/r/ssh/baxos_ed25519', knownHosts: '/r/ssh/known_hosts' }, runnerCommand('secret'))
-    expect(args).toEqual(expect.arrayContaining(['BatchMode=yes', 'IdentitiesOnly=yes', 'UserKnownHostsFile=/r/ssh/known_hosts', 'StrictHostKeyChecking=accept-new', '/r/ssh/baxos_ed25519', '2222', 'baxos@h.de']))
+  it('BatchMode, ohne Benutzer-Konfiguration und Weiterleitungen, eigener Schlüssel, eigene known_hosts, kein Geheimnis in argv', () => {
+    const args = sshArgs({ user: 'baxos', host: 'h.de', port: 2222 }, { key: '/r/mein ssh/baxos_ed25519', knownHosts: '/r/mein ssh/known_hosts' }, runnerCommand('secret'))
+    expect(args.slice(0, 2)).toEqual(['-F', 'none'])
+    expect(args).toEqual(expect.arrayContaining(['BatchMode=yes', 'IdentitiesOnly=yes', 'UserKnownHostsFile="/r/mein ssh/known_hosts"', 'StrictHostKeyChecking=yes', 'ForwardAgent=no', 'ClearAllForwardings=yes', 'UpdateHostKeys=no', '/r/mein ssh/baxos_ed25519', '2222', 'baxos@h.de']))
     expect(args.indexOf('--')).toBe(args.indexOf('baxos@h.de') - 1)
     expect(args.join(' ')).not.toContain('sk-ant')
     expect(args.at(-1)).toBe('cd "$HOME/baxos" && exec node runner.js secret')
+    // Nur beim ersten Kontakt nimmt ssh einen unbekannten Server-Schlüssel an (in eine eigene Datei).
+    expect(sshArgs({ user: 'baxos', host: 'h.de', port: 22 }, { key: 'k', knownHosts: 'n' }, 'x', true)).toContain('StrictHostKeyChecking=accept-new')
+  })
+
+  it('liest Fingerabdrücke aus ssh-keygen -lf', () => {
+    expect(parseFingerprints('256 SHA256:abcDEF+/123= [127.0.0.1]:2222 (ED25519)\nquatsch\n')).toEqual([{ bits: '256', fingerprint: 'SHA256:abcDEF+/123=', type: 'ED25519' }])
+    expect(HOST_KEY_COMMAND).toBe('ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub')
   })
 
   it('Runner-Befehle nur mit harmlosen Argumenten', () => {
@@ -73,12 +81,21 @@ describe('Job-Format und Zustände', () => {
     expect([...buf.subarray(nl + 1)]).toEqual([1, 2, 3, 10, 4])
   })
 
+  it('Teilkosten: SDK-Kosten gelten, sonst Schätzung aus den Token', () => {
+    const u = { model: 'sonnet', inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 }
+    expect(partialUsage({ costUsd: 0, tokens: 1_000_000, usage: [u] })).toMatchObject({ costUsd: 3, usage: [{ costUsd: 3 }] })
+    expect(partialUsage({ costUsd: 0.5, tokens: 1_000_000, usage: [u] })).toMatchObject({ costUsd: 0.5, usage: [{ costUsd: 0.5 }] })
+    expect(partialUsage({ costUsd: 0.2, tokens: 10, usage: [] })).toMatchObject({ costUsd: 0.2, usage: [{ model: 'unbekannt', costUsd: 0.2 }] })
+    expect(partialUsage({ costUsd: 0, tokens: 0, usage: [] })).toMatchObject({ costUsd: 0, usage: [] })
+  })
+
   it('bildet Job-Zustände auf die Aufgabe ab', () => {
     const base: RemoteJobStatus = { id: 'j', taskKey: 't', state: 'laeuft', startedAt: '', updatedAt: '', tail: ['a', 'b'] }
     expect(jobAction(base)).toEqual({ kind: 'laeuft', lines: ['a', 'b'] })
     expect(jobAction({ ...base, state: 'fertig', result: { text: 'ok', costUsd: 1, tokens: 2, commits: 1 } }).kind).toBe('fertig')
     expect(jobAction({ ...base, state: 'fehler', error: 'npm fehlt' })).toMatchObject({ kind: 'fehler', state: 'fehler', message: expect.stringContaining('npm fehlt') })
     expect(jobAction({ ...base, state: 'abgebrochen' })).toMatchObject({ kind: 'fehler', state: 'abgebrochen' })
+    expect(jobAction({ ...base, state: 'fehler', error: 'x', partial: { costUsd: 0.3, tokens: 5, usage: [] } })).toMatchObject({ partial: { costUsd: 0.3 } })
     expect(jobAction(undefined)).toMatchObject({ kind: 'fehler', message: expect.stringContaining('nicht mehr da') })
     expect(stepResultOf({ text: 't', sessionId: 's', costUsd: 0.5, tokens: 9, commits: 2, stopped: 'budget' })).toEqual({ text: 't', sessionId: 's', tokens: 9, costUsd: 0.5, stopped: 'budget', connections: ['Cloud-Server'] })
   })
@@ -106,15 +123,30 @@ interface Call {
   input?: Buffer
 }
 
-function hub(opts: { ssh: (remoteCmd: string, input?: Buffer) => { code?: number; out: string | Buffer; err?: string }; tasks?: Task[]; ready?: boolean; github?: string; merge?: boolean }) {
+/** Öffentlicher Host-Schlüssel des „Servers“ für den ersten Kontakt (ssh-keygen -lf liest ihn wirklich). */
+let hostPub = ''
+function hostKey(): string {
+  if (hostPub) return hostPub
+  const d = mkdtempSync(join(tmpdir(), 'remote-hostkey-'))
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', join(d, 'k')])
+  hostPub = execFileSync('cat', [join(d, 'k.pub')], { encoding: 'utf8' }).trim().split(' ').slice(0, 2).join(' ')
+  return hostPub
+}
+
+function hub(opts: { ssh: (remoteCmd: string, input?: Buffer) => { code?: number; out: string | Buffer; err?: string }; tasks?: Task[]; ready?: boolean; github?: string; remotePush?: boolean; now?: () => number }) {
   const root = mkdtempSync(join(tmpdir(), 'remote-root-'))
   const calls: Call[] = []
   const secrets: Record<string, string> = { [TARGET_SECRET]: 'baxos@server.test:22', [TOKEN_SECRET]: TOKEN, ...(opts.github ? { [GITHUB_SECRET]: opts.github } : {}) }
   const tasks = opts.tasks ?? []
-  const log = { resumed: [] as [string, StepResult][], failed: [] as string[], patches: [] as [string, Partial<RemoteTaskState>][], said: [] as string[], items: [] as Omit<AttentionItem, 'id' | 'at'>[], discarded: [] as string[], booked: 0 }
+  const log = { resumed: [] as [string, StepResult][], failed: [] as string[], partials: [] as ({ costUsd: number; tokens: number } | undefined)[], usage: [] as { costUsd: number }[], patches: [] as [string, Partial<RemoteTaskState>][], said: [] as string[], items: [] as Omit<AttentionItem, 'id' | 'at'>[], discarded: [] as string[], booked: 0 }
   const exec: Exec = async (cmd, args, o) => {
     calls.push({ cmd, args, input: o.input })
     if (cmd !== 'ssh') return execBytes(cmd, args, o)
+    // Erster Kontakt: ssh schreibt den Server-Schlüssel in die angegebene Datei.
+    if (args.includes('StrictHostKeyChecking=accept-new')) {
+      const file = args[args.findIndex((a) => a.startsWith('UserKnownHostsFile=')) as number].replace(/^UserKnownHostsFile="(.*)"$/, '$1')
+      writeFileSync(file, `server.test ${hostKey()}\n`)
+    }
     const r = opts.ssh(args.at(-1)!, o.input)
     return { code: r.code ?? 0, stdout: Buffer.isBuffer(r.out) ? r.out : Buffer.from(r.out), stderr: r.err ?? '' }
   }
@@ -126,9 +158,10 @@ function hub(opts: { ssh: (remoteCmd: string, input?: Buffer) => { code?: number
     mkdirSync(join(root, 'ssh'), { recursive: true })
     writeFileSync(join(root, 'ssh', 'baxos_ed25519'), 'key')
     writeFileSync(join(root, 'ssh', 'baxos_ed25519.pub'), 'ssh-ed25519 AAAATEST baxos-desktop')
+    writeFileSync(join(root, 'ssh', 'known_hosts'), 'server.test ssh-ed25519 AAAAHOST\n')
     writeFileSync(join(root, 'remote.json'), JSON.stringify({ ready: true, home: '/home/baxos' }))
   }
-  const project: Project = { id: 'p1', name: 'immomvp', repo: 'thomas/immomvp', path: '/x', teams: ['coding'], defaultBranch: 'main', allowedCommands: ['npm test'], ...(opts.merge !== undefined ? { implement: { merge: opts.merge } } : {}) }
+  const project: Project = { id: 'p1', name: 'immomvp', repo: 'thomas/immomvp', path: '/x', teams: ['coding'], defaultBranch: 'main', allowedCommands: ['npm test'], implement: { merge: true }, ...(opts.remotePush !== undefined ? { remotePush: opts.remotePush } : {}) }
   const h = new RemoteHub({
     root,
     runnerDir,
@@ -146,8 +179,9 @@ function hub(opts: { ssh: (remoteCmd: string, input?: Buffer) => { code?: number
     env: () => ({ ...process.env, GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@x', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@x' }),
     enqueue: (_team, job) => void job(),
     resume: async (id, r) => void log.resumed.push([id, r]),
-    failed: (id, m) => {
+    failed: (id, m, _s, partial) => {
       log.failed.push(m)
+      log.partials.push(partial)
       const t = tasks.find((x) => x.id === id)
       if (t) t.status = 'fehler'
     },
@@ -163,12 +197,13 @@ function hub(opts: { ssh: (remoteCmd: string, input?: Buffer) => { code?: number
     },
     say: (_t, _r, _w, text) => void log.said.push(text),
     attention: (i) => void log.items.push(i),
-    book: (_team, usage) => void (log.booked += usage.length),
+    book: (_team, usage) => void ((log.booked += usage.length), log.usage.push(...usage)),
     autoApprove: () => true,
     probeModel: () => 'sonnet',
     claude: () => '/Programme/Claude Code/claude',
     changed: () => {},
-    exec
+    exec,
+    ...(opts.now ? { now: opts.now } : {})
   })
   return { h, calls, log, root, secrets, tasks }
 }
@@ -185,14 +220,17 @@ describe('RemoteHub: Start mit Basis-Bundle', () => {
   it('erster Job: ganzes Bundle des Branches über stdin, Job-Felder aus Aufgabe und Projekt', async () => {
     const r = repo()
     const inputs: Buffer[] = []
-    const { h, calls } = hub({ ready: true, ssh: (cmd, input) => (inputs.push(input ?? Buffer.alloc(0)), cmd.includes('runner.js start') ? { out: '{"ok":true}' } : { code: 1, out: '' }) })
+    const { h, calls, log } = hub({ ready: true, ssh: (cmd, input) => (inputs.push(input ?? Buffer.alloc(0)), cmd.includes('runner.js start') ? { out: '{"ok":true}' } : { code: 1, out: '' }) })
     const t = taskOf(r.dir, { state: 'gewaehlt' })
-    expect(await h.start(t, req)).toEqual({ jobId: 't-1732345678901ab3cd-1' })
+    log.patches.length = 0
+    expect(await h.start(t, req)).toEqual({ jobId: 't-1732345678901ab3cd-1', jobs: 1 })
     const buf = inputs[0]
     const nl = buf.indexOf(10)
     const job = JSON.parse(buf.subarray(0, nl).toString()) as RemoteJob
     expect(job).toMatchObject({ id: 't-1732345678901ab3cd-1', taskKey: 't-1732345678901ab3cd', branch: 'baxos/abc', baseSha: r.head, full: true, model: 'sonnet', systemPrompt: 'REMOTE-SYSTEM', prompt: 'Auftrag', maxBudgetUsd: 3, allowedCommands: ['npm test'], autoApprove: true, author: { name: 'Thomas', email: 'thomas@example.com' } })
     expect(job.bundleBytes).toBe(buf.length - nl - 1)
+    // Job-Nummer steht an der Aufgabe, bevor gesendet wird.
+    expect(log.patches[0]).toEqual([t.id, { jobs: 1, jobId: 't-1732345678901ab3cd-1' }])
     const file = join(r.dir, '..', `remote-test-${Date.now()}.bundle`)
     writeFileSync(file, buf.subarray(nl + 1))
     expect(git(r.dir, 'bundle', 'list-heads', file)).toContain('refs/heads/baxos/abc')
@@ -223,6 +261,32 @@ describe('RemoteHub: Start mit Basis-Bundle', () => {
     expect(jobs[0]).toMatchObject({ full: false, resume: 'srv-1' })
     expect(jobs[1]).toMatchObject({ full: true })
     expect(jobs[0].bundleBytes).toBeLessThan(jobs[1].bundleBytes)
+  })
+
+  it('Antwort verloren: derselbe Job wird nachgefragt und bei „doppelt“ übernommen, nicht zweimal gestartet', async () => {
+    const r = repo()
+    const cmds: string[] = []
+    let starts = 0
+    const { h } = hub({
+      ready: true,
+      ssh: (cmd) => {
+        cmds.push(cmd)
+        if (cmd.includes('runner.js start')) return ++starts === 1 ? { code: 255, out: '', err: 'Connection reset by peer' } : { code: 1, out: '{"ok":false,"error":"Den Job gibt es schon.","code":"doppelt"}' }
+        if (cmd.includes('runner.js status t-1732345678901ab3cd-1')) return { out: JSON.stringify({ ok: true, jobs: [{ id: 't-1732345678901ab3cd-1', taskKey: 't-1732345678901ab3cd', state: 'laeuft', startedAt: '', updatedAt: '' }] }) }
+        return { out: '{"ok":true}' }
+      }
+    })
+    expect(await h.start(taskOf(r.dir, { state: 'gewaehlt' }), req)).toEqual({ jobId: 't-1732345678901ab3cd-1', jobs: 1 })
+    expect(starts).toBe(2)
+    expect(cmds.some((c) => c.includes('cancel'))).toBe(false)
+  })
+
+  it('nur mit eigener Arbeitskopie (worktree)', async () => {
+    const r = repo()
+    const { h } = hub({ ready: true, ssh: () => ({ out: '{"ok":true}' }) })
+    const t = taskOf(r.dir)
+    t.workspace = { ...t.workspace!, worktree: false }
+    await expect(h.start(t, req)).rejects.toThrow('eigener Arbeitskopie')
   })
 
   it('gleicher Stand wie auf dem Server: kein Bundle', async () => {
@@ -257,7 +321,23 @@ describe('RemoteHub: Einrichtung', () => {
         return { out: '{"ok":true}' }
       }
     })
-    expect(await h.setup()).toBe('Eingerichtet. Mach einen Probelauf.')
+    // Erster Kontakt: nur Fingerabdruck, nichts hochgeladen, kein Token übertragen.
+    expect(await h.setup()).toContain('Fingerabdruck')
+    const fp = h.status().hostKey
+    expect(fp?.confirmed).toBe(false)
+    expect(fp?.fingerprints[0].fingerprint).toMatch(/^SHA256:/)
+    expect(fp?.fingerprints[0].type).toBe('ED25519')
+    expect(seen.map((x) => x.cmd)).toEqual([CHECK_COMMAND])
+    expect(calls.find((c) => c.cmd === 'ssh')!.args).toContain('StrictHostKeyChecking=accept-new')
+    expect(existsSync(join(root, 'ssh', 'known_hosts'))).toBe(false)
+    expect(h.ready()).toBe(false)
+    // Ohne Bestätigung verbindet BaxOS nicht weiter.
+    expect(await h.doctor()).toContain('Fingerabdruck')
+    expect(await h.confirmHost(true)).toBe('Eingerichtet. Mach einen Probelauf.')
+    expect(h.status().hostKey?.confirmed).toBe(true)
+    expect(existsSync(join(root, 'ssh', 'known_hosts'))).toBe(true)
+    // Nach der Bestätigung nur noch streng gegen known_hosts.
+    expect(calls.filter((c) => c.cmd === 'ssh').slice(1).every((c) => c.args.includes('StrictHostKeyChecking=yes'))).toBe(true)
     expect(existsSync(join(root, 'ssh', 'baxos_ed25519'))).toBe(true)
     expect(h.ready()).toBe(true)
     expect(h.home()).toBe('/home/baxos')
@@ -268,14 +348,30 @@ describe('RemoteHub: Einrichtung', () => {
     expect(seen.some((x) => x.cmd === INSTALL_COMMAND)).toBe(true)
     // Das Token geht genau einmal über stdin an „runner secret“ und nie in argv.
     expect(seen.filter((x) => x.input.includes(TOKEN)).map((x) => x.cmd)).toEqual([runnerCommand('secret')])
+    // Ohne GitHub-Token in BaxOS wird ein altes auf dem Server aktiv gelöscht.
+    expect(seen.find((x) => x.cmd === runnerCommand('secret', ['github']))?.input).toBe('')
     noSecretInArgs(calls)
     expect(h.status()).toMatchObject({ ready: true, token: true, targetLabel: 'baxos@server.test', tokenCommand: '"/Programme/Claude Code/claude" setup-token' })
+  })
+
+  it('„Stimmt nicht“ verwirft den Fingerabdruck, nichts wird übertragen', async () => {
+    const seen: string[] = []
+    const { h, root } = hub({ ssh: (cmd) => (seen.push(cmd), cmd === CHECK_COMMAND ? { out: 'NODE=v22.1.0\nGIT=g\nNPM=1\nUID=1001\nHOME=/home/baxos\n' } : { out: '{"ok":true}' }) })
+    expect(await h.setup()).toContain('Fingerabdruck')
+    expect(await h.confirmHost(false)).toBe('')
+    expect(h.status().hostKey).toBeUndefined()
+    expect(h.status().message).toContain('nichts übertragen')
+    expect(existsSync(join(root, 'ssh', 'known_hosts'))).toBe(false)
+    expect(existsSync(join(root, 'ssh', 'known_hosts.neu'))).toBe(false)
+    expect(seen).toEqual([CHECK_COMMAND])
+    expect(await h.confirmHost(true)).toContain('keinen Fingerabdruck')
   })
 
   it('verweigert root und zu altes Node', async () => {
     let check = 'NODE=v22.1.0\nGIT=g\nNPM=1\nUID=0\nHOME=/root\n'
     const { h } = hub({ ssh: (cmd) => (cmd === CHECK_COMMAND ? { out: check } : { out: '{"ok":true}' }) })
-    expect(await h.setup()).toContain('root')
+    expect(await h.setup()).toContain('Fingerabdruck')
+    expect(await h.confirmHost(true)).toContain('root')
     check = 'NODE=v18.2.0\nGIT=g\nNPM=1\nUID=1001\nHOME=/home/baxos\n'
     expect(await h.setup()).toContain('Node v18.2.0')
     expect(h.setTarget('root@server.de')).toContain('Nicht als root')
@@ -345,6 +441,55 @@ describe('RemoteHub: Abgleich und Abholen', () => {
     expect(c.remote?.cleaned).toBe(true)
   })
 
+  it('gescheitert mit Teilkosten: Ledger und Aufgabe bekommen sie, einmal', async () => {
+    const r = repo()
+    const a = taskOf(r.dir, { state: 'laeuft', jobId: 't-aaa-1', jobs: 1 })
+    const partial = { costUsd: 0, tokens: 1_000_000, usage: [{ model: 'sonnet', inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 }] }
+    const jobs: RemoteJobStatus[] = [{ id: 't-aaa-1', taskKey: 't-aaa', state: 'fehler', startedAt: '', updatedAt: '', error: 'Zeit', partial }]
+    const { h, log } = hub({ ready: true, tasks: [a], ssh: (cmd) => (cmd.includes('status') ? { out: JSON.stringify({ ok: true, jobs }) } : { out: '{"ok":true}' }) })
+    await h.poll()
+    expect(log.partials[0]).toEqual({ costUsd: 3, tokens: 1_000_000 })
+    expect(log.usage).toEqual([expect.objectContaining({ model: 'sonnet', costUsd: 3 })])
+    expect(a.remote?.booked).toBe('t-aaa-1')
+  })
+
+  it('verworfen nach Abbruch: Teilkosten ins Ledger, dann aufräumen', async () => {
+    const r = repo()
+    const c = { ...taskOf(r.dir, { state: 'abgebrochen', jobId: 't-ccc-1', jobs: 1 }), status: 'verworfen' as const }
+    const jobs: RemoteJobStatus[] = [{ id: 't-ccc-1', taskKey: 't-ccc', state: 'abgebrochen', startedAt: '', updatedAt: '', partial: { costUsd: 0.25, tokens: 9, usage: [] } }]
+    const { h, log } = hub({ ready: true, tasks: [c], ssh: (cmd) => (cmd.includes('status') ? { out: JSON.stringify({ ok: true, jobs }) } : { out: '{"ok":true}' }) })
+    await h.poll()
+    expect(log.usage).toEqual([expect.objectContaining({ costUsd: 0.25 })])
+    expect(c.remote?.cleaned).toBe(true)
+  })
+
+  it('Aufgaben mit Fehler: Aufgabenordner auf dem Server nach 7 Tagen weg, vorher nicht', async () => {
+    const r = repo()
+    const now = Date.parse('2026-11-23T12:00:00Z')
+    const old = { ...taskOf(r.dir, { state: 'fehler', jobId: 't-old-1', jobs: 1, endedAt: new Date(now - KEEP_FAILED_MS - 1000).toISOString() }), id: 'old', status: 'fehler' as const }
+    const fresh = { ...taskOf(r.dir, { state: 'fehler', jobId: 't-new-1', jobs: 1, endedAt: new Date(now - 60_000).toISOString() }), id: 'new', status: 'fehler' as const }
+    const cmds: string[] = []
+    const { h } = hub({ ready: true, now: () => now, tasks: [old, fresh], ssh: (cmd) => (cmds.push(cmd), cmd.includes('status') ? { out: '{"ok":true,"jobs":[]}' } : { out: '{"ok":true}' }) })
+    await h.poll()
+    expect(cmds.some((x) => x.includes('cleanup t-old-1 --repo'))).toBe(true)
+    expect(cmds.some((x) => x.includes('t-new-1'))).toBe(false)
+    expect(old.remote?.cleaned).toBe(true)
+    expect(fresh.remote?.cleaned).toBeUndefined()
+  })
+
+  it('„Server aufräumen“ behält nur laufende Cloud-Aufgaben', async () => {
+    const r = repo()
+    const running = taskOf(r.dir, { state: 'laeuft', jobId: 't-1732345678901ab3cd-1', jobs: 1 })
+    const done = { ...taskOf(r.dir, { state: 'fertig', jobId: 't-x-1', jobs: 1 }), id: 'x', status: 'wartet' as const }
+    let input = ''
+    const { h } = hub({ ready: true, tasks: [running, done], ssh: (cmd, i) => (cmd.includes('runner.js prune') ? ((input = i?.toString() ?? ''), { out: '{"ok":true,"jobs":2,"tasks":1}' }) : { out: '{"ok":true}' }) })
+    expect(await h.pruneServer()).toBe('')
+    expect(JSON.parse(input)).toEqual({ keep: ['t-1732345678901ab3cd'] })
+    expect(done.remote?.cleaned).toBe(true)
+    expect(running.remote?.cleaned).toBeUndefined()
+    expect(h.status().message).toContain('1 Aufgabenordner')
+  })
+
   it('offline: Fehler am Stand, die Aufgabe bleibt in der Cloud', async () => {
     const r = repo()
     const a = taskOf(r.dir, { state: 'laeuft', jobId: 't-aaa-1', jobs: 1 })
@@ -368,7 +513,7 @@ describe('RemoteHub: Abgleich und Abholen', () => {
 
 describe('RemoteHub: optionaler Push vom Server', () => {
   const GH = 'ghp_TESTtoken0123456789abcdefABCDEF'
-  const jobOf = async (o: { github?: string; merge?: boolean }): Promise<RemoteJob> => {
+  const jobOf = async (o: { github?: string; remotePush?: boolean }): Promise<RemoteJob> => {
     const r = repo()
     let job: RemoteJob | null = null
     const { h, calls } = hub({ ready: true, ...o, ssh: (_c, input) => ((job = JSON.parse(input!.subarray(0, input!.indexOf(10)).toString())), { out: '{"ok":true}' }) })
@@ -378,11 +523,12 @@ describe('RemoteHub: optionaler Push vom Server', () => {
     return job!
   }
 
-  it('pushBranch nur mit GitHub-Token und Einwilligung des Projekts', async () => {
-    expect(await jobOf({ github: GH, merge: true })).toMatchObject({ pushBranch: true, pushUrl: 'https://github.com/thomas/immomvp.git' })
-    expect((await jobOf({ github: GH, merge: false })).pushBranch).toBeUndefined()
+  it('pushBranch nur mit GitHub-Token und der eigenen Einwilligung „vor der Prüfung pushen“ (nicht implement.merge)', async () => {
+    expect(await jobOf({ github: GH, remotePush: true })).toMatchObject({ pushBranch: true, pushUrl: 'https://github.com/thomas/immomvp.git' })
+    expect((await jobOf({ github: GH, remotePush: false })).pushBranch).toBeUndefined()
+    // implement.merge = true steht im Projekt der Tests, reicht aber nicht.
     expect((await jobOf({ github: GH })).pushBranch).toBeUndefined()
-    expect((await jobOf({ merge: true })).pushBranch).toBeUndefined()
+    expect((await jobOf({ remotePush: true })).pushBranch).toBeUndefined()
   })
 
   it('GitHub-Token geht nur über stdin an „runner secret github“, leer löscht', async () => {
@@ -399,6 +545,17 @@ describe('RemoteHub: optionaler Push vom Server', () => {
     expect(secrets[GITHUB_SECRET]).toBeUndefined()
     expect(seen.at(-2)).toEqual({ cmd: runnerCommand('secret', ['github']), input: '' })
     expect(h.status().githubToken).toBe(false)
+  })
+
+  it('GitHub-Token entfernen: ehrlich, wenn der Server es nicht löschen konnte', async () => {
+    const { h, secrets } = hub({ ready: true, github: GH, ssh: () => ({ code: 255, out: '', err: 'Connection refused' }) })
+    const msg = await h.setGithubToken('')
+    expect(secrets[GITHUB_SECRET]).toBeUndefined()
+    expect(msg).toContain('Lokal entfernt, auf dem Server aber nicht gelöscht')
+    expect(msg).toContain('secret.env')
+    // Ohne Verbindung (nie eingerichtet): ebenfalls ehrlich.
+    const other = hub({ github: GH, ssh: () => ({ out: '{"ok":true}' }) })
+    expect(await other.h.setGithubToken('')).toContain('keine Verbindung')
   })
 
   it('schon vom Server gepusht: lokaler Stand von origin wird nachgetragen, kein zweiter Push nötig', async () => {

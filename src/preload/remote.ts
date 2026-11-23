@@ -14,6 +14,8 @@ export const remoteApi: RemoteApi = {
   remoteDisconnect: () => ipcRenderer.invoke('remote:disconnect'),
   remoteCancel: (taskId) => ipcRenderer.invoke('remote:cancel', taskId),
   remotePoll: () => ipcRenderer.invoke('remote:poll'),
+  remoteConfirmHost: (ok) => ipcRenderer.invoke('remote:confirmHost', ok),
+  remotePrune: () => ipcRenderer.invoke('remote:prune'),
   onRemoteChanged: (cb) => {
     const fn = (): void => cb()
     ipcRenderer.on('remote:changed', fn)
