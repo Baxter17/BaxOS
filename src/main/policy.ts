@@ -802,3 +802,15 @@ export function draftLockVerdict(tool: string, input: Record<string, unknown>, r
   const targets = uiWriteTargets(tool, input, roots)
   return targets.length ? deny(`${DRAFT_LOCK_REASON} (${targets.map((t) => basename(t)).join(', ')})`) : ok()
 }
+
+
+/**
+ * Reine Lese-Aufrufe eines Connectors (z. B. get_operation, list_projects, show_scene) laufen ohne Freigabe.
+ * Alles mit Schreib-, Kosten- oder Sendewirkung (create, generate, delete, send, publish, upload, run …) fragt weiter.
+ */
+const MCP_READ_WORD = /(^|_)(get|list|search|read|show|describe|find|view|whoami|status|fetch|query|lookup|inspect|preview|download|estimate|check)(_|$)/i
+const MCP_WRITE_WORD = /(^|_)(create|generate|delete|remove|update|edit|set|send|publish|post|upload|write|deploy|run|execute|exec|buy|purchase|pay|book|invite|share|move|rename|archive|import|apply|merge|cancel|start|stop|connect|install|rent|submit|schedule|reply|comment|add|save|copy)(_|$)/i
+export function mcpReadOnly(tool: string): boolean {
+  const name = tool.split('__').pop() ?? tool
+  return MCP_READ_WORD.test(name) && !MCP_WRITE_WORD.test(name)
+}

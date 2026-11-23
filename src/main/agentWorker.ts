@@ -1,7 +1,7 @@
 import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
-import { agentEnv, draftLockVerdict, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
+import { agentEnv, draftLockVerdict, mcpReadOnly, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
 import { canvasTools } from './canvasTools'
 import { mdPaths, skillRead, toolText } from '../shared/facts'
 import { chatTools } from './chatTools'
@@ -55,6 +55,7 @@ function boardServer(runId: string): Options['mcpServers'] {
         tool('artifact_save', 'Speichert ein Arbeitsergebnis als Artifact (HTML-Seite, Markdown oder Text). Es erscheint als Tab und als Karte im Board.', { titel: z.string(), art: z.enum(['html', 'markdown', 'text']), inhalt: z.string(), kategorie }, call('artifact_save')),
         tool('image_generate', 'Erzeugt 1 bis 4 Bilder über den Bilddienst von Thomas und legt sie im Referenz-Board ab. Dauert etwa eine Minute pro Bild. Nur nutzen, wenn der Auftrag Bilder verlangt.', { prompt: z.string().describe('Genaue Bildbeschreibung: Motiv, Stil, Licht, Text im Bild'), format: z.enum(['9:16', '1:1', '16:9', '4:5', '3:2']), anzahl: z.number().int().min(1).max(4), kategorie, referenzKarten: z.array(z.string()).max(4).optional().describe('IDs von Bild-Karten aus dem Board als Vorlage'), bausteine: z.array(z.string()).max(3).optional().describe('IDs von Bausteinen der Marke (Figur, Stil …). Ihre Bilder gehen als Referenz mit.') }, call('image_generate')),
         tool('baustein_get', 'Liest einen Baustein der Marke (Figur, Bewegung, Stil, Vorlage): wofür, so verwenden, Beschreibung und die Dateipfade seiner Karten. Ohne id: Liste aller Bausteine deines Teams.', { id: z.string().optional().describe('ID des Bausteins, leer = Liste') }, call('baustein_get')),
+        tool('skill_vorschlag', 'Legt einen neuen Skill deines Teams als Vorschlag ab. Thomas bestätigt ihn unter Skills und Lernen, danach gilt er. Nutze das, wenn Thomas dich bittet, einen Skill anzulegen. Schreibe nie selbst in den Skill-Ordner und übergib das nicht an ein anderes Team.', { name: z.string().max(60), beschreibung: z.string().max(200).describe('Ein Satz: wofür der Skill da ist'), anleitung: z.string().max(8000).describe('Die Anleitung als nummerierte Schritte') }, call('skill_vorschlag')),
         tool('baustein_vorschlag', 'Legt einen Baustein der Marke als Entwurf ab, den Thomas bestätigt. Nur nutzen, wenn der Auftrag das verlangt (zum Beispiel einen Stil aus Referenzen ableiten).', { name: z.string().max(80), art: z.enum(['figur', 'bewegung', 'stil', 'vorlage']), wofuer: z.string().max(240).describe('Ein Satz: wofür'), verwenden: z.string().max(240).describe('Ein Satz: so verwenden'), beschreibung: z.string().max(4000).describe('Beim Stil: Bildsprache, Farben, Schrift, was vermeiden'), karten: z.array(z.string()).max(24).describe('IDs der Karten, die dazugehören') }, call('baustein_vorschlag')),
         tool('artifact_update', 'Speichert eine neue Version eines vorhandenen Artifacts. Frühere Versionen bleiben erhalten.', { id: z.string(), inhalt: z.string() }, call('artifact_update')),
         // Dies ist eine Regel für den Agenten, keine Schranke: ein Agent, der sie übergeht, wird hier
@@ -175,6 +176,8 @@ async function run(req: RunRequest): Promise<void> {
           return ok ? allowed : denied('Von Thomas abgelehnt.')
         }
         if (byServer[server]?.test(name)) return allowed
+        // Lese-Aufrufe (get_, list_, show_ …) brauchen keine Freigabe, siehe mcpReadOnly in policy.ts.
+        if (mcpReadOnly(name)) return allowed
         const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'mcp', key: `mcp:${toolName}` })
         return ok ? allowed : denied('Von Thomas abgelehnt.')
       }

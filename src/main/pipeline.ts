@@ -17,6 +17,8 @@ export interface StepRequest {
   stream: boolean
   /** Kostengrenze dieses Laufs in US-Dollar. */
   maxBudgetUsd?: number
+  /** Höchstzahl der Züge des Agenten (Fragen: wenige, Aufgaben: Standard des Teams). */
+  maxTurns?: number
   /** Blickwinkel bei Kritik (und bei der Prüfung mit Kritik in Stufe S), für die Anzeige der Agenten. */
   angle?: string
 }
@@ -152,11 +154,14 @@ export function parsePlan(text: string, task: string, team?: TeamId): Plan {
   const rueckfrage = typeof j?.rueckfrage === 'string' && j.rueckfrage.trim() ? j.rueckfrage.trim() : undefined
   const kritiker = cleanAngles(j?.kritiker)
   const ui = uiPlanField(j, task, team)
+  // Fragen bekommen eine direkte Antwort. Sobald Oberfläche gebaut werden soll, ist es keine Frage.
+  const frage = j?.art === 'frage' && !ui.oberflaeche && !rueckfrage
   return {
     rueckfrage,
+    ...(frage ? { art: 'frage' as const } : {}),
     komplexitaet: j?.komplexitaet === 'S' || j?.komplexitaet === 'L' ? j.komplexitaet : 'M',
     modell: j?.modell === 'stark' ? 'stark' : 'standard',
-    kriterien: [...(kriterien.length ? kriterien.slice(0, 5) : ['Die Aufgabe ist vollständig und korrekt bearbeitet.']), ...(ui.oberflaeche ? [UI_CRITERION] : [])],
+    kriterien: frage ? [] : [...(kriterien.length ? kriterien.slice(0, 5) : ['Die Aufgabe ist vollständig und korrekt bearbeitet.']), ...(ui.oberflaeche ? [UI_CRITERION] : [])],
     auftrag: typeof j?.auftrag === 'string' && j.auftrag.trim() ? j.auftrag.trim() : task,
     ...(kritiker ? { kritiker } : {}),
     ...(parseHandoffs(j?.uebergaben).length ? { uebergaben: parseHandoffs(j?.uebergaben) } : {}),
@@ -484,7 +489,8 @@ export class Pipeline {
       tools: true,
       // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
       resume: task.attempts > 1 ? task.sessionId : undefined,
-      stream: true
+      stream: true,
+      ...(plan.art === 'frage' ? { maxTurns: 15 } : {})
       // Keine Kostengrenze mehr: Thomas will keine Budget-Unterbrechungen. Kosten werden weiter gezählt und angezeigt.
     }
     if (!remote) return this.step(task, req)
@@ -511,6 +517,12 @@ export class Pipeline {
   private async afterExecute(task: Task, exec: StepResult): Promise<boolean> {
     const plan = task.plan!
     this.update(task, { result: exec.text || task.result, sessionId: exec.sessionId ?? task.sessionId, status: 'pruefung' })
+    // Frage: die Antwort geht direkt an Thomas, ohne Kriterien, Prüfung und Kritik.
+    if (plan.art === 'frage' && exec.stopped !== 'budget') {
+      this.update(task, { verdict: { pass: true, verletzt: [], hinweise: '' } })
+      await this.approve(task, false)
+      return false
+    }
     if (exec.stopped === 'budget') {
       const empty = !task.result?.trim() && !task.outputs?.length
       this.budgetPause(task, [empty ? 'Die Kostengrenze war erreicht, bevor ein Ergebnis da war.' : 'Die Kostengrenze wurde während der Ausführung erreicht, das Ergebnis ist eventuell unvollständig.'], empty)

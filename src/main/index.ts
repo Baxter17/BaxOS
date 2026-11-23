@@ -225,7 +225,7 @@ function worker(team: WorkerKey): UtilityProcess {
   let w = workers.get(team)
   if (w) return w
   // Der Agent-Prozess bekommt keine Zugangsdaten: die Umgebung ist bereinigt (policy.ts).
-  w = utilityProcess.fork(join(import.meta.dirname, 'agentWorker.js'), [], { serviceName: `baxos-${team}`, env: agentEnv(process.env) })
+  w = utilityProcess.fork(join(import.meta.dirname, 'agentWorker.js'), [], { serviceName: `baxos-${team}`, env: { ...agentEnv(process.env), ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? 'true' } })
   w.on('message', (ev: WorkerEvent) => onWorkerEvent(team, ev))
   w.on('exit', () => {
     workers.delete(team)
@@ -261,6 +261,15 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     if (ev.method.startsWith('calendar_')) {
       void calendarTool(team, ev.method, ev.params).then(reply)
       return
+    }
+    if (ev.method === 'skill_vorschlag') {
+      const p = ev.params as Record<string, unknown>
+      const name = typeof p.name === 'string' ? p.name.trim().slice(0, 60) : ''
+      const body = typeof p.anleitung === 'string' ? p.anleitung.trim().slice(0, 8000) : ''
+      if (!isTeamKey(team) || !name || !body) return void reply('Nicht angelegt: Name und Anleitung fehlen.')
+      const s = library.proposeSkill({ kind: 'skill-neu', team, title: `Neuer Skill „${name}“`, why: 'Vom Team auf Wunsch von Thomas angelegt.', payload: { name, slug: slugify(name), description: typeof p.beschreibung === 'string' ? p.beschreibung.slice(0, 200) : '', body } })
+      libraryChanged()
+      return void reply(`Als Vorschlag abgelegt (${s.id}). Thomas bestätigt ihn unter Skills und Lernen, danach gilt der Skill für das Team.`)
     }
     if (ev.method === 'modell_import') {
       reply(importModel(team, ev.params))
@@ -389,7 +398,7 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         cwd: dir ?? work,
         tools: dir ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep'],
         roots: { read: [...(dir ? [dir] : []), VAULT_DIR, board.assets, work], write: dir ? [dir] : [] },
-        maxTurns: project ? 60 : 25,
+        maxTurns: step.maxTurns ?? (project ? 60 : 25),
         mcpServers: c.mcpServers,
         extraArgs: c.extraArgs,
         autoAllow: c.autoAllowBy,

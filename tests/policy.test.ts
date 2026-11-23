@@ -240,3 +240,15 @@ describe('isDeploy', () => {
     expect(isDeploy('gcloud run services list')).toBe(false)
   })
 })
+
+import { mcpReadOnly } from '../src/main/policy'
+describe('mcpReadOnly', () => {
+  it('lässt reine Lese-Aufrufe durch', () => {
+    for (const t of ['scene_builder_3d_get_operation', 'scene_builder_3d_show_scene', 'list_projects', 'get_screenshot', 'search_design_system', 'whoami', 'slack_read_channel', 'estimate_image_cost'])
+      expect(mcpReadOnly(t), t).toBe(true)
+  })
+  it('fragt bei Schreiben, Kosten und Senden weiter', () => {
+    for (const t of ['generate_image', 'slack_send_message', 'create_project', 'delete_folder', 'gpu_rent', 'upload_assets', 'publish_website', 'get_and_send_report', 'execute_preset', 'add_to_library', 'use_figma'])
+      expect(mcpReadOnly(t), t).toBe(false)
+  })
+})

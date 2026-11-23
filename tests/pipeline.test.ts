@@ -75,6 +75,21 @@ describe('Pipeline', () => {
     expect(s.p.task(team)).toMatchObject({ status: 'eskaliert', attempts: 2 })
   })
 
+  it('Frage: direkte Antwort ohne Kriterien, Prüfung und Kritik, mit wenigen Zügen', async () => {
+    const FRAGE = '{"rueckfrage": null, "art": "frage", "komplexitaet": "S", "modell": "standard", "kriterien": ["x"], "auftrag": "Was ist der letzte PR?"}'
+    const s = setup({ orchestrator: [FRAGE], executor: ['PR #1044, gemergt am 22.11.'], analyzer: [], consolidator: [NOTE] })
+    await s.p.start(team, 'Was ist der letzte PR?')
+    const task = s.p.task(team)!
+    expect(task).toMatchObject({ status: 'freigegeben', attempts: 1, result: 'PR #1044, gemergt am 22.11.' })
+    expect(task.plan).toMatchObject({ art: 'frage', kriterien: [] })
+    expect(s.calls.some((c) => c.role === 'analyzer' || c.role === 'critic')).toBe(false)
+    expect(s.calls.find((c) => c.role === 'executor')).toMatchObject({ maxTurns: 15 })
+  })
+
+  it('Frage mit Oberfläche gilt als Aufgabe', () => {
+    expect(parsePlan('{"art": "frage", "oberflaeche": true, "kriterien": ["a"], "auftrag": "Bau den Screen"}', 'Bau den Screen', 'coding').art).toBeUndefined()
+  })
+
   it('keine Budgetbremse: teure Nachbesserung läuft ohne Pause durch, ohne Kostengrenze für den Ausführer', async () => {
     const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('a'), PASS], consolidator: [NOTE] }, 10, {}, 0.6)
     await s.p.start(team, 'x')

@@ -44,6 +44,8 @@ export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' 
 
 export interface Plan {
   rueckfrage?: string
+  /** frage = direkte Antwort ohne Kriterien, Prüfung und Kritik. */
+  art?: 'frage' | 'aufgabe'
   komplexitaet: 'S' | 'M' | 'L'
   modell: 'standard' | 'stark'
   kriterien: string[]

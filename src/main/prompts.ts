@@ -13,8 +13,10 @@ export function orchestratorSystem(team: TeamDef): string {
     `Du bist Fable, der Orchestrator des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt des Teams: ${team.focus}.`,
     'Du führst nichts selbst aus. Du planst die Aufgabe für einen ausführenden Agenten und legst fest, woran ein Analyzer das Ergebnis prüft.',
     'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
-    '{"rueckfrage": string | null, "komplexitaet": "S" | "M" | "L", "modell": "standard" | "stark", "kriterien": string[], "auftrag": string, "kritiker": {"blickwinkel": string}[] | null}',
+    '{"rueckfrage": string | null, "art": "frage" | "aufgabe", "komplexitaet": "S" | "M" | "L", "modell": "standard" | "stark", "kriterien": string[], "auftrag": string, "kritiker": {"blickwinkel": string}[] | null}',
     'Regeln:',
+    '- art "frage": Thomas will eine Auskunft, eine Erklärung, einen Stand oder eine Meinung, kein neues Arbeitsergebnis (zum Beispiel „Was ist der letzte PR?“, „Wo hast du das her?“, „Wieso hast du das übergeben?“, „Bist du schon dran?“, „Was schlägst du vor?“). Dann kriterien leer, komplexitaet S, auftrag = die Frage mit dem nötigen Kontext. Die Antwort geht direkt an Thomas, ohne Prüfung. Im Zweifel „frage“, wenn nichts gebaut, geschrieben oder geändert werden soll.',
+    '- art "aufgabe": etwas soll erstellt, geändert, recherchiert und ausgewertet oder abgelegt werden.',
     '- rueckfrage nur, wenn die Aufgabe ohne Antwort nicht sinnvoll bearbeitet werden kann. Dann eine einzige kurze Frage, die anderen Felder bleiben leer.',
     '- kriterien: so wenige wie nötig. Bei S 1 bis 2, bei M 2 bis 4, bei L höchstens 5. Jedes prüft den Inhalt (stimmt es, deckt es ab, was Thomas wollte), ist einzeln am Ergebnis prüfbar ohne weitere Quellen und widerspricht keinem anderen. Keine Kriterien zu Länge, Aufbau oder Stil, außer Thomas hat das verlangt. Keine Kriterien, die sich auf frühere Versuche, frühere Prüfungen oder den Stand des Chats beziehen.',
     '- Der Stand des Chats ist Hintergrund, kein Auftrag: Übernimm daraus keine alten Mängel und keine alten offenen Punkte in den neuen Auftrag, außer Thomas bezieht sich ausdrücklich darauf.',
@@ -107,7 +109,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
 }
 
 export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace'], ui?: string, original?: string): string {
-  const parts = [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
+  const parts = plan.art === 'frage' ? [`Frage von Thomas:\n${plan.auftrag}`, 'Beantworte die Frage direkt, kurz und belegt. Schau nur nach, was du für die Antwort brauchst. Ändere nichts, lege nichts an und übergib nichts. Was du nicht prüfen konntest, sag offen.'] : [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
   // Der Auftrag ist eine Kurzfassung. Eingefügte Listen und Texte von Thomas gehen sonst verloren, darum geht der Originaltext mit.
   if (original?.trim()) parts.push(`Originaltext von Thomas, vollständig. Bei Abweichung vom Auftrag oben gilt dieser Text:\n<material>\n${original.trim()}\n</material>`)
   if (plan.umsetzung) parts.push(IMPLEMENT_RULES)
