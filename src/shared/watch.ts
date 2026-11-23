@@ -296,15 +296,46 @@ const list = (v: unknown, n: number, max: number): string[] => (Array.isArray(v)
 
 /** Erstes JSON-Objekt im Text. */
 function json(t: string): Record<string, unknown> | null {
+  const obj = (x: string): Record<string, unknown> | null => {
+    try {
+      const v = JSON.parse(x) as unknown
+      return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+    } catch {
+      return null
+    }
+  }
+  // 1. Codeblock ```json … ```
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(t)
+  if (fence) {
+    const v = obj(fence[1].trim())
+    if (v) return v
+  }
+  // 2. Erstes bis letztes Klammerpaar
   const a = t.indexOf('{')
   const b = t.lastIndexOf('}')
-  if (a < 0 || b <= a) return null
-  try {
-    const v = JSON.parse(t.slice(a, b + 1)) as unknown
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null
-  } catch {
-    return null
+  if (a >= 0 && b > a) {
+    const v = obj(t.slice(a, b + 1))
+    if (v) return v
   }
+  // 3. Jedes ausgeglichene Objekt ab jeder öffnenden Klammer (Text mit Klammern davor oder danach)
+  for (let i = t.indexOf('{'); i >= 0; i = t.indexOf('{', i + 1)) {
+    let depth = 0
+    let inStr = false
+    for (let j = i; j < t.length; j++) {
+      const c = t[j]
+      if (inStr) {
+        if (c === '\\') j++
+        else if (c === '"') inStr = false
+      } else if (c === '"') inStr = true
+      else if (c === '{') depth++
+      else if (c === '}' && --depth === 0) {
+        const v = obj(t.slice(i, j + 1))
+        if (v && ('zusammenfassung' in v || 'szenen' in v)) return v
+        break
+      }
+    }
+  }
+  return null
 }
 
 /** Prüft und kürzt die Antwort des Auswerters. null = unbrauchbar. */

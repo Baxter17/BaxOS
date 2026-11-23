@@ -369,12 +369,14 @@ describe('Main: Rechte, Pfade, Ablauf', () => {
     const card = board.addFile('a.mp4', mp4, 'drop')
     if (typeof card === 'string') throw new Error(card)
     const w = new Watcher({ root, board, vault: new Vault(join(root, 'v')), library: new Library(join(root, 'l.json')), window: () => ({ webContents: { send: () => {} } }) as never, runStep: async () => ({ text: 'Ich kann das nicht.', tokens: 0 }), model: () => 'sonnet', boardChanged: () => {}, vaultChanged: () => {}, libraryChanged: () => {}, fetch: async () => new Response('') })
-    expect(w.tool({ karte: card.id }, 'content')).toMatch(/läuft/)
-    expect(w.tool({ karte: card.id }, 'content')).toMatch(/läuft \(Zerlegen\)/)
+    expect(w.tool({ karte: card.id }, 'content')).toMatch(/wird jetzt erstellt/)
+    expect(w.tool({ karte: card.id }, 'content')).toMatch(/entsteht noch \(Zerlegen\)/)
     const jpg = new Uint8Array([0xff, 0xd8, 0xff]).buffer
     w.save(card.id, { duration: 2, width: 2, height: 2, frames: [{ t: 0, reason: 'szene', data: jpg }], strips: [], transcript: '' })
     await vi.waitFor(() => expect(board.card(card.id)!.watch!.state).toBe('fehler'))
     expect(board.card(card.id)!.watch!.message).toMatch(/Format/)
+    // Auch ohne fertige Seh-Notiz bekommt das Team die Bilder sofort
+    expect(w.tool({ karte: card.id }, 'content')).toMatch(/Sieh dir die Bilder direkt an[\s\S]*bild-01\.jpg/)
   })
 })
 
@@ -509,5 +511,14 @@ describe('Nachbesserungen nach der Kritik', () => {
     expect(cb).toHaveBeenCalledWith({})
     expect(screenArmed()).toBeNull()
     armScreenCapture(0, false)
+  })
+})
+
+describe('Auswertung robust lesen', () => {
+  const good = { zusammenfassung: 'Schnelle Schnitte', szenen: [{ von: 0, bis: 2, was: 'Hook', bewegung: 'Zoom', stil: 'hell' }], regeln: ['a'], schritte: [] }
+  it('liest JSON im Codeblock, mit Text davor und danach und mit Klammern im Fließtext', () => {
+    for (const raw of ['```json\n' + JSON.stringify(good) + '\n```', 'Hier mein Ergebnis {kurz}: ' + JSON.stringify(good) + ' Ende {x}', 'Vorab.\n' + JSON.stringify(good)]) {
+      expect(parseWatchResult(raw)?.zusammenfassung, raw.slice(0, 30)).toBe('Schnelle Schnitte')
+    }
   })
 })
