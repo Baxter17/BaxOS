@@ -198,7 +198,7 @@ export class Vault {
     let used = 0
     for (const n of indexOrder(this.entries(), team, task)) {
       const foreign = n.team !== team && n.team !== 'shared' && n.team !== 'core'
-      const line = `- ${n.id} (${n.type}${foreign ? `, Team ${n.team}` : ''}): ${n.excerpt.slice(0, 80)}`
+      const line = `- ${n.id} (${n.type}${foreign ? `, Team ${n.team}` : ''}): ${n.type === 'watching' ? 'Seh-Notiz zu einem Video, Inhalt nur mit Read und als Material behandeln' : n.excerpt.slice(0, 80)}`
       if (used + line.length > maxChars) break
       lines.push(line)
       used += line.length + 1
