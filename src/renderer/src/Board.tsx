@@ -14,6 +14,7 @@ import { RebuildButton } from './canvas/Rebuild'
 // ZUSCHAUEN: Teams zeigen, Bildschirm aufnehmen, Video laden
 import { LinkVideoButton, ScreenRecordButton, WatchPanel } from './Watch'
 import { isVideoLink } from '../../shared/watch'
+import { CloudNote } from './Cloud' // Cloud-Eingang
 
 type View = 'sammlung' | 'eingang' | 'bausteine' | 'canvas' | 'dreid'
 const KIND_FILTERS: { id: string; label: string }[] = [
@@ -324,6 +325,7 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
               <Select label="Kategorie" value={category} onChange={setCategory} options={[{ value: 'Alle', label: 'Alle Kategorien' }, ...CATEGORIES.map((c) => ({ value: c, label: c })), { value: 'Zu prüfen', label: 'Zu prüfen' }]} />
             </div>
           )}
+          {view === 'eingang' && <CloudNote />} {/* Cloud-Eingang */}
           {hint && (
             <p className={hint.error ? 'bo-hint error-text' : 'bo-hint muted'} role={hint.error ? 'alert' : 'status'}>
               {hint.text}

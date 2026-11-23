@@ -1,0 +1,108 @@
+import { app, ipcMain, type BrowserWindow } from 'electron'
+import { join } from 'node:path'
+import type { CloudStatus } from '../shared/cloudTypes'
+import type { Card } from '../shared/types'
+import type { Board } from './board'
+import { CLOUD_KEY, cloudFiles, CloudSync, FOCUS_GAP_MS, SYNC_EVERY_MS, VERCEL_TOKEN, VercelCloud } from './cloud'
+import type { Secrets } from './secrets'
+
+/*
+ * IPC und Zeitplan des Cloud-Eingangs. Eine Zeile in index.ts ruft registerCloud auf, boardChanged() hängt an der
+ * vorhandenen Board-Meldung. Geheimnisse bleiben im Main-Prozess; nur der Kopplungs-Link (für den QR-Code) geht
+ * auf ausdrückliche Anfrage an die Oberfläche.
+ */
+
+export interface CloudIpcDeps {
+  root: string
+  /** Programmordner (app.getAppPath()), darunter resources/cloud */
+  appRoot: string
+  board: Board
+  secrets: Secrets
+  window: () => BrowserWindow | null
+  fetch: (url: string, init?: RequestInit) => Promise<Response>
+  /** Board neu laden lassen (board:changed) */
+  boardChanged: () => void
+  /** Neuer Link aus der Cloud: Vorschau holen wie bei eingefügten Links */
+  linkAdded: (card: Card) => void
+}
+
+export interface CloudHandle {
+  /** Nach jeder Board-Änderung: Auszug gedrosselt hochladen. */
+  boardChanged(): void
+}
+
+export function registerCloud(d: CloudIpcDeps): CloudHandle {
+  const notify = (): void => d.window()?.webContents.send('cloud:changed')
+  // Wie bei den anderen Zugangsdaten: ersatzweise aus der Umgebung (Entwicklung, Probelauf ohne Schlüsselbund).
+  const key = (): string | undefined => d.secrets.get(CLOUD_KEY) ?? process.env[CLOUD_KEY]
+  const sync = new CloudSync({
+    dir: join(d.root, 'cloud'),
+    fetch: d.fetch,
+    board: d.board,
+    key,
+    onBoardChanged: d.boardChanged,
+    onLinkAdded: d.linkAdded,
+    onChange: notify
+  })
+  const vercel = new VercelCloud({
+    fetch: d.fetch,
+    sync,
+    token: () => d.secrets.get(VERCEL_TOKEN),
+    key,
+    setKey: (k) => d.secrets.set(CLOUD_KEY, k),
+    files: () => cloudFiles(join(d.appRoot, 'resources', 'cloud')),
+    onStep: notify
+  })
+  const status = (): CloudStatus => ({ ...sync.status(), ...vercel.status(), tokenSet: d.secrets.has(VERCEL_TOKEN) })
+
+  ipcMain.handle('cloud:status', () => status())
+  ipcMain.handle('cloud:setup', (_e, token: unknown) => {
+    if (typeof token === 'string' && token.trim()) {
+      const t = token.trim()
+      if (!/^[A-Za-z0-9_-]{16,200}$/.test(t)) return 'Das sieht nicht nach einem Vercel-Token aus.'
+      const err = d.secrets.set(VERCEL_TOKEN, t)
+      if (err) return err
+    }
+    if (!d.secrets.has(VERCEL_TOKEN)) return 'Füg zuerst das Vercel-Token ein.'
+    return vercel.setup()
+  })
+  ipcMain.handle('cloud:redeploy', () => (d.secrets.has(VERCEL_TOKEN) ? vercel.redeploy() : 'Für das Ausrollen braucht BaxOS das Vercel-Token. Füg es unter Einrichten ein.'))
+  ipcMain.handle('cloud:rotate', () => (d.secrets.has(VERCEL_TOKEN) ? vercel.rotate() : 'Für einen neuen Schlüssel braucht BaxOS das Vercel-Token. Füg es unter Einrichten ein.'))
+  ipcMain.handle('cloud:disconnect', () => {
+    d.secrets.set(CLOUD_KEY, '')
+    d.secrets.set(VERCEL_TOKEN, '')
+    sync.reset()
+  })
+  ipcMain.handle('cloud:syncNow', async () => {
+    await sync.sync()
+    sync.boardChanged()
+    return status()
+  })
+  ipcMain.handle('cloud:pairLink', () => {
+    const url = sync.config().url
+    const k = key()
+    return url && k ? `${url.replace(/\/+$/, '')}/#k=${k}` : ''
+  })
+  ipcMain.handle('cloud:thumbJobs', () => sync.thumbJobs())
+  ipcMain.handle('cloud:thumbSource', (_e, asset: unknown) => (typeof asset === 'string' ? sync.thumbSource(asset) : null))
+  ipcMain.handle('cloud:thumbPut', (_e, asset: unknown, jpeg: unknown) => {
+    if (typeof asset !== 'string') return
+    sync.putThumb(asset, jpeg instanceof ArrayBuffer ? new Uint8Array(jpeg) : jpeg instanceof Uint8Array ? jpeg : null)
+  })
+
+  // Abgleich: kurz nach dem Start, beim Fokus des Fensters (höchstens einmal pro Minute) und sonst alle 10 Minuten.
+  let lastFocus = 0
+  setTimeout(() => {
+    void sync.sync()
+    sync.boardChanged()
+  }, 4000)
+  setInterval(() => void sync.sync(), SYNC_EVERY_MS).unref()
+  app.on('browser-window-focus', () => {
+    if (Date.now() - lastFocus < FOCUS_GAP_MS) return
+    lastFocus = Date.now()
+    void sync.sync()
+  })
+  app.on('before-quit', () => sync.dispose())
+
+  return { boardChanged: () => sync.boardChanged() }
+}

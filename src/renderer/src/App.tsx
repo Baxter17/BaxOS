@@ -23,6 +23,7 @@ import { TabBar, type TabInfo } from './TabBar'
 import { AREA_LABEL, Dialog, fmt, Menu, saveUserName, StatePill, TeamTile, Tip, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
+import { CloudThumbs } from './Cloud' // Cloud-Eingang
 
 /** Chat: mit chatId genau dieser, sonst der zuletzt benutzte Chat des Teams (oder ein leerer Anfang). chats: „Alle“ eines Teams. */
 type Screen = { kind: 'chat'; team?: TeamId; chatId?: string } | { kind: 'chats'; team: TeamId } | { kind: Area }
@@ -398,6 +399,7 @@ export function App(): React.JSX.Element {
       </main>
       {implIds && <ImplementDialog elementIds={implIds} onClose={() => setImplIds(null)} onStarted={openChat} />}
       {palette && <Palette busy={busy} chats={chats ?? []} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
+      <CloudThumbs /> {/* Cloud-Eingang: Vorschaubilder für den Board-Auszug */}
     </div>
     </div>
   )

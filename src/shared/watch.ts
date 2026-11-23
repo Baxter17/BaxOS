@@ -392,5 +392,5 @@ export function isVideoLink(raw: string | undefined): boolean {
 
 /** Argumente für yt-dlp: ein Format ohne Zusammenführen (also ohne ffmpeg), keine Konfiguration, keine Playlist. */
 export function ytdlpArgs(url: string, outFile: string): string[] {
-  return ['--ignore-config', '--no-playlist', '--max-filesize', '200M', '--match-filter', 'duration<1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part', '--restrict-filenames', '-o', outFile, '--', url]
+  return ['--ignore-config', '--no-playlist', '--max-filesize', '200M', '--match-filter', 'duration<?1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part', '--restrict-filenames', '-o', outFile, '--', url]
 }

@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { agentEnv, autoApproves, bashVerdict, isDeploy, isSensitive, pathVerdict, TaskGrants, toolVerdict, type Roots } from '../src/main/policy'
+import { agentEnv, autoApproves, bashVerdict, isDeploy, isSensitive, pathVerdict, SECRET_ENV, TaskGrants, toolVerdict, type Roots } from '../src/main/policy'
 
 /** Spielwiese: Heimatordner mit Schlüsseln, ein Projekt mit .env, ein sauberer Unterordner, ein Vault. */
 function world() {
@@ -181,6 +181,14 @@ describe('Umgebung der Agent-Prozesse', () => {
     for (const k of ['GITHUB_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'META_ADS_TOKEN', 'LEXWARE_API_TOKEN', 'MOTION_MCP_TOKEN', 'NPM_TOKEN', 'AWS_SECRET_ACCESS_KEY']) expect(env[k], k).toBeUndefined()
     expect(env.GIT_CONFIG_KEY_0).toBe('core.hooksPath')
     expect(Number(env.GIT_CONFIG_COUNT)).toBeGreaterThan(0)
+  })
+  // Cloud-Eingang: Vercel-Token und Cloud-Schlüssel erreichen nie einen Agenten.
+  it('hält Vercel-Token und Cloud-Schlüssel fern', () => {
+    expect(SECRET_ENV).toEqual(expect.arrayContaining(['VERCEL_TOKEN', 'CLOUD_INBOX_TOKEN']))
+    const env = agentEnv({ PATH: '/bin', VERCEL_TOKEN: 'v', CLOUD_INBOX_TOKEN: 'c' })
+    expect(env.VERCEL_TOKEN).toBeUndefined()
+    expect(env.CLOUD_INBOX_TOKEN).toBeUndefined()
+    expect(env.PATH).toBe('/bin')
   })
 })
 

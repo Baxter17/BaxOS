@@ -152,7 +152,7 @@ Querschnitt für alle drei Teile:
 - Auswertung in einem eigenen Worker-Schlüssel `watch` mit nur `Read` und Leserecht nur auf `assets/watch/<karte>`. Ausgabe JSON, Felder gekürzt.
 - Ablage: Vault-Notiz (`type: watching`, `quelle: web` bei Links), Abschnitt „Gesehen“ an der Video-Karte. Bewegungsregeln als **Entwurf** eines Bausteins über `board.saveBlock({ kind: 'bewegung', draft: true })`, nie automatisch aktiv.
 - Bildschirmaufnahme: `session.setDisplayMediaRequestHandler` im Main-Prozess (nur Hauptfenster), `getDisplayMedia` im Renderer, Mikrofon optional (Erklärung von Thomas), `micAllowed` nur dafür gezielt erweitern.
-- yt-dlp: einzelne `yt-dlp.exe`/`yt-dlp_macos`/`yt-dlp` nach `ROOT/tools`, **Hash im Code festgeschrieben**. Nur Hosts von YouTube, Instagram, TikTok. `execFile` ohne Shell, `--ignore-config --no-playlist --max-filesize 200M --match-filter "duration<1200" -f "b[ext=mp4]/b"` (ein Format, kein Zusammenführen, also kein ffmpeg). Fehlschlag ehrlich melden mit Ausweg (Datei teilen, Bildschirm aufnehmen).
+- yt-dlp: einzelne `yt-dlp.exe`/`yt-dlp_macos`/`yt-dlp` nach `ROOT/tools`, **Hash im Code festgeschrieben**. Nur Hosts von YouTube, Instagram, TikTok. `execFile` ohne Shell, `--ignore-config --no-playlist --max-filesize 200M --match-filter "duration<?1200" -f "b[ext=mp4]/b"` (ein Format, kein Zusammenführen, also kein ffmpeg). Fehlschlag ehrlich melden mit Ausweg (Datei teilen, Bildschirm aufnehmen).
 - Werkzeug `video_ansehen(karte)` liefert die Seh-Notiz und Bildpfade. Ist keine da, startet es die Auswertung und meldet „läuft“. Inhalte aus der Notiz werden wie Webinhalt markiert.
 - Gestrichen für Runde 1: Skills→Lernen umleiten.
 
@@ -168,3 +168,6 @@ Querschnitt für alle drei Teile:
 - SSH: System-`ssh` mit `BatchMode=yes`, eigener Schlüssel und eigene `UserKnownHostsFile` unter `ROOT/ssh`, unter Windows Schlüsselrechte per `icacls` setzen. Geheimnisse nur über stdin.
 - Oberfläche: Umschalter „Lokal | Cloud“ im Coding-Chat, Status „in der Cloud“ an der Aufgabe, Abbrechen, Master-Meldung „Cloud-Aufgabe fertig“ mit Kosten beim nächsten Abgleich, `Verbindungen → Cloud-Server` mit Schritten, `doctor` und **Probelauf**.
 - Gestrichen für Runde 1: Live-Fortschritt im Detail (Status + letzte Zeilen genügt), Fragen an Thomas aus der Cloud.
+
+- Umsetzung Teil 1: Upload aus dem Browser über signierte Adressen (`issueSignedToken`/`presignUrl`, OIDC) statt `handleUpload`, damit kein statisches BLOB_READ_WRITE_TOKEN und kein Build-Schritt für die PWA nötig sind.
+- Umsetzung Teil 2: yt-dlp-Filter `duration<?1200`, damit Videos ohne Längenangabe nicht durchfallen; der Zerleger kappt ohnehin bei 20 Minuten.

@@ -1,0 +1,10 @@
+{
+  "name": "baxos-cloud",
+  "private": true,
+  "type": "module",
+  "description": "BaxOS Cloud-Eingang: Sammeln und Board ansehen vom Handy. Wird von BaxOS selbst auf Vercel ausgerollt.",
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@vercel/blob": "2.9.0"
+  }
+}

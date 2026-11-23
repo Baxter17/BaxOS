@@ -6,6 +6,7 @@ import { implementApi } from './implement'
 import { canvasApi } from './canvas'
 // ZUSCHAUEN
 import { watchApi } from './watch'
+import { cloudApi } from './cloud' // Cloud-Eingang
 import type { UpdateApi } from '../shared/updateTypes'
 
 const updateApi: UpdateApi = {
@@ -22,6 +23,7 @@ const api: BaxApi = {
   ...canvasApi,
   ...updateApi,
   ...watchApi,
+  ...cloudApi, // Cloud-Eingang
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),

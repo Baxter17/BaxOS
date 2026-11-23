@@ -185,7 +185,7 @@ describe('Links: yt-dlp', () => {
 
   it('Argumente: ohne Konfiguration, ohne Playlist, Grenzen, ein Format, URL nach --', () => {
     const a = ytdlpArgs('https://youtu.be/x', '/tmp/v/video.%(ext)s')
-    expect(a.slice(0, 10)).toEqual(['--ignore-config', '--no-playlist', '--max-filesize', '200M', '--match-filter', 'duration<1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part'])
+    expect(a.slice(0, 10)).toEqual(['--ignore-config', '--no-playlist', '--max-filesize', '200M', '--match-filter', 'duration<?1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part'])
     expect(a.slice(-2)).toEqual(['--', 'https://youtu.be/x'])
     expect(a).not.toContain('--merge-output-format')
   })
@@ -224,7 +224,7 @@ describe('Links: yt-dlp', () => {
     expect(ytdlpError('ERROR: Private video. Sign in if you\'ve been granted access')).toMatch(/Anmeldung/)
     const dir = tmp('dl')
     // Längenfilter: kein Fehlercode, aber keine Datei.
-    await expect(downloadVideo('yt-dlp', 'https://youtu.be/x', dir, {}, async () => ({ stdout: 'does not pass filter (duration<1200), skipping', stderr: '' }), () => [])).rejects.toThrow(/länger als 20 Minuten/)
+    await expect(downloadVideo('yt-dlp', 'https://youtu.be/x', dir, {}, async () => ({ stdout: 'does not pass filter (duration<?1200), skipping', stderr: '' }), () => [])).rejects.toThrow(/länger als 20 Minuten/)
     const exec = vi.fn(async (_c: string, args: string[]) => {
       writeFileSync(join(dir, 'video.mp4'), 'x')
       return { stdout: args.join(' '), stderr: '' }
