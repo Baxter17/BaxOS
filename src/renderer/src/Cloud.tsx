@@ -274,7 +274,7 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
               </li>
               <li>
                 <strong>Abholen</strong>
-                <span>BaxOS merkt Neues von selbst (fragt alle 20 Sekunden einen kleinen Marker ab), holt es in den Eingang und löscht es danach in der Cloud. Dazu alle 10 Minuten ein voller Abgleich.</span>
+                <span>BaxOS merkt Neues von selbst (fragt alle 20 Sekunden einen kleinen Marker ab), holt es in den Eingang und löscht es danach in der Cloud. Dazu einmal pro Stunde ein voller Abgleich.</span>
               </li>
               <li>
                 <strong>Ansehen</strong>

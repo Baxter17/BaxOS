@@ -107,14 +107,21 @@ export function registerCloud(d: CloudIpcDeps): CloudHandle {
     sync.putThumb(asset, jpeg instanceof ArrayBuffer ? new Uint8Array(jpeg) : jpeg instanceof Uint8Array ? jpeg : null)
   })
 
-  // Abgleich: kurz nach dem Start, Marker alle 20 s und beim Fokus (höchstens einmal pro Minute), voll alle 10 Minuten.
+  // Abgleich: kurz nach dem Start, Marker alle 20 s und beim Fokus (höchstens einmal pro Minute), voll stündlich.
+  const OLD_CLOUD_EVERY_MS = 10 * 60_000
   let lastFocus = 0
   setTimeout(() => {
     void sync.sync()
     sync.boardChanged()
   }, 4000)
-  // Sicherheitsnetz: voller Abgleich alle 10 Minuten.
-  setInterval(() => void sync.sync(), SYNC_EVERY_MS).unref()
+  // Sicherheitsnetz: voller Abgleich stündlich. Eine alte Cloud ohne Marker gleicht weiter alle 10 Minuten voll ab.
+  let lastFull = Date.now()
+  setInterval(() => {
+    const every = sync.status().outdated ? OLD_CLOUD_EVERY_MS : SYNC_EVERY_MS
+    if (Date.now() - lastFull < every) return
+    lastFull = Date.now()
+    void sync.sync()
+  }, 60_000).unref()
   // Ohne Knopf: alle 20 s nur den Änderungsmarker abfragen, voller Abgleich nur bei Änderung. Netzfehler: länger warten.
   let stampWait = STAMP_EVERY_MS
   let stopped = false

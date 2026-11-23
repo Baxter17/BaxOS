@@ -26,8 +26,8 @@ export const VERCEL_TOKEN_PAGE = 'https://vercel.com/account/settings/tokens'
 export const VERCEL_TOKEN = 'VERCEL_TOKEN'
 export const CLOUD_KEY = 'CLOUD_INBOX_TOKEN'
 
-/** Abgleich sonst alle 10 Minuten (Kontingent der Blob-Abfragen). */
-export const SYNC_EVERY_MS = 10 * 60_000
+// Sicherheitsnetz: der Marker erkennt Neues alle 20 s. Ein Vollabgleich (list, teure Operation) stündlich schont das Vercel-Kontingent.
+export const SYNC_EVERY_MS = 60 * 60_000
 /** Änderungsmarker: alle 20 s abfragen, bei Netzfehlern immer länger warten, höchstens 2 Minuten. */
 export const STAMP_EVERY_MS = 20_000
 export const STAMP_MAX_MS = 120_000
