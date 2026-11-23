@@ -200,13 +200,29 @@ export interface PermissionAsk {
   appWindow: boolean
   /** Herkunft der eigenen Oberfläche im Entwicklungsmodus (z. B. http://localhost:5173), sonst null. */
   devOrigin: string | null
+  /** ZUSCHAUEN: gewählte Bildschirmaufnahme (mic = mit Mikrofon), null = keine. Ohne Angabe gilt screenArmed(). */
+  screen?: { mic: boolean } | null
 }
 
-/** Mikrofon nur für die eigene Oberfläche: Hauptfenster, eigene Adresse, nur Ton, keine Kamera. */
+// ── ZUSCHAUEN: Bildschirmaufnahme (watch.ts) ────────────────────────────────
+// Nach der Wahl einer Quelle in BaxOS darf das Hauptfenster kurz Video (die Bildschirmquelle) anfordern,
+// mit Mikrofon nur, wenn Thomas es eingeschaltet hat. Sonst bleibt alles wie beim Diktat.
+let screenUntil = 0
+let screenMic = false
+export function armScreenCapture(ms: number, mic: boolean): void {
+  screenUntil = Date.now() + ms
+  screenMic = mic
+}
+export const screenArmed = (): { mic: boolean } | null => (Date.now() < screenUntil ? { mic: screenMic } : null)
+
+/** Mikrofon nur für die eigene Oberfläche: Hauptfenster, eigene Adresse, nur Ton, keine Kamera. Ausnahme: gewählte Bildschirmaufnahme. */
 export function micAllowed(p: PermissionAsk): boolean {
   if (p.permission !== 'media' || !p.appWindow) return false
   const types = p.mediaTypes ?? []
-  if (types.includes('video') || !types.includes('audio')) return false
+  if (types.includes('video')) {
+    const screen = p.screen === undefined ? screenArmed() : p.screen
+    if (!screen || (types.includes('audio') && !screen.mic)) return false
+  } else if (!types.includes('audio')) return false
   if (p.requestingUrl.startsWith('file://')) return true
   if (!p.devOrigin) return false
   try {

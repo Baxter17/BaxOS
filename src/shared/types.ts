@@ -3,6 +3,8 @@ import type { UiApi } from './uiTypes'
 import type { UpdateApi } from './updateTypes'
 import type { Handoff, HandoverApi } from './handover'
 import type { ImplementApi, ImplementState, ProjectImplement } from './implementTypes'
+// ZUSCHAUEN: Abschnitt „Gesehen“ an Video-Karten und IPC (watch.ts)
+import type { CardWatch, WatchApi } from './watch'
 import type { CanvasApi } from './canvasTypes'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
@@ -228,6 +230,8 @@ export interface Card {
   animated?: boolean
   /** Dateigröße in Bytes (Video, 3D-Modell). */
   size?: number
+  /** ZUSCHAUEN: Abschnitt „Gesehen“ einer Video-Karte (Status und Ergebnis der Auswertung). */
+  watch?: CardWatch
 }
 
 export const BLOCK_KINDS = ['figur', 'bewegung', 'stil', 'vorlage'] as const
@@ -627,7 +631,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>

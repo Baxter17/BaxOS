@@ -11,6 +11,9 @@ import { BlockEditor, BlocksView, type BlockDraft } from './BoardBlocks'
 import { Viewer3D } from './Viewer3D'
 import { CanvasView } from './Canvas'
 import { RebuildButton } from './canvas/Rebuild'
+// ZUSCHAUEN: Teams zeigen, Bildschirm aufnehmen, Video laden
+import { LinkVideoButton, ScreenRecordButton, WatchPanel } from './Watch'
+import { isVideoLink } from '../../shared/watch'
 
 type View = 'sammlung' | 'eingang' | 'bausteine' | 'canvas' | 'dreid'
 const KIND_FILTERS: { id: string; label: string }[] = [
@@ -146,7 +149,9 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
   const addLinks = useCallback(async (links: string[]): Promise<void> => {
     let ok = 0
     for (const l of links) if (await window.bax.addUrl(l)) ok++
-    say(ok ? `${ok === 1 ? 'Ein Link' : `${ok} Links`} im Eingang` : 'Der Link ist ungültig. Prüfe, ob er mit http:// oder https:// beginnt.', !ok)
+    // ZUSCHAUEN: Videos von YouTube, Instagram und TikTok lassen sich in der Karte laden.
+    const video = links.some(isVideoLink) ? '. Videos lädst du in der Karte mit „Video laden“' : ''
+    say(ok ? `${ok === 1 ? 'Ein Link' : `${ok} Links`} im Eingang${video}` : 'Der Link ist ungültig. Prüfe, ob er mit http:// oder https:// beginnt.', !ok)
   }, [])
   const addDraft = async (): Promise<void> => {
     const text = draft.trim()
@@ -302,6 +307,7 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
                 {adding ? 'Fügt hinzu' : 'Hinzufügen'}
               </button>
               <InfoTip label="So kommt etwas ins Board" text="Bilder, Videos und 3D-Dateien ziehst du auf diese Fläche oder fügst sie überall mit Einfügen ein, auch mehrere Links auf einmal. Neues landet im Eingang. Im Eingang wählt ein Klick aus, Doppelklick oder Enter öffnet die große Ansicht." />
+              <ScreenRecordButton onMessage={say} />
             </form>
           )}
           {view !== 'bausteine' && (
@@ -718,6 +724,7 @@ function Lightbox({
                 Seite öffnen
               </a>
             )}
+            <LinkVideoButton card={card} />
             <span className="grow" />
             <button className="btn with-icon" onClick={onDetails}>
               <Maximize2 size={16} strokeWidth={1.5} aria-hidden="true" />
@@ -744,6 +751,7 @@ function Detail({ card, blocks, onRemoved }: { card: Card; blocks: Block[]; onRe
   const [confirm, setConfirm] = useState(false)
   const [posterMsg, setPosterMsg] = useState('')
   const posterInput = useRef<HTMLInputElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
     if (card.artifactId) void window.bax.artifact(card.artifactId, version).then(setView)
@@ -757,7 +765,7 @@ function Detail({ card, blocks, onRemoved }: { card: Card; blocks: Block[]; onRe
     <div className="detail">
       <section className={media ? 'panel preview media' : 'panel preview'} aria-label="Vorschau">
         {card.kind === 'image' && <img src={asset(card.asset!)} alt={card.title} />}
-        {card.kind === 'video' && <video className="bo-detail-video" src={asset(card.asset!)} poster={card.poster ? asset(card.poster) : undefined} controls muted playsInline preload="metadata" />}
+        {card.kind === 'video' && <video ref={videoRef} className="bo-detail-video" src={asset(card.asset!)} poster={card.poster ? asset(card.poster) : undefined} controls muted playsInline preload="metadata" />}
         {card.kind === 'model' &&
           (card.poster ? (
             <img src={asset(card.poster)} alt={card.title} />
@@ -841,6 +849,12 @@ function Detail({ card, blocks, onRemoved }: { card: Card; blocks: Block[]; onRe
         {card.kind === 'model' && (
           <div className="field-actions">
             <ModelActions card={card} />
+          </div>
+        )}
+        {card.kind === 'video' && <WatchPanel card={card} video={videoRef} />}
+        {card.kind === 'url' && (
+          <div className="field-actions">
+            <LinkVideoButton card={card} />
           </div>
         )}
         {card.kind !== 'image' && (

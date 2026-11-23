@@ -54,6 +54,8 @@ import { Updater, UPDATE_REPO } from './updater'
 import { registerImplement } from './implementIpc'
 import { execCheck, runChecks, scanProject } from './projectChecks'
 import { openFolderIfFound } from './editor'
+// ZUSCHAUEN: Videos zerlegen und auswerten (watch.ts)
+import { registerWatch, watchAssetFile, watchRunOptions, type Watcher } from './watch'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -66,7 +68,9 @@ const CAL_CACHE = join(ROOT, 'calendar-cache.json')
 /** Zone des Rechners. Termine ohne Zone und alle Eingaben gelten hier. */
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'
 
-type WorkerKey = TeamId | 'system'
+// ZUSCHAUEN: 'watch' ist der eigene Worker für die Video-Auswertung, nie der eines Teams.
+type WorkerKey = TeamId | 'system' | 'watch'
+const isTeamKey = (k: WorkerKey): k is TeamId => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 const DEBUG_SKILL = [
@@ -171,6 +175,8 @@ let chats: ChatStore
 let handover: Handover | undefined
 /** UMSETZUNG: Umsetzungs-Aufträge (implement.ts). */
 let implementer: Implementer
+/** ZUSCHAUEN: Video-Auswertung (watch.ts). */
+let watcher: Watcher
 
 let chatsTimer: NodeJS.Timeout | null = null
 /** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
@@ -219,7 +225,7 @@ function worker(team: WorkerKey): UtilityProcess {
     workers.delete(team)
     const run = runs.get(team)
     runs.delete(team)
-    if (team !== 'system') closeStalePermissions(team)
+    if (isTeamKey(team)) closeStalePermissions(team)
     run?.reject(new Error('Der Agent-Prozess wurde unerwartet beendet.'))
   })
   workers.set(team, w)
@@ -230,10 +236,12 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
   const run = runs.get(team)
   if (!run || run.runId !== ev.runId) return
   if (ev.type === 'delta') {
-    if (run.stream && team !== 'system') emit({ team, chatId: pipeline.task(team)?.chatId, type: 'delta', text: ev.text })
+    if (run.stream && isTeamKey(team)) emit({ team, chatId: pipeline.task(team)?.chatId, type: 'delta', text: ev.text })
   } else if (ev.type === 'rpc') {
     const reply = (result: string): void => void workers.get(team)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
-    if (team === 'system') return reply('Nicht verfügbar.')
+    if (!isTeamKey(team)) return reply('Nicht verfügbar.')
+    // ZUSCHAUEN: Seh-Notiz und Bilder eines Videos, startet sonst die Auswertung.
+    if (ev.method === 'video_ansehen') return reply(watcher.tool(ev.params, team))
     if (ev.method === 'image_generate') {
       void agentImages(team, ev.params).then(reply)
       return
@@ -274,7 +282,7 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       boardChanged(r.changed.kind === 'artifact' ? r.changed.id : undefined)
     }
   } else if (ev.type === 'permission') {
-    if (team === 'system') return
+    if (!isTeamKey(team)) return void workers.get(team)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow: false } satisfies WorkerRequest)
     const taskId = pipeline.task(team)?.id
     const reply = (allow: boolean): void => void workers.get(team)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow } satisfies WorkerRequest)
     // Für diese Aufgabe schon erlaubt: gilt nur für genau denselben Befehl bzw. Chrome-Server.
@@ -324,18 +332,19 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
   } else if (ev.type === 'done' || ev.type === 'error') {
     runs.delete(team)
-    if (team !== 'system') closeStalePermissions(team)
+    if (isTeamKey(team)) closeStalePermissions(team)
     if (ev.type === 'done') {
       const at = new Date().toISOString()
       let tokens = 0
       let costUsd = 0
       // Fortgesetzte Sitzungen melden die Summe seit Beginn, gebucht wird nur der Zuwachs.
       for (const u of sessionTotals.delta(ev.sessionId, !!run.resume, ev.usage)) {
-        ledger.add({ at, team, role: run.role, ...u })
+        ledger.add({ at, team: isTeamKey(team) ? team : 'system', role: run.role, ...u })
         tokens += u.inputTokens + u.outputTokens
         costUsd += usageCost(u)
       }
-      const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser/i.test(t))
+      // ZUSCHAUEN: Inhalte aus Videos (video_ansehen) gelten wie Webinhalt.
+      const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser|video_ansehen/i.test(t))
       // Für „Benutzt“ in der Leiste: Werkzeugnamen als verständliche Verbindungen, gelesene Skills.
       const known = Object.entries(loadSettings(SETTINGS_FILE).connectors).map(([id, c]) => ({ id, label: c.label }))
       run.resolve({ text: ev.text, sessionId: ev.sessionId, tokens, costUsd, webContent, stopped: ev.stopped, connections: connectionNames(ev.tools ?? [], known), skills: ev.skills ?? [] })
@@ -353,13 +362,15 @@ function activeProject(team: TeamId, st: Settings = loadSettings(SETTINGS_FILE))
 const workPath = (task: Task | null, p: { path: string } | null): string | null => (p ? (task?.workspace?.path ?? p.path) : null)
 
 /** Führt einen Schritt der Aufgabe im Agent-Prozess des Teams aus. */
-function runStep(team: WorkerKey, step: StepRequest): Promise<StepResult> {
+function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise<StepResult> {
   return new Promise((resolve, reject) => {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const work = join(WORK_DIR, team)
     mkdirSync(work, { recursive: true })
     const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd }
-    if (step.tools && team !== 'system') {
+    // ZUSCHAUEN: nur Read, nur Leserecht auf den Bildordner der Karte.
+    if (team === 'watch' && watchDir) Object.assign(req, watchRunOptions(watchDir))
+    if (step.tools && isTeamKey(team)) {
       const st = loadSettings(SETTINGS_FILE)
       const c = connectorsFor(st, team, env())
       // Mit Projekt arbeitet der Ausführer im Klon und darf dort schreiben, sonst nur lesen.
@@ -1300,6 +1311,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   )
   protocol.handle(FRAME_SCHEME, (request) => frameResponse(request.url))
   protocol.handle('bax-asset', (request) => {
+    // ZUSCHAUEN: Schlüsselbilder unter bax-asset://a/watch/<karte>/<datei>.
+    const watchFile = watchAssetFile(board.assets, new URL(request.url).pathname)
+    if (watchFile) return assetResponse(watchFile, request.headers.get('range'))
     const name = basename(new URL(request.url).pathname)
     if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
     return assetResponse(join(board.assets, name), request.headers.get('range'))
@@ -2413,6 +2427,20 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     app.exit(0)
   })
   ipcMain.handle('update:page', () => void shell.openExternal(`https://github.com/${UPDATE_REPO}/releases/latest`))
+  // ZUSCHAUEN: Zerlegen (Renderer), Auswerten im Worker 'watch', Bildschirmaufnahme, Link-Videos.
+  watcher = registerWatch({
+    root: ROOT,
+    board,
+    vault,
+    library,
+    window: () => win,
+    runStep: (dir, step) => runStep('watch', step, dir),
+    model: () => loadSettings(SETTINGS_FILE).models.executorDefault,
+    boardChanged: () => boardChanged(),
+    vaultChanged: () => win?.webContents.send('vault:changed'),
+    libraryChanged,
+    fetch: (u, init) => net.fetch(u, init)
+  })
   registerUi({ root: ROOT, window: () => win, openaiKey: () => secrets.get('OPENAI_API_KEY'), fetch: (u, init) => net.fetch(u, init), path: loginPath })
   buildMenu()
   createWindow()

@@ -247,6 +247,16 @@ export class Board {
     return c
   }
 
+  /** ZUSCHAUEN: Abschnitt „Gesehen“ einer Video-Karte setzen oder entfernen (watch.ts). */
+  setWatch(id: string, w: Card['watch']): Card | null {
+    const c = this.card(id)
+    if (!c || c.kind !== 'video') return null
+    if (w) c.watch = w
+    else delete c.watch
+    this.save()
+    return c
+  }
+
   /** Karten werden nur ausgeblendet. Dateien und Versionen bleiben erhalten. */
   remove(id: string): void {
     const c = this.card(id)

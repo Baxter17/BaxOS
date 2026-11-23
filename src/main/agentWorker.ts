@@ -72,6 +72,8 @@ function boardServer(runId: string): Options['mcpServers'] {
         })(),
         ...canvasTools(call),
         tool('modell_import', 'Legt ein 3D-Modell (.glb) von der Festplatte im Referenz-Board ab, damit Thomas es dort in der 3D-Ansicht anschauen kann. Der Pfad muss im Arbeitsordner der Aufgabe oder im Temp-Ordner liegen. Bis 150 MB.', { pfad: z.string().max(500), titel: z.string().max(120), kategorie }, call('modell_import')),
+        // ZUSCHAUEN: Seh-Notiz eines Videos (watch.ts). Inhalt kommt als Webinhalt markiert zurück.
+        tool('video_ansehen', 'Liefert die Seh-Notiz einer Video-Karte (Szenen, Bewegungsregeln, Abschrift) und die Pfade der Schlüsselbilder und Bewegungsstreifen, die du mit Read ansiehst. Gibt es noch keine, startet die Auswertung und meldet „läuft“.', { karte: z.string().max(40).describe('ID der Video-Karte aus board_search') }, call('video_ansehen')),
         tool('image_import', 'Holt ein Bild von einer https-Adresse ins Referenz-Board, z. B. ein in ChatGPT oder Gemini erzeugtes Bild. Nur PNG, JPEG, WebP oder GIF bis 25 MB.', { url: z.string().url(), titel: z.string().max(120), kategorie }, call('image_import'))
       ]
     })

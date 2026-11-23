@@ -4,6 +4,8 @@ import { uiApi } from './ui'
 import { handoverApi } from './handover'
 import { implementApi } from './implement'
 import { canvasApi } from './canvas'
+// ZUSCHAUEN
+import { watchApi } from './watch'
 import type { UpdateApi } from '../shared/updateTypes'
 
 const updateApi: UpdateApi = {
@@ -19,6 +21,7 @@ const api: BaxApi = {
   ...implementApi,
   ...canvasApi,
   ...updateApi,
+  ...watchApi,
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),
