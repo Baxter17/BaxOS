@@ -2,7 +2,8 @@ import { useState } from 'react'
 import type { Card } from '../../../shared/types'
 
 /** „Auf dem Canvas nachbauen“: Aufgabe ans Design-Team, das Ergebnis landet als Entwurf auf dem Canvas. */
-export function RebuildButton({ card }: { card: Card }): React.JSX.Element {
+/** label und className: das Board zeigt ihn als Hauptknopf „Auf dem Canvas weiterbauen“. */
+export function RebuildButton({ card, label = 'Auf dem Canvas nachbauen', className = 'btn', icon }: { card: Card; label?: string; className?: string; icon?: React.ReactNode }): React.JSX.Element {
   const [msg, setMsg] = useState('')
   const go = async (): Promise<void> => {
     const st = await window.bax.canvasState()
@@ -13,8 +14,9 @@ export function RebuildButton({ card }: { card: Card }): React.JSX.Element {
   }
   return (
     <>
-      <button className="btn" onClick={() => void go()}>
-        Auf dem Canvas nachbauen
+      <button type="button" className={className} onClick={() => void go()}>
+        {icon}
+        {label}
       </button>
       {msg && (
         <p className="muted" role="status">

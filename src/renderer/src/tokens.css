@@ -162,9 +162,77 @@
   /* Abstand der freistehenden Seitenleiste zum Fensterrand */
   --frame: 8px;
   --font: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* Referenz-Board (0.29): Inter und Inter Tight liegen lokal gebündelt bei (fonts/, SIL OFL), kein Netz zur Laufzeit */
+  --font-board: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-display: 'Inter Tight Variable', 'Inter Variable', system-ui, -apple-system, sans-serif;
   --mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
   --ease: cubic-bezier(0.2, 0, 0, 1);
   --fast: 120ms;
   --slow: 160ms;
   --menu: 180ms;
+
+  /*
+   * Referenz-Board (0.29, freigegebener Entwurf): fast schwarzer Grund mit weichem Weinrot-Licht oben, gläserne
+   * Karten mit Haarlinie, große Radien, Hauptknopf als Weinrot-Verlauf mit Leuchten. Gilt nur im Board, die
+   * übrigen Bereiche behalten die Grauskala oben. Kontraste in tests/akzent.test.ts („Referenz-Board“):
+   * --text-muted auf Karte 7,8:1, --bo-meta auf Karte 6,2:1, Abzeichen-Schrift auch über weißem Bild ab 5,4:1.
+   */
+  --bo-bg: #0b0b0e;
+  --bo-glow: rgba(154, 33, 64, 0.2);
+  /* Karte, Eingabefeld, Segment-Leiste: Weiß mit geringer Deckkraft über --bo-bg */
+  --bo-card: rgba(255, 255, 255, 0.035);
+  --bo-card-hover: rgba(255, 255, 255, 0.05);
+  --bo-line: rgba(255, 255, 255, 0.07);
+  --bo-line-strong: rgba(255, 255, 255, 0.1);
+  --bo-line-hover: rgba(255, 255, 255, 0.16);
+  --bo-field: rgba(255, 255, 255, 0.04);
+  --bo-raised: rgba(255, 255, 255, 0.09);
+  --bo-inset: rgba(0, 0, 0, 0.25);
+  /* Vorschaufläche ohne Bild und Bühne der geöffneten Karte */
+  --bo-preview: #121217;
+  --bo-stage: #111116;
+  --bo-preview-alt: #1a1a22;
+  --bo-video-glow: #3b1d4a;
+  --bo-model-glow: #26263a;
+  /* Gedämpfte Metazeile unter dem Titel einer Karte */
+  --bo-meta: #9595a0;
+  /* Abdeckung unter Abzeichen auf Vorschaubildern, darüber der farbige Schimmer */
+  --bo-badge-base: rgba(10, 10, 12, 0.8);
+  --bo-badge-ok: rgba(127, 216, 168, 0.16);
+  --bo-badge-ok-text: #9ee6bd;
+  --bo-badge-violet: rgba(201, 167, 255, 0.16);
+  --bo-badge-violet-text: #d9c3ff;
+  --bo-badge-blue: rgba(138, 180, 255, 0.16);
+  --bo-badge-blue-text: #b3cdff;
+  /* Hauptknopf: Weinrot-Verlauf mit Leuchten; Schrift --on-accent */
+  --accent-grad-from: #c23659;
+  --accent-grad-to: #8a2152;
+  --accent-grad-glow: 0 8px 24px rgba(194, 54, 89, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --accent-grad-glow-hover: 0 10px 30px rgba(194, 54, 89, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  /* Gewählte Kategorie-Pille: Weinrot-Schimmer mit hellerer Kante */
+  --bo-pill-on: rgba(194, 54, 89, 0.16);
+  --bo-pill-on-line: rgba(240, 138, 160, 0.4);
+  /* Schatten: Karte beim Überfahren, Bühne und Bild der geöffneten Karte */
+  --shadow-lift: 0 14px 34px rgba(0, 0, 0, 0.38);
+  --shadow-stage: 0 30px 80px rgba(0, 0, 0, 0.45);
+  --shadow-shot: 0 20px 60px rgba(0, 0, 0, 0.5);
+  /* Radien im Board: Bedienelement groß 10, Feld 12 (--radius-l), Karte 18, Bühne und Seitenfeld 22 */
+  --radius-ctl: 10px;
+  --radius-tile: 18px;
+  --radius-stage: 22px;
+  /* Kategoriepunkte: Farbe je Kategorie (aus den Teamfarben), Sonstiges neutral */
+  --cat-ui-design: #c6abff;
+  --cat-motion: #f08aa0;
+  --cat-content: #7fdcae;
+  --cat-marketing: #f7d774;
+  --cat-coding: #8fb8ff;
+  --cat-sonstiges: #8d8d98;
+  --dot: 7px;
+  /* Glasring um das Play-Symbol (über --bo-badge-base) */
+  --bo-play: rgba(255, 255, 255, 0.14);
+  /* Schriftgrößen im Board: Abschnitt 17, Link-Titel 18, Titel der Karte 26, Seitentitel 34 (Inter Tight) */
+  --text-17: 17px;
+  --text-18: 18px;
+  --text-26: 26px;
+  --text-34: 34px;
 }

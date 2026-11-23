@@ -286,9 +286,17 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
 }
 
 /** Im Board: was aus der Cloud kam und wann zuletzt abgeglichen wurde. */
-export function CloudNote(): React.JSX.Element | null {
+export function CloudNote({ compact = false }: { compact?: boolean }): React.JSX.Element | null {
   const [st, load] = useCloud()
   if (!st?.configured) return null
+  // Kopf des Referenz-Boards: nur Lampe und Stand des Abgleichs, Klick gleicht ab.
+  if (compact)
+    return (
+      <button type="button" className={st.lastError ? 'bo-sync error' : 'bo-sync'} disabled={st.syncing} onClick={() => void window.bax.cloudSyncNow().then(load)} aria-label={`Handy abgleichen. Zuletzt abgeglichen ${cloudTime(st.lastSync)}${st.lastError ? `. Fehler: ${st.lastError}` : ''}`}>
+        <span className="bo-sync-dot" aria-hidden="true" />
+        {st.syncing ? 'Gleicht ab' : st.lastError ? 'Abgleich gestört' : `Handy abgeglichen ${cloudTime(st.lastSync)}`}
+      </button>
+    )
   return (
     <p className="bo-hint muted cl-note" role="status">
       <span>

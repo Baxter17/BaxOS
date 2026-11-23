@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Box, FileText, Film, Link2, Play } from 'lucide-react'
-import type { Card } from '../../shared/types'
+import { TEAMS, type Card, type Category } from '../../shared/types'
 import { originLabel } from '../../shared/boardShared'
 import { plain, useMedia } from './ui'
 
@@ -132,6 +132,203 @@ export function CardMedia({ card, active }: { card: Card; active: boolean }): Re
   }
   if (src) return <img src={asset(src)} alt="" loading="lazy" decoding="async" draggable={false} />
   return <Placeholder card={card} />
+}
+
+/* ── Referenz-Board 0.29: Vorschau je Art, Metazeile, Kategoriepunkt ─────────────────────────────── */
+
+/** Farbe des Kategoriepunkts. */
+export const CAT_COLOR: Record<Category, string> = {
+  'UI-Design': 'var(--cat-ui-design)',
+  Motion: 'var(--cat-motion)',
+  Content: 'var(--cat-content)',
+  Marketing: 'var(--cat-marketing)',
+  Coding: 'var(--cat-coding)',
+  Sonstiges: 'var(--cat-sonstiges)'
+}
+
+export function CatDot({ category }: { category: Category }): React.JSX.Element {
+  return <span className="bo-dot" style={{ background: CAT_COLOR[category] }} aria-hidden="true" />
+}
+
+const sameDay = (a: Date, b: Date): boolean => a.toDateString() === b.toDateString()
+const DAY = new Intl.DateTimeFormat('de-DE', { day: 'numeric', month: 'short' })
+const WEEKDAY = new Intl.DateTimeFormat('de-DE', { weekday: 'short' })
+const CLOCK = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' })
+
+/** Datum der Metazeile: heute, gestern, Wochentag der letzten Tage, sonst „21. Nov.“. Mit Uhrzeit auf Wunsch. */
+export function dayLabel(iso: string, withTime = false, now = new Date()): string {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  const y = new Date(now)
+  y.setDate(now.getDate() - 1)
+  const days = (now.getTime() - d.getTime()) / 86_400_000
+  const day = sameDay(d, now) ? 'heute' : sameDay(d, y) ? 'gestern' : days < 6 ? WEEKDAY.format(d) : DAY.format(d)
+  return withTime ? `${day} ${CLOCK.format(d)}` : day
+}
+
+/** Für Neues im Eingang: „vor 4 Min.“, „vor 2 Std.“, sonst wie dayLabel. */
+export function agoLabel(iso: string, now = new Date()): string {
+  const min = Math.floor((now.getTime() - new Date(iso).getTime()) / 60_000)
+  if (Number.isNaN(min)) return ''
+  if (min < 1) return 'gerade eben'
+  if (min < 60) return `vor ${min} Min.`
+  if (min < 12 * 60) return `vor ${Math.floor(min / 60)} Std.`
+  return dayLabel(iso, false, now)
+}
+
+/** Woher die Karte kommt, kurz: Handy, Figma, Link-Domain, Team, Aufnahme, Datei. */
+export function sourceLabel(c: Card): string {
+  if (c.source === 'cloud') return 'Handy'
+  if (c.origin) return originLabel(c.origin)
+  if (c.kind === 'url') return hostOf(c.url) || 'Link'
+  if (c.kind === 'video' && /^Bildschirmaufnahme/.test(c.title)) return 'Aufnahme'
+  if (c.source === 'claude') return 'Claude'
+  if (c.source === 'agent' && c.team) return TEAMS.find((t) => t.id === c.team)?.name ?? 'Team'
+  if (c.source === 'generiert') return 'Bilder'
+  if (c.source === 'chat') return 'Chat'
+  if (c.source === 'paste') return c.kind === 'text' ? 'Notiz' : 'Einfügen'
+  return 'Datei'
+}
+
+/** Länge eines Videos aus den Metadaten, einmal je Datei gelesen. */
+const durations = new Map<string, number>()
+export function useDuration(card: Card): number | undefined {
+  const name = card.kind === 'video' ? card.asset : undefined
+  const [d, setD] = useState<number | undefined>(name ? durations.get(name) : undefined)
+  useEffect(() => {
+    if (!name || durations.has(name)) return
+    const v = document.createElement('video')
+    v.preload = 'metadata'
+    v.muted = true
+    v.onloadedmetadata = () => {
+      if (Number.isFinite(v.duration)) {
+        durations.set(name, v.duration)
+        setD(v.duration)
+      }
+      v.removeAttribute('src')
+      v.load()
+    }
+    v.src = asset(name)
+  }, [name])
+  return d
+}
+const clockOf = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+
+/** Kleines Abzeichen auf der Vorschau. */
+function Badge({ tone, at, children }: { tone: 'ok' | 'violet' | 'blue' | 'plain'; at: 'tl' | 'bl' | 'br'; children: React.ReactNode }): React.JSX.Element {
+  return <span className={`bo-badge ${tone} at-${at}`}>{children}</span>
+}
+
+/** Stilisierte Mini-Oberfläche für ein Artifact ohne Vorschaubild. */
+function MiniUi(): React.JSX.Element {
+  return (
+    <span className="bo-mini-ui" aria-hidden="true">
+      <span className="bo-mini-side" />
+      <span className="bo-mini-main">
+        <span className="bo-mini-hero" />
+        <span className="bo-mini-row">
+          <span />
+          <span />
+          <span />
+        </span>
+      </span>
+    </span>
+  )
+}
+
+function Cube({ size = 96 }: { size?: number }): React.JSX.Element {
+  return (
+    <svg className="bo-cube" width={size} height={size} viewBox="0 0 100 100" fill="none" stroke="currentColor" strokeWidth="1.4" aria-hidden="true">
+      <path d="M50 12 86 32v38L50 90 14 70V32z" />
+      <path d="M50 12v40M14 32l36 20 36-20M50 52v38" strokeOpacity=".6" />
+    </svg>
+  )
+}
+
+/**
+ * Vorschau einer Karte im Board (16:11). Bild, Video mit Play-Kreis und Dauer, 3D mit Würfel, Artifact mit
+ * Mini-Oberfläche, Link mit Domain und großem Titel, Text als Auszug. mini = kleine Vorschau ohne Abzeichen.
+ */
+export function CardPreview({ card, active = false, mini = false }: { card: Card; active?: boolean; mini?: boolean }): React.JSX.Element {
+  const duration = useDuration(card)
+  const reduced = useReducedMotion()
+  const src = thumbOf(card)
+  const playing = active && !mini && !reduced && !!card.asset
+  if (card.kind === 'image') return <CardMedia card={card} active={active} />
+  if (card.kind === 'video')
+    return (
+      <span className="bo-pv bo-pv-video">
+        {src && <img src={asset(src)} alt="" loading="lazy" decoding="async" draggable={false} />}
+        {playing && <video className="bo-video" src={asset(card.asset!)} muted loop playsInline autoPlay preload="auto" aria-hidden="true" />}
+        {!playing && (
+          <span className="bo-playring" aria-hidden="true">
+            <Play size={mini ? 14 : 22} strokeWidth={0} fill="currentColor" />
+          </span>
+        )}
+        {!mini && duration !== undefined && (
+          <Badge tone="plain" at="br">
+            <span className="num">{clockOf(duration)}</span>
+          </Badge>
+        )}
+        {!mini && card.watch?.state === 'fertig' && (
+          <Badge tone="ok" at="tl">
+            Teams haben zugeschaut
+          </Badge>
+        )}
+      </span>
+    )
+  if (card.kind === 'model')
+    return (
+      <span className="bo-pv bo-pv-model">
+        {src ? <img src={asset(src)} alt="" loading="lazy" decoding="async" draggable={false} /> : <Cube size={mini ? 36 : 96} />}
+        {!mini && (
+          <Badge tone="violet" at="tl">
+            3D · .{fileExt(card).toLowerCase() || 'glb'}
+          </Badge>
+        )}
+      </span>
+    )
+  if (card.kind === 'artifact')
+    return (
+      <span className="bo-pv bo-pv-artifact">
+        {src ? <img src={asset(src)} alt="" loading="lazy" decoding="async" draggable={false} /> : <MiniUi />}
+        {!mini && (
+          <Badge tone="blue" at="bl">
+            Artifact
+          </Badge>
+        )}
+      </span>
+    )
+  if (card.kind === 'url') {
+    const host = originLabel(card.origin) || hostOf(card.url) || 'Link'
+    if (src)
+      return (
+        <span className="bo-pv">
+          <img src={asset(src)} alt="" loading="lazy" decoding="async" draggable={false} />
+          {!mini && (
+            <Badge tone="plain" at="bl">
+              {host}
+            </Badge>
+          )}
+        </span>
+      )
+    return (
+      <span className="bo-pv bo-pv-link">
+        <span className="bo-link-host">
+          <span className="bo-link-mark" aria-hidden="true">
+            {host.charAt(0).toUpperCase()}
+          </span>
+          {!mini && <span className="bo-link-name">{hostOf(card.url) || host}</span>}
+        </span>
+        {!mini && <span className="bo-link-title">{card.title}</span>}
+      </span>
+    )
+  }
+  return (
+    <span className="bo-pv bo-pv-text">
+      {mini ? <FileText size={18} strokeWidth={1.5} aria-hidden="true" /> : <span className="bo-text-quote">{plain(card.text ?? '').slice(0, 220)}</span>}
+    </span>
+  )
 }
 
 /** Höhe einer Karte im Raster durch ihre Breite, aus dem gespeicherten Seitenverhältnis. */

@@ -86,6 +86,48 @@ describe('Akzent-Tokens', () => {
   })
 })
 
+describe('Referenz-Board (0.29): Tokens und Kontraste', () => {
+  const c = (n: string): RGBA => parse(token(n))
+  const bg = c('bo-bg')
+  const card = over(c('bo-card'), bg)
+  const cardHover = over(c('bo-card-hover'), bg)
+  const field = over(c('bo-field'), bg)
+  const raised = over(c('bo-raised'), field)
+  const white: RGBA = [255, 255, 255, 1]
+
+  it('sind alle angelegt, die bestehenden bleiben', () => {
+    for (const n of ['bo-bg', 'bo-glow', 'bo-card', 'bo-line', 'bo-line-hover', 'bo-meta', 'accent-grad-from', 'accent-grad-to', 'accent-grad-glow', 'radius-tile', 'radius-stage', 'cat-ui-design', 'cat-motion', 'cat-content', 'cat-marketing', 'cat-coding', 'cat-sonstiges', 'font-board', 'font-display']) expect(() => token(n)).not.toThrow()
+    for (const n of ['bg', 'surface', 'accent', 'accent-fill', 'radius-l', 'font']) expect(() => token(n)).not.toThrow()
+  })
+
+  it('Text auf Grund, Karte, Feld und gewähltem Segment hält 4,5:1, auch die gedämpfte Metazeile', () => {
+    for (const base of [bg, card, cardHover, field, raised, c('bo-preview'), c('bo-stage'), c('bo-preview-alt')])
+      for (const fg of ['text', 'text-soft', 'text-muted', 'bo-meta']) expect(ratio(c(fg), base), `${fg}`).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('Weinrot: Schrift auf Schimmer (Zähler, Schnellwahl, Pille) und Hauptknopf halten 4,5:1', () => {
+    for (const base of [bg, card, field]) {
+      expect(ratio(c('accent-text'), over(c('accent-soft'), base))).toBeGreaterThanOrEqual(4.5)
+      expect(ratio(c('accent-text'), base)).toBeGreaterThanOrEqual(4.5)
+      const pill = over(c('bo-pill-on'), base)
+      for (const fg of ['text', 'text-soft']) expect(ratio(c(fg), pill)).toBeGreaterThanOrEqual(4.5)
+    }
+    for (const fill of ['accent-grad-from', 'accent-grad-to']) expect(ratio(c('on-accent'), c(fill))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it('Abzeichen auf Vorschaubildern halten 4,5:1, auch über einem weißen Bild', () => {
+    for (const under of [white, bg]) {
+      const base = over(c('bo-badge-base'), under)
+      expect(ratio(c('text'), base)).toBeGreaterThanOrEqual(4.5)
+      for (const [tint, fg] of [['bo-badge-ok', 'bo-badge-ok-text'], ['bo-badge-violet', 'bo-badge-violet-text'], ['bo-badge-blue', 'bo-badge-blue-text']]) expect(ratio(c(fg), over(c(tint), base)), fg).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('Kategoriepunkte sind als Marke auf der Karte sichtbar (3:1)', () => {
+    for (const n of ['cat-ui-design', 'cat-motion', 'cat-content', 'cat-marketing', 'cat-coding', 'cat-sonstiges']) expect(ratio(c(n), card), n).toBeGreaterThanOrEqual(3)
+  })
+})
+
 describe('Was leuchtet', () => {
   const t = (status: Parameters<typeof isRunning>[0]['status'], extra: object = {}) => ({ status, ...extra })
 
