@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { AgentEvent, BaxApi } from '../shared/types'
 import { uiApi } from './ui'
 import { handoverApi } from './handover'
@@ -99,6 +99,16 @@ const api: BaxApi = {
   updateCard: (id, patch) => ipcRenderer.invoke('board:update', id, patch),
   removeCard: (id) => ipcRenderer.invoke('board:remove', id),
   addFile: (name, data, source, extra) => ipcRenderer.invoke('board:addFile', name, data, source, extra),
+  // Pfad nur aus einer echten Datei (Ziehen, Auswahl); eingefügte Daten ohne Pfad: null.
+  addFileFromDisk: (file, source, extra) => {
+    let path = ''
+    try {
+      path = webUtils.getPathForFile(file)
+    } catch {
+      path = ''
+    }
+    return path ? ipcRenderer.invoke('board:addFilePath', path, file.name, source, extra) : Promise.resolve(null)
+  },
   setPoster: (id, data) => ipcRenderer.invoke('board:setPoster', id, data),
   triageCards: (ids, action, category) => ipcRenderer.invoke('board:triage', ids, action, category),
   blocks: () => ipcRenderer.invoke('blocks:list'),

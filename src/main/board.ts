@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { copyFile, open, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isObject, readJson, writeFileAtomic, writeJson } from './store'
 import { CATEGORIES, type Artifact, type ArtifactKind, type ArtifactView, type Block, type Card, type Category, type TeamId } from '../shared/types'
 import { BLOCK_LABEL, blockDetail, blocksFor, isBlockKind, normalizeBlock } from './blocks'
-import { checkMedia, imageSize, isAnimated, linkOrigin, ratioOf, sniffMedia, type MediaKind } from './media'
+import { checkMedia, imageSize, isAnimated, KNOWN_EXT, linkOrigin, MEDIA_LIMIT_TEXT, MEDIA_MAX, ratioOf, READ_WHOLE_MAX, sniffMedia, type MediaKind } from './media'
 
 /** Was Thomas selbst sammelt, landet zuerst im Eingang. 'cloud' = vom Handy über den Cloud-Eingang. */
 const INBOX_SOURCES = new Set<Card['source']>(['drop', 'paste', 'url', 'cloud'])
@@ -15,6 +16,19 @@ export const isCategory = (v: unknown): v is Category => CATEGORIES.includes(v a
 
 const cleanTags = (tags: unknown): string[] =>
   Array.isArray(tags) ? [...new Set(tags.filter((t): t is string => typeof t === 'string').map((t) => t.trim().toLowerCase()).filter(Boolean))].slice(0, 6) : []
+
+export interface FileOpts {
+  title?: string
+  note?: string
+  category?: Category
+  tags?: string[]
+  team?: TeamId
+  only?: MediaKind
+  poster?: Buffer
+  ratio?: number
+  url?: string
+  origin?: string
+}
 
 interface Store {
   cards: Card[]
@@ -109,22 +123,84 @@ export class Board {
    * Bild, Video oder 3D-Modell. Die Art erkennt BaxOS am Inhalt, eine fremde Endung oder zu große Datei
    * wird abgelehnt (Fehlersatz). Dieselbe Datei ergibt keine zweite Karte.
    */
-  addFile(name: string, data: Buffer, source: Card['source'], opts: { title?: string; note?: string; category?: Category; tags?: string[]; team?: TeamId; only?: MediaKind; poster?: Buffer; ratio?: number; url?: string; origin?: string } = {}): Card | string {
+  addFile(name: string, data: Buffer, source: Card['source'], opts: FileOpts = {}): Card | string {
     const m = checkMedia(name, data)
     if ('error' in m) return m.error
     if (opts.only && m.kind !== opts.only) return `„${name}“ ist kein Bild.`
     const asset = this.putAsset(data, m.ext)
+    return this.fileCard(name, asset, m.kind, data, data.length, source, opts)
+  }
+
+  /**
+   * Wie addFile, aber von einer Datei auf der Platte. Kleine Dateien werden ganz gelesen, große (Videos bis 2 GB)
+   * nur gestreamt: Kopf prüfen, Prüfsumme beim Lesen, dann in den Asset-Ordner verschieben (move) oder kopieren.
+   * So liegt ein großes Video nie ganz im Speicher.
+   */
+  async addFilePath(file: string, name: string, source: Card['source'], opts: FileOpts & { move?: boolean; sha256?: string } = {}): Promise<Card | string> {
+    let size: number
+    try {
+      const st = await stat(file)
+      if (!st.isFile()) return `„${name}“ ist keine Datei.`
+      size = st.size
+    } catch {
+      return `„${name}“ ließ sich nicht lesen.`
+    }
+    const done = async <T>(r: T): Promise<T> => {
+      if (opts.move) await rm(file, { force: true }).catch(() => undefined)
+      return r
+    }
+    if (size <= READ_WHOLE_MAX) return done(this.addFile(name, readFileSync(file), source, opts))
+    const ext = (name.split('.').pop() ?? '').toLowerCase()
+    if (!KNOWN_EXT.has(ext)) return done(`„${name}“ ist keine unterstützte Datei. Angenommen werden ${MEDIA_LIMIT_TEXT}.`)
+    const head = Buffer.alloc(64 * 1024)
+    const fh = await open(file, 'r')
+    let n = 0
+    try {
+      n = (await fh.read(head, 0, head.length, 0)).bytesRead
+    } finally {
+      await fh.close()
+    }
+    const m = sniffMedia(head.subarray(0, n))
+    if (!m || m.kind === 'image') return done(`„${name}“ ließ sich nicht als Video oder 3D-Modell lesen.`)
+    if (opts.only && m.kind !== opts.only) return done(`„${name}“ ist kein Bild.`)
+    if (size > MEDIA_MAX[m.kind]) return done(`„${name}“ ist zu groß. Erlaubt sind ${MEDIA_LIMIT_TEXT}.`)
+    // Prüfsumme: schon beim Herunterladen berechnet (Cloud-Abgleich) oder hier gestreamt.
+    let digest = opts.sha256 && /^[a-f0-9]{64}$/.test(opts.sha256) ? opts.sha256 : ''
+    if (!digest) {
+      const hash = createHash('sha256')
+      for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024 })) hash.update(chunk as Buffer)
+      digest = hash.digest('hex')
+    }
+    const asset = `${digest.slice(0, 16)}.${m.ext}`
+    const target = join(this.assets, asset)
+    if (!existsSync(target)) {
+      const tmp = `${target}.${process.pid}.tmp`
+      try {
+        if (opts.move) await rename(file, tmp).catch(() => copyFile(file, tmp))
+        else await copyFile(file, tmp)
+        await rename(tmp, target)
+      } catch {
+        await rm(tmp, { force: true }).catch(() => undefined)
+        return done(`„${name}“ ließ sich nicht im Board ablegen.`)
+      }
+    }
+    return done(this.fileCard(name, asset, m.kind, null, size, source, opts))
+  }
+
+  /** Karte zu einem abgelegten Asset. data nur für Bilder (Maße, Animation). Dieselbe Datei ergibt keine zweite Karte. */
+  private fileCard(name: string, asset: string, kind: MediaKind, data: Buffer | null, size: number, source: Card['source'], opts: FileOpts): Card {
+    const m = { kind }
     const existing = this.store.cards.find((c) => !c.archived && c.asset === asset)
     if (existing) return existing
     const fallback = m.kind === 'image' ? 'Bild' : m.kind === 'video' ? 'Video' : '3D-Modell'
     const title = opts.title?.trim().slice(0, 120) || name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim().slice(0, 120) || fallback
     const extra: Partial<Card> = {}
-    if (m.kind === 'image') {
+    if (m.kind === 'image' && data) {
       const ratio = ratioOf(imageSize(data))
       if (ratio) extra.ratio = ratio
       if (isAnimated(data)) extra.animated = true
     } else {
-      extra.size = data.length
+      extra.size = size
       const poster = opts.poster ? this.posterAsset(opts.poster) : null
       if (poster) {
         extra.poster = poster.asset
@@ -136,10 +212,10 @@ export class Board {
     return this.add({ kind: m.kind, title, note: (opts.note ?? '').slice(0, 2000), asset, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category, ...(opts.url ? { url: opts.url } : {}), ...(opts.origin ? { origin: opts.origin } : {}), ...extra })
   }
 
-  /** Speichert ein Vorschaubild, wenn es ein echtes Bild bis 25 MB ist. */
+  /** Speichert ein Vorschaubild, wenn es ein echtes Bild bis 50 MB ist. */
   private posterAsset(data: Buffer): { asset: string; ratio?: number } | null {
     const m = sniffMedia(data)
-    if (!m || m.kind !== 'image' || data.length > 25 * 1024 * 1024) return null
+    if (!m || m.kind !== 'image' || data.length > MEDIA_MAX.image) return null
     return { asset: this.putAsset(data, m.ext), ratio: ratioOf(imageSize(data)) }
   }
 
@@ -149,7 +225,7 @@ export class Board {
     if (!c) return 'Karte nicht gefunden.'
     if (c.kind === 'image') return 'Bilder brauchen kein Vorschaubild.'
     const p = this.posterAsset(data)
-    if (!p) return 'Das Vorschaubild muss ein Bild sein (PNG, JPG, WebP oder GIF bis 25 MB).'
+    if (!p) return 'Das Vorschaubild muss ein Bild sein (PNG, JPG, WebP oder GIF bis 50 MB).'
     c.poster = p.asset
     if (p.ratio && (c.kind !== 'video' || !c.ratio)) c.ratio = p.ratio
     this.save()

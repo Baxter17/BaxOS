@@ -705,6 +705,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   removeCard(id: string): Promise<void>
   /** Video, 3D-Modell oder Bild; die Art erkennt BaxOS am Inhalt. Gibt die Karte oder einen Fehlersatz zurück. */
   addFile(name: string, data: ArrayBuffer, source: Card['source'], extra?: { poster?: ArrayBuffer; ratio?: number }): Promise<Card | string>
+  /** Große Datei (Video bis 2 GB) von der Platte, gestreamt. null = die Datei hat keinen Pfad (etwa eingefügt). */
+  addFileFromDisk(file: File, source: Card['source'], extra?: { poster?: ArrayBuffer; ratio?: number }): Promise<Card | string | null>
   /** Eigenes Vorschaubild für Video, 3D-Modell oder Link. */
   setPoster(id: string, data: ArrayBuffer): Promise<Card | string>
   /** Mehrere Karten auf einmal: einordnen, in die Sammlung übernehmen oder verwerfen. */

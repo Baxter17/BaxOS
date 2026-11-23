@@ -1869,8 +1869,20 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     boardChanged()
     return r
   })
+  // Große Dateien (Videos bis 2 GB): der Pfad kommt aus dem Vorabskript (webUtils), gelesen wird gestreamt, nie ganz.
+  ipcMain.handle('board:addFilePath', async (_e, path: unknown, name: unknown, source: unknown, extra: unknown) => {
+    if (typeof path !== 'string' || !path || typeof name !== 'string') return 'Die Datei ließ sich nicht lesen.'
+    const x = extra as { poster?: unknown; ratio?: unknown } | null
+    const r = await board.addFilePath(path, name, source === 'paste' ? 'paste' : 'drop', {
+      poster: x?.poster instanceof ArrayBuffer && x.poster.byteLength <= MEDIA_MAX.image ? Buffer.from(x.poster) : undefined,
+      ratio: typeof x?.ratio === 'number' ? x.ratio : undefined
+    })
+    if (typeof r === 'string') return r
+    boardChanged()
+    return r
+  })
   ipcMain.handle('board:setPoster', (_e, id: unknown, data: unknown) => {
-    if (typeof id !== 'string' || !(data instanceof ArrayBuffer) || data.byteLength > MEDIA_MAX.image) return 'Das Vorschaubild muss ein Bild bis 25 MB sein.'
+    if (typeof id !== 'string' || !(data instanceof ArrayBuffer) || data.byteLength > MEDIA_MAX.image) return 'Das Vorschaubild muss ein Bild bis 50 MB sein.'
     const r = board.setPoster(id, Buffer.from(data))
     if (typeof r !== 'string') boardChanged()
     return r
@@ -1924,7 +1936,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     })
   })
   ipcMain.handle('board:addImage', (_e, name: unknown, data: unknown, source: unknown) => {
-    if (typeof name !== 'string' || !(data instanceof ArrayBuffer) || data.byteLength > 25 * 1024 * 1024) return null
+    if (typeof name !== 'string' || !(data instanceof ArrayBuffer) || data.byteLength > MEDIA_MAX.image) return null
     return added(board.addImage(name, Buffer.from(data), source === 'claude' ? 'claude' : source === 'paste' ? 'paste' : 'drop'), false)
   })
   ipcMain.handle('board:update', (_e, id: unknown, patch: unknown) => {

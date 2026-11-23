@@ -5,7 +5,9 @@ export interface CloudStore {
   head(pathname: string): Promise<{ size: number; contentType?: string } | null>
   list(prefix: string): Promise<{ pathname: string; size: number; uploadedAt?: Date | string }[]>
   del(pathnames: string[]): Promise<void>
-  presignPut(pathname: string, opts: { maxBytes: number; contentType: string }): Promise<{ url: string; headers: Record<string, string> }>
+  presignPut(pathname: string, opts: { maxBytes: number; contentType: string; validMs?: number }): Promise<{ url: string; mpuUrl: string; headers: Record<string, string> }>
+  /** Vorab signierte Lese-Adresse (große Dateien direkt vom Store). */
+  presignGet?(pathname: string, opts: { validMs: number }): Promise<string>
 }
 type Env = Record<string, string | undefined>
 type Route = (request: Request, env?: Env) => Promise<Response>
@@ -18,6 +20,9 @@ export function fileKind(name: unknown, type?: unknown): { kind: 'image' | 'vide
 export function safeName(name: unknown): string
 export function uploadName(name: unknown, contentType: string): string
 export const ORPHAN_MS: number
+export const MULTIPART_FROM: number
+export const PART_SIZE: number
+export const STAMP_FILE: string
 export function cleanBoard(v: unknown): { updatedAt: string; cards: Record<string, unknown>[] } | null
 export const upload: Route
 export const inbox: Route

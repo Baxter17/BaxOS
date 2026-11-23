@@ -40,21 +40,21 @@
       <section id="view-sammeln" class="card" role="tabpanel" aria-labelledby="tab-sammeln" hidden>
         <form id="send-form" class="stack">
           <div class="pick">
-            <label class="btn" for="file-input">Datei oder Kamera</label>
-            <input id="file-input" type="file" accept="image/*,video/*" class="visually-hidden" />
-            <span id="file-name" class="muted ellipsis">Keine Datei gewählt</span>
-            <button id="file-clear" class="btn compact" type="button" hidden>Entfernen</button>
+            <label class="btn" for="file-input">Fotos und Videos</label>
+            <input id="file-input" type="file" accept="image/*,video/*" multiple class="visually-hidden" />
+            <label class="btn" for="camera-input">Kamera</label>
+            <input id="camera-input" type="file" accept="image/*,video/*" capture="environment" class="visually-hidden" />
           </div>
-          <img id="file-preview" class="preview" alt="" hidden />
+          <p id="file-sum" class="muted small" hidden></p>
+          <ul id="file-list" class="files" aria-label="Gewählte Dateien"></ul>
           <label for="link-input">Link</label>
           <input id="link-input" type="url" inputmode="url" autocomplete="off" placeholder="https://…" />
-          <label for="title-input">Titel</label>
+          <label id="title-label" for="title-input">Titel</label>
           <input id="title-input" maxlength="120" autocomplete="off" />
           <label for="cat-input">Kategorie</label>
           <select id="cat-input"></select>
           <label for="note-input">Notiz</label>
           <textarea id="note-input" rows="3" maxlength="2000"></textarea>
-          <progress id="progress" max="100" value="0" hidden></progress>
           <button id="send-btn" class="btn primary" type="submit" disabled>Senden</button>
           <p id="send-msg" class="msg" role="status"></p>
         </form>

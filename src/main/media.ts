@@ -9,11 +9,13 @@ import { fetchImage, safeFetch, sniffImage, type FetchLike, type Resolver } from
 export type MediaKind = 'image' | 'video' | 'model'
 
 /** Größengrenzen je Art. */
-export const MEDIA_MAX: Record<MediaKind, number> = { image: 25 * 1024 * 1024, video: 200 * 1024 * 1024, model: 100 * 1024 * 1024 }
-export const MEDIA_LIMIT_TEXT = 'Bilder bis 25 MB, Videos (MP4, WebM, MOV) bis 200 MB, 3D-Modelle (GLB, glTF) bis 100 MB'
+export const MEDIA_MAX: Record<MediaKind, number> = { image: 50 * 1024 * 1024, video: 2 * 1024 * 1024 * 1024, model: 100 * 1024 * 1024 }
+export const MEDIA_LIMIT_TEXT = 'Bilder bis 50 MB, Videos (MP4, WebM, MOV) bis 2 GB, 3D-Modelle (GLB, glTF) bis 100 MB'
+/** Bis zu dieser Größe liest BaxOS eine Datei ganz ein, darüber nur gestreamt (große Videos). */
+export const READ_WHOLE_MAX = 64 * 1024 * 1024
 
 /** Erlaubte Endungen. Die Endung allein entscheidet nichts, eine fremde Endung wird aber abgelehnt. */
-const KNOWN_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'm4v', 'webm', 'mov', 'glb', 'gltf'])
+export const KNOWN_EXT = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'm4v', 'webm', 'mov', 'glb', 'gltf'])
 
 const ascii = (b: Uint8Array, from: number, to: number): string => String.fromCharCode(...b.slice(from, to))
 

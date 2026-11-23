@@ -1,7 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
 import { Circle, Download, Eye, Square } from 'lucide-react'
 import { TEAMS, type Card } from '../../shared/types'
-import { clock, isVideoLink, isYoutube, YOUTUBE_HINT, type WatchSource, type WatchTarget } from '../../shared/watch'
+import { clock, cutsText, isVideoLink, isYoutube, YOUTUBE_HINT, type WatchSource, type WatchTarget } from '../../shared/watch'
 import { addBoardFile } from './boardMedia'
 import { Dialog, InfoTip, Select, Switch, teamName } from './ui'
 import { startWatchRunner, WATCH_PROGRESS } from './watchSplit'
@@ -68,6 +68,7 @@ export function WatchPanel({ card, video }: { card: Card; video: RefObject<HTMLV
           <h3 className="wa-title">
             Gesehen <span className="muted">· {w.team === 'shared' ? 'alle Teams' : teamName(w.team)}</span>
           </h3>
+          {w.schnitte && <p className="wa-cuts num">{cutsText(w.schnitte, w.schnitte.dauer)}</p>}
           {w.summary && <p>{w.summary}</p>}
           {!!w.scenes?.length && (
             <ol className="wa-scenes">

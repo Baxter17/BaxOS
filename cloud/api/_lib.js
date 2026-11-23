@@ -5,8 +5,16 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 export const CATEGORIES = ['UI-Design', 'Content', 'Marketing', 'Motion', 'Coding', 'Sonstiges']
 
 const MB = 1024 * 1024
-/** Grenzen wie im Board von BaxOS (src/main/media.ts): Bilder 25 MB, Videos 200 MB. */
-export const LIMITS = { image: 25 * MB, video: 200 * MB, thumb: 400 * 1024, board: 4 * MB, entry: 16 * 1024, cards: 3000, entries: 300 }
+/** Grenzen wie im Board von BaxOS (src/main/media.ts): Bilder 50 MB, Videos 2 GB. */
+export const LIMITS = { image: 50 * MB, video: 2048 * MB, thumb: 400 * 1024, board: 4 * MB, entry: 16 * 1024, cards: 3000, entries: 300 }
+
+/**
+ * Ab dieser Größe lädt das Handy in Teilen hoch (Multipart, wie von Vercel ab 100 MB empfohlen): jeder Teil einzeln
+ * wiederholbar, das Handy liest immer nur einen Teil (File.slice). Jeder Teil kostet eine Advanced Operation,
+ * daher 16 MB statt der 8 MB des SDK: ein Video mit 2 GB braucht 128 Teile plus Anlegen und Abschluss.
+ */
+export const MULTIPART_FROM = 100 * MB
+export const PART_SIZE = 16 * MB
 
 const IMAGE_EXT = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif' }
 const VIDEO_EXT = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' }
@@ -15,6 +23,8 @@ const ENTRY_DIR = 'inbox/entries/'
 const FILE_DIR = 'inbox/files/'
 const THUMB_DIR = 'thumbs/'
 const BOARD_FILE = 'board/board.json'
+/** Änderungsmarker: wird bei jedem neuen Eintrag überschrieben, BaxOS fragt nur ihn alle 20 s ab. */
+export const STAMP_FILE = 'inbox/stamp.json'
 const ID = /^[a-z0-9]{6,14}-[a-f0-9]{16}$/
 const HASH = /^[a-f0-9]{32}$/
 
@@ -131,6 +141,44 @@ async function readEntry(s, id) {
   }
 }
 
+/**
+ * Änderungsmarker schreiben. Scheitert das, ist der Eintrag trotzdem gespeichert: BaxOS holt ihn dann mit dem
+ * Vollabgleich (alle 10 Minuten) ab.
+ */
+async function writeStamp(s, id) {
+  try {
+    await s.put(STAMP_FILE, Buffer.from(JSON.stringify({ stamp: `${Date.now().toString(36)}-${id.slice(-8)}`, at: new Date().toISOString() })), 'application/json', true)
+  } catch (err) {
+    console.error('Änderungsmarker:', err instanceof Error ? err.message : String(err))
+  }
+}
+
+/** Fehlender Stempel wird höchstens alle 10 Minuten neu angelegt (falls ein „nicht gefunden“ kurz im Zwischenspeicher liegt). */
+let stampCreated = 0
+
+/**
+ * Stempel lesen: ein get() über den CDN-Zwischenspeicher. Ein Treffer dort kostet keine Blob-Operation, nach dem
+ * Überschreiben ist der neue Stand spätestens nach etwa 60 s da. head() wäre jedes Mal eine Simple Operation
+ * (Hobby: 10.000 im Monat, bei 20 s Abstand nach gut 55 Stunden Laufzeit aufgebraucht), list() eine Advanced
+ * Operation. Fehlt der Stempel noch, wird er einmal angelegt, damit nicht jede Abfrage am Speicher vorbeigeht.
+ */
+async function readStamp(s) {
+  const r = await s.get(STAMP_FILE)
+  if (!r) {
+    if (Date.now() - stampCreated > 10 * 60 * 1000) {
+      stampCreated = Date.now()
+      await writeStamp(s, 'start000')
+    }
+    return ''
+  }
+  try {
+    const v = JSON.parse(Buffer.from(await new Response(r.stream).arrayBuffer()).toString('utf8'))
+    return typeof v?.stamp === 'string' ? v.stamp.slice(0, 40) : ''
+  } catch {
+    return ''
+  }
+}
+
 function validLink(raw) {
   const v = clip(raw, 2000)
   if (!v) return ''
@@ -156,12 +204,15 @@ export async function upload(request, env = process.env) {
   if (!k) return fail(415, 'Nur Bilder (PNG, JPG, WebP, GIF) und Videos (MP4, WebM, MOV).')
   const n = Number(size)
   if (!Number.isFinite(n) || n <= 0) return fail(400, 'Die Datei ist leer.')
-  if (n > k.max) return fail(413, k.kind === 'image' ? 'Bilder höchstens 25 MB.' : 'Videos höchstens 200 MB.')
+  if (n > k.max) return fail(413, k.kind === 'image' ? 'Bilder höchstens 50 MB.' : 'Videos höchstens 2 GB.')
   const file = uploadName(name, k.contentType)
   const pathname = `${FILE_DIR}${randomBytes(16).toString('hex')}/${file}`
   const s = await store()
-  const put = await s.presignPut(pathname, { maxBytes: k.max, contentType: k.contentType })
-  return json(200, { pathname, url: put.url, headers: put.headers, contentType: k.contentType })
+  // Gültigkeit nach Größe: 15 Minuten plus eine Minute je 10 MB (langsames Handynetz), höchstens 3 Stunden.
+  const validMs = Math.min(3 * 60, 15 + Math.ceil(n / (10 * MB))) * 60 * 1000
+  const put = await s.presignPut(pathname, { maxBytes: k.max, contentType: k.contentType, validMs })
+  const multipart = n >= MULTIPART_FROM ? { url: put.mpuUrl, partSize: PART_SIZE } : undefined
+  return json(200, { pathname, url: put.url, headers: put.headers, contentType: k.contentType, ...(multipart ? { multipart } : {}) })
 }
 
 /** GET (Liste), POST (neuer Eintrag), DELETE ?id= (nach dem Import) auf /api/inbox. */
@@ -170,6 +221,7 @@ export async function inbox(request, env = process.env) {
   if (denied) return denied
   const s = await store()
   const url = new URL(request.url)
+  if (request.method === 'GET' && url.searchParams.get('stamp') === '1') return json(200, { stamp: await readStamp(s) })
   if (request.method === 'GET') {
     const blobs = (await s.list(ENTRY_DIR)).sort((a, b) => a.pathname.localeCompare(b.pathname)).slice(0, LIMITS.entries)
     const entries = []
@@ -201,6 +253,7 @@ export async function inbox(request, env = process.env) {
     if (!file && !link) return fail(400, 'Datei oder Link fehlt.')
     const entry = { id: newId(), createdAt: new Date().toISOString(), title: clip(v.title, 120), category: CATEGORIES.includes(v.category) ? v.category : '', note: clip(v.note, 2000), ...(link ? { link } : {}), ...(file ? { file } : {}) }
     await s.put(`${ENTRY_DIR}${entry.id}.json`, Buffer.from(JSON.stringify(entry)), 'application/json', false)
+    await writeStamp(s, entry.id)
     return json(201, { id: entry.id })
   }
   if (request.method === 'DELETE') {
@@ -215,14 +268,26 @@ export async function inbox(request, env = process.env) {
   return fail(405, 'Methode nicht erlaubt.')
 }
 
-/** GET /api/file?id= → die Datei eines Eintrags, gestreamt aus dem privaten Store. */
+/**
+ * GET /api/file?id= → die Datei eines Eintrags, gestreamt aus dem privaten Store.
+ * Mit &direct=1 (große Videos): nur eine vorab signierte Lese-Adresse für eine Stunde, BaxOS lädt direkt vom Store.
+ * Eine Funktion darf auf Vercel Hobby höchstens 300 s laufen, gestreamte Antworten eingeschlossen: 2 GB gingen da
+ * bei langsamer Leitung nicht durch.
+ */
 export async function file(request, env = process.env) {
   const denied = guard(request, env)
   if (denied) return denied
   if (request.method !== 'GET') return fail(405, 'Nur GET.')
   const s = await store()
-  const e = await readEntry(s, new URL(request.url).searchParams.get('id'))
+  const params = new URL(request.url).searchParams
+  const e = await readEntry(s, params.get('id'))
   if (!e?.file?.pathname) return fail(404, 'Nicht gefunden.')
+  if (params.get('direct') === '1' && s.presignGet) {
+    const meta = await s.head(e.file.pathname)
+    if (!meta) return fail(404, 'Nicht gefunden.')
+    const url = await s.presignGet(e.file.pathname, { validMs: 60 * 60 * 1000 })
+    return json(200, { url, size: meta.size, contentType: e.file.contentType || meta.contentType || '' })
+  }
   const r = await s.get(e.file.pathname)
   if (!r) return fail(404, 'Nicht gefunden.')
   return new Response(r.stream, { headers: { 'Content-Type': e.file.contentType || r.contentType || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store', ...(r.size ? { 'Content-Length': String(r.size) } : {}) } })

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { createReadStream, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,7 +8,7 @@ import * as api from '../cloud/api/_lib.js'
 vi.mock('electron', () => ({ app: { on: vi.fn() }, ipcMain: { handle: vi.fn() } }))
 import { memoryStore } from '../cloud/dev/memoryStore.js'
 import { Board } from '../src/main/board'
-import { BOARD_DEBOUNCE_MS, BOARD_GAP_MS, CLOUD_PROJECT, cloudFiles, CloudSync, pickAlias, VercelCloud, vercelReason, type CloudSyncDeps } from '../src/main/cloud'
+import { BOARD_DEBOUNCE_MS, BOARD_GAP_MS, CLOUD_PROJECT, cloudFiles, CloudSync, DIRECT_FROM, nextStampDelay, pickAlias, STAMP_EVERY_MS, STAMP_MAX_MS, VercelCloud, vercelReason, type CloudSyncDeps } from '../src/main/cloud'
 import { disconnect, DISCONNECT_OPEN } from '../src/main/cloudIpc'
 import { safePath } from '../src/main/updater'
 import { qrMatrix } from '../src/shared/qr'
@@ -38,12 +38,17 @@ interface World {
 }
 
 /** Fetch, das die Cloud-Funktionen direkt aufruft, wie Vercel es täte. */
-function cloudFetch(w: Pick<World, 'calls' | 'breakIf'>): CloudSyncDeps['fetch'] {
+function cloudFetch(w: Pick<World, 'calls' | 'breakIf'> & { store?: World['store'] }): CloudSyncDeps['fetch'] {
   return async (url, init = {}) => {
     const u = new URL(url)
     const method = init.method ?? 'GET'
     w.calls.push(`${method} ${u.pathname}${u.search}`)
     if (w.breakIf.fn(method, u.pathname)) throw new Error('offline')
+    // Signierte Lese-Adresse des Stores (große Dateien): ohne Funktion dazwischen, gestreamt.
+    if (u.pathname === '/_blob/get' && w.store) {
+      const g = w.store.acceptGet(u.searchParams.get('token') ?? '')
+      return g ? new Response(g.stream, { headers: { 'content-type': g.contentType, 'content-length': String(g.size) } }) : new Response('', { status: 404 })
+    }
     const route = ROUTES[u.pathname.replace('/api/', '')]
     if (!route) return new Response('nicht gefunden', { status: 404 })
     return route(new Request(u, init), { BAXOS_KEY: KEY })
@@ -74,7 +79,7 @@ async function phoneSends(w: World, name: string, data: Buffer | null, extra: Re
   expect(r.status).toBe(201)
 }
 
-const cloudKeys = (w: World): string[] => [...w.store.blobs.keys()].filter((k) => k.startsWith('inbox/'))
+const cloudKeys = (w: World): string[] => [...w.store.blobs.keys()].filter((k) => k.startsWith('inbox/') && k !== api.STAMP_FILE)
 
 afterEach(() => {
   vi.useRealTimers()
@@ -214,6 +219,115 @@ describe('Import in den Eingang', () => {
     await Promise.all([w.sync.sync(), w.sync.sync()])
     expect(w.calls.filter((c) => c === 'GET /api/inbox')).toHaveLength(1)
   })
+})
+
+describe('Automatischer Abgleich über den Änderungsmarker', () => {
+  it('gleicht nur bei geändertem Marker ab, sonst nur eine kleine Abfrage', async () => {
+    const w = world()
+    await phoneSends(w, 'a.png', PNG(20), { category: 'Motion' })
+    expect(await w.sync.checkStamp()).toBe('changed')
+    expect(w.board.cards()).toHaveLength(1)
+    expect(w.sync.status().arrived?.count).toBe(1)
+    expect(w.sync.status().newInInbox).toBe(1)
+    w.calls.length = 0
+    expect(await w.sync.checkStamp()).toBe('same')
+    expect(w.calls).toEqual(['GET /api/inbox?stamp=1'])
+    await phoneSends(w, 'b.png', PNG(21))
+    await phoneSends(w, 'c.png', PNG(22))
+    expect(await w.sync.checkStamp()).toBe('changed')
+    expect(w.board.cards()).toHaveLength(3)
+    expect(w.sync.status().arrived?.count).toBe(2)
+    expect(cloudKeys(w)).toEqual([])
+  })
+
+  it('ältere Cloud ohne Marker: einmal merken, Hinweis zum Neu-Ausrollen, danach keine Abfrage mehr', async () => {
+    const w = world()
+    const calls: string[] = []
+    const old = new CloudSync({ dir: join(w.root, 'alt'), fetch: async (url) => (calls.push(url), new Response(JSON.stringify({ entries: [] }), { headers: { 'content-type': 'application/json' } })), board: w.board, key: () => KEY })
+    old.saveConfig({ url: URL_ })
+    expect(await old.checkStamp()).toBe('old')
+    expect(old.status().outdated).toBe(true)
+    expect(await old.checkStamp()).toBe('old')
+    expect(calls).toHaveLength(1)
+    old.saveConfig({ deployedAt: new Date().toISOString() })
+    expect(old.status().outdated).toBeUndefined()
+  })
+
+  it('Netzfehler: Abstand verdoppelt sich bis 2 Minuten, danach wieder 20 s', async () => {
+    const w = world()
+    w.breakIf.fn = () => true
+    expect(await w.sync.checkStamp()).toBe('error')
+    let wait = STAMP_EVERY_MS
+    const seen: number[] = []
+    for (let i = 0; i < 5; i++) seen.push((wait = nextStampDelay(wait, 'error')))
+    expect(seen).toEqual([40_000, 80_000, 120_000, STAMP_MAX_MS, STAMP_MAX_MS])
+    expect(nextStampDelay(wait, 'same')).toBe(STAMP_EVERY_MS)
+    expect(nextStampDelay(wait, 'changed')).toBe(STAMP_EVERY_MS)
+  })
+
+  it('falscher Schlüssel beim Marker: Fehler im Status', async () => {
+    const w = world('F'.repeat(43))
+    expect(await w.sync.checkStamp()).toBe('error')
+    expect(w.sync.status().lastError).toContain('Schlüssel passt nicht')
+  })
+
+  it('ohne Einrichtung: kein Netz', async () => {
+    const w = world(null)
+    expect(await w.sync.checkStamp()).toBe('off')
+    expect(w.calls).toEqual([])
+  })
+})
+
+describe('Große Videos', () => {
+  it('300 MB: Multipart vom Handy, BaxOS lädt direkt vom Store gestreamt auf die Platte, nie ganz im Speicher', async () => {
+    const w = world()
+    const size = 300 * 1024 * 1024
+    const auth = { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' }
+    const slot = (await (await api.upload(new Request(`${URL_}/api/upload`, { method: 'POST', headers: auth, body: JSON.stringify({ name: 'gross.mp4', size }) }), { BAXOS_KEY: KEY })).json()) as { pathname: string; multipart: { url: string; partSize: number } }
+    expect(slot.multipart).toBeTruthy()
+    const token = new URL(slot.multipart.url).searchParams.get('token')!
+    const { key, uploadId } = w.store.acceptMpu(token, { 'x-mpu-action': 'create' }, Buffer.alloc(0)).body as { key: string; uploadId: string }
+    const ids = { 'x-mpu-upload-id': uploadId, 'x-mpu-key': encodeURIComponent(key) }
+    const hash = createHash('sha256')
+    const parts: { etag: string; partNumber: number }[] = []
+    for (let at = 0, n = 1; at < size; at += slot.multipart.partSize, n++) {
+      const part = Buffer.alloc(Math.min(slot.multipart.partSize, size - at), n)
+      if (at === 0) Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42')]).copy(part)
+      hash.update(part)
+      const r = w.store.acceptMpu(token, { ...ids, 'x-mpu-action': 'upload', 'x-mpu-part-number': String(n) }, part)
+      parts.push({ etag: (r.body as { etag: string }).etag, partNumber: n })
+    }
+    expect(w.store.acceptMpu(token, { ...ids, 'x-mpu-action': 'complete' }, Buffer.from(JSON.stringify(parts))).status).toBe(200)
+    const sha = hash.digest('hex')
+    const r = await api.inbox(new Request(`${URL_}/api/inbox`, { method: 'POST', headers: auth, body: JSON.stringify({ title: 'Großes Video', category: 'Motion', file: { pathname: slot.pathname, name: 'gross.mp4' } }) }), { BAXOS_KEY: KEY })
+    expect(r.status).toBe(201)
+    expect(size).toBeGreaterThan(DIRECT_FROM)
+
+    const whole = vi.spyOn(w.board, 'addFile')
+    const before = process.memoryUsage().arrayBuffers
+    let peak = before
+    const probe = setInterval(() => (peak = Math.max(peak, process.memoryUsage().arrayBuffers)), 5)
+    expect(await w.sync.checkStamp()).toBe('changed')
+    clearInterval(probe)
+    peak = Math.max(peak, process.memoryUsage().arrayBuffers)
+
+    const card = w.board.cards()[0]
+    expect(card).toMatchObject({ kind: 'video', title: 'Großes Video', category: 'Motion', source: 'cloud', inbox: true, size })
+    expect(whole).not.toHaveBeenCalled()
+    expect(w.calls.some((c) => c.includes('/api/file?') && c.includes('direct=1'))).toBe(true)
+    expect(w.calls.some((c) => c.startsWith('GET /_blob/get'))).toBe(true)
+    const asset = join(w.board.assets, card.asset!)
+    expect(statSync(asset).size).toBe(size)
+    expect(card.asset).toBe(`${sha.slice(0, 16)}.mp4`)
+    const check = createHash('sha256')
+    for await (const c of createReadStream(asset)) check.update(c as Buffer)
+    expect(check.digest('hex')).toBe(sha)
+    // Kein halbes Video im Temp-Ordner, kein Video ganz im Speicher (Puffer wachsen um weit weniger als 300 MB).
+    expect(readdirSync(join(w.root, 'cloud', 'tmp'))).toEqual([])
+    expect(peak - before).toBeLessThan(100 * 1024 * 1024)
+    expect(cloudKeys(w)).toEqual([])
+    rmSync(w.root, { recursive: true, force: true })
+  }, 60_000)
 })
 
 describe('Trennen', () => {

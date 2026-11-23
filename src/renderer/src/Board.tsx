@@ -47,7 +47,7 @@ const VIEW_LABEL: Record<View, string> = { sammlung: 'Sammlung', eingang: 'Einga
 /** Wo die zuletzt geöffnete Karte im Raster lag: Ausgangspunkt der Öffnen-Bewegung. */
 let openOrigin: DOMRect | null = null
 
-export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number }; onOpenTeam?: (team: TeamId, chatId?: string) => void }): React.JSX.Element {
+export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at: number }; /** Zeitpunkt: Eingang zeigen (Meldung „neu vom Handy“) */ inboxAt?: number; onOpenTeam?: (team: TeamId, chatId?: string) => void }): React.JSX.Element {
   const [all, setAll] = useState<Card[] | null>(null)
   const [blocks, setBlocks] = useState<Block[]>([])
   const [view, setView] = useState<View>('sammlung')
@@ -99,6 +99,12 @@ export function Board({ focus, onOpenTeam }: { focus?: { id: string; at: number 
   useEffect(() => {
     if (focus) open(focus.id)
   }, [focus, open])
+  useEffect(() => {
+    // Nur ein frischer Sprung (nicht ein alter Wert beim erneuten Öffnen des Boards).
+    if (!inboxAt || Date.now() - inboxAt > 5000) return
+    setActive(null)
+    setView('eingang')
+  }, [inboxAt])
   // Sprung aus dem Master („Entwurf ansehen“): Canvas zeigen und das Element wählen.
   useEffect(
     () =>

@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 vi.mock('electron', () => ({ ipcMain: { handle: vi.fn(), on: vi.fn() }, session: { defaultSession: { setDisplayMediaRequestHandler: vi.fn() } }, desktopCapturer: { getSources: vi.fn() } }))
 
-import { audioChunks, blockDraft, clock, frameDiff, isSilent, isVideoLink, isYoutube, materialSafe, parseWatchResult, WATCH_MATERIAL_HINT, YOUTUBE_HINT, pickFrames, probeTimes, sceneSpans, stripScenes, stripTimes, thin, WATCH, watchNote, watchPrompt, ytdlpArgs, type WatchFrames, type WatchResult, type WatchUpload } from '../src/shared/watch'
+import { audioChunks, blockDraft, cleanCuts, colorDiff, clock, cutsLine, cutsText, cutTimes, detectCuts, frameDiff, NO_TRANSCRIPT_SETUP, transcriptMissing, isSilent, isVideoLink, isYoutube, materialSafe, parseWatchResult, WATCH_MATERIAL_HINT, YOUTUBE_HINT, pickFrames, probeTimes, sceneSpans, stripScenes, stripTimes, thin, WATCH, watchNote, watchPrompt, ytdlpArgs, type WatchFrames, type WatchResult, type WatchUpload } from '../src/shared/watch'
 import { ipcMain, session } from 'electron'
 import { armScreenCapture, screenArmed } from '../src/main/voice'
 import { checkUpload, registerWatch, readsWatchingNote, skillTarget, Watcher, watchAssetFile, watchRunOptions } from '../src/main/watch'
@@ -105,6 +105,108 @@ const RESULT = {
   regeln: ['Text kommt 120 ms nach dem Bild', 'ease-out, 300 ms', 'Rechteck bremst in den letzten 30 % ab', 'Text kommt 120 ms nach dem Bild'],
   schritte: []
 }
+
+describe('Schnitte zählen', () => {
+  /** Proben alle step s; an den Schnittzeiten springt das Bild, sonst nur kleine Änderungen (Bewegung, Rauschen). */
+  const probesWith = (duration: number, cuts: number[], noise = 0.01, step = 0.2): { t: number; diff: number }[] =>
+    cutTimes(duration).map((t, i) => ({ t, diff: i === 0 ? 0 : cuts.some((c) => c > t - step && c <= t + 1e-9) ? 0.4 : noise * (1 + (i % 3)) }))
+
+  it('tastet alle 0,2 s ab, lange Videos gröber, nie mehr als maxCutProbes Proben', () => {
+    expect(cutTimes(26)).toHaveLength(130)
+    expect(cutTimes(26)[1]).toBe(0.2)
+    const long = cutTimes(1200)
+    expect(long.length).toBeLessThanOrEqual(WATCH.maxCutProbes)
+    expect(long[1]).toBeCloseTo(0.8, 5)
+    expect(cutTimes(NaN)).toEqual([])
+  })
+
+  it('zählt harte Schnitte, nicht Bewegung oder Überblendung', () => {
+    const cuts = [1.9, 3.7, 5.5, 7.4, 9.3, 11.1, 13, 14.9, 16.7, 18.6, 20.4, 22.3, 24.1, 25.6]
+    const c = detectCuts(probesWith(26, cuts), 26)
+    expect(c.anzahl).toBe(14)
+    expect(c.zeiten).toHaveLength(14)
+    expect(c.zeiten[0]).toBe(2)
+    expect(c.mittlererAbstand).toBeCloseTo(26 / 14, 2)
+    expect(c.abtastung).toBe(0.2)
+    expect(cutsText(c, 26)).toBe('14 Schnitte in 26 s, im Schnitt alle 1,9 s')
+    // Schnelle Bewegung: viele mittlere Änderungen hintereinander sind kein Schnitt.
+    const motion = cutTimes(10).map((t, i) => ({ t, diff: i ? 0.12 + (i % 2) * 0.01 : 0 }))
+    expect(detectCuts(motion, 10).anzahl).toBe(0)
+    // Überblendung über eine Sekunde: ansteigend und abfallend, kein einzelner Sprung.
+    const fade = cutTimes(10).map((t, i) => ({ t, diff: i >= 20 && i <= 25 ? [0.05, 0.08, 0.1, 0.1, 0.08, 0.05][i - 20] : 0.005 }))
+    expect(detectCuts(fade, 10).anzahl).toBe(0)
+    // Ein klarer Sprung mitten in Bewegung zählt trotzdem.
+    const both = motion.map((p, i) => (i === 25 ? { ...p, diff: 0.5 } : p))
+    expect(detectCuts(both, 10).anzahl).toBe(1)
+    expect(cutsText(detectCuts(probesWith(8, []), 8), 8)).toBe('Keine Schnitte in 8 s (eine durchgehende Einstellung)')
+    expect(cutsText({ anzahl: 1, mittlererAbstand: 12 }, 12.4)).toBe('Ein Schnitt in 12 s, im Schnitt alle 12 s')
+  })
+
+  it('begrenzt die gespeicherten Zeiten, die Anzahl bleibt vollständig', () => {
+    const many = cutTimes(1200).map((t, i) => ({ t, diff: i % 2 ? 0.5 : 0.001 }))
+    const c = detectCuts(many, 1200)
+    expect(c.anzahl).toBeGreaterThan(WATCH.maxCutTimes)
+    expect(c.zeiten).toHaveLength(WATCH.maxCutTimes)
+  })
+
+  it('Farbdifferenz sieht Schnitte zwischen gleich hellen Farben', () => {
+    const px = (r: number, g: number, b: number): Uint8ClampedArray => new Uint8ClampedArray([r, g, b, 255, r, g, b, 255])
+    const weinrot = px(0x9a, 0x21, 0x40)
+    const blau = px(0x1a, 0x6b, 0x8a)
+    expect(frameDiff(weinrot, blau)).toBeLessThan(WATCH.cutDiff)
+    expect(colorDiff(weinrot, blau)).toBeGreaterThan(WATCH.cutStrong)
+    expect(colorDiff(weinrot, weinrot)).toBe(0)
+  })
+
+  it('prüft schnitte aus dem Renderer', () => {
+    expect(cleanCuts({ anzahl: 2, zeiten: [1, 2, -1, 'x'], mittlererAbstand: 5 }, 10)).toEqual({ anzahl: 2, zeiten: [1, 2], mittlererAbstand: 5, abtastung: 0.2 })
+    expect(cleanCuts({ anzahl: 1.5, zeiten: [], mittlererAbstand: 1 }, 10)).toBeNull()
+    expect(cleanCuts({ anzahl: 1, zeiten: 'x', mittlererAbstand: 1 }, 10)).toBeNull()
+    expect(cleanCuts(null, 10)).toBeNull()
+    const jpg = new Uint8Array([0xff, 0xd8, 0xff]).buffer
+    const up = { duration: 2, width: 2, height: 2, frames: [{ t: 0, reason: 'szene', data: jpg }], strips: [], transcript: '' }
+    expect(checkUpload({ ...up, schnitte: { anzahl: 1, zeiten: [1], mittlererAbstand: 2, abtastung: 0.2 } })).toBe('')
+    expect(checkUpload({ ...up, schnitte: { anzahl: 'viele' } })).toMatch(/Schnitt/)
+  })
+
+  it('Auftrag, Seh-Notiz und fehlende Abschrift nennen die Zahlen klar', () => {
+    const f: WatchFrames = { version: 1, card: 'abcd', duration: 26, width: 10, height: 10, frames: [{ file: 'bild-01.jpg', t: 0, reason: 'szene' }], strips: [], transcript: '', transcriptNote: NO_TRANSCRIPT_SETUP, schnitte: { anzahl: 14, zeiten: [2, 3.8], mittlererAbstand: 1.86, abtastung: 0.2 }, createdAt: '' }
+    expect(cutsLine(f)).toBe('Schnitte: 14 Schnitte in 26 s, im Schnitt alle 1,9 s (abgetastet alle 0,2 s). Bei 2, 3.8 s.')
+    const prompt = watchPrompt('Clip', f, '/w')
+    expect(prompt).toContain('14 Schnitte in 26 s, im Schnitt alle 1,9 s')
+    expect(prompt).toContain('Keine Abschrift: In Einstellungen → Allgemein → Diktat einen Weg einrichten.')
+    expect(prompt).not.toContain('Keine Abschrift. Keine Abschrift')
+    const note = watchNote({ cardId: 'abcd', title: 'Clip', team: 'design', result: { zusammenfassung: 'x', szenen: [], regeln: [], schritte: [] }, frames: f, dir: '/w', web: false, day: '2026-11-24' })
+    expect(note).toContain('Schnitte: 14 Schnitte in 26 s')
+    expect(note).toContain(NO_TRANSCRIPT_SETUP)
+    // Ältere Zerlegung ohne Zählung: keine Zeile; mit Abschrift kein Hinweis.
+    expect(cutsLine({ duration: 3 })).toBe('')
+    expect(transcriptMissing({ transcript: '[0:00] Hallo' })).toBe('')
+    expect(transcriptMissing({ transcript: '', transcriptNote: 'Das Video hat keinen Ton.' })).toBe('Keine Abschrift. Das Video hat keinen Ton.')
+  })
+
+  it('Main: schnitte landen in frames.json, im Abschnitt „Gesehen“ und in video_ansehen', async () => {
+    const root = tmp('cuts')
+    const board = new Board(root)
+    const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypisom'), Buffer.alloc(36)])
+    const card = board.addFile('schnitt.mp4', mp4, 'drop', { category: 'Motion' })
+    if (typeof card === 'string') throw new Error(card)
+    const vault = new Vault(join(root, 'vault'))
+    const w = new Watcher({ root, board, vault, library: new Library(join(root, 'l.json')), window: () => ({ webContents: { send: () => {} } }) as never, runStep: async () => ({ text: JSON.stringify(RESULT), tokens: 0 }), model: () => 'sonnet', boardChanged: () => {}, vaultChanged: () => {}, libraryChanged: () => {}, fetch: async () => new Response('') })
+    expect(w.start(card.id, 'design')).toBe('')
+    const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer
+    const schnitte = { anzahl: 14, zeiten: [2, 3.8], mittlererAbstand: 1.86, abtastung: 0.2 }
+    expect(w.save(card.id, { duration: 26, width: 4, height: 4, frames: [{ t: 0, reason: 'szene', data: jpg }], strips: [], transcript: '', transcriptNote: NO_TRANSCRIPT_SETUP, schnitte })).toBe('')
+    const fj = JSON.parse(readFileSync(join(board.assets, 'watch', card.id, 'frames.json'), 'utf8')) as WatchFrames
+    expect(fj.schnitte).toEqual(schnitte)
+    await vi.waitFor(() => expect(board.card(card.id)!.watch!.state).toBe('fertig'))
+    expect(board.card(card.id)!.watch!.schnitte).toEqual({ anzahl: 14, mittlererAbstand: 1.86, dauer: 26 })
+    const t = w.tool({ karte: card.id }, 'design')
+    expect(t).toContain('14 Schnitte in 26 s, im Schnitt alle 1,9 s')
+    expect(t).toContain(NO_TRANSCRIPT_SETUP)
+    expect(vault.read(board.card(card.id)!.watch!.noteId!)!.body).toContain('14 Schnitte in 26 s')
+  })
+})
 
 describe('Auswerten: JSON-Prüfung', () => {
   it('nimmt gültige Szenen, sortiert, flacht Objekte ab und entfernt Doppeltes', () => {
@@ -215,7 +317,7 @@ describe('Links: yt-dlp', () => {
 
   it('Argumente: ohne Konfiguration, ohne Playlist, Grenzen, ein Format, URL nach --', () => {
     const a = ytdlpArgs('https://youtu.be/x', '/tmp/v/video.%(ext)s')
-    expect(a.slice(0, 13)).toEqual(['--ignore-config', '--no-plugin-dirs', '--use-extractors', 'youtube,instagram,tiktok', '--no-playlist', '--max-filesize', '200M', '--match-filter', 'duration<?1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part'])
+    expect(a.slice(0, 13)).toEqual(['--ignore-config', '--no-plugin-dirs', '--use-extractors', 'youtube,instagram,tiktok', '--no-playlist', '--max-filesize', '2048M', '--match-filter', 'duration<?1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part'])
     expect(a.slice(-2)).toEqual(['--', 'https://youtu.be/x'])
     expect(a).not.toContain('--merge-output-format')
   })
@@ -247,7 +349,7 @@ describe('Links: yt-dlp', () => {
   })
 
   it('meldet Fehler ehrlich mit Ausweg', async () => {
-    expect(ytdlpError('ERROR: File is larger than max-filesize')).toMatch(/200 MB.*Ausweg/)
+    expect(ytdlpError('ERROR: File is larger than max-filesize')).toMatch(/2 GB.*Ausweg/)
     expect(ytdlpError('Sign in to confirm you’re not a bot')).toMatch(/Anmeldung/)
     expect(ytdlpError('', true)).toMatch(/zu lange/)
     expect(ytdlpError('ERROR: [generic] fehlt: Unable to download webpage: HTTP Error 404: File not found')).toMatch(/kein Video gefunden/)
@@ -474,7 +576,7 @@ describe('Nachbesserungen nach der Kritik', () => {
   it('Asset-Protokoll: CORS nur für das eigene Fenster', async () => {
     expect(ownOrigin(undefined)).toBe('file://')
     expect(ownOrigin('http://localhost:5173/index.html')).toBe('http://localhost:5173')
-    expect(assetCors('file://', 'file://')).toEqual({ 'Access-Control-Allow-Origin': 'file://', Vary: 'Origin' })
+    expect(assetCors('file://', 'file://')).toEqual({ 'Access-Control-Allow-Origin': 'file://', 'Access-Control-Expose-Headers': 'Content-Range', Vary: 'Origin' })
     expect(assetCors('null', 'file://')).toEqual({})
     expect(assetCors('bax-frame://x', 'file://')).toEqual({})
     expect(assetCors(null, 'file://')).toEqual({})

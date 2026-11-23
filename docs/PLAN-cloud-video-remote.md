@@ -22,7 +22,7 @@ Querschnitt für alle drei Teile:
     - **Sammeln:** Datei wählen oder Kamera, Link einfügen, Titel, Kategorie (die sechs Board-Kategorien), Notiz. Unter Android als Teilen-Ziel („Teilen → BaxOS“ über `share_target`). Unter iOS gibt es kein Teilen-Ziel für Web-Apps, daher Seite zum Home-Bildschirm und Einfügen. Optional ein Kurzbefehl, nicht in Runde 1.
     - **Board ansehen:** Raster mit Vorschaubildern, Filter nach Kategorie, Detail mit Titel, Notiz und Tags. Nur lesen.
   - `api/inbox.ts`:
-    - `POST /api/inbox/upload`: Client-Upload über `@vercel/blob/client` (`handleUpload`), damit große Videos nicht durch die Funktion müssen. Grenzen 25 MB Bild, 300 MB Video.
+    - `POST /api/inbox/upload`: Client-Upload über `@vercel/blob/client` (`handleUpload`), damit große Videos nicht durch die Funktion müssen. Grenzen 50 MB Bild, 2 GB Video (ab 100 MB Multipart in 16-MB-Teilen über dieselbe signierte Adresse). Änderungsmarker `inbox/stamp.json`: BaxOS fragt ihn alle 20 s ab (`GET /api/inbox?stamp=1`, ein `get()` über den CDN-Zwischenspeicher), voll abgeglichen wird nur bei Änderung und alle 10 Minuten. Große Dateien holt BaxOS über `GET /api/file?id=&direct=1` (signierte Lese-Adresse) direkt vom Store.
     - `POST /api/inbox`: Eintrag (Datei-URL oder Link, Titel, Kategorie, Notiz) als JSON-Blob `inbox/<zeit>-<rand>.json`.
     - `GET /api/inbox`: Liste für den PC.
     - `DELETE /api/inbox?id=`: Der PC löscht nach dem Import Eintrag und Datei.

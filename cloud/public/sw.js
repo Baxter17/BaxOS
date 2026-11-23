@@ -1,6 +1,6 @@
 // Service Worker: hält die Seite offline bereit und nimmt „Teilen → BaxOS“ (Android) entgegen.
 // Schnittstellen (/api/) gehen nie in den Speicher.
-const VERSION = 'baxos-cloud-1'
+const VERSION = 'baxos-cloud-2'
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png']
 const SHARE_CACHE = 'baxos-share'
 
@@ -22,15 +22,22 @@ self.addEventListener('activate', (e) => {
   )
 })
 
-/** Geteiltes zwischenlegen, die Seite holt es mit ?geteilt=1 ab und zeigt es im Formular. */
+/**
+ * Geteiltes zwischenlegen, die Seite holt es mit ?geteilt=1 ab. Mehrere Dateien (Android teilt bis zu 30 auf einmal)
+ * liegen einzeln unter /geteilt/datei/<n>: die Seite lädt jede direkt von dort hoch und gibt sie danach frei.
+ */
+const MAX_FILES = 30
 async function takeShare(request) {
   const form = await request.formData()
+  // Alte, nie abgeholte Teilungen verwerfen, damit nichts doppelt Platz belegt.
+  await caches.delete(SHARE_CACHE)
   const cache = await caches.open(SHARE_CACHE)
-  const meta = { title: String(form.get('title') ?? ''), text: String(form.get('text') ?? ''), url: String(form.get('url') ?? '') }
+  const files = form.getAll('file').filter((f) => f && typeof f === 'object' && f.size > 0).slice(0, MAX_FILES)
+  for (const [i, f] of files.entries()) {
+    await cache.put(`/geteilt/datei/${i}`, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'geteilt'), 'x-size': String(f.size) } }))
+  }
+  const meta = { title: String(form.get('title') ?? ''), text: String(form.get('text') ?? ''), url: String(form.get('url') ?? ''), files: files.length }
   await cache.put('/geteilt/meta', new Response(JSON.stringify(meta), { headers: { 'Content-Type': 'application/json' } }))
-  const f = form.get('file')
-  if (f && typeof f === 'object' && f.size > 0) await cache.put('/geteilt/datei', new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'geteilt') } }))
-  else await cache.delete('/geteilt/datei')
   return Response.redirect('/?geteilt=1', 303)
 }
 

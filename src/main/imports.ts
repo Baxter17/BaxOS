@@ -7,7 +7,8 @@ import { isIP } from 'node:net'
  * Adressen im eigenen Netz, keine Weiterleitungen, nur echte Bilder, Größe und Zeit begrenzt.
  */
 
-export const IMPORT_MAX_BYTES = 25 * 1024 * 1024
+/** Wie MEDIA_MAX.image in media.ts: Bilder bis 50 MB. */
+export const IMPORT_MAX_BYTES = 50 * 1024 * 1024
 export const IMPORT_TIMEOUT_MS = 30_000
 export const IMPORT_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }
 
@@ -185,10 +186,10 @@ export async function safeFetch(raw: string, o: { maxBytes: number; timeoutMs: n
   }
 }
 
-/** Lädt ein Bild für image_import: nur PNG, JPEG, WebP, GIF bis 25 MB, Format am Inhalt geprüft. */
+/** Lädt ein Bild für image_import: nur PNG, JPEG, WebP, GIF bis 50 MB, Format am Inhalt geprüft. */
 export async function fetchImage(raw: string, fetchFn?: FetchLike, resolve?: Resolver, timeoutMs = IMPORT_TIMEOUT_MS): Promise<{ data: Buffer; ext: string }> {
   try {
-    const { data, type } = await safeFetch(raw, { maxBytes: IMPORT_MAX_BYTES, timeoutMs, accept: 'image/png,image/jpeg,image/webp,image/gif', fetchFn, resolve, tooBig: 'Das Bild ist größer als 25 MB.', slow: 'Das Laden hat länger als 30 Sekunden gedauert.' })
+    const { data, type } = await safeFetch(raw, { maxBytes: IMPORT_MAX_BYTES, timeoutMs, accept: 'image/png,image/jpeg,image/webp,image/gif', fetchFn, resolve, tooBig: 'Das Bild ist größer als 50 MB.', slow: 'Das Laden hat länger als 30 Sekunden gedauert.' })
     if (!IMPORT_TYPES[type]) throw new Error(`Kein unterstütztes Bild (${type || 'ohne Typ'}). Erlaubt sind PNG, JPEG, WebP und GIF.`)
     const real = sniffImage(data)
     if (!real) throw new Error('Die Datei ist kein lesbares Bild.')

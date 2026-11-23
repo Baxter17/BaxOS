@@ -50,7 +50,7 @@ describe('Dateityp am Inhalt', () => {
     expect(checkMedia('figur.glb', Buffer.from('kein modell'))).toHaveProperty('error')
     expect(checkMedia('virus.exe', png(1, 1))).toHaveProperty('error')
     expect(checkMedia('leer.png', Buffer.alloc(0))).toHaveProperty('error')
-    const big = Buffer.alloc(26 * 1024 * 1024)
+    const big = Buffer.alloc(51 * 1024 * 1024)
     png(1, 1).copy(big)
     expect(checkMedia('riesig.png', big)).toHaveProperty('error')
   })

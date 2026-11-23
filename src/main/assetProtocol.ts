@@ -54,7 +54,7 @@ export function parseRange(header: string | null | undefined, size: number): { s
  */
 export function assetCors(origin: string | null | undefined, own: string): Record<string, string> {
   if (!origin || !own || origin === 'null' || origin !== own) return {}
-  return { 'Access-Control-Allow-Origin': origin, Vary: 'Origin' }
+  return { 'Access-Control-Allow-Origin': origin, 'Access-Control-Expose-Headers': 'Content-Range', Vary: 'Origin' }
 }
 
 /** Herkunft der eigenen Oberfläche, wie Chromium sie im Origin-Kopf schickt. */

@@ -1,4 +1,4 @@
-import { audioChunks, clock, frameDiff, isSilent, pickFrames, probeTimes, sceneSpans, stripScenes, stripTimes, usableDuration, WATCH, type WatchUpload } from '../../shared/watch'
+import { audioChunks, clock, colorDiff, cutTimes, detectCuts, frameDiff, isSilent, NO_TRANSCRIPT_SETUP, pickFrames, probeTimes, sceneSpans, stripScenes, stripTimes, usableDuration, WATCH, type WatchCuts, type WatchUpload } from '../../shared/watch'
 import { encodeWav } from './dictation'
 
 /*
@@ -55,6 +55,21 @@ async function realDuration(v: HTMLVideoElement): Promise<number> {
   return Number.isFinite(d) && d > 0 ? d : v.currentTime
 }
 
+/** Höchstens so große Videos bekommen eine Abschrift (decodeAudioData braucht die ganze Datei). */
+export const AUDIO_MAX_BYTES = 400 * 1024 * 1024
+
+/** Größe des Videos über einen Teilabruf von einem Byte (bax-asset kann Range). 0 = unbekannt. */
+async function videoBytes(url: string): Promise<number> {
+  try {
+    const res = await fetch(url, { headers: { Range: 'bytes=0-0' } })
+    const total = /\/(\d+)$/.exec(res.headers.get('content-range') ?? '')?.[1]
+    void res.body?.cancel()
+    return total ? Number(total) : Number(res.headers.get('content-length') ?? 0)
+  } catch {
+    return 0
+  }
+}
+
 /** Ton als 16 kHz mono. null = kein Ton im Video. Die Datei kommt erst hier (einmal) in den Speicher. */
 async function audio16k(url: string, seconds: number): Promise<Float32Array | null> {
   let decoded: AudioBuffer
@@ -85,10 +100,28 @@ async function transcribe(samples: Float32Array, progress: Progress): Promise<{ 
     progress(`Ton wird abgeschrieben, Stück ${i + 1} von ${chunks.length}`)
     const r = await window.bax.transcribe(encodeWav(block, WATCH.sampleRate))
     if ('text' in r) parts.push(`[${clock(a / WATCH.sampleRate)}] ${r.text}`)
-    else if (r.action === 'connections') return { transcript: parts.join('\n'), note: `Keine Abschrift: ${r.error}` }
+    // Kein Weg zur Spracherkennung eingerichtet: klar sagen, wo man ihn einrichtet.
+    else if (r.action === 'connections') return { transcript: parts.join('\n'), note: parts.length ? `Abschrift unvollständig. ${NO_TRANSCRIPT_SETUP}` : NO_TRANSCRIPT_SETUP }
     else parts.push(`[${clock(a / WATCH.sampleRate)}] (nicht erkannt)`)
   }
   return { transcript: parts.join('\n'), note: parts.length ? undefined : 'Im Video wurde keine Sprache gefunden.' }
+}
+
+/** Schnittzählung: zieht das Video in kleinen Schritten durch und merkt sich nur die Bilddifferenzen. */
+async function countCuts(v: HTMLVideoElement, duration: number, w: number, h: number, progress: Progress): Promise<WatchCuts> {
+  const tiny = canvas(32, Math.max(1, (32 * h) / w))
+  const probes: { t: number; diff: number }[] = []
+  let prev: Uint8ClampedArray | null = null
+  const times = cutTimes(duration)
+  for (const [i, t] of times.entries()) {
+    if (i % 25 === 0) progress(`Schnitte werden gezählt, ${Math.round((i / times.length) * 100)} %`)
+    await seek(v, t)
+    tiny.g.drawImage(v, 0, 0, tiny.c.width, tiny.c.height)
+    const data = tiny.g.getImageData(0, 0, tiny.c.width, tiny.c.height).data
+    probes.push({ t, diff: prev ? colorDiff(prev, data) : 0 })
+    prev = data
+  }
+  return detectCuts(probes, duration)
 }
 
 /** Zerlegt das Video einer Karte in Schlüsselbilder, Bewegungsstreifen und Abschrift. */
@@ -126,6 +159,9 @@ export async function splitVideo(cardId: string, progress: Progress = () => {}):
       prev = data
     }
 
+    // 1b. Schnitte: feine Proben (alle 0,2 s), nur Differenzwerte, keine Bilder. Winzige Bilder reichen dafür.
+    const schnitte = await countCuts(v, duration, w, h, progress)
+
     // 2. Schlüsselbilder, 768 px breit (kleinere Videos in Originalgröße).
     const picks = pickFrames(probes, duration)
     const scale = Math.min(1, WATCH.width / w)
@@ -159,9 +195,12 @@ export async function splitVideo(cardId: string, progress: Progress = () => {}):
 
     // 4. Ton → Abschrift.
     progress('Ton wird gelesen')
-    const samples = await audio16k(url, duration)
-    const t = samples ? await transcribe(samples, progress) : { transcript: '', note: 'Das Video hat keinen Ton.' }
-    return { duration, width: w, height: h, frames, strips, transcript: t.transcript, ...(t.note ? { transcriptNote: t.note } : {}) }
+    // Der Ton braucht die ganze Datei im Speicher: bei sehr großen Videos (bis 2 GB) lieber ohne Abschrift.
+    const bytes = await videoBytes(url)
+    const tooBig = bytes > AUDIO_MAX_BYTES
+    const samples = tooBig ? null : await audio16k(url, duration)
+    const t = samples ? await transcribe(samples, progress) : { transcript: '', note: tooBig ? `Keine Abschrift: Das Video ist größer als ${AUDIO_MAX_BYTES / 1024 / 1024} MB, der Ton ließe sich nur ganz im Speicher lesen.` : 'Das Video hat keinen Ton.' }
+    return { duration, width: w, height: h, frames, strips, transcript: t.transcript, ...(t.note ? { transcriptNote: t.note } : {}), schnitte }
   } finally {
     v.removeAttribute('src')
     v.load()

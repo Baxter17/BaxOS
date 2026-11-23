@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { board, CATEGORIES, cleanBoard, file, fileKind, inbox, LIMITS, ORPHAN_MS, safeName, sameKey, setStore, thumb, upload, uploadName } from '../cloud/api/_lib.js'
+import { board, CATEGORIES, cleanBoard, file, fileKind, inbox, LIMITS, MULTIPART_FROM, ORPHAN_MS, PART_SIZE, safeName, sameKey, setStore, STAMP_FILE, thumb, upload, uploadName } from '../cloud/api/_lib.js'
+import { MEDIA_LIMIT_TEXT, MEDIA_MAX } from '../src/main/media'
 import { memoryStore } from '../cloud/dev/memoryStore.js'
 import { CATEGORIES as BOARD_CATEGORIES } from '../src/shared/types'
 
@@ -69,11 +70,15 @@ describe('Schlüssel', () => {
 
 describe('Upload-Grenzen', () => {
   const ask = async (name: string, size: number, type = ''): Promise<number> => (await upload(post('/api/upload', { name, size, type }), env)).status
-  it('Bilder bis 25 MB, Videos bis 200 MB, anderes gar nicht', async () => {
+  it('Bilder bis 50 MB, Videos bis 2 GB, anderes gar nicht, gleich wie im Board', async () => {
+    expect(LIMITS.image).toBe(MEDIA_MAX.image)
+    expect(LIMITS.video).toBe(MEDIA_MAX.video)
+    expect(MEDIA_LIMIT_TEXT).toContain('Bilder bis 50 MB')
+    expect(MEDIA_LIMIT_TEXT).toContain('bis 2 GB')
     expect(await ask('a.png', LIMITS.image)).toBe(200)
     expect(await ask('a.png', LIMITS.image + 1)).toBe(413)
-    expect(await ask('a.mp4', 200 * 1024 * 1024)).toBe(200)
-    expect(await ask('a.mov', 200 * 1024 * 1024 + 1)).toBe(413)
+    expect(await ask('a.mp4', 2048 * 1024 * 1024)).toBe(200)
+    expect(await ask('a.mov', 2048 * 1024 * 1024 + 1)).toBe(413)
     expect(await ask('a.exe', 10)).toBe(415)
     expect(await ask('a.html', 10)).toBe(415)
     expect(await ask('a.png', 0)).toBe(400)
@@ -113,7 +118,8 @@ describe('Eingang', () => {
     expect(f.headers.get('cache-control')).toContain('no-store')
     const del = await inbox(req(`/api/inbox?id=${id}`, { method: 'DELETE' }), env)
     expect(del.status).toBe(200)
-    expect([...store.blobs.keys()]).toEqual([])
+    // Übrig bleibt nur der Änderungsmarker.
+    expect([...store.blobs.keys()]).toEqual([STAMP_FILE])
     expect(((await (await inbox(req('/api/inbox'), env)).json()) as { entries: unknown[] }).entries).toEqual([])
   })
   it('Link ohne Datei, unbekannte Kategorie wird leer', async () => {
@@ -133,10 +139,96 @@ describe('Eingang', () => {
   it('Löschen mit ungültiger ID ändert nichts', async () => {
     await send('foto.png', PNG)
     expect((await inbox(req('/api/inbox?id=../../board', { method: 'DELETE' }), env)).status).toBe(400)
-    expect(store.blobs.size).toBe(2)
+    expect(store.blobs.size).toBe(3)
   })
   it('zu großer Eintrag (JSON) wird abgelehnt', async () => {
     expect((await inbox(post('/api/inbox', { link: 'https://a.de', note: 'x'.repeat(LIMITS.entry) }), env)).status).toBe(413)
+  })
+})
+
+describe('Änderungsmarker', () => {
+  const stamp = async (): Promise<string> => ((await (await inbox(req('/api/inbox?stamp=1'), env)).json()) as { stamp: string }).stamp
+
+  it('jeder neue Eintrag schreibt den Marker neu, die Abfrage liest nur ihn (kein list)', async () => {
+    let lists = 0
+    const list = store.list.bind(store)
+    store.list = async (prefix: string) => {
+      lists++
+      return list(prefix)
+    }
+    const first = await stamp()
+    // Fehlt er, wird er einmal angelegt.
+    expect(store.blobs.has(STAMP_FILE)).toBe(true)
+    await send('a.png', PNG)
+    const second = await stamp()
+    expect(second).not.toBe(first)
+    expect(second).toMatch(/^[a-z0-9]+-[a-f0-9]{8}$/)
+    await inbox(post('/api/inbox', { link: 'https://example.com/x' }), env)
+    expect(await stamp()).not.toBe(second)
+    expect(await stamp()).toBe(await stamp())
+    expect(lists).toBe(0)
+  })
+
+  it('ohne Schlüssel: 401, auch für den Marker', async () => {
+    expect((await inbox(req('/api/inbox?stamp=1', { key: null }), env)).status).toBe(401)
+  })
+
+  it('scheitert das Schreiben des Markers, ist der Eintrag trotzdem gespeichert', async () => {
+    const put = store.put.bind(store)
+    store.put = async (p: string, d: Buffer, t: string, o: boolean) => {
+      if (p === STAMP_FILE) throw new Error('kaputt')
+      return put(p, d, t, o)
+    }
+    expect((await inbox(post('/api/inbox', { link: 'https://example.com/y' }), env)).status).toBe(201)
+    expect(((await (await inbox(req('/api/inbox'), env)).json()) as { entries: unknown[] }).entries).toHaveLength(1)
+  })
+})
+
+describe('Große Dateien', () => {
+  it('ab 100 MB: Multipart mit 16-MB-Teilen über dieselbe Signatur, Teile einzeln wiederholbar', async () => {
+    const small = (await (await upload(post('/api/upload', { name: 'a.mp4', size: MULTIPART_FROM - 1 }), env)).json()) as { multipart?: unknown }
+    expect(small.multipart).toBeUndefined()
+    const size = MULTIPART_FROM + 5 * 1024 * 1024
+    const slot = (await (await upload(post('/api/upload', { name: 'clip.mp4', size }), env)).json()) as { pathname: string; multipart: { url: string; partSize: number } }
+    expect(slot.multipart.partSize).toBe(PART_SIZE)
+    const token = new URL(slot.multipart.url).searchParams.get('token')!
+    const created = store.acceptMpu(token, { 'x-mpu-action': 'create' }, Buffer.alloc(0))
+    const { key, uploadId } = created.body as { key: string; uploadId: string }
+    const ids = { 'x-mpu-upload-id': uploadId, 'x-mpu-key': encodeURIComponent(key) }
+    const head = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(12)])
+    const parts: { etag: string; partNumber: number }[] = []
+    let n = 1
+    for (let at = 0; at < size; at += PART_SIZE, n++) {
+      const len = Math.min(PART_SIZE, size - at)
+      const part = at === 0 ? Buffer.concat([head, Buffer.alloc(len - head.length, n)]) : Buffer.alloc(len, n)
+      // Teil 2 kommt doppelt (Wiederholung nach Abbruch): zählt einmal.
+      if (n === 2) store.acceptMpu(token, { ...ids, 'x-mpu-action': 'upload', 'x-mpu-part-number': '2' }, part)
+      const r = store.acceptMpu(token, { ...ids, 'x-mpu-action': 'upload', 'x-mpu-part-number': String(n) }, part)
+      expect(r.status).toBe(200)
+      parts.push({ etag: (r.body as { etag: string }).etag, partNumber: n })
+    }
+    expect(parts).toHaveLength(Math.ceil(size / PART_SIZE))
+    expect(store.acceptMpu(token, { ...ids, 'x-mpu-action': 'complete' }, Buffer.from(JSON.stringify(parts))).status).toBe(200)
+    expect((await store.head(slot.pathname))?.size).toBe(size)
+    const res = await inbox(post('/api/inbox', { file: { pathname: slot.pathname, name: 'clip.mp4' } }), env)
+    expect(res.status).toBe(201)
+    const id = ((await res.json()) as { id: string }).id
+    // Große Dateien holt BaxOS über eine signierte Lese-Adresse direkt vom Store.
+    const direct = (await (await file(req(`/api/file?id=${id}&direct=1`), env)).json()) as { url: string; size: number }
+    expect(direct.size).toBe(size)
+    const got = store.acceptGet(new URL(direct.url).searchParams.get('token')!)
+    expect(got?.size).toBe(size)
+    expect(store.acceptGet('falsch')).toBeNull()
+  })
+
+  it('Multipart: fremde Upload-ID, falsche Teile oder zu viel werden abgelehnt', async () => {
+    const slot = (await (await upload(post('/api/upload', { name: 'a.png', size: 10 }), env)).json()) as { url: string }
+    const token = new URL(slot.url).searchParams.get('token')!
+    const { key, uploadId } = store.acceptMpu(token, { 'x-mpu-action': 'create' }, Buffer.alloc(0)).body as { key: string; uploadId: string }
+    expect(store.acceptMpu(token, { 'x-mpu-action': 'upload', 'x-mpu-upload-id': 'x', 'x-mpu-key': key, 'x-mpu-part-number': '1' }, PNG).status).toBe(400)
+    const ids = { 'x-mpu-upload-id': uploadId, 'x-mpu-key': encodeURIComponent(key) }
+    expect(store.acceptMpu(token, { ...ids, 'x-mpu-action': 'complete' }, Buffer.from(JSON.stringify([{ partNumber: 1, etag: '"1-5"' }]))).status).toBe(400)
+    expect(store.acceptMpu(token, { ...ids, 'x-mpu-action': 'upload', 'x-mpu-part-number': '1' }, Buffer.alloc(LIMITS.image + 1)).status).toBe(400)
   })
 })
 
@@ -231,6 +323,18 @@ describe('Seite', () => {
     const m = JSON.parse(readFileSync(join(pub, 'manifest.webmanifest'), 'utf8')) as { share_target: { action: string; method: string } }
     expect(m.share_target).toMatchObject({ action: '/share', method: 'POST' })
     expect(readFileSync(join(pub, 'sw.js'), 'utf8')).toContain("url.pathname === '/share' && e.request.method === 'POST'")
+    // Mehrere Dateien auf einmal: alle Einträge des Felds, einzeln abgelegt.
+    expect(readFileSync(join(pub, 'sw.js'), 'utf8')).toContain("form.getAll('file')")
+  })
+  it('Mehrfachauswahl, Kamera einzeln, gleiche Grenzen wie die Cloud', () => {
+    const html = readFileSync(join(pub, 'index.html'), 'utf8')
+    expect(html).toMatch(/id="file-input"[^>]*multiple/)
+    expect(html).toMatch(/id="camera-input"[^>]*capture/)
+    expect(html).not.toMatch(/id="camera-input"[^>]*multiple/)
+    const app = readFileSync(join(pub, 'app.js'), 'utf8')
+    expect(app).toContain('const MAX = { image: 50 * MB, video: 2048 * MB }')
+    expect(app).toContain('const PARALLEL = 2')
+    expect(app).toContain('blob.slice(')
   })
 })
 

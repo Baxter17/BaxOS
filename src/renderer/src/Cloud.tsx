@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CloudStatus } from '../../shared/cloudTypes'
 import { qrMatrix, qrPath } from '../../shared/qr'
+import { RefreshCw, X } from 'lucide-react'
 import { Disclosure } from './ui'
 import './cloud.css'
 
@@ -9,6 +10,7 @@ import './cloud.css'
  * die Vorschaubilder für den Board-Auszug (CloudThumbs, unsichtbar, erzeugt sie per Canvas).
  */
 
+const OUTDATED = 'Für den automatischen Abgleich braucht die Cloud die neue Fassung: einmal „Neu ausrollen“. Bis dahin gleicht BaxOS alle 10 Minuten ab.'
 const TOKEN_PAGE = 'https://vercel.com/account/settings/tokens'
 const SIGNUP_PAGE = 'https://vercel.com/signup'
 
@@ -92,7 +94,7 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
       {st.syncing ? 'Gleicht ab' : 'Jetzt abgleichen'}
     </button>
   )
-  const status = (working || st.setupError || st.lastError || msg) && (
+  const status = (working || st.setupError || st.lastError || msg || (st.configured && st.outdated)) && (
     <>
       {working && (
         <p className="muted notice" role="status">
@@ -110,6 +112,7 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
           {st.lastError}
         </p>
       )}
+      {st.configured && st.outdated && !working && <p className="muted">{OUTDATED}</p>}
       {msg && !working && !(msg.error && msg.text === st.setupError) && (
         <p className={msg.error ? 'error-text' : 'muted'} role={msg.error ? 'alert' : 'status'}>
           {msg.text}
@@ -267,11 +270,11 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
             <ol>
               <li>
                 <strong>Sammeln</strong>
-                <span>Auf dem Handy Datei, Kamera oder Link wählen, Kategorie und Notiz dazu, Senden. Bilder bis 25 MB, Videos bis 200 MB.</span>
+                <span>Auf dem Handy Fotos und Videos (auch mehrere), Kamera oder Link wählen, Kategorie und Notiz dazu, Senden. Bilder bis 50 MB, Videos bis 2 GB.</span>
               </li>
               <li>
                 <strong>Abholen</strong>
-                <span>BaxOS holt alles beim Start, beim Wechsel ins Fenster und alle 10 Minuten in den Eingang und löscht es danach in der Cloud.</span>
+                <span>BaxOS merkt Neues von selbst (fragt alle 20 Sekunden einen kleinen Marker ab), holt es in den Eingang und löscht es danach in der Cloud. Dazu alle 10 Minuten ein voller Abgleich.</span>
               </li>
               <li>
                 <strong>Ansehen</strong>
@@ -285,17 +288,24 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
   )
 }
 
-/** Im Board: was aus der Cloud kam und wann zuletzt abgeglichen wurde. */
+/** Im Board: was aus der Cloud kam und wann zuletzt abgeglichen wurde. Im Kopf (compact) dazu „Jetzt abgleichen“ für den Notfall. */
 export function CloudNote({ compact = false }: { compact?: boolean }): React.JSX.Element | null {
   const [st, load] = useCloud()
   if (!st?.configured) return null
-  // Kopf des Referenz-Boards: nur Lampe und Stand des Abgleichs, Klick gleicht ab.
+  const now = (): void => void window.bax.cloudSyncNow().then(load)
+  // Kopf des Referenz-Boards: Lampe mit Stand des Abgleichs und ein kleiner Knopf.
   if (compact)
     return (
-      <button type="button" className={st.lastError ? 'bo-sync error' : 'bo-sync'} disabled={st.syncing} onClick={() => void window.bax.cloudSyncNow().then(load)} aria-label={`Handy abgleichen. Zuletzt abgeglichen ${cloudTime(st.lastSync)}${st.lastError ? `. Fehler: ${st.lastError}` : ''}`}>
-        <span className="bo-sync-dot" aria-hidden="true" />
-        {st.syncing ? 'Gleicht ab' : st.lastError ? 'Abgleich gestört' : `Handy abgeglichen ${cloudTime(st.lastSync)}`}
-      </button>
+      <span className="bo-sync-wrap">
+        <span className={st.lastError ? 'bo-sync error' : 'bo-sync'} role="status" title={st.lastError || undefined}>
+          <span className="bo-sync-dot" aria-hidden="true" />
+          {st.syncing ? 'Gleicht ab' : st.lastError ? 'Abgleich gestört' : `Handy abgeglichen ${cloudTime(st.lastSync)}`}
+        </span>
+        <button type="button" className="btn compact" disabled={st.syncing} onClick={now}>
+          <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+          Jetzt abgleichen
+        </button>
+      </span>
     )
   return (
     <p className="bo-hint muted cl-note" role="status">
@@ -303,10 +313,65 @@ export function CloudNote({ compact = false }: { compact?: boolean }): React.JSX
         Eingang: {st.newInInbox === 1 ? 'eine Karte' : st.newInInbox} neu aus der Cloud · zuletzt abgeglichen {cloudTime(st.lastSync)}
       </span>
       {st.lastError && <span className="error-text">{st.lastError}</span>}
-      <button className="btn compact" disabled={st.syncing} onClick={() => void window.bax.cloudSyncNow().then(load)}>
-        {st.syncing ? 'Gleicht ab' : 'Jetzt abgleichen'}
-      </button>
+      {st.outdated && <span>{OUTDATED}</span>}
+      {/* „Jetzt abgleichen“ steht im Kopf des Boards (compact), hier nicht noch einmal. */}
     </p>
+  )
+}
+
+/** Text der kurzen Meldung: „Eine neue Referenz vom Handy“, „2 neue Referenzen vom Handy“. */
+export const arrivedText = (n: number): string => (n === 1 ? 'Eine neue Referenz vom Handy' : `${n} neue Referenzen vom Handy`)
+
+/**
+ * Kurze, unaufdringliche Meldung unten rechts, wenn neue Karten vom Handy angekommen sind. Verschwindet nach
+ * 8 Sekunden von selbst; „Ansehen“ öffnet den Eingang. Was schon vor dem Öffnen da war, wird nicht gemeldet.
+ */
+export function CloudArrivals({ onOpen }: { onOpen: () => void }): React.JSX.Element | null {
+  const [st] = useCloud()
+  const seen = useRef<string | null>(null)
+  const [show, setShow] = useState<{ count: number; at: string } | null>(null)
+  useEffect(() => {
+    if (!st) return
+    const at = st.arrived?.at ?? ''
+    if (seen.current === null) {
+      seen.current = at
+      return
+    }
+    if (at && at !== seen.current && st.arrived) {
+      seen.current = at
+      setShow(st.arrived)
+    }
+  }, [st])
+  useEffect(() => {
+    if (!show) return
+    const t = setTimeout(() => setShow(null), 8000)
+    return () => clearTimeout(t)
+  }, [show])
+  if (!show) return null
+  return (
+    <div className="cl-toast" role="status">
+      <span className="cl-toast-dot" aria-hidden="true" />
+      <span>{arrivedText(show.count)}</span>
+      <button
+        type="button"
+        className="btn compact"
+        onClick={() => {
+          setShow(null)
+          onOpen()
+        }}
+      >
+        Ansehen
+      </button>
+      <IconButtonX onClick={() => setShow(null)} />
+    </div>
+  )
+}
+
+function IconButtonX({ onClick }: { onClick: () => void }): React.JSX.Element {
+  return (
+    <button type="button" className="cl-toast-x" aria-label="Meldung schließen" onClick={onClick}>
+      <X size={14} strokeWidth={1.75} aria-hidden="true" />
+    </button>
   )
 }
 

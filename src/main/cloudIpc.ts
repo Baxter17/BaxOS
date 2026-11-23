@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import type { CloudStatus } from '../shared/cloudTypes'
 import type { Card } from '../shared/types'
 import type { Board } from './board'
-import { CLOUD_KEY, cloudFiles, CloudSync, FOCUS_GAP_MS, SYNC_EVERY_MS, VERCEL_TOKEN, VercelCloud } from './cloud'
+import { CLOUD_KEY, cloudFiles, CloudSync, FOCUS_GAP_MS, nextStampDelay, STAMP_EVERY_MS, SYNC_EVERY_MS, VERCEL_TOKEN, VercelCloud } from './cloud'
 import type { Secrets } from './secrets'
 
 /*
@@ -107,19 +107,36 @@ export function registerCloud(d: CloudIpcDeps): CloudHandle {
     sync.putThumb(asset, jpeg instanceof ArrayBuffer ? new Uint8Array(jpeg) : jpeg instanceof Uint8Array ? jpeg : null)
   })
 
-  // Abgleich: kurz nach dem Start, beim Fokus des Fensters (höchstens einmal pro Minute) und sonst alle 10 Minuten.
+  // Abgleich: kurz nach dem Start, Marker alle 20 s und beim Fokus (höchstens einmal pro Minute), voll alle 10 Minuten.
   let lastFocus = 0
   setTimeout(() => {
     void sync.sync()
     sync.boardChanged()
   }, 4000)
+  // Sicherheitsnetz: voller Abgleich alle 10 Minuten.
   setInterval(() => void sync.sync(), SYNC_EVERY_MS).unref()
+  // Ohne Knopf: alle 20 s nur den Änderungsmarker abfragen, voller Abgleich nur bei Änderung. Netzfehler: länger warten.
+  let stampWait = STAMP_EVERY_MS
+  let stopped = false
+  const stampTick = async (): Promise<void> => {
+    const r = await sync.checkStamp().catch(() => 'error' as const)
+    stampWait = nextStampDelay(stampWait, r)
+    if (!stopped) setTimeout(() => void stampTick(), stampWait).unref()
+  }
+  setTimeout(() => void stampTick(), STAMP_EVERY_MS).unref()
   app.on('browser-window-focus', () => {
     if (Date.now() - lastFocus < FOCUS_GAP_MS) return
     lastFocus = Date.now()
-    void sync.sync()
+    // Erst nur der Marker (kostet keine list-Operation); eine Cloud ohne Marker gleicht voll ab.
+    void sync
+      .checkStamp()
+      .then((r) => (r === 'old' ? sync.sync() : undefined))
+      .catch(() => undefined)
   })
-  app.on('before-quit', () => sync.dispose())
+  app.on('before-quit', () => {
+    stopped = true
+    sync.dispose()
+  })
 
   return { boardChanged: () => sync.boardChanged() }
 }

@@ -15,3 +15,12 @@
 .cl-facts dt { color: var(--text-soft); }
 .cl-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
 .cl-note { flex-wrap: wrap; }
+.bo-sync-wrap { display: inline-flex; align-items: center; gap: var(--space-1); }
+.bo-sync-wrap .btn.compact { gap: var(--space-1); }
+/* Kurze Meldung „2 neue Referenzen vom Handy“ unten rechts */
+.cl-toast { position: fixed; right: var(--space-5); bottom: var(--space-5); z-index: 60; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-3); border-radius: var(--radius-l); border: 1px solid var(--border-strong); background: var(--surface-raised); color: var(--text); font-size: var(--text-13); box-shadow: var(--shadow-pop); }
+.cl-toast-dot { width: var(--dot); height: var(--dot); border-radius: var(--radius-pill); background: var(--accent); }
+.cl-toast-x { width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--radius-pill); color: var(--text-muted); }
+.cl-toast-x:hover { color: var(--text); background: var(--hover); }
+@media (prefers-reduced-motion: no-preference) { .cl-toast { animation: cl-toast-in var(--slow) var(--ease); } }
+@keyframes cl-toast-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }

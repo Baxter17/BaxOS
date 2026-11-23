@@ -416,9 +416,17 @@ export function videoPoster(file: File, timeoutMs = 8000): Promise<{ poster?: Ar
 }
 
 const VIDEO_NAME = /\.(mp4|m4v|webm|mov)$/i
+/** Darüber geht eine Datei nicht als Bytes über IPC, sondern als Pfad (wie READ_WHOLE_MAX in media.ts). */
+const WHOLE_MAX = 64 * 1024 * 1024
 /** Eine Datei ins Board: Videos mit Vorschaubild, alles andere direkt. Gibt einen Fehlersatz oder '' zurück. */
 export async function addBoardFile(f: File, source: Card['source']): Promise<string> {
   const extra = VIDEO_NAME.test(f.name) || f.type.startsWith('video/') ? await videoPoster(f) : undefined
+  // Große Dateien nicht in den Speicher laden: BaxOS liest sie direkt von der Platte.
+  if (f.size > WHOLE_MAX) {
+    const r = await window.bax.addFileFromDisk(f, source, extra)
+    if (r === null) return `„${f.name}“ ist zu groß zum Einfügen. Zieh die Datei aus dem Ordner aufs Board.`
+    return typeof r === 'string' ? r : ''
+  }
   const r = await window.bax.addFile(f.name || 'datei.png', await f.arrayBuffer(), source, extra)
   return typeof r === 'string' ? r : ''
 }

@@ -71,7 +71,7 @@ describe('Bild laden', () => {
   it('folgt keiner Weiterleitung und prüft Typ, Größe, Inhalt und Auflösung', async () => {
     await expect(fetchImage('https://example.com/a', respond(null, { status: 302, headers: { location: 'https://127.0.0.1/' } }), pub)).rejects.toThrow('Weiterleitungen')
     await expect(fetchImage('https://example.com/a', respond('<html>', { status: 200, headers: { 'content-type': 'text/html' } }), pub)).rejects.toThrow('Kein unterstütztes Bild')
-    await expect(fetchImage('https://example.com/a', respond(PNG, { status: 200, headers: { 'content-type': 'image/png', 'content-length': String(IMPORT_MAX_BYTES + 1) } }), pub)).rejects.toThrow('25 MB')
+    await expect(fetchImage('https://example.com/a', respond(PNG, { status: 200, headers: { 'content-type': 'image/png', 'content-length': String(IMPORT_MAX_BYTES + 1) } }), pub)).rejects.toThrow('50 MB')
     await expect(fetchImage('https://example.com/a', respond('nur text', { status: 200, headers: { 'content-type': 'image/png' } }), pub)).rejects.toThrow('kein lesbares Bild')
     await expect(fetchImage('https://example.com/a', respond(PNG, { status: 403 }), pub)).rejects.toThrow('403')
     await expect(fetchImage('https://rebind.example/a', respond(PNG, { status: 200, headers: { 'content-type': 'image/png' } }), async () => ['10.0.0.1'])).rejects.toThrow('eigene Netz')
@@ -81,11 +81,11 @@ describe('Bild laden', () => {
     const big = new ReadableStream({
       start(c) {
         c.enqueue(PNG)
-        for (let i = 0; i < 26; i++) c.enqueue(new Uint8Array(1024 * 1024))
+        for (let i = 0; i < 51; i++) c.enqueue(new Uint8Array(1024 * 1024))
         c.close()
       }
     })
-    await expect(fetchImage('https://example.com/a', respond(big, { status: 200, headers: { 'content-type': 'image/png' } }), pub)).rejects.toThrow('25 MB')
+    await expect(fetchImage('https://example.com/a', respond(big, { status: 200, headers: { 'content-type': 'image/png' } }), pub)).rejects.toThrow('50 MB')
   })
   it('bricht nach dem Zeitlimit ab', async () => {
     const slow = ((_u: string, init: { signal: AbortSignal }) => new Promise((_r, reject) => init.signal.addEventListener('abort', () => reject(new Error('abort'))))) as never

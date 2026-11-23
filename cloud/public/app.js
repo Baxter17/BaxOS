@@ -5,7 +5,6 @@ const SHARE_CACHE = 'baxos-share'
 const $ = (id) => document.getElementById(id)
 
 let key = localStorage.getItem(KEY_NAME) ?? ''
-let file = null
 let boardCards = []
 let filter = 'Alle'
 const thumbUrls = new Map()
@@ -98,6 +97,7 @@ $('pair-form').addEventListener('submit', async (e) => {
 $('unpair').addEventListener('click', () => {
   localStorage.removeItem(KEY_NAME)
   key = ''
+  clearItems()
   releaseThumbs(new Set())
   showPairing('Entkoppelt.')
 })
@@ -120,76 +120,363 @@ const cat = $('cat-input')
 cat.append(new Option('Später einordnen', ''))
 for (const c of CATEGORIES) cat.append(new Option(c, c))
 
-function setFile(f) {
-  file = f
-  $('file-name').textContent = f ? f.name || 'Kamera' : 'Keine Datei gewählt'
-  $('file-clear').hidden = !f
-  const img = $('file-preview')
-  if (img.src) URL.revokeObjectURL(img.src)
-  if (f && f.type.startsWith('image/')) {
-    img.src = URL.createObjectURL(f)
-    img.hidden = false
-  } else {
-    img.removeAttribute('src')
-    img.hidden = true
+const MB = 1024 * 1024
+/** Grenzen wie in BaxOS (cloud/api/_lib.js LIMITS): Bilder 50 MB, Videos 2 GB. */
+const MAX = { image: 50 * MB, video: 2048 * MB }
+/** Höchstens so viele Dateien auf einmal, gleichzeitig laufen höchstens zwei Uploads. */
+const MAX_FILES = 30
+const PARALLEL = 2
+const IMAGE_EXT = /\.(png|jpe?g|webp|gif|heic|heif)$/i
+const VIDEO_EXT = /\.(mp4|m4v|webm|mov)$/i
+
+/**
+ * Gewählte Dateien. Jede Zeile hält nur einen Verweis auf die Datei (File oder Eintrag im Teilen-Speicher), nie
+ * ihren Inhalt: hochgeladen wird in Stücken direkt von der Platte (File.slice), Vorschauen sind kleine Canvas.
+ */
+let items = []
+let sending = false
+let nextId = 1
+
+const fmtSize = (n) => (n >= 1024 * MB ? `${(n / 1024 / MB).toLocaleString('de-DE', { maximumFractionDigits: 1 })} GB` : n >= MB ? `${(n / MB).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
+const kindOf = (name, type) => (String(type).startsWith('video/') || VIDEO_EXT.test(name) ? 'video' : String(type).startsWith('image/') || IMAGE_EXT.test(name) ? 'image' : '')
+
+/** Neue Zeile. getBlob liefert die Datei erst, wenn sie gebraucht wird; release gibt den Teilen-Speicher frei. */
+function addItem({ name, size, type, getBlob, release }) {
+  const kind = kindOf(name, type)
+  const it = { id: nextId++, name: name || (kind === 'video' ? 'Video' : 'Foto'), size, type, kind, getBlob, release, status: 'bereit', progress: 0, error: '' }
+  if (!kind) Object.assign(it, { status: 'abgelehnt', error: 'Nur Bilder und Videos.' })
+  else if (!size) Object.assign(it, { status: 'abgelehnt', error: 'Die Datei ist leer.' })
+  else if (size > MAX[kind]) Object.assign(it, { status: 'abgelehnt', error: kind === 'image' ? 'Bilder höchstens 50 MB.' : 'Videos höchstens 2 GB.' })
+  items.push(it)
+  return it
+}
+
+function addFiles(list) {
+  // Nach einer fertigen Runde beginnt die Auswahl neu.
+  if (!sending && items.length && items.every((x) => x.status === 'fertig' || x.status === 'abgelehnt')) clearItems()
+  const room = MAX_FILES - items.length
+  const files = [...list]
+  for (const f of files.slice(0, Math.max(0, room))) addItem({ name: f.name, size: f.size, type: f.type, getBlob: async () => f })
+  if (files.length > room) setMsg($('send-msg'), `Höchstens ${MAX_FILES} Dateien auf einmal. ${files.length - Math.max(0, room)} nicht übernommen.`, true)
+  else setMsg($('send-msg'), '')
+  renderItems()
+  void makePreviews()
+}
+
+function removeItem(it) {
+  items = items.filter((x) => x !== it)
+  void it.release?.()
+  it.el?.remove()
+  renderItems()
+}
+
+function clearItems() {
+  for (const it of items) void it.release?.()
+  items = []
+  $('file-list').replaceChildren()
+}
+
+const STATUS = { bereit: 'bereit', wartet: 'wartet', lädt: 'lädt hoch', fertig: 'angekommen', fehler: 'fehlgeschlagen', abgelehnt: 'nicht möglich' }
+
+/** Zeile anlegen oder aktualisieren (Vorschau bleibt stehen). */
+function renderRow(it) {
+  if (!it.el) {
+    const li = document.createElement('li')
+    li.className = 'file-row'
+    const prev = document.createElement('div')
+    prev.className = 'file-thumb'
+    prev.textContent = it.kind === 'video' ? 'Video' : ''
+    const info = document.createElement('div')
+    info.className = 'file-info'
+    const name = document.createElement('span')
+    name.className = 'file-name ellipsis'
+    name.textContent = it.name
+    const meta = document.createElement('span')
+    meta.className = 'file-meta'
+    const bar = document.createElement('progress')
+    bar.max = 100
+    info.append(name, meta, bar)
+    const act = document.createElement('div')
+    act.className = 'file-act'
+    li.append(prev, info, act)
+    it.el = li
+    $('file-list').append(li)
   }
+  const [, info, act] = it.el.children
+  it.el.dataset.status = it.status
+  const meta = info.children[1]
+  meta.textContent = `${fmtSize(it.size)} · ${it.status === 'lädt' ? `${it.progress} %` : STATUS[it.status]}${it.error ? ` · ${it.error}` : ''}`
+  meta.className = `file-meta ${it.status === 'fehler' || it.status === 'abgelehnt' ? 'err' : it.status === 'fertig' ? 'ok' : ''}`
+  const bar = info.children[2]
+  bar.hidden = it.status !== 'lädt'
+  bar.value = it.progress
+  act.replaceChildren()
+  if (it.status === 'fehler' && !sending) act.append(button('Erneut', () => void sendAll([it])))
+  if (['bereit', 'fehler', 'abgelehnt'].includes(it.status) && !sending) act.append(button('Entfernen', () => removeItem(it), `${it.name} entfernen`))
+  if (it.status === 'fertig') {
+    const ok = document.createElement('span')
+    ok.className = 'file-ok'
+    ok.textContent = '✓'
+    ok.setAttribute('aria-label', 'angekommen')
+    act.append(ok)
+  }
+}
+
+function button(text, onClick, label) {
+  const b = document.createElement('button')
+  b.type = 'button'
+  b.className = 'btn compact'
+  b.textContent = text
+  if (label) b.setAttribute('aria-label', label)
+  b.addEventListener('click', onClick)
+  return b
+}
+
+function renderItems() {
+  for (const it of items) renderRow(it)
+  const n = items.filter((x) => x.status !== 'abgelehnt').length
+  const sum = $('file-sum')
+  sum.hidden = !items.length
+  const total = items.reduce((s, x) => s + (x.status === 'abgelehnt' ? 0 : x.size), 0)
+  sum.textContent = items.length ? `${n === 1 ? 'Eine Datei' : `${n} Dateien`}, zusammen ${fmtSize(total)}` : ''
+  $('title-label').textContent = n > 1 ? 'Titel-Präfix (optional, wird durchnummeriert)' : 'Titel'
   updateSend()
 }
 
 function updateSend() {
-  $('send-btn').disabled = !file && !$('link-input').value.trim()
+  const open = items.filter((x) => x.status === 'bereit' || x.status === 'fehler')
+  const failed = items.some((x) => x.status === 'fehler')
+  const btn = $('send-btn')
+  btn.disabled = sending || (!open.length && !(items.length === 0 && $('link-input').value.trim()))
+  btn.textContent = sending ? 'Sendet' : failed && open.every((x) => x.status === 'fehler') ? 'Fehlgeschlagene erneut senden' : open.length > 1 ? `${open.length} Dateien senden` : 'Senden'
 }
-$('file-input').addEventListener('change', (e) => setFile(e.target.files?.[0] ?? null))
-$('file-clear').addEventListener('click', () => {
-  $('file-input').value = ''
-  setFile(null)
+
+/** Kleine Vorschauen, eine nach der anderen: das Bild wird verkleinert gelesen und gleich wieder freigegeben. */
+let previewing = false
+async function makePreviews() {
+  if (previewing) return
+  previewing = true
+  try {
+    for (;;) {
+      const it = items.find((x) => x.kind && !x.preview && x.status !== 'abgelehnt')
+      if (!it) break
+      it.preview = true
+      try {
+        const blob = await it.getBlob()
+        const canvas = it.kind === 'video' ? await videoCanvas(blob) : await thumbCanvas(blob)
+        if (canvas && it.el) it.el.firstElementChild.replaceChildren(canvas)
+      } catch {
+        /* ohne Vorschau weiter */
+      }
+    }
+  } finally {
+    previewing = false
+  }
+}
+
+/** Erstes Bild eines Videos: das Video wird von der Platte gestreamt (Object-URL), nicht in den Speicher gelesen. */
+async function videoCanvas(blob) {
+  const url = URL.createObjectURL(blob)
+  const v = document.createElement('video')
+  v.muted = true
+  v.playsInline = true
+  v.preload = 'metadata'
+  try {
+    await new Promise((ok, fail) => {
+      const t = setTimeout(() => fail(new Error('zu langsam')), 8000)
+      v.onloadeddata = () => {
+        v.onseeked = () => (clearTimeout(t), ok())
+        v.currentTime = Math.min(0.1, (v.duration || 1) / 2)
+      }
+      v.onerror = () => (clearTimeout(t), fail(new Error('unlesbar')))
+      v.src = url
+    })
+    return drawCover(v, v.videoWidth, v.videoHeight)
+  } finally {
+    v.removeAttribute('src')
+    v.load()
+    URL.revokeObjectURL(url)
+  }
+}
+
+function drawCover(src, w, h) {
+  const edge = 96
+  const c = document.createElement('canvas')
+  c.width = edge
+  c.height = edge
+  const s = Math.max(edge / w, edge / h)
+  c.getContext('2d').drawImage(src, (edge - w * s) / 2, (edge - h * s) / 2, w * s, h * s)
+  c.setAttribute('aria-hidden', 'true')
+  return c
+}
+
+async function thumbCanvas(blob) {
+  const edge = 96
+  let src
+  let close = () => {}
+  try {
+    src = await createImageBitmap(blob, { resizeWidth: edge * 2, resizeQuality: 'low' })
+    close = () => src.close()
+  } catch {
+    // Ältere Browser: Bild über eine Object-URL, die gleich wieder freigegeben wird.
+    const url = URL.createObjectURL(blob)
+    src = new Image()
+    src.decoding = 'async'
+    src.src = url
+    try {
+      await src.decode()
+    } finally {
+      close = () => URL.revokeObjectURL(url)
+    }
+  }
+  try {
+    return drawCover(src, src.width, src.height)
+  } finally {
+    close()
+  }
+}
+
+$('file-input').addEventListener('change', (e) => {
+  addFiles(e.target.files ?? [])
+  e.target.value = ''
+})
+$('camera-input').addEventListener('change', (e) => {
+  addFiles([...(e.target.files ?? [])].slice(0, 1))
+  e.target.value = ''
 })
 $('link-input').addEventListener('input', updateSend)
 
-/** Lädt die Datei mit Fortschritt an die vorab signierte Adresse. */
-function putFile(url, headers, body, onProgress) {
+/** Anfrage mit Upload-Fortschritt (XHR liest den Inhalt selbst von der Platte). Gibt den Antworttext zurück. */
+function xhrSend(method, url, headers, body, onProgress) {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('PUT', url)
+    xhr.open(method, url)
     for (const [k, v] of Object.entries(headers ?? {})) xhr.setRequestHeader(k, v)
-    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(Math.round((e.loaded / e.total) * 100))
-    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`Upload abgelehnt (${xhr.status}).`)))
+    if (onProgress) xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded)
+    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve(xhr.responseText) : reject(new Error(`Upload abgelehnt (${xhr.status}).`)))
     xhr.onerror = () => reject(new Error('Upload abgebrochen. Prüf die Verbindung.'))
     xhr.send(body)
   })
 }
 
-$('send-form').addEventListener('submit', async (e) => {
-  e.preventDefault()
-  const btn = $('send-btn')
-  const msg = $('send-msg')
-  const progress = $('progress')
-  btn.disabled = true
-  setMsg(msg, '')
-  try {
-    let uploaded
-    if (file) {
-      const res = await api('/api/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: file.name || 'kamera', size: file.size, type: file.type }) })
-      if (!res.ok) throw new Error(await errorText(res, 'Die Datei wurde nicht angenommen.'))
-      const slot = await res.json()
-      progress.hidden = false
-      progress.value = 0
-      await putFile(slot.url, slot.headers, file, (p) => (progress.value = p))
-      uploaded = { pathname: slot.pathname, name: file.name || slot.pathname.split('/').pop() }
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/**
+ * Große Dateien in Teilen (Multipart über die vorab signierte Adresse, wie im SDK von Vercel Blob): anlegen, jeden
+ * Teil per File.slice hochladen (bis zu dreimal), abschließen. Im Speicher liegt höchstens ein Teil.
+ */
+async function uploadParts(slot, blob, onProgress) {
+  const { url, partSize } = slot.multipart
+  const post = async (headers, body, progress) => JSON.parse(await xhrSend('POST', url, { ...slot.headers, ...headers }, body, progress))
+  const { key, uploadId } = await post({ 'x-mpu-action': 'create' })
+  const ids = { 'x-mpu-upload-id': uploadId, 'x-mpu-key': encodeURIComponent(key) }
+  const parts = []
+  let done = 0
+  for (let i = 0, n = 1; i < blob.size; i += partSize, n++) {
+    const part = blob.slice(i, Math.min(blob.size, i + partSize))
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const r = await post({ 'x-mpu-action': 'upload', 'x-mpu-part-number': String(n), ...ids }, part, (loaded) => onProgress(done + loaded))
+        parts.push({ etag: r.etag, partNumber: n })
+        break
+      } catch (err) {
+        if (attempt >= 3) throw err
+        await sleep(1500 * attempt)
+      }
     }
-    const body = { title: $('title-input').value, category: cat.value, note: $('note-input').value, link: $('link-input').value.trim(), ...(uploaded ? { file: uploaded } : {}) }
-    const res = await api('/api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    if (!res.ok) throw new Error(await errorText(res, 'Nicht gespeichert.'))
-    $('send-form').reset()
-    setFile(null)
-    setMsg(msg, 'Gesendet. Landet im Eingang, sobald BaxOS läuft.')
-    void refreshWaiting()
-  } catch (err) {
-    if (err.message !== '401') setMsg(msg, err.message || 'Keine Verbindung.', true)
-  } finally {
-    progress.hidden = true
-    updateSend()
+    done += part.size
+    onProgress(done)
   }
+  await post({ 'x-mpu-action': 'complete', 'content-type': 'application/json', ...ids }, JSON.stringify(parts))
+}
+
+/** Eine Datei: Upload-Adresse holen, hochladen (ganz oder in Teilen), Eintrag anlegen. Wirft bei Fehlern. */
+async function sendItem(it, common, title) {
+  if (!it.uploaded) {
+    const blob = await it.getBlob()
+    if (!blob) throw new Error('Die Datei ist nicht mehr da. Bitte neu wählen.')
+    const res = await api('/api/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: it.name, size: blob.size, type: blob.type || it.type }) })
+    if (!res.ok) throw new Error(await errorText(res, 'Die Datei wurde nicht angenommen.'))
+    const slot = await res.json()
+    const progress = (loaded) => {
+      it.progress = Math.min(100, Math.round((loaded / blob.size) * 100))
+      renderRow(it)
+    }
+    if (slot.multipart) await uploadParts(slot, blob, progress)
+    else await xhrSend('PUT', slot.url, slot.headers, blob, progress)
+    it.uploaded = { pathname: slot.pathname, name: it.name }
+  }
+  const res = await api('/api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...common, title, file: it.uploaded }) })
+  if (!res.ok) throw new Error(await errorText(res, 'Nicht gespeichert.'))
+}
+
+/** Sendet die offenen Dateien, höchstens zwei gleichzeitig. Ein Fehler hält die anderen nicht auf. */
+async function sendAll(only) {
+  if (sending) return
+  const msg = $('send-msg')
+  const common = { category: cat.value, note: $('note-input').value, link: $('link-input').value.trim() }
+  const prefix = $('title-input').value.trim()
+  const sendable = items.filter((x) => x.status !== 'abgelehnt')
+  const todo = (only ?? sendable).filter((x) => x.status === 'bereit' || x.status === 'fehler')
+  if (!sendable.length) {
+    // Nur ein Link
+    if (!common.link) return
+    sending = true
+    updateSend()
+    try {
+      const res = await api('/api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...common, title: prefix }) })
+      if (!res.ok) throw new Error(await errorText(res, 'Nicht gespeichert.'))
+      $('send-form').reset()
+      setMsg(msg, 'Gesendet. Landet im Eingang, sobald BaxOS läuft.')
+      void refreshWaiting()
+    } catch (err) {
+      if (err.message !== '401') setMsg(msg, err.message || 'Keine Verbindung.', true)
+    } finally {
+      sending = false
+      updateSend()
+    }
+    return
+  }
+  sending = true
+  setMsg(msg, '')
+  for (const it of todo) Object.assign(it, { status: 'wartet', error: '', progress: 0 })
+  renderItems()
+  const queue = [...todo]
+  const worker = async () => {
+    for (let it = queue.shift(); it; it = queue.shift()) {
+      it.status = 'lädt'
+      renderRow(it)
+      const n = sendable.indexOf(it) + 1
+      const title = sendable.length > 1 ? (prefix ? `${prefix} ${n}` : '') : prefix
+      try {
+        await sendItem(it, common, title)
+        it.status = 'fertig'
+        // Datei aus dem Teilen-Speicher sofort freigeben, der Verweis wird nicht mehr gebraucht.
+        void it.release?.()
+        it.getBlob = async () => null
+      } catch (err) {
+        it.status = 'fehler'
+        it.error = err.message === '401' ? 'Schlüssel abgelehnt.' : err.message || 'Keine Verbindung.'
+      }
+      renderRow(it)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, worker))
+  sending = false
+  const ok = sendable.filter((x) => x.status === 'fertig').length
+  const failed = sendable.length - ok
+  renderItems()
+  if (!failed) {
+    $('send-form').reset()
+    renderItems()
+    setMsg(msg, `${ok} von ${sendable.length} angekommen. ${ok === 1 ? 'Landet' : 'Landen'} im Eingang, sobald BaxOS läuft.`)
+  } else setMsg(msg, `${ok} von ${sendable.length} angekommen. ${failed === 1 ? 'Eine Datei ist' : `${failed} Dateien sind`} fehlgeschlagen: „Erneut“ versucht es noch einmal.`, true)
+  void refreshWaiting()
+}
+
+$('send-form').addEventListener('submit', (e) => {
+  e.preventDefault()
+  void sendAll()
 })
 
 async function refreshWaiting(data) {
@@ -202,27 +489,38 @@ async function refreshWaiting(data) {
   }
 }
 
-/** Über „Teilen → BaxOS“ (Android) angekommen: der Service Worker hat es zwischengelegt. */
+/** Über „Teilen → BaxOS“ (Android) angekommen: der Service Worker hat die Dateien im Teilen-Speicher abgelegt. */
 async function takeShared() {
   if (!new URLSearchParams(location.search).has('geteilt') || !('caches' in window)) return
   history.replaceState(null, '', '/')
   const cache = await caches.open(SHARE_CACHE)
   const meta = await cache.match('/geteilt/meta')
-  const f = await cache.match('/geteilt/datei')
+  let count = 0
   if (meta) {
     const m = await meta.json()
+    count = Number(m.files) || 0
     if (m.title) $('title-input').value = m.title.slice(0, 120)
     const link = [m.url, m.text].map((x) => /https?:\/\/\S+/.exec(x ?? '')?.[0]).find(Boolean)
     if (link) $('link-input').value = link
     else if (m.text) $('note-input').value = m.text.slice(0, 2000)
+    await cache.delete('/geteilt/meta')
   }
-  if (f) {
-    const blob = await f.blob()
-    setFile(new File([blob], decodeURIComponent(f.headers.get('x-name') ?? 'geteilt'), { type: blob.type }))
+  for (let i = 0; i < Math.min(count, MAX_FILES); i++) {
+    const key = `/geteilt/datei/${i}`
+    const r = await cache.match(key)
+    if (!r) continue
+    // Nur Name, Größe und Typ merken; die Datei selbst bleibt im Speicher des Browsers, bis sie hochgeladen ist.
+    addItem({
+      name: decodeURIComponent(r.headers.get('x-name') ?? 'geteilt'),
+      size: Number(r.headers.get('x-size') ?? 0),
+      type: r.headers.get('content-type') ?? '',
+      getBlob: async () => (await (await caches.open(SHARE_CACHE)).match(key))?.blob() ?? null,
+      release: async () => (await caches.open(SHARE_CACHE)).delete(key)
+    })
   }
-  await caches.delete(SHARE_CACHE)
-  updateSend()
-  setMsg($('send-msg'), 'Geteilt. Kategorie wählen und senden.')
+  renderItems()
+  void makePreviews()
+  setMsg($('send-msg'), count > 1 ? `${count} Dateien geteilt. Kategorie wählen und senden.` : 'Geteilt. Kategorie wählen und senden.')
 }
 
 // ── Board ansehen (nur lesen) ──────────────────────────────────────────────

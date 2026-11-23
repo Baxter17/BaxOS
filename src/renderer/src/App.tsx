@@ -23,7 +23,7 @@ import { TabBar, type TabInfo } from './TabBar'
 import { AREA_LABEL, Dialog, Menu, saveUserName, StatePill, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
-import { CloudThumbs } from './Cloud' // Cloud-Eingang
+import { CloudArrivals, CloudThumbs } from './Cloud' // Cloud-Eingang
 import { RecorderBar } from './Watch' // Bildschirmaufnahme App-weit
 
 /** Chat: mit chatId genau dieser, sonst der zuletzt benutzte Chat des Teams (oder ein leerer Anfang). chats: „Alle“ eines Teams. */
@@ -80,6 +80,7 @@ export function App(): React.JSX.Element {
     return () => window.removeEventListener('bax-umsetzen', on)
   }, [])
   const [boardFocus, setBoardFocus] = useState<{ id: string; at: number } | undefined>(undefined)
+  const [boardInbox, setBoardInbox] = useState<number | undefined>(undefined)
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [open, setOpen] = useState(0)
   const [claudeUsed, setClaudeUsed] = useState(false)
@@ -382,7 +383,7 @@ export function App(): React.JSX.Element {
         {screen.kind === 'memory' && <Memory />}
         {screen.kind === 'master' && <Master onOpenTeam={openFromMaster} />}
         {screen.kind === 'connections' && <Connections focus={connFocus} />}
-        {screen.kind === 'board' && <Board focus={boardFocus} onOpenTeam={openTeam} />}
+        {screen.kind === 'board' && <Board focus={boardFocus} inboxAt={boardInbox} onOpenTeam={openTeam} />}
         {screen.kind === 'images' && <Images onOpenConnections={() => openConnections('bilder')} onOpenCard={openCard} onOpenTeam={openTeam} onSent={markBusy} />}
         {screen.kind === 'skills' && <SkillsScreen onOpenTeam={openTeam} />}
         {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} onOpenConnections={() => openConnections('motion')} />}
@@ -391,6 +392,12 @@ export function App(): React.JSX.Element {
       {implIds && <ImplementDialog elementIds={implIds} onClose={() => setImplIds(null)} onStarted={openChat} />}
       {palette && <Palette busy={busy} chats={chats ?? []} onClose={() => setPalette(false)} onGo={paletteGo} onSent={markBusy} />}
       <CloudThumbs /> {/* Cloud-Eingang: Vorschaubilder für den Board-Auszug */}
+      <CloudArrivals
+        onOpen={() => {
+          setBoardInbox(Date.now())
+          setScreen({ kind: 'board' })
+        }}
+      />
     </div>
     </div>
   )

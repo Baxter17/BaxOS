@@ -80,7 +80,7 @@ export function ytdlpError(out: string, timedOut = false, youtube = false): stri
   const why = timedOut
     ? 'Der Download hat zu lange gedauert.'
     : /larger than max-filesize|file is larger/.test(s)
-      ? 'Das Video ist größer als 200 MB.'
+      ? 'Das Video ist größer als 2 GB.'
       : /does not pass filter|duration</.test(s)
         ? 'Das Video ist länger als 20 Minuten.'
         : /unsupported url|no video formats|not available|unavailable|http error 404|\b404\b/.test(s)

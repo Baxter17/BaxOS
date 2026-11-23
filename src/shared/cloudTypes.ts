@@ -21,6 +21,10 @@ export interface CloudStatus {
   rejected: string[]
   /** Board-Auszug zuletzt hochgeladen. */
   boardAt?: string
+  /** Zuletzt angekommene Karten vom Handy (für die kurze Meldung). */
+  arrived?: { count: number; at: string }
+  /** Die ausgerollte Cloud ist älter als dieses BaxOS (kein Änderungsmarker): einmal „Neu ausrollen“. */
+  outdated?: boolean
 }
 
 export interface CloudApi {
