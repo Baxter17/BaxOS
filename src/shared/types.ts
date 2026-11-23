@@ -1,6 +1,7 @@
 import type { ChatMark, MarkColor } from './chatmarks'
 import type { UiApi } from './uiTypes'
 import type { UpdateApi } from './updateTypes'
+import type { CloudApi } from './cloudTypes' // Cloud-Eingang
 import type { Handoff, HandoverApi } from './handover'
 import type { ImplementApi, ImplementState, ProjectImplement } from './implementTypes'
 import type { CanvasApi } from './canvasTypes'
@@ -205,7 +206,8 @@ export interface Card {
   note: string
   category: Category
   tags: string[]
-  source: 'drop' | 'paste' | 'url' | 'chat' | 'agent' | 'claude' | 'generiert'
+  // 'cloud': vom Handy über den Cloud-Eingang (src/main/cloud.ts)
+  source: 'drop' | 'paste' | 'url' | 'chat' | 'agent' | 'claude' | 'generiert' | 'cloud'
   team?: TeamId
   url?: string
   text?: string
@@ -627,7 +629,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, CloudApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>

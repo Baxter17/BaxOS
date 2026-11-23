@@ -5,6 +5,7 @@ import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../sh
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
 import { ImplementSettings } from './ImplementSettings'
+import { CloudRow } from './Cloud' // Cloud-Eingang
 
 type GroupId = 'noetig' | 'empfohlen' | 'optional'
 const GROUP_LABEL: Record<GroupId, string> = { noetig: 'Nötig', empfohlen: 'Empfohlen', optional: 'Optional' }
@@ -172,6 +173,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
 
         <GroupHead id="optional" count={count('optional')} />
         <div className="panel conn-list">
+          <CloudRow Row={ConnRow} /> {/* Cloud-Eingang */}
           {img && <ImageSettings img={img} ready={imgReady} onChange={load} onJump={jump} />}
           <RoleModelsCard />
           {chrome && <Connector c={chrome} onChange={load} />}

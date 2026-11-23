@@ -6,8 +6,8 @@ import { CATEGORIES, type Artifact, type ArtifactKind, type ArtifactView, type B
 import { BLOCK_LABEL, blockDetail, blocksFor, isBlockKind, normalizeBlock } from './blocks'
 import { checkMedia, imageSize, isAnimated, linkOrigin, ratioOf, sniffMedia, type MediaKind } from './media'
 
-/** Was Thomas selbst sammelt, landet zuerst im Eingang. */
-const INBOX_SOURCES = new Set<Card['source']>(['drop', 'paste', 'url'])
+/** Was Thomas selbst sammelt, landet zuerst im Eingang. 'cloud' = vom Handy über den Cloud-Eingang. */
+const INBOX_SOURCES = new Set<Card['source']>(['drop', 'paste', 'url', 'cloud'])
 const ARTIFACT_EXT: Record<ArtifactKind, string> = { html: 'html', markdown: 'md', text: 'txt' }
 export const ASSET_NAME = /^[a-f0-9]{16}\.[a-z0-9]{2,5}$/
 

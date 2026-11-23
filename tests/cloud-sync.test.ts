@@ -1,0 +1,407 @@
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as api from '../cloud/api/_lib.js'
+import { memoryStore } from '../cloud/dev/memoryStore.js'
+import { Board } from '../src/main/board'
+import { BOARD_DEBOUNCE_MS, BOARD_GAP_MS, CLOUD_PROJECT, cloudFiles, CloudSync, pickAlias, VercelCloud, type CloudSyncDeps } from '../src/main/cloud'
+import { safePath } from '../src/main/updater'
+import { qrMatrix } from '../src/shared/qr'
+
+/*
+ * Abgleich des Cloud-Eingangs: BaxOS (CloudSync) gegen die echten Cloud-Funktionen mit Blob-Attrappe.
+ * Import in den Eingang, Löschen nach Import, Doppelungen, Board-Auszug ohne Archiv und Originale, Drosselung,
+ * dazu die Einrichtung über eine nachgebaute Vercel-API.
+ */
+
+const KEY = 'S'.repeat(43)
+const URL_ = 'https://baxos-cloud.vercel.app'
+const PNG = (n = 0): Buffer => Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), Buffer.from([n]), Buffer.alloc(30)])
+const JPEG = (n = 0): Buffer => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0, n]), Buffer.alloc(50, 3)])
+const ROUTES: Record<string, (r: Request, env?: Record<string, string>) => Promise<Response>> = { upload: api.upload, inbox: api.inbox, file: api.file, board: api.board, thumb: api.thumb }
+
+interface World {
+  root: string
+  board: Board
+  store: ReturnType<typeof memoryStore>
+  sync: CloudSync
+  calls: string[]
+  /** Stellt Fehler nach: true = Anfrage scheitert (offline) */
+  breakIf: { fn: (method: string, path: string) => boolean }
+  changed: number
+  links: string[]
+}
+
+/** Fetch, das die Cloud-Funktionen direkt aufruft, wie Vercel es täte. */
+function cloudFetch(w: Pick<World, 'calls' | 'breakIf'>): CloudSyncDeps['fetch'] {
+  return async (url, init = {}) => {
+    const u = new URL(url)
+    const method = init.method ?? 'GET'
+    w.calls.push(`${method} ${u.pathname}${u.search}`)
+    if (w.breakIf.fn(method, u.pathname)) throw new Error('offline')
+    const route = ROUTES[u.pathname.replace('/api/', '')]
+    if (!route) return new Response('nicht gefunden', { status: 404 })
+    return route(new Request(u, init), { BAXOS_KEY: KEY })
+  }
+}
+
+function world(key: string | null = KEY): World {
+  const root = mkdtempSync(join(tmpdir(), 'baxos-cloud-'))
+  const store = memoryStore('http://blob.test')
+  api.setStore(store)
+  const board = new Board(root)
+  const w = { root, board, store, calls: [] as string[], breakIf: { fn: () => false }, changed: 0, links: [] as string[] } as unknown as World
+  w.sync = new CloudSync({ dir: join(root, 'cloud'), fetch: cloudFetch(w), board, key: () => key ?? undefined, onBoardChanged: () => w.changed++, onLinkAdded: (c) => w.links.push(c.url!) })
+  w.sync.saveConfig({ url: URL_ })
+  return w
+}
+
+/** Vom Handy: Upload-Adresse, Datei, Eintrag. */
+async function phoneSends(w: World, name: string, data: Buffer | null, extra: Record<string, unknown> = {}): Promise<void> {
+  const auth = { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' }
+  let file
+  if (data) {
+    const slot = (await (await api.upload(new Request(`${URL_}/api/upload`, { method: 'POST', headers: auth, body: JSON.stringify({ name, size: data.length }) }), { BAXOS_KEY: KEY })).json()) as { pathname: string; url: string }
+    expect(w.store.acceptPut(new URL(slot.url).searchParams.get('token')!, data).status).toBe(200)
+    file = { pathname: slot.pathname, name }
+  }
+  const r = await api.inbox(new Request(`${URL_}/api/inbox`, { method: 'POST', headers: auth, body: JSON.stringify({ ...extra, ...(file ? { file } : {}) }) }), { BAXOS_KEY: KEY })
+  expect(r.status).toBe(201)
+}
+
+const cloudKeys = (w: World): string[] => [...w.store.blobs.keys()].filter((k) => k.startsWith('inbox/'))
+
+afterEach(() => {
+  vi.useRealTimers()
+  api.setStore(null)
+})
+
+describe('Import in den Eingang', () => {
+  it('Datei und Link landen im Eingang mit Quelle cloud, danach ist die Cloud leer', async () => {
+    const w = world()
+    await phoneSends(w, 'skizze.png', PNG(1), { title: 'Skizze', category: 'UI-Design', note: 'Vom Whiteboard' })
+    await phoneSends(w, '', null, { link: 'https://dribbble.com/shots/1', category: 'Motion', note: 'Easing ansehen' })
+    await w.sync.sync()
+    const cards = w.board.cards()
+    expect(cards).toHaveLength(2)
+    const img = cards.find((c) => c.kind === 'image')!
+    expect(img).toMatchObject({ title: 'Skizze', category: 'UI-Design', note: 'Vom Whiteboard', source: 'cloud', inbox: true, review: false })
+    const link = cards.find((c) => c.kind === 'url')!
+    expect(link).toMatchObject({ url: 'https://dribbble.com/shots/1', category: 'Motion', note: 'Easing ansehen', source: 'cloud', inbox: true })
+    expect(w.links).toEqual(['https://dribbble.com/shots/1'])
+    expect(cloudKeys(w)).toEqual([])
+    expect(w.changed).toBe(1)
+    const st = w.sync.status()
+    expect(st.newInInbox).toBe(2)
+    expect(st.lastSync).toBeTruthy()
+    expect(st.lastError).toBeUndefined()
+  })
+
+  it('ohne Kategorie: Karte wartet auf Prüfung, Titel aus dem Dateinamen', async () => {
+    const w = world()
+    await phoneSends(w, 'mein_foto.png', PNG(2))
+    await w.sync.sync()
+    expect(w.board.cards()[0]).toMatchObject({ title: 'mein foto', category: 'Sonstiges', review: true, inbox: true })
+  })
+
+  it('Doppelungen: dieselbe Datei und derselbe Link ergeben je nur eine Karte', async () => {
+    const w = world()
+    await phoneSends(w, 'a.png', PNG(3))
+    await phoneSends(w, 'b.png', PNG(3))
+    await phoneSends(w, '', null, { link: 'https://x.com/a/status/9' })
+    await w.sync.sync()
+    await phoneSends(w, '', null, { link: 'https://x.com/a/status/9' })
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(2)
+    expect(cloudKeys(w)).toEqual([])
+    expect(w.links).toHaveLength(1)
+  })
+
+  it('scheitert das Löschen, wird beim nächsten Mal nur gelöscht, nicht noch einmal importiert', async () => {
+    const w = world()
+    await phoneSends(w, 'a.png', PNG(4))
+    w.breakIf.fn = (m) => m === 'DELETE'
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(1)
+    expect(cloudKeys(w)).toHaveLength(2)
+    // Karte im Board archiviert: ohne Merker käme sie beim nächsten Abgleich zurück.
+    w.board.remove(w.board.cards()[0].id)
+    w.breakIf.fn = () => false
+    w.calls.length = 0
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(0)
+    expect(cloudKeys(w)).toEqual([])
+    expect(w.calls.some((c) => c.startsWith('GET /api/file'))).toBe(false)
+  })
+
+  it('bricht der Download ab, bleibt der Eintrag in der Cloud für später', async () => {
+    const w = world()
+    await phoneSends(w, 'a.png', PNG(5))
+    w.breakIf.fn = (m, p) => p === '/api/file'
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(0)
+    expect(cloudKeys(w)).toHaveLength(2)
+    w.breakIf.fn = () => false
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(1)
+  })
+
+  it('Unlesbares wird abgelehnt, gemeldet und in der Cloud gelöscht', async () => {
+    const w = world()
+    await phoneSends(w, 'kaputt.png', Buffer.from('kein bild'))
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(0)
+    expect(w.sync.status().rejected[0]).toContain('kaputt.png')
+    expect(cloudKeys(w)).toEqual([])
+  })
+
+  it('falscher Schlüssel: nichts importiert, verständlicher Fehler', async () => {
+    const w = world('F'.repeat(43))
+    await phoneSends(w, 'a.png', PNG(6))
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(0)
+    expect(w.sync.status().lastError).toContain('Schlüssel passt nicht')
+  })
+
+  it('offline: Fehler im Status, kein Absturz', async () => {
+    const w = world()
+    w.breakIf.fn = () => true
+    await w.sync.sync()
+    expect(w.sync.status().lastError).toContain('nicht erreichbar')
+  })
+
+  it('ohne Einrichtung passiert nichts', async () => {
+    const w = world(null)
+    await w.sync.sync()
+    expect(w.calls).toEqual([])
+    expect(w.sync.status().configured).toBe(false)
+  })
+
+  it('läuft nie doppelt', async () => {
+    const w = world()
+    await phoneSends(w, 'a.png', PNG(7))
+    await Promise.all([w.sync.sync(), w.sync.sync()])
+    expect(w.calls.filter((c) => c === 'GET /api/inbox')).toHaveLength(1)
+  })
+})
+
+describe('Board-Auszug', () => {
+  function seeded(): World {
+    const w = world()
+    const img = w.board.addImage('a.png', PNG(10), 'drop', { category: 'Motion' })!
+    w.board.triage([img.id], 'keep')
+    w.board.update(img.id, { note: 'n'.repeat(900), tags: ['bewegung'] })
+    const text = w.board.addText('Ton', 'Sehr geheimer langer Text', 'agent', { category: 'Content' })
+    const gone = w.board.addUrl('https://archiv.de/x', 'agent')!
+    w.board.remove(gone.id)
+    w.board.addUrl('https://eingang.de/x', 'url')
+    void text
+    return w
+  }
+
+  it('ohne Archiv, ohne Eingang, ohne Originale und Volltext, Notiz gekürzt', () => {
+    const w = seeded()
+    const { cards, needs } = w.sync.excerpt()
+    expect(cards.map((c) => c.title).sort()).toEqual(['Ton', 'a'])
+    const img = cards.find((c) => c.kind === 'image')!
+    expect(img.note).toHaveLength(300)
+    expect(JSON.stringify(cards)).not.toContain('Sehr geheimer')
+    expect(JSON.stringify(cards)).not.toMatch(/"(asset|text|source)":/)
+    expect(needs).toEqual([w.board.cards().find((c) => c.kind === 'image')!.asset])
+  })
+
+  it('Vorschaubild nach Inhalt benannt, nur JPEG bis 400 KB, Kaputtes wird gemerkt', () => {
+    const w = seeded()
+    const asset = w.sync.excerpt().needs[0]
+    expect(w.sync.thumbSource('../board.json')).toBeNull()
+    expect(w.sync.thumbSource(asset)?.length).toBe(PNG(10).length)
+    w.sync.putThumb(asset, PNG(1))
+    expect(w.sync.excerpt().needs).toEqual([])
+    expect(w.sync.excerpt().cards.find((c) => c.kind === 'image')!.thumb).toBeUndefined()
+  })
+
+  it('lädt neue Vorschaubilder und den JSON hoch, ohne Änderung kein zweites Mal', async () => {
+    const w = seeded()
+    const asset = w.sync.excerpt().needs[0]
+    w.sync.putThumb(asset, JPEG(1))
+    const h = createHash('sha256').update(JPEG(1)).digest('hex').slice(0, 32)
+    await w.sync.pushBoard()
+    expect(w.store.blobs.has(`thumbs/${h}.jpg`)).toBe(true)
+    const saved = JSON.parse(w.store.blobs.get('board/board.json')!.data.toString()) as { cards: { thumb?: string; title: string }[] }
+    expect(saved.cards.find((c) => c.title === 'a')!.thumb).toBe(h)
+    expect(w.sync.status().boardAt).toBeTruthy()
+    w.calls.length = 0
+    await w.sync.pushBoard()
+    expect(w.calls).toEqual([])
+    // Neue Karte: nur der JSON geht hoch, das Vorschaubild liegt schon dort.
+    const t = w.board.addText('Neu', 'x', 'agent', { category: 'Coding' })
+    void t
+    await w.sync.pushBoard()
+    expect(w.calls.filter((c) => c.startsWith('PUT /api/thumb'))).toEqual([])
+    expect(w.calls.filter((c) => c.startsWith('PUT /api/board'))).toHaveLength(1)
+  })
+
+  it('Drosselung: viele Änderungen ergeben einen Upload, danach frühestens nach 30 s', async () => {
+    vi.useFakeTimers()
+    const w = seeded()
+    const pushes = (): number => w.calls.filter((c) => c.startsWith('PUT /api/board')).length
+    for (let i = 0; i < 5; i++) {
+      w.board.addText(`T${i}`, 'x', 'agent', { category: 'Coding' })
+      w.sync.boardChanged()
+    }
+    await vi.advanceTimersByTimeAsync(BOARD_DEBOUNCE_MS - 1)
+    expect(pushes()).toBe(0)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(pushes()).toBe(1)
+    w.board.addText('später', 'x', 'agent', { category: 'Coding' })
+    w.sync.boardChanged()
+    await vi.advanceTimersByTimeAsync(BOARD_GAP_MS - 1000)
+    expect(pushes()).toBe(1)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(pushes()).toBe(2)
+  })
+})
+
+describe('Einrichtung über Vercel (nachgebaute API)', () => {
+  const TOKEN = 'vercel_token_1234567890abc'
+  function vercel(opts: { failDeploy?: boolean; storeExists?: boolean } = {}) {
+    const calls: { method: string; path: string; body?: Record<string, unknown> }[] = []
+    let env = ''
+    let deployed = ''
+    const fetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
+      const u = new URL(url)
+      const method = init.method ?? 'GET'
+      const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined
+      if (u.host === 'baxos-cloud.vercel.app') {
+        const ok = (init.headers as Record<string, string>).Authorization === `Bearer ${deployed}`
+        return new Response(JSON.stringify({ entries: [] }), { status: ok ? 200 : 401 })
+      }
+      calls.push({ method, path: u.pathname, body })
+      expect((init.headers as Record<string, string>).Authorization).toBe(`Bearer ${TOKEN}`)
+      const j = (b: unknown, status = 200): Response => new Response(JSON.stringify(b), { status })
+      const key = `${method} ${u.pathname}`
+      if (key === 'GET /v2/user') return j({ user: {} })
+      if (key === `GET /v9/projects/${CLOUD_PROJECT}`) return j({ error: { code: 'not_found' } }, 404)
+      if (key === 'POST /v11/projects') return j({ id: 'prj_1' })
+      if (key === 'GET /v9/projects/prj_1') return j({ id: 'prj_1' })
+      if (key === 'POST /v1/storage/stores/blob') return opts.storeExists ? j({ error: { message: 'exists' } }, 409) : j({ store: { id: 'store_1' } })
+      if (key === 'GET /v1/storage/stores') return j({ stores: [{ id: 'store_alt', name: CLOUD_PROJECT, type: 'blob' }] })
+      if (key === 'POST /v1/storage/stores/store_1/connections' || key === 'POST /v1/storage/stores/store_alt/connections') return j({})
+      if (key === 'POST /v10/projects/prj_1/env') {
+        env = String(body!.value)
+        return j({ created: {} }, 201)
+      }
+      if (key === 'POST /v13/deployments') {
+        if (opts.failDeploy) return j({ id: 'dpl_1', readyState: 'ERROR' })
+        deployed = env
+        return j({ id: 'dpl_1', readyState: 'BUILDING' })
+      }
+      if (key === 'GET /v13/deployments/dpl_1') return j({ id: 'dpl_1', readyState: 'READY', url: 'baxos-cloud-abc123.vercel.app', alias: ['baxos-cloud-git-x.vercel.app', 'baxos-cloud.vercel.app'] })
+      return j({ error: { message: `unbekannt ${key}` } }, 400)
+    }
+    const root = mkdtempSync(join(tmpdir(), 'baxos-vercel-'))
+    const saved: Record<string, string> = { VERCEL_TOKEN: TOKEN }
+    const sync = new CloudSync({ dir: join(root, 'cloud'), fetch: fetch as CloudSyncDeps['fetch'], board: new Board(root), key: () => saved.CLOUD_INBOX_TOKEN })
+    const files = [
+      { file: 'api/inbox.js', data: Buffer.from('x') },
+      { file: 'public/index.html', data: Buffer.from('<!doctype html>') }
+    ]
+    const steps: string[] = []
+    const v = new VercelCloud({ fetch, sync, token: () => saved.VERCEL_TOKEN, key: () => saved.CLOUD_INBOX_TOKEN, setKey: (k) => ((saved.CLOUD_INBOX_TOKEN = k), ''), files: () => files, sleep: async () => {}, onStep: (s) => s && steps.push(s) })
+    return { v, sync, calls, saved, steps, env: () => env }
+  }
+
+  it('legt Projekt, privaten Store samt Verbindung, Schlüssel und Deployment an', async () => {
+    const t = vercel()
+    expect(await t.v.setup()).toBe('')
+    const paths = t.calls.map((c) => `${c.method} ${c.path}`)
+    expect(paths).toEqual(['GET /v2/user', `GET /v9/projects/${CLOUD_PROJECT}`, 'POST /v11/projects', 'POST /v1/storage/stores/blob', 'POST /v1/storage/stores/store_1/connections', 'POST /v10/projects/prj_1/env', 'POST /v13/deployments', 'GET /v13/deployments/dpl_1'])
+    expect(t.calls[3].body).toMatchObject({ access: 'private' })
+    expect(t.calls[4].body).toMatchObject({ projectId: 'prj_1', type: 'integration' })
+    expect(t.calls[5].body).toMatchObject({ key: 'BAXOS_KEY', type: 'sensitive' })
+    const dep = t.calls[6].body as { files: { file: string; encoding: string }[]; target: string; projectSettings: { outputDirectory: string } }
+    expect(dep.target).toBe('production')
+    expect(dep.files.map((f) => f.file)).toEqual(['api/inbox.js', 'public/index.html'])
+    expect(dep.projectSettings.outputDirectory).toBe('public')
+    expect(t.saved.CLOUD_INBOX_TOKEN).toMatch(/^[A-Za-z0-9_-]{43}$/)
+    expect(t.env()).toBe(t.saved.CLOUD_INBOX_TOKEN)
+    expect(t.sync.config()).toMatchObject({ url: 'https://baxos-cloud.vercel.app', projectId: 'prj_1', storeId: 'store_1', storeConnected: true })
+    expect(t.steps).toContain('Speicher anlegen')
+    expect(t.v.status()).toEqual({})
+  })
+
+  it('setzt nach einem Abbruch fort und nimmt einen vorhandenen Store gleichen Namens', async () => {
+    const t = vercel({ storeExists: true })
+    expect(await t.v.setup()).toBe('')
+    expect(t.sync.config().storeId).toBe('store_alt')
+    t.calls.length = 0
+    expect(await t.v.setup()).toBe('')
+    // Zweiter Lauf: kein neues Projekt, kein neuer Store, derselbe Schlüssel.
+    expect(t.calls.some((c) => c.path === '/v11/projects' || c.path === '/v1/storage/stores/blob')).toBe(false)
+  })
+
+  it('Fehler beim Bauen: verständliche Meldung, das Token steht nirgends', async () => {
+    const t = vercel({ failDeploy: true })
+    const err = await t.v.setup()
+    expect(err).toContain('nicht bauen')
+    expect(err).not.toContain(TOKEN)
+    expect(t.v.status().setupError).toBe(err)
+  })
+
+  it('Schlüssel erneuern: neuer Schlüssel gilt erst nach dem Ausrollen', async () => {
+    const t = vercel()
+    await t.v.setup()
+    const old = t.saved.CLOUD_INBOX_TOKEN
+    expect(await t.v.rotate()).toBe('')
+    expect(t.saved.CLOUD_INBOX_TOKEN).not.toBe(old)
+    expect(t.env()).toBe(t.saved.CLOUD_INBOX_TOKEN)
+  })
+
+  it('wählt die kurze Produktionsadresse', () => {
+    expect(pickAlias(['baxos-cloud-thomas.vercel.app', 'baxos-cloud-git-main-thomas.vercel.app'])).toBe('https://baxos-cloud-thomas.vercel.app')
+    expect(pickAlias(['x.vercel.app', 'baxos-cloud.vercel.app'])).toBe('https://baxos-cloud.vercel.app')
+    expect(pickAlias(['böse/../'])).toBeUndefined()
+    expect(pickAlias(undefined)).toBeUndefined()
+  })
+})
+
+describe('Dateien fürs Ausrollen', () => {
+  it('ohne Probelauf und Typdateien, alle Pfade passen ins Code-Paket', () => {
+    const dir = join(__dirname, '..', 'cloud')
+    const files = cloudFiles(dir).map((f) => f.file)
+    expect(files).toContain('public/index.html')
+    expect(files).toContain('public/sw.js')
+    expect(files).toContain('api/inbox.js')
+    expect(files).toContain('package.json')
+    expect(files.some((f) => f.startsWith('dev/') || f.endsWith('.d.ts'))).toBe(false)
+    for (const f of files) expect(safePath(`resources/cloud/${f}`), f).toBe(true)
+  })
+  it('liest nur Dateien, keine Ordner wie node_modules', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'baxos-cloudfiles-'))
+    mkdirSync(join(dir, 'node_modules', 'x'), { recursive: true })
+    writeFileSync(join(dir, 'node_modules', 'x', 'a.js'), '')
+    writeFileSync(join(dir, 'vercel.json'), '{}')
+    expect(cloudFiles(dir).map((f) => f.file)).toEqual(['vercel.json'])
+  })
+})
+
+describe('QR-Code für den Kopplungs-Link', () => {
+  it('wählt die kleinste Version und setzt die Suchmuster', () => {
+    const m = qrMatrix(`${URL_}/#k=${KEY}`)
+    expect(m.length).toBe(37) // Version 5
+    for (const [x, y] of [
+      [0, 0],
+      [m.length - 7, 0],
+      [0, m.length - 7]
+    ]) {
+      expect(m[y][x] && m[y][x + 6] && m[y + 6][x] && m[y + 6][x + 6] && m[y + 3][x + 3]).toBe(true)
+      expect(m[y + 1][x + 1]).toBe(false)
+    }
+    expect(qrMatrix('a').length).toBe(21)
+    expect(() => qrMatrix('x'.repeat(300))).toThrow()
+  })
+})
+
+beforeEach(() => vi.useRealTimers())

@@ -42,6 +42,7 @@ import { compactDue, compactTeam, type CompactState } from './compact'
 import { parseGeneralized } from '../shared/placeholders'
 import { importLoginPath } from './health'
 import { registerUi } from './uiIpc'
+import { registerCloud, type CloudHandle } from './cloudIpc' // Cloud-Eingang
 import { askAfterSkillChange, askForTask, type CrossDeps } from './crossSkills'
 import { connectionNames, connectorName, neededConnections } from '../shared/facts'
 import { ChatStore, migrateTasks, planMove } from './chats'
@@ -794,8 +795,12 @@ async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<st
   }
 }
 
+// ── Cloud-Eingang (src/main/cloudIpc.ts) ──
+let cloud: CloudHandle | null = null
+
 function boardChanged(openedCardId?: string): void {
   win?.webContents.send('board:changed', openedCardId)
+  cloud?.boardChanged() // Cloud-Eingang: Board-Auszug gedrosselt hochladen
 }
 
 let systemQueue: Promise<void> = Promise.resolve()
@@ -2414,6 +2419,23 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('update:page', () => void shell.openExternal(`https://github.com/${UPDATE_REPO}/releases/latest`))
   registerUi({ root: ROOT, window: () => win, openaiKey: () => secrets.get('OPENAI_API_KEY'), fetch: (u, init) => net.fetch(u, init), path: loginPath })
+  // ── Cloud-Eingang (Vercel): Abgleich, Board-Auszug, Einrichtung ──
+  cloud = registerCloud({
+    root: ROOT,
+    appRoot: app.getAppPath(),
+    board,
+    secrets,
+    window: () => win,
+    fetch: (u, init) => net.fetch(u, init),
+    boardChanged: () => win?.webContents.send('board:changed'),
+    linkAdded: (card) => {
+      const title = card.title
+      void fetchLinkPreview(card.url!).then((pv) => {
+        if (board.applyPreview(card.id, pv, title)) boardChanged()
+      })
+    }
+  })
+  // ── Ende Cloud-Eingang ──
   buildMenu()
   createWindow()
   // Nachrichten, die vor dem Neustart in der Warteschlange standen, starten jetzt.

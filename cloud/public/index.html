@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#18181b" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="BaxOS" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <title>BaxOS</title>
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="top">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>BaxOS</h1>
+      <nav class="tabs" role="tablist" aria-label="Ansicht" hidden>
+        <button role="tab" id="tab-sammeln" aria-selected="true" aria-controls="view-sammeln">Sammeln</button>
+        <button role="tab" id="tab-board" aria-selected="false" aria-controls="view-board">Board</button>
+      </nav>
+    </header>
+
+    <main>
+      <section id="view-koppeln" class="card" hidden aria-labelledby="koppeln-title">
+        <h2 id="koppeln-title">Mit BaxOS koppeln</h2>
+        <p class="muted">Scanne in BaxOS unter Verbindungen → Cloud den QR-Code. Auf dem iPhone-Home-Bildschirm: Link dort kopieren und hier einfügen.</p>
+        <form id="pair-form" class="stack">
+          <label for="pair-input">Kopplungs-Link oder Schlüssel</label>
+          <input id="pair-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…#k=…" />
+          <button class="btn primary" type="submit">Koppeln</button>
+          <p id="pair-msg" class="msg" role="status"></p>
+        </form>
+      </section>
+
+      <section id="view-sammeln" class="card" role="tabpanel" aria-labelledby="tab-sammeln" hidden>
+        <form id="send-form" class="stack">
+          <div class="pick">
+            <label class="btn" for="file-input">Datei oder Kamera</label>
+            <input id="file-input" type="file" accept="image/*,video/*" class="visually-hidden" />
+            <span id="file-name" class="muted ellipsis">Keine Datei gewählt</span>
+            <button id="file-clear" class="btn compact" type="button" hidden>Entfernen</button>
+          </div>
+          <img id="file-preview" class="preview" alt="" hidden />
+          <label for="link-input">Link</label>
+          <input id="link-input" type="url" inputmode="url" autocomplete="off" placeholder="https://…" />
+          <label for="title-input">Titel</label>
+          <input id="title-input" maxlength="120" autocomplete="off" />
+          <label for="cat-input">Kategorie</label>
+          <select id="cat-input"></select>
+          <label for="note-input">Notiz</label>
+          <textarea id="note-input" rows="3" maxlength="2000"></textarea>
+          <progress id="progress" max="100" value="0" hidden></progress>
+          <button id="send-btn" class="btn primary" type="submit" disabled>Senden</button>
+          <p id="send-msg" class="msg" role="status"></p>
+        </form>
+        <p id="waiting" class="muted small" role="status"></p>
+      </section>
+
+      <section id="view-board" role="tabpanel" aria-labelledby="tab-board" hidden>
+        <div class="pills" id="filters" role="group" aria-label="Kategorie"></div>
+        <p id="board-msg" class="muted" role="status"></p>
+        <ul id="grid" class="grid"></ul>
+      </section>
+    </main>
+
+    <dialog id="detail" aria-labelledby="detail-title">
+      <form method="dialog" class="detail">
+        <div class="detail-media" id="detail-media"></div>
+        <h2 id="detail-title"></h2>
+        <p class="meta" id="detail-meta"></p>
+        <p id="detail-note"></p>
+        <p><a id="detail-link" target="_blank" rel="noopener noreferrer" hidden>Link öffnen</a></p>
+        <button class="btn" value="close">Schließen</button>
+      </form>
+    </dialog>
+
+    <footer class="foot"><button id="unpair" class="link" type="button" hidden>Entkoppeln</button></footer>
+  </body>
+</html>
