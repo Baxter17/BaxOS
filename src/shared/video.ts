@@ -10,9 +10,17 @@ export type Farbe = 'blau' | 'gruen' | 'rot' | 'orange'
 /** Linien-Symbole der Vorlage (resources/video/symbols.js). */
 export const SYMBOLE = ['haken', 'uhr', 'dokument', 'euro', 'haus', 'lupe', 'kalender', 'warnung', 'pokal', 'stern', 'schloss', 'glocke', 'handy', 'ordner', 'wachstum', 'frage', 'beleg', 'sparschwein', 'blitz', 'funken', 'liste', 'schutz'] as const
 export type Symbol = (typeof SYMBOLE)[number]
+/** Stelle auf dem (letzten) Screen, Anteil 0 bis 1 von links und oben. */
+export interface Punkt {
+  x: number
+  y: number
+}
 
 /** Optional in jeder Szene: Geräusch von Openverse zum Szenenbeginn („openverse:<id>“). */
-export type Szene = SzeneBasis & { geraeusch?: string }
+export type Szene = SzeneBasis & { geraeusch?: string; uebergang?: Uebergang }
+/** Übergang in diese Szene. Ohne Angabe wechseln zoom, schieben und kreis ab. */
+export type Uebergang = 'zoom' | 'schieben' | 'kreis' | 'wisch' | 'schnitt'
+export const UEBERGAENGE = ['zoom', 'schieben', 'kreis', 'wisch', 'schnitt'] as const
 type SzeneBasis =
   | { typ: 'hook'; text: string; zeile2?: string; karte?: string; sprecher: string }
   | { typ: 'bild'; karte: string; titel?: string; zeile2?: string; kamera?: Kamera; sprecher: string }
@@ -21,6 +29,8 @@ type SzeneBasis =
   | { typ: 'liste'; titel: string; punkte: string[]; sprecher: string }
   | { typ: 'aussage'; text: string; zeile2?: string; sprecher: string }
   | { typ: 'symbol'; symbol: Symbol; text: string; sprecher: string }
+  /** Produkt-Szene nach der Claude-Referenz: Handy in 3D, 1 bis 3 Screens nacheinander, Satz daneben, optional Tippen und Zoom. */
+  | { typ: 'screen'; karten: string[]; text: string; seite: 'links' | 'rechts'; tipp?: Punkt; zoom?: Punkt; sprecher: string }
   | { typ: 'outro'; marke: string; claim: string; cta?: string; url?: string; karte?: string; sprecher?: string }
 
 export interface Drehbuch {
@@ -36,7 +46,7 @@ export interface Drehbuch {
 /** Verweis auf ein Stück bei Openverse. */
 export const OPENVERSE_REF = /^openverse:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 
-export const SZENEN_TYPEN = ['hook', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro'] as const
+export const SZENEN_TYPEN = ['hook', 'screen', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro'] as const
 export const MAX_SZENEN = 12
 export const MAX_SPRECHER = 240
 export const MAX_SPRECHER_GESAMT = 1100
@@ -135,6 +145,28 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
         szenen.push({ typ, text, ...(zeile2 ? { zeile2 } : {}), sprecher })
         break
       }
+      case 'screen': {
+        const karten = (Array.isArray(s.karten) ? s.karten : karte ? [karte] : []).map(str).filter(Boolean)
+        const text = str(s.text)
+        if (karten.length < 1 || karten.length > 3) f.push(`${n}: karten sind 1 bis 3 Bild-Karten (Screens), die nacheinander im Handy erscheinen.`)
+        if (!text) f.push(`${n}: text fehlt (kurzer Satz neben dem Handy, z. B. "Track The Traders").`)
+        if (text.length > 40) f.push(`${n}: text hat höchstens 40 Zeichen.`)
+        const punkt = (v: unknown, name: string): Punkt | undefined => {
+          if (v === undefined || v === null) return undefined
+          const o = v as Record<string, unknown>
+          const x = Number(o?.x)
+          const y = Number(o?.y)
+          if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) {
+            f.push(`${n}: ${name} braucht x und y zwischen 0 und 1 (Anteil des Screens von links und oben).`)
+            return undefined
+          }
+          return { x, y }
+        }
+        const tipp = punkt(s.tipp, 'tipp')
+        const zoom = punkt(s.zoom, 'zoom')
+        szenen.push({ typ, karten: karten.slice(0, 3), text, seite: s.seite === 'links' ? 'links' : 'rechts', ...(tipp ? { tipp } : {}), ...(zoom ? { zoom } : {}), sprecher })
+        break
+      }
       case 'symbol': {
         const text = str(s.text)
         const symbol = SYMBOLE.find((k) => k === s.symbol)
@@ -154,6 +186,11 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
         szenen.push({ typ, marke, claim, ...(cta ? { cta } : {}), ...(url ? { url } : {}), ...(karte ? { karte } : {}), ...(sprecher ? { sprecher } : {}) })
         break
       }
+    }
+    if (s.uebergang !== undefined && szenen.length) {
+      const u = UEBERGAENGE.find((x) => x === s.uebergang)
+      if (!u) f.push(`${n}: uebergang ist einer von ${UEBERGAENGE.join(', ')}.`)
+      else szenen[szenen.length - 1].uebergang = u
     }
     const g = str(s.geraeusch)
     if (g && szenen.length) {
@@ -177,7 +214,8 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
 export function cardsOf(d: Drehbuch): { id: string; kind: 'image' | 'video'; szene: number }[] {
   const out: { id: string; kind: 'image' | 'video'; szene: number }[] = []
   d.szenen.forEach((s, i) => {
-    if (s.typ === 'clip') out.push({ id: s.karte, kind: 'video', szene: i })
+    if (s.typ === 'screen') for (const k of s.karten) out.push({ id: k, kind: 'image', szene: i })
+    else if (s.typ === 'clip') out.push({ id: s.karte, kind: 'video', szene: i })
     else if ('karte' in s && s.karte) out.push({ id: s.karte, kind: 'image', szene: i })
   })
   return out

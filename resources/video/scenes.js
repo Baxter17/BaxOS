@@ -7,6 +7,7 @@
   const el = (tag, cls, html) => { const n = document.createElement(tag); if (cls) n.className = cls; if (html !== undefined) n.innerHTML = html; return n; };
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const words = (s) => String(s ?? '').split(' ').filter(Boolean).map((w) => `<span class="w">${esc(w)}</span>`).join(' ');
+  const POINTER = '<svg viewBox="0 0 24 24" fill="#fff" stroke="#0b0b10" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 14a8 8 0 0 1-8 8"/><path d="M18 11v-1a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1"/><path d="M10 9.5V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v10"/><path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></svg>';
   const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 
   // Wortaufbau: jedes Wort kommt grau und leicht versetzt, wird dann weiß. Gibt das Ende des Aufbaus zurück.
@@ -141,6 +142,82 @@
           wrap.style.transform = `translateY(${((1 - k) * 160 + float).toFixed(1)}px) perspective(1800px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) scale(${(lerp(0.9, 1, k) * z).toFixed(4)})`;
           if (s.typ === 'clip') sc.clip(l);
         };
+      } else if (s.typ === 'screen') {
+        // Produkt-Szene (Claude-Referenz): großer Satz, Handy in 3D daneben, Screens wechseln im Handy,
+        // optional tippt ein Finger, am Ende fährt die Kamera auf eine Stelle.
+        const right = s.seite !== 'links';
+        const ratio = asset?.ratio || 0.46;
+        const isPhone = ratio < 0.7;
+        const pw = isPhone ? (TALL ? 700 : 520) : (TALL ? 1040 : 820), ph = pw / ratio;
+        const head = el('div', 'side-head' + (right ? '' : ' r'));
+        head.style.top = (TOP + 10) + 'px';
+        head.innerHTML = `<div class="hl">${words(s.text)}</div>`;
+        node.appendChild(head);
+        const ptop = isPhone ? (TALL ? 560 : 400) : (TALL ? 700 : 460);
+        const r = ringsEl(ptop + Math.min(ph, H - ptop) * 0.45); r.style.left = (right ? 690 : 390) + 'px'; node.appendChild(r);
+        const wrap = el('div', 'p3d');
+        const pleft = isPhone ? (right ? 1080 - pw + 20 : -20) : (1080 - pw) / 2 + (right ? 90 : -90);
+        Object.assign(wrap.style, { left: pleft + 'px', top: ptop + 'px', width: pw + 'px', height: ph + 'px' });
+        const fr = el('div', 'frame' + (isPhone ? ' phone' : ''));
+        wrap.appendChild(fr);
+        node.appendChild(wrap);
+        if (ptop + ph > H - 40) node.appendChild(el('div', 'botfade'));
+        const srcs = asset?.srcs?.length ? asset.srcs : asset ? [asset.src] : [];
+        const ims = srcs.map((src) => { const im = img(src); im.className = 'scr'; fr.appendChild(im); return im; });
+        let finger = null, ripple = null;
+        if (s.tipp) {
+          ripple = el('div', 'ripple'); Object.assign(ripple.style, { left: s.tipp.x * 100 + '%', top: s.tipp.y * 100 + '%' }); fr.appendChild(ripple);
+          finger = el('div', 'finger', POINTER); fr.appendChild(finger);
+        }
+        sc.draw = (t, l, d) => {
+          build(head, l, 0.04, 0.12);
+          rings(r, l);
+          const k = eOut(prog(l, 0, 0.5));
+          // Screens nacheinander: jeder neue schiebt sich von unten ins Handy.
+          const n = Math.max(1, ims.length);
+          const zoomFrom = s.zoom ? d * 0.6 : d;
+          const seg = (s.zoom ? zoomFrom : d) / n;
+          ims.forEach((im, j) => {
+            const a = j * seg;
+            const e = j === 0 ? 1 : eInOut(prog(l, a - 0.15, a + 0.25));
+            im.style.transform = `translateY(${((1 - e) * 100).toFixed(2)}%)`;
+            im.style.zIndex = String(j + 1);
+            im.style.opacity = j === 0 || l >= a - 0.15 ? '1' : '0';
+          });
+          // Tippen auf dem letzten Screen: Finger kommt von unten rechts, drückt, Welle.
+          if (finger) {
+            const ta = (n - 1) * seg + Math.min(0.6, seg * 0.35);
+            const m = eInOut(prog(l, ta, ta + 0.45));
+            const press = prog(l, ta + 0.45, ta + 0.6);
+            const rel = prog(l, ta + 0.6, ta + 0.8);
+            const sc2 = 1 - 0.12 * (press - rel * press);
+            finger.style.left = `calc(${(lerp(1.15, s.tipp.x, m) * 100).toFixed(2)}% - 30px)`;
+            finger.style.top = `calc(${(lerp(1.2, s.tipp.y, m) * 100).toFixed(2)}% - 8px)`;
+            finger.style.opacity = (l < ta ? 0 : clamp(m * 2) * (1 - prog(l, ta + 1.4, ta + 1.7))).toFixed(3);
+            finger.style.transform = `scale(${sc2.toFixed(3)})`;
+            const rp = prog(l, ta + 0.5, ta + 1.1);
+            ripple.style.opacity = (rp > 0 && rp < 1 ? (1 - rp) * 0.9 : 0).toFixed(3);
+            ripple.style.transform = `translate(-50%, -50%) scale(${lerp(0.2, 2.4, eOut(rp)).toFixed(3)})`;
+          }
+          // Kamera: Handy kippt rein, dreht langsam, am Ende Zoom auf die Stelle.
+          const p = eInOut(clamp(l / d));
+          const zm = s.zoom ? eInOut(prog(l, zoomFrom, d - 0.2)) : 0;
+          const dir = right ? 1 : -1;
+          const ry = (lerp(-38, -16, k) + lerp(0, 8, p)) * dir * (1 - zm);
+          const rx = lerp(14, 6, k) * (1 - zm);
+          const float = Math.sin(l * 1.5) * 10 * (1 - zm);
+          let tx = (1 - k) * 260 * dir, ty = (1 - k) * 120 + float, z = lerp(0.88, 1, k);
+          if (s.zoom) {
+            // Die Zoom-Stelle wandert in die Bildmitte, das Handy wird groß.
+            const cx = pleft + s.zoom.x * pw, cy = ptop + s.zoom.y * ph;
+            const big = lerp(1, 2.1, zm);
+            wrap.style.transformOrigin = `${(s.zoom.x * 100).toFixed(1)}% ${(s.zoom.y * 100).toFixed(1)}%`;
+            tx += (540 - cx) * zm; ty += (H * 0.55 - cy) * zm; z *= big;
+            head.style.opacity = (1 - zm).toFixed(3);
+          }
+          wrap.style.opacity = clamp(k * 1.5).toFixed(3);
+          wrap.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) perspective(1800px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateZ(${(dir * lerp(-3, 0, k) * (1 - zm)).toFixed(2)}deg) scale(${z.toFixed(4)})`;
+        };
       } else if (s.typ === 'symbol') {
         const head = headEl(s.text); node.appendChild(head);
         const cy = TALL ? 1060 : 820;
@@ -237,6 +314,9 @@
     const bits = [...mark.children];
     window.__mark = (n) => bits.forEach((x, b) => { x.style.background = (n >> b) & 1 ? '#fff' : '#000'; });
     let lastSub = null;
+    // Übergang in Szene i: aus dem Drehbuch, sonst abwechselnd zoom, schieben, kreis (die erste Szene ohne).
+    const AUTO = ['zoom', 'schieben', 'zoom', 'kreis'];
+    const enterOf = (i) => (i === 0 ? 'schnitt' : P.szenen[i].uebergang || AUTO[(i - 1) % AUTO.length]);
     const outroAt = scenes[scenes.length - 1].s.typ === 'outro' ? scenes[scenes.length - 1].a : Infinity;
     window.render = (t) => {
       const waits = scenes.filter((sc) => sc.need && t >= sc.a - 0.1 && t < sc.b + 0.1).map((sc) => sc.need(Math.max(0, t - sc.a))).filter(Boolean);
@@ -244,9 +324,7 @@
     };
     const draw = (t) => {
       scenes.forEach((sc, i) => {
-        const enter = i === 0 ? 'cut' : 'whip';
-        const exit = i === scenes.length - 1 ? 'cut' : 'whip';
-        if (shot(sc.node, t, sc.a, sc.b, enter, exit)) sc.draw(t, Math.max(0, t - sc.a), sc.b - sc.a);
+        if (shot(sc.node, t, sc.a, sc.b, enterOf(i), i === scenes.length - 1 ? 'schnitt' : enterOf(i + 1), H)) sc.draw(t, Math.max(0, t - sc.a), sc.b - sc.a);
       });
       // Untertitel (nur mit Erzähler): Stück wechselt hart, kurzer Einblend-Pop, im Outro aus.
       let cur = null;

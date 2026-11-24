@@ -10,7 +10,9 @@ import { alignmentMatches, buildZeitplan, cardsOf, narration, stageSize, type Al
  * ffmpeg kommt aus Thomas' Brag-Werkzeugen (~/.brag-tools) oder aus dem PATH. Kein Paket in BaxOS nötig.
  */
 
-export const FPS = 30
+/** Bildrate des fertigen Videos: 60 für flüssige Bewegung. Clips werden mit CLIP_FPS zerlegt. */
+export const FPS = 60
+export const CLIP_FPS = 30
 export const DEFAULT_VOICE = 'JBFqnCBsd6RMkjVDRZzb'
 export const ELEVEN_MODEL = 'eleven_multilingual_v2'
 
@@ -208,7 +210,7 @@ export function encodeArgs(o: { w: number; h: number; audio: string; dauer: numb
     '-i', o.audio,
     '-filter_complex', '[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1[v]',
     '-map', '[v]', '-map', '1:a',
-    '-c:v', 'libx264', '-profile:v', 'high', '-level:v', '4.2', '-preset', 'medium', '-crf', '16', '-r', String(FPS), '-g', '60',
+    '-c:v', 'libx264', '-profile:v', 'high', '-level:v', '5.1', '-preset', 'medium', '-crf', '16', '-r', String(FPS), '-g', String(FPS * 2),
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-c:a', 'aac', '-b:a', '256k', '-ac', '2', '-t', o.dauer.toFixed(3), '-movflags', '+faststart', '-tag:v', 'avc1', o.out
   ]
@@ -216,6 +218,8 @@ export function encodeArgs(o: { w: number; h: number; audio: string; dauer: numb
 
 export interface SceneAsset {
   src?: string
+  /** Mehrere Screens einer screen-Szene. */
+  srcs?: string[]
   frames?: string[]
   fps?: number
 }
@@ -251,11 +255,11 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
   const warnings: string[] = []
   const db = d.drehbuch
   // Karten zuerst prüfen, bevor Geld für den Erzähler ausgegeben wird.
-  const files = new Map<number, string>()
+  const files = new Map<number, string[]>()
   const missing: string[] = []
   for (const c of cardsOf(db)) {
     const f = d.cardFile(c.id, c.kind)
-    if (typeof f === 'string') files.set(c.szene, f)
+    if (typeof f === 'string') files.set(c.szene, [...(files.get(c.szene) ?? []), f])
     else missing.push(`Szene ${c.szene + 1}: ${f.error}`)
   }
   if (missing.length) throw new Error(missing.join(' '))
@@ -312,7 +316,8 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
   const assets: (SceneAsset | null)[] = []
   for (let i = 0; i < db.szenen.length; i++) {
     const s = db.szenen[i]
-    const f = files.get(i)
+    const fs = files.get(i)
+    const f = fs?.[0]
     if (!f) {
       assets.push(null)
       continue
@@ -323,11 +328,12 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
       mkdirSync(out, { recursive: true })
       const len = zeit.szenen[i].b - zeit.szenen[i].a + 0.3
       // Auf Rahmengröße (höchstens 900 px breit), damit die Vorlage nicht Gigabytes an Bildern hält.
-      await runFfmpeg(d.ffmpeg, ['-ss', String(s.von ?? 0), '-i', f, '-t', len.toFixed(3), '-vf', `fps=${FPS},scale='min(900,iw)':-2`, '-q:v', '3', join(out, 'f%04d.jpg').replace(/%(?!04d)/g, '%%')])
+      await runFfmpeg(d.ffmpeg, ['-ss', String(s.von ?? 0), '-i', f, '-t', len.toFixed(3), '-vf', `fps=${CLIP_FPS},scale='min(900,iw)':-2`, '-q:v', '3', join(out, 'f%04d.jpg').replace(/%(?!04d)/g, '%%')])
       const frames = readdirSync(out).filter((x) => x.endsWith('.jpg')).sort().map((x) => d.toUrl(join(out, x)))
       if (!frames.length) throw new Error(`Szene ${i + 1}: Aus dem Video ließen sich ab Sekunde ${s.von ?? 0} keine Bilder lesen.`)
-      assets.push({ frames, fps: FPS })
-    } else assets.push({ src: d.toUrl(f) })
+      assets.push({ frames, fps: CLIP_FPS })
+    } else if (s.typ === 'screen') assets.push({ src: d.toUrl(f), srcs: fs!.map((x) => d.toUrl(x)) })
+    else assets.push({ src: d.toUrl(f) })
   }
   const { w, h } = stageSize(db.format)
   const plan: RenderPlan = { w, h, dauer: zeit.dauer, szenen: db.szenen, zeit, assets }

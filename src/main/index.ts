@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
+import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -84,7 +84,7 @@ const isTeamKey = (k: WorkerKey): k is TeamId => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924']
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -813,20 +813,32 @@ async function canvasAsCards(team: TeamId, p: Record<string, unknown>): Promise<
   const els = page ? canvasHub.canvas.list(page).slice(0, 12) : ids.map((id) => canvasHub.canvas.get(id)).filter((e): e is NonNullable<typeof e> => !!e)
   if (!els.length) return 'Keine passenden Canvas-Elemente. Liste sie mit canvas_list und gib IDs (ids) oder eine Seite (seite) an.'
   const out: string[] = []
+  // Ausschnitt (in Pixeln des Elements): nur bei genau einem Element, etwa ein Screen aus einer Übersicht.
+  const a = p.ausschnitt as Record<string, unknown> | undefined
+  const crop = a && els.length === 1 ? { x: Number(a.x), y: Number(a.y), w: Number(a.w), h: Number(a.h) } : null
+  if (crop && ![crop.x, crop.y, crop.w, crop.h].every((n) => Number.isFinite(n) && n >= 0)) return 'ausschnitt braucht x, y, w und h in Pixeln des Elements (Größe siehe canvas_list).'
   for (const el of els) {
     const v = el.versions[el.versions.length - 1]
     if (!v) continue
     const sys = canvasHub.systems.get(el.systemId ?? canvasHub.canvas.page(el.pageId)?.systemId)
-    const png = await shootElement({ resDir: join(app.getAppPath(), 'resources', 'video'), html: v.html, css: v.css, vars: tokenCss(sys?.tokens ?? []), w: v.w, h: v.h })
-    const r = board.addFile(`${el.name || 'screen'}.png`, png, 'generiert', { title: el.name || 'Screen aus dem Canvas', origin: 'canvas', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['canvas', 'screen'] })
+    let png = await shootElement({ resDir: join(app.getAppPath(), 'resources', 'video'), html: v.html, css: v.css, vars: tokenCss(sys?.tokens ?? []), w: v.w, h: v.h })
+    if (crop) {
+      const im = nativeImage.createFromBuffer(png)
+      const f = im.getSize().width / v.w
+      const x = Math.round(Math.min(crop.x, v.w - 10) * f)
+      const y = Math.round(Math.min(crop.y, v.h - 10) * f)
+      const cut = im.crop({ x, y, width: Math.max(10, Math.min(Math.round(crop.w * f), im.getSize().width - x)), height: Math.max(10, Math.min(Math.round(crop.h * f), im.getSize().height - y)) })
+      png = cut.toPNG()
+    }
+    const r = board.addFile(`${el.name || 'screen'}${crop ? '-ausschnitt' : ''}.png`, png, 'generiert', { title: `${el.name || 'Screen aus dem Canvas'}${crop ? ` (Ausschnitt ${Math.round(crop.x)},${Math.round(crop.y)})` : ''}`, origin: 'canvas', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['canvas', 'screen'] })
     if (typeof r === 'string') out.push(`${el.name}: ${r}`)
     else {
       remember(team, r.id)
-      out.push(`${r.id} (${el.name}, ${v.w}×${v.h})`)
+      out.push(`${r.id} (${el.name}, Element ${v.w}×${v.h} px${crop ? `, Ausschnitt ${Math.round(crop.w)}×${Math.round(crop.h)}` : ''})`)
     }
   }
   boardChanged()
-  return `Als Bild-Karten im Board: ${out.join(', ')}. Für Videos in bild-Szenen als karte einsetzen.`
+  return `Als Bild-Karten im Board: ${out.join(', ')}. Zeigt ein Element mehrere Screens nebeneinander, sieh dir die Karte an (Read) und hol den einzelnen Screen mit ausschnitt {x, y, w, h} in Element-Pixeln. Für Videos in screen- oder bild-Szenen einsetzen.`
 }
 
 /** Werkzeug figma_holen: Frames aus einem Figma-Link als Bild-Karten ins Board. Das Token bleibt im Hauptprozess. */

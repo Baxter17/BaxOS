@@ -11,17 +11,40 @@ window.K = (() => {
   const eInOut = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
   const W = 1080;
 
-  // Szene mit Whip-Pan rein/raus (beide Szenen laufen in dieselbe Richtung, mit Unschärfe).
-  function shot(el, t, a, b, enter, exit) {
-    let x = 0, blur = 0;
-    const inS = enter === 'whip' ? a - 0.1 : a, outE = exit === 'whip' ? b + 0.1 : b;
+  // Übergänge: beide Szenen bewegen sich gemeinsam um den Schnitt (T Sekunden), ohne Überschwingen.
+  // zoom: alte Szene wächst und blendet aus, neue kommt leicht vergrößert scharf. schieben: Push nach oben.
+  // kreis: neue Szene öffnet sich als Kreis. wisch: schneller seitlicher Wisch mit leichter Unschärfe.
+  const T = { zoom: 0.5, schieben: 0.55, kreis: 0.6, wisch: 0.28, schnitt: 0 };
+  const eIO = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+  function shot(el, t, a, b, enter, exit, H) {
+    const ti = T[enter] || 0, to = T[exit] || 0;
+    const inS = a - ti / 2, outE = b + to / 2;
     const vis = t >= inS && t < outE;
-    if (enter === 'whip') { const k = eOut(prog(t, a - 0.1, a + 0.14)); x += (1 - k) * W; blur += (1 - k) * 36; }
-    if (exit === 'whip') { const k = eIn(prog(t, b - 0.12, b + 0.1)); x -= k * W; blur += k * 36; }
     el.style.display = vis ? 'block' : 'none';
-    el.style.transform = `translateX(${x.toFixed(1)}px)`;
+    if (!vis) return false;
+    let x = 0, y = 0, s = 1, o = 1, blur = 0, clip = 'none', z = 1;
+    if (ti && t < a + ti / 2) {
+      const k = eIO(prog(t, inS, a + ti / 2));
+      z = 2;
+      if (enter === 'zoom') { s *= lerp(1.12, 1, k); o *= k; }
+      else if (enter === 'schieben') { y += (1 - k) * H; }
+      else if (enter === 'kreis') { clip = `circle(${(k * 75).toFixed(2)}% at 50% 55%)`; s *= lerp(1.08, 1, k); }
+      else if (enter === 'wisch') { x += (1 - k) * W; blur += (1 - k) * 22; }
+    }
+    if (to && t > b - to / 2) {
+      const k = eIO(prog(t, b - to / 2, outE));
+      z = 1;
+      if (exit === 'zoom') { s *= lerp(1, 1.18, k); o *= 1 - k; }
+      else if (exit === 'schieben') { y -= k * H * 0.35; o *= 1 - k * 0.6; }
+      else if (exit === 'kreis') { s *= lerp(1, 0.94, k); o *= 1 - k * 0.5; }
+      else if (exit === 'wisch') { x -= k * W; blur += k * 22; }
+    }
+    el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${s.toFixed(4)})`;
+    el.style.opacity = o.toFixed(3);
+    el.style.clipPath = clip;
+    el.style.zIndex = String(z);
     el.style.filter = blur > 0.3 ? `blur(${blur.toFixed(1)}px)` : 'none';
-    return vis;
+    return true;
   }
   // Gestaffelte Pops für Caption-Zeilen (.eb, .ln) oder Wörter (.w).
   function cap(root, t, tIn, sel = '.eb, .ln', step = 0.08, dur = 0.3, dy = 46) {

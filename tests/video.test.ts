@@ -61,6 +61,20 @@ describe('Drehbuch prüfen', () => {
     if (!r.ok) expect(r.fehler.join()).toMatch(/outro steht am Ende/)
   })
 
+  it('nimmt screen-Szenen mit Tippen, Zoom und Übergang an und prüft die Punkte', () => {
+    const r = parseDrehbuch({ titel: 'X', szenen: [{ typ: 'screen', karten: ['a', 'b'], text: 'Alle Gruppen.', seite: 'links', tipp: { x: 0.5, y: 0.2 }, zoom: { x: 0.4, y: 0.6 }, sprecher: 'x', uebergang: 'kreis' }] })
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.drehbuch.szenen[0]).toMatchObject({ typ: 'screen', karten: ['a', 'b'], seite: 'links', uebergang: 'kreis' })
+    const bad = parseDrehbuch({ titel: 'X', szenen: [{ typ: 'screen', karten: [], text: 'x', tipp: { x: 2, y: 0 }, sprecher: 'x', uebergang: 'blitz' }] })
+    expect(bad.ok).toBe(false)
+    if (!bad.ok) {
+      const all = bad.fehler.join(' | ')
+      expect(all).toMatch(/1 bis 3 Bild-Karten/)
+      expect(all).toMatch(/tipp braucht x und y/)
+      expect(all).toMatch(/uebergang ist einer von/)
+    }
+  })
+
   it('lehnt zu lange Bildtexte ab statt still zu kürzen', () => {
     const r = parseDrehbuch({ ...gut, szenen: [gut.szenen[0], { ...gut.szenen[1], titel: 'Dieser Titel ist eindeutig viel zu lang für eine Zeile' }, gut.szenen[3]] })
     expect(r.ok).toBe(false)
