@@ -373,7 +373,10 @@
         };
       } else if (s.typ === 'frei') {
         // FREIE SZENE: Markup und Stil des Teams, Code als window.__FREI[i] (von BaxOS vorab gesetzt).
+        // Kamera der Szene: ein langsamer Push mit leichter Drift, damit nie ein Bild stillsteht (abschaltbar mit "kamera": "aus").
+        const cam = el('div', 'frei-cam');
         const host = el('div', 'frei frei-' + i);
+        cam.appendChild(host);
         host.innerHTML = s.html || '';
         if (s.css) { const st = document.createElement('style'); st.textContent = `.frei-${i}{${s.css}}`; document.head.appendChild(st); }
         const map = (asset && asset.map) || {};
@@ -383,8 +386,9 @@
           if (n.tagName === 'IMG') { n.src = u; loads.push(n.decode().catch(() => undefined)); }
           else n.style.backgroundImage = `url("${u}")`;
         });
-        node.appendChild(host);
+        node.appendChild(cam);
         const head = s.text ? headEl(s.text) : null; if (head) node.appendChild(head);
+        const camOn = s.kamera !== 'aus';
         const fail = (e, wo) => new Error(`Szene ${i + 1} (frei)${wo}: ${(e && e.message) || e}`);
         const f = window.__FREI && window.__FREI[i];
         if (typeof f !== 'function') throw fail('Code fehlt', '');
@@ -393,6 +397,10 @@
           bild: (id) => map[id] || '',
           prog, lerp, clamp, eOut, eIn: K.eIn, eInOut, federn, rise, slam,
           aufbau: (n, l, start, step) => build(n, l, start, step), woerter: words, esc, el,
+          // Schnitte innerhalb der Szene: grenzen in Sekunden, z. B. [0.7, 1.4] → { i: 0..2, l: Zeit seit Schnitt }.
+          schnitt: (l, grenzen) => { let i = 0, a = 0; for (const g of [...grenzen].sort((x, y) => x - y)) { if (l >= g) { i++; a = g; } } return { i, l: l - a }; },
+          // Kamerawackeln mit festem Muster (Stress, Aufprall): gibt { x, y, r } in px und Grad.
+          wackeln: (l, staerke = 1) => ({ x: (Math.sin(l * 47) + Math.sin(l * 23.3)) * 6 * staerke, y: (Math.cos(l * 41) + Math.sin(l * 19.7)) * 5 * staerke, r: Math.sin(l * 31) * 0.6 * staerke }),
           ringe: (cy) => { const r = ringsEl(cy); host.appendChild(r); return (l) => rings(r, l); },
           symbol: (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${window.SYMBOLS[name] || ''}</svg>`,
           finger: POINTER, haken: CHECK,
@@ -410,6 +418,10 @@
         else set(r0);
         sc.draw = (t, l, d) => {
           if (head) build(head, l, 0.04, 0.12);
+          if (camOn) {
+            const p = clamp(l / Math.max(d, 0.1));
+            cam.style.transform = `translate(${(Math.sin(l * 0.9) * 8).toFixed(1)}px, ${(Math.cos(l * 0.7) * 6).toFixed(1)}px) scale(${lerp(1.025, 1.07, eInOut(p)).toFixed(4)})`;
+          }
           let r1;
           try { r1 = fn(l, d); } catch (e) { throw fail(e, ` bei ${l.toFixed(2)} s`); }
           if (r1 && typeof r1.then === 'function') throw fail('Die Bild-Funktion muss sofort malen und darf kein Promise zurückgeben (Laden gehört in den Aufbau).', '');
@@ -464,6 +476,9 @@
           o.style.top = ((H - o.offsetHeight) / 2 - (TALL ? 120 : 30)) + 'px';
           rings(r, l);
           const logo = $('.logo', o); if (logo) slam(logo, l, 0.05, 0.28, 2.2);
+          // Nach dem Aufbau nicht stillstehen: langsamer Push und leichtes Schweben.
+          o.style.scale = lerp(1, 1.05, clamp((l - 0.6) / 4)).toFixed(4);
+          if (logo && l > 0.5) logo.style.translate = `0 ${(Math.sin((l - 0.5) * 2.2) * 8).toFixed(1)}px`;
           slam($('.name', o), l, logo ? 0.2 : 0.05, 0.26, 1.6);
           build($('.claim', o), l, 0.45, 0.08);
           const cta = $('.cta', o); if (cta) rise(cta, l, 0.9, 0.32);

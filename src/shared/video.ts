@@ -37,7 +37,7 @@ type SzeneBasis =
    * und gibt eine Funktion (l, d) zurück, die das Bild zur Szenenzeit l (Sekunden) malt. Bilder über data-karte,
    * 3D-Modelle über api.modell(id). Läuft im abgeschotteten Render-Fenster ohne Netz.
    */
-  | { typ: 'frei'; html?: string; css?: string; js: string; karten?: string[]; modelle?: string[]; text?: string; sprecher?: string }
+  | { typ: 'frei'; html?: string; css?: string; js: string; karten?: string[]; modelle?: string[]; text?: string; kamera?: 'aus'; sprecher?: string }
   /** 3D-MODELL: ein .glb aus dem Board in Bewegung (Kamera), optional mit Satz darüber. */
   | { typ: 'modell'; karte: string; text?: string; kamera?: ModellKamera; sprecher?: string }
 
@@ -223,7 +223,8 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
         const karten = ids(s.karten, FREI_MAX.karten)
         const modelle = ids(s.modelle, FREI_MAX.modelle)
         const text = str(s.text).slice(0, 120) || undefined
-        szenen.push({ typ, js, ...(html ? { html } : {}), ...(css ? { css } : {}), ...(karten.length ? { karten } : {}), ...(modelle.length ? { modelle } : {}), ...(text ? { text } : {}), ...(sprecher ? { sprecher } : {}) })
+        if (s.kamera !== undefined && s.kamera !== 'aus') f.push(`${n}: kamera bei frei nur "aus" (sonst schiebt BaxOS die Szene leicht heran).`)
+        szenen.push({ typ, js, ...(s.kamera === 'aus' ? { kamera: 'aus' as const } : {}), ...(html ? { html } : {}), ...(css ? { css } : {}), ...(karten.length ? { karten } : {}), ...(modelle.length ? { modelle } : {}), ...(text ? { text } : {}), ...(sprecher ? { sprecher } : {}) })
         break
       }
       case 'modell': {

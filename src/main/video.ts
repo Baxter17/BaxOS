@@ -186,7 +186,10 @@ export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicL
     // Fremde Stücke (Openverse) laufen in Schleife, falls kürzer, und werden am Ende ausgeblendet.
     ins.push(...(o.musicLoop ? ['-stream_loop', '-1'] : []), '-i', o.music)
     const fade = Math.max(0, o.dauer - 1.2).toFixed(3)
-    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${d},afade=t=out:st=${fade}:d=1.2,volume=${o.vo ? '0.22' : '0.85'}[m]`)
+    // Fremde Stücke sind oft sehr laut gemastert: erst auf feste Lautheit bringen, mit Erzähler deutlich darunter
+    // (etwa 10 dB unter der Stimme), dann ausblenden. Die eingebaute Musik ist schon leise genug.
+    const norm = o.musicLoop ? `loudnorm=I=${o.vo ? -30 : -17}:TP=-3:LRA=11,aresample=48000,` : ''
+    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${d},${norm}afade=t=out:st=${fade}:d=1.2,volume=${o.musicLoop ? '1' : o.vo ? '0.22' : '0.85'}[m]`)
     labels.push('[m]')
     n++
   }
@@ -194,7 +197,8 @@ export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicL
     // Geräusch zum Szenenbeginn, höchstens 3 s, leicht unter der Stimme.
     const ms = Math.max(0, Math.round(g.at * 1000))
     ins.push('-i', g.file)
-    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:3,afade=t=out:st=2.6:d=0.4,volume=0.7,adelay=${ms}|${ms}[g${k}]`)
+    // Geräusche dezent: leise und mit Begrenzer, damit ein lauter Whoosh nicht über alles knallt.
+    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:3,afade=t=out:st=2.6:d=0.4,volume=0.5,alimiter=limit=0.25:level=false,adelay=${ms}|${ms}[g${k}]`)
     labels.push(`[g${k}]`)
     n++
   })

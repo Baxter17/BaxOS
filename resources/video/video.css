@@ -103,3 +103,4 @@ body.no-rings .rings, body.no-glow .glow, body.no-grain #grain { display: none; 
 .frei { position: absolute; inset: 0; overflow: hidden; z-index: 20; }
 canvas.drei { position: absolute; left: 0; top: 0; z-index: 0; pointer-events: none; }
 .shot > canvas.drei { z-index: 18; }
+.frei-cam { position: absolute; inset: 0; transform-origin: 50% 50%; }
