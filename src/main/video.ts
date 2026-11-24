@@ -162,9 +162,9 @@ export function runFfmpeg(ffmpeg: string, args: string[], timeoutMs = 10 * 60_00
  * Argumente für die Tonspur: Erzähler in Abschnitten je Szene an ihre Videozeit gelegt (rückt nach, wenn eine
  * Szene länger stehen muss), Musik leise darunter, auf −14 LUFS.
  */
-export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; dauer: number; voOffset: number; out: string }): string[] {
+export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicLoop?: boolean; sfx?: { file: string; at: number }[]; dauer: number; voOffset: number; out: string }): string[] {
   const d = o.dauer.toFixed(3)
-  if (!o.vo && !o.music) return ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', d, '-c:a', 'pcm_s16le', o.out]
+  if (!o.vo && !o.music && !o.sfx?.length) return ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', d, '-c:a', 'pcm_s16le', o.out]
   const ins: string[] = []
   const parts: string[] = []
   const labels: string[] = []
@@ -181,11 +181,21 @@ export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; dauer:
     })
   }
   if (o.music) {
-    ins.push('-i', o.music)
-    parts.push(`[${n}:a]volume=${o.vo ? '0.2' : '0.8'}[m]`)
+    // Fremde Stücke (Openverse) laufen in Schleife, falls kürzer, und werden am Ende ausgeblendet.
+    ins.push(...(o.musicLoop ? ['-stream_loop', '-1'] : []), '-i', o.music)
+    const fade = Math.max(0, o.dauer - 1.2).toFixed(3)
+    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${d},afade=t=out:st=${fade}:d=1.2,volume=${o.vo ? '0.22' : '0.85'}[m]`)
     labels.push('[m]')
     n++
   }
+  ;(o.sfx ?? []).forEach((g, k) => {
+    // Geräusch zum Szenenbeginn, höchstens 3 s, leicht unter der Stimme.
+    const ms = Math.max(0, Math.round(g.at * 1000))
+    ins.push('-i', g.file)
+    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:3,afade=t=out:st=2.6:d=0.4,volume=0.7,adelay=${ms}|${ms}[g${k}]`)
+    labels.push(`[g${k}]`)
+    n++
+  })
   const head = labels.length > 1 ? `${labels.join('')}amix=inputs=${labels.length}:duration=longest:normalize=0,` : labels[0]
   parts.push(`${head}apad,atrim=0:${d},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]`)
   return [...ins, '-filter_complex', parts.join(';'), '-map', '[a]', '-ac', '2', '-c:a', 'pcm_s16le', '-t', d, o.out]
@@ -227,6 +237,8 @@ export interface PrepareDeps {
   cardFile: (id: string, kind: 'image' | 'video') => string | { error: string }
   /** Erzähler; null = ohne Erzähler (Zeiten geschätzt). */
   tts: ((text: string) => Promise<{ audio: Buffer; alignment: Alignment }>) | null
+  /** Stück von Openverse laden (Datei im Zwischenspeicher) mit Namensnennung. */
+  audio?: (id: string) => Promise<{ file: string; credit: string }>
   /** Ablage für Erzählerspuren (Text + Stimme), damit ein Neuversuch nicht neu bezahlt wird. */
   voCache?: { dir: string; key: string }
   toUrl: (file: string) => string
@@ -234,7 +246,7 @@ export interface PrepareDeps {
 }
 
 /** Alles vor dem Abfilmen: Ton, Zeitplan, Clip-Bilder, Plan für die Vorlage. */
-export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan; audio: string; warnings: string[] }> {
+export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan; audio: string; warnings: string[]; credits: string[] }> {
   mkdirSync(d.dir, { recursive: true })
   const warnings: string[] = []
   const db = d.drehbuch
@@ -275,13 +287,28 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
   } else if (text && db.erzaehler !== false) warnings.push('Ohne Erzähler gerendert: Für ElevenLabs fehlt der Schlüssel. Szenenlängen sind geschätzt.')
   const zeit = buildZeitplan(db, alignment)
   let music: string | undefined
+  const credits: string[] = []
+  const loadAudio = async (ref: string): Promise<string> => {
+    if (!d.audio) throw new Error('Openverse ist hier nicht verfügbar.')
+    const r = await d.audio(ref.slice('openverse:'.length))
+    if (!credits.includes(r.credit)) credits.push(r.credit)
+    return r.file
+  }
   if (db.musik === 'ruhig') {
     music = join(d.dir, 'music.wav')
     writeFileSync(music, synthMusic(zeit.dauer + 0.5))
+  } else if (db.musik.startsWith('openverse:')) {
+    d.progress?.('Musik wird geladen')
+    music = await loadAudio(db.musik)
+  }
+  const sfx: { file: string; at: number }[] = []
+  for (let i = 0; i < db.szenen.length; i++) {
+    const g = db.szenen[i].geraeusch
+    if (g) sfx.push({ file: await loadAudio(g), at: zeit.szenen[i].a })
   }
   const audio = join(d.dir, 'mix.wav')
   d.progress?.('Ton wird gemischt')
-  await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
+  await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, musicLoop: db.musik.startsWith('openverse:'), sfx, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
   const assets: (SceneAsset | null)[] = []
   for (let i = 0; i < db.szenen.length; i++) {
     const s = db.szenen[i]
@@ -305,7 +332,7 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
   const { w, h } = stageSize(db.format)
   const plan: RenderPlan = { w, h, dauer: zeit.dauer, szenen: db.szenen, zeit, assets }
   writeFileSync(join(d.dir, 'plan.json'), JSON.stringify(plan, null, 2))
-  return { plan, audio, warnings }
+  return { plan, audio, warnings, credits }
 }
 
 /** Ein Bild der Vorlage: BGRA-Rohdaten in genau w×h. */

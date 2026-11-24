@@ -67,7 +67,6 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
     r.stream.getTracks().forEach((t) => t.stop())
     void r.ctx.close().catch(() => {})
   }, [])
-  useEffect(() => release, [release])
 
   const recognize = useCallback(async (wav: ArrayBuffer, note = '') => {
     lastWav.current = wav
@@ -105,6 +104,17 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
       void recognize(encodeWav(samples, TARGET_RATE), note)
     },
     [release, recognize]
+  )
+
+  // Wechselt die Ansicht während der Aufnahme, wird nicht verworfen: Die Aufnahme endet, die Erkennung läuft
+  // weiter und der Text landet im Entwurf des Chats (der bleibt beim Wechsel erhalten).
+  const finishRef = useRef(finish)
+  finishRef.current = finish
+  useEffect(
+    () => () => {
+      if (rec.current) finishRef.current()
+    },
+    []
   )
 
   const cancel = useCallback(() => {

@@ -11,7 +11,9 @@ export type Farbe = 'blau' | 'gruen' | 'rot' | 'orange'
 export const SYMBOLE = ['haken', 'uhr', 'dokument', 'euro', 'haus', 'lupe', 'kalender', 'warnung', 'pokal', 'stern', 'schloss', 'glocke', 'handy', 'ordner', 'wachstum', 'frage', 'beleg', 'sparschwein', 'blitz', 'funken', 'liste', 'schutz'] as const
 export type Symbol = (typeof SYMBOLE)[number]
 
-export type Szene =
+/** Optional in jeder Szene: Geräusch von Openverse zum Szenenbeginn („openverse:<id>“). */
+export type Szene = SzeneBasis & { geraeusch?: string }
+type SzeneBasis =
   | { typ: 'hook'; text: string; zeile2?: string; karte?: string; sprecher: string }
   | { typ: 'bild'; karte: string; titel?: string; zeile2?: string; kamera?: Kamera; sprecher: string }
   | { typ: 'clip'; karte: string; von?: number; titel?: string; zeile2?: string; sprecher: string }
@@ -24,11 +26,15 @@ export type Szene =
 export interface Drehbuch {
   titel: string
   format: VideoFormat
-  musik: 'ruhig' | 'keine'
+  /** ruhig = eingebaute Musik, keine, oder ein Stück von Openverse („openverse:<id>“). */
+  musik: 'ruhig' | 'keine' | `openverse:${string}`
   /** false = ohne Erzählerstimme; die sprecher-Sätze stehen dann nur als Untertitel im Bild. */
   erzaehler: boolean
   szenen: Szene[]
 }
+
+/** Verweis auf ein Stück bei Openverse. */
+export const OPENVERSE_REF = /^openverse:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 
 export const SZENEN_TYPEN = ['hook', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro'] as const
 export const MAX_SZENEN = 12
@@ -62,7 +68,9 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (!titel) f.push('titel fehlt.')
   const format: VideoFormat = o.format === '4:5' ? '4:5' : '9:16'
   if (o.format !== undefined && o.format !== '9:16' && o.format !== '4:5') f.push('format muss "9:16" oder "4:5" sein.')
-  const musik = o.musik === 'keine' ? 'keine' : 'ruhig'
+  const ov = typeof o.musik === 'string' ? OPENVERSE_REF.exec(o.musik.trim()) : null
+  const musik: Drehbuch['musik'] = o.musik === 'keine' ? 'keine' : ov ? `openverse:${ov[1].toLowerCase()}` : 'ruhig'
+  if (typeof o.musik === 'string' && o.musik.startsWith('openverse') && !ov) f.push('musik: Openverse-Stücke als "openverse:<id>" angeben (ID aus musik_suchen).')
   const roh = Array.isArray(o.szenen) ? o.szenen : []
   if (roh.length < 1) f.push('Mindestens eine Szene.')
   if (roh.length > MAX_SZENEN) f.push(`Höchstens ${MAX_SZENEN} Szenen.`)
@@ -146,6 +154,12 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
         szenen.push({ typ, marke, claim, ...(cta ? { cta } : {}), ...(url ? { url } : {}), ...(karte ? { karte } : {}), ...(sprecher ? { sprecher } : {}) })
         break
       }
+    }
+    const g = str(s.geraeusch)
+    if (g && szenen.length) {
+      const m = OPENVERSE_REF.exec(g)
+      if (!m) f.push(`${n}: geraeusch als "openverse:<id>" angeben (ID aus musik_suchen mit art geraeusch).`)
+      else szenen[szenen.length - 1].geraeusch = `openverse:${m[1].toLowerCase()}`
     }
   })
   // Hook vorn und Outro hinten sind die Regel für ganze Videos (Skill), aber kein Muss: Ein Outro allein, ein

@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data: bax-asset:; font-src file: data:; style-src 'unsafe-inline' file:; script-src file:" />
+<style>html,body{margin:0;padding:0;overflow:hidden;background:transparent}#bx-root{position:relative}#mark{position:fixed;left:0;bottom:0;height:1px;display:flex;z-index:2147483647}#mark i{display:block;width:16px;height:1px;background:#000}</style>
+<style id="bx-style"></style>
+</head>
+<body>
+<!-- Aufnahme eines Canvas-Elements als Bild. BaxOS setzt HTML (bereits gesäubert) und CSS über window.__shot. -->
+<div id="bx-root"></div>
+<div id="mark"></div>
+<script src="shot.js"></script>
+</body>
+</html>

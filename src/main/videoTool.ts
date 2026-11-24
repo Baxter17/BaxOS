@@ -40,6 +40,8 @@ export interface VideoDeps {
   assetPath: (asset: string) => string
   key: () => string | undefined
   fetch: Parameters<typeof elevenTts>[3]
+  /** Openverse-Stück laden (VIDEO + OPENVERSE). */
+  audio?: (id: string) => Promise<{ file: string; credit: string }>
   open: (resDir: string, plan: RenderPlan) => Promise<FrameSource & { image(t: number): Promise<{ toJPEG(q: number): Buffer }> }>
   addVideo: (file: string, name: string, opts: { title: string; note: string; team: TeamId; poster: Buffer }) => Promise<Card | string>
   progress?: (team: TeamId, text: string) => void
@@ -103,7 +105,8 @@ export class VideoRenderer {
     const say = (t: string): void => this.d.progress?.(team, t)
     let src: Awaited<ReturnType<VideoDeps['open']>> | null = null
     try {
-      const { plan, audio, warnings } = await prepareRender({
+      const { plan, audio, warnings, credits } = await prepareRender({
+        audio: this.d.audio,
         ffmpeg: ff,
         dir,
         drehbuch: db,
@@ -120,7 +123,7 @@ export class VideoRenderer {
       await encodeVideo({ ffmpeg: ff, plan, audio, out, source: src, progress: (k) => say(`Rendern ${Math.round(k * 100)} %`) })
       src.close()
       src = null
-      const note = [`Gerendert aus einem Drehbuch (${db.format}, ${plan.dauer.toFixed(1)} s). Drehbuch zum Überarbeiten: video_drehbuch mit dieser Karte.`, ...warnings].join('\n')
+      const note = [`Gerendert aus einem Drehbuch (${db.format}, ${plan.dauer.toFixed(1)} s). Drehbuch zum Überarbeiten: video_drehbuch mit dieser Karte.`, ...warnings, ...(credits.length ? [`Ton (Namensnennung beim Veröffentlichen angeben): ${credits.join('; ')}`] : [])].join('\n')
       const card = await this.d.addVideo(out, `${slug(db.titel)}.mp4`, { title: db.titel, note, team, poster })
       if (typeof card === 'string') return `Render fertig, aber nicht abgelegt: ${card}`
       try {
@@ -130,7 +133,7 @@ export class VideoRenderer {
       } catch {
         /* Das Video ist abgelegt, nur das Drehbuch fehlt dann. */
       }
-      return [`Video im Board abgelegt. Karte: ${card.id}. Länge ${plan.dauer.toFixed(1)} s, Format ${db.format}.`, ...warnings].join(' ')
+      return [`Video im Board abgelegt. Karte: ${card.id}. Länge ${plan.dauer.toFixed(1)} s, Format ${db.format}.`, ...warnings, ...(credits.length ? [`Namensnennung für den Ton: ${credits.join('; ')}`] : [])].join(' ')
     } finally {
       src?.close()
       // Zwischendateien immer weg (Clip-Bilder sind groß). Die Erzählerspur liegt im Zwischenspeicher.

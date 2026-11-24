@@ -63,6 +63,9 @@ import { remoteExecutorSystem } from './prompts'
 import { claudeBinary } from './health'
 import { saveVideoConfig, VideoRenderer } from './videoTool' // VIDEO
 import { openFrameSource } from './videoWindow'
+import { shootElement } from './canvasShot'
+import { tokenCss } from '../shared/designCheck'
+import { credit, fetchTrack, listText, searchAudio } from './openverse'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -81,7 +84,7 @@ const isTeamKey = (k: WorkerKey): k is TeamId => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664']
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -288,6 +291,20 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       return
     }
     if (ev.method === 'video_drehbuch') return reply(videos.drehbuch(ev.params as Record<string, unknown>))
+    if (ev.method === 'musik_suchen') {
+      const p = ev.params as Record<string, unknown>
+      void searchAudio((u, init) => net.fetch(u, init), typeof p.suche === 'string' ? p.suche : '', p.art === 'geraeusch' ? 'geraeusch' : 'musik')
+        .then((r) => (typeof r === 'string' ? r : listText(r)))
+        .catch((e: unknown) => `Openverse nicht erreichbar: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
+    if (ev.method === 'canvas_als_bild') {
+      void canvasAsCards(team, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht aufgenommen: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
     if (ev.method === 'figma_holen') {
       void figmaForAgent(team, ev.params as Record<string, unknown>)
         .catch((e: unknown) => `Nicht geholt: ${e instanceof Error ? e.message : String(e)}`)
@@ -784,6 +801,32 @@ function importModel(team: TeamId, p: Record<string, unknown>): string {
   } catch (err) {
     return `Nicht abgelegt: ${err instanceof Error ? err.message : String(err)}`
   }
+}
+
+/**
+ * Werkzeug canvas_als_bild: Canvas-Elemente (einzeln oder eine ganze Seite) als Bild-Karten ins Board, damit
+ * Videos echte Screens aus dem Design-File zeigen. Höchstens 12 je Aufruf.
+ */
+async function canvasAsCards(team: TeamId, p: Record<string, unknown>): Promise<string> {
+  const ids = (Array.isArray(p.ids) ? p.ids : typeof p.id === 'string' ? [p.id] : []).filter((x): x is string => typeof x === 'string').slice(0, 12)
+  const page = typeof p.seite === 'string' ? p.seite : ''
+  const els = page ? canvasHub.canvas.list(page).slice(0, 12) : ids.map((id) => canvasHub.canvas.get(id)).filter((e): e is NonNullable<typeof e> => !!e)
+  if (!els.length) return 'Keine passenden Canvas-Elemente. Liste sie mit canvas_list und gib IDs (ids) oder eine Seite (seite) an.'
+  const out: string[] = []
+  for (const el of els) {
+    const v = el.versions[el.versions.length - 1]
+    if (!v) continue
+    const sys = canvasHub.systems.get(el.systemId ?? canvasHub.canvas.page(el.pageId)?.systemId)
+    const png = await shootElement({ resDir: join(app.getAppPath(), 'resources', 'video'), html: v.html, css: v.css, vars: tokenCss(sys?.tokens ?? []), w: v.w, h: v.h })
+    const r = board.addFile(`${el.name || 'screen'}.png`, png, 'generiert', { title: el.name || 'Screen aus dem Canvas', origin: 'canvas', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['canvas', 'screen'] })
+    if (typeof r === 'string') out.push(`${el.name}: ${r}`)
+    else {
+      remember(team, r.id)
+      out.push(`${r.id} (${el.name}, ${v.w}×${v.h})`)
+    }
+  }
+  boardChanged()
+  return `Als Bild-Karten im Board: ${out.join(', ')}. Für Videos in bild-Szenen als karte einsetzen.`
 }
 
 /** Werkzeug figma_holen: Frames aus einem Figma-Link als Bild-Karten ins Board. Das Token bleibt im Hauptprozess. */
@@ -1373,6 +1416,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     key: () => secretOr('ELEVENLABS_API_KEY'),
     fetch: (u, init) => net.fetch(u, init),
     open: openFrameSource,
+    audio: async (id) => {
+      const r = await fetchTrack((u, init) => net.fetch(u, init), id, join(ROOT, 'video', 'openverse'))
+      return { file: r.file, credit: credit(r.track) }
+    },
     addVideo: async (file, name, o) => {
       const r = await board.addFilePath(file, name, 'generiert', { title: o.title, note: o.note, category: 'Content', tags: ['video', 'generiert'], team: o.team, poster: o.poster })
       if (typeof r !== 'string') {
