@@ -170,7 +170,7 @@ export function saveSettings(file: string, settings: Settings): void {
   writeJson(file, settings)
 }
 
-const SECRET_LABELS: Record<string, string> = { META_ADS_TOKEN: 'Zugangstoken', LEXWARE_API_TOKEN: 'API-Schlüssel', MOTION_MCP_URL: 'Server-Adresse', MOTION_MCP_TOKEN: 'Token', OPENAI_API_KEY: 'API-Schlüssel', GEMINI_API_KEY: 'API-Schlüssel', GITHUB_TOKEN: 'Token', FIGMA_TOKEN: 'Token', GCAL_ICS_URL: 'iCal-Adresse', GOOGLE_CLIENT_ID: 'Client-ID', GOOGLE_CLIENT_SECRET: 'Client-Secret' }
+const SECRET_LABELS: Record<string, string> = { META_ADS_TOKEN: 'Zugangstoken', LEXWARE_API_TOKEN: 'API-Schlüssel', MOTION_MCP_URL: 'Server-Adresse', MOTION_MCP_TOKEN: 'Token', OPENAI_API_KEY: 'API-Schlüssel', GEMINI_API_KEY: 'API-Schlüssel', GITHUB_TOKEN: 'Token', FIGMA_TOKEN: 'Token', ELEVENLABS_API_KEY: 'API-Schlüssel', GCAL_ICS_URL: 'iCal-Adresse', GOOGLE_CLIENT_ID: 'Client-ID', GOOGLE_CLIENT_SECRET: 'Client-Secret' }
 
 /** Namen der Zugangsdaten, die eine Verbindung braucht ($NAME in ihrer Konfiguration). */
 export function secretNames(c: ConnectorConfig): string[] {
@@ -187,7 +187,7 @@ export function connectorInfos(settings: Settings, has: (name: string) => boolea
 /** Alle Namen, die über die Oberfläche gesetzt werden dürfen. */
 export function allowedSecrets(settings: Settings): Set<string> {
   // GOOGLE_REFRESH_TOKEN fehlt hier bewusst: es setzt nur der Main-Prozess nach der Anmeldung.
-  return new Set(['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GITHUB_TOKEN', 'FIGMA_TOKEN', 'GCAL_ICS_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', ...Object.values(settings.connectors).flatMap(secretNames)])
+  return new Set(['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GITHUB_TOKEN', 'FIGMA_TOKEN', 'ELEVENLABS_API_KEY', 'GCAL_ICS_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', ...Object.values(settings.connectors).flatMap(secretNames)])
 }
 
 /** true, wenn die Chrome-Erweiterung an ist und das Team sie nutzen darf. */

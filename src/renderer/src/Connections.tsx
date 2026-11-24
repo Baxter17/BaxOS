@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, FileCog, FolderOpen, Plug, SlidersHorizontal, Smartphone, Users, Wrench, type LucideIcon } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
-import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus } from '../../shared/uiTypes'
+import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus, VideoStatus } from '../../shared/uiTypes'
 import type { UpdateInfo } from '../../shared/updateTypes'
 import { checkNow } from './UpdateButton'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
@@ -35,6 +35,7 @@ const ROW_SECTION: Record<string, SettingsSection> = {
   github: 'verbindungen',
   kalender: 'verbindungen',
   figma: 'verbindungen',
+  video: 'verbindungen',
   bilder: 'verbindungen',
   programme: 'verbindungen',
   cloud: 'handy',
@@ -54,6 +55,7 @@ const DESC: Record<string, string> = {
   github: 'Repos und Ordner, in denen das Coding-Team arbeitet, pusht und Pull Requests anlegt.',
   kalender: 'Zeigt deine Termine in BaxOS. Mit Google-Anmeldung kann die Assistenz sie auch pflegen.',
   figma: 'Holt Frames aus Figma-Links als Bilder ins Board.',
+  video: 'Rendert Videos aus den Drehbüchern des Content-Teams, mit Erzähler von ElevenLabs.',
   bilder: 'Legt fest, womit Bilder entstehen und wie viele es am Tag höchstens werden.',
   programme: 'Prüft, ob Git und die übrigen Werkzeuge der Teams auf diesem Rechner bereitliegen.',
   cloud: 'Schickt Bilder und Links vom Handy ins Board und zeigt das Board unterwegs.',
@@ -283,6 +285,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
                 {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
                 <GoogleCalendar />
                 <FigmaRow />
+                <VideoRow />
                 {img && <ImageSettings img={img} ready={imgReady} onChange={load} onJump={jump} />}
                 <Programs health={health} checking={checking} onRecheck={recheck} />
               </div>
@@ -1188,6 +1191,73 @@ function RoleModelsCard(): React.JSX.Element {
             </form>
           )
         })}
+    </ConnRow>
+  )
+}
+
+/** Video: ffmpeg für den Render, ElevenLabs für den Erzähler (videoTool.ts). */
+function VideoRow(): React.JSX.Element {
+  const [st, setSt] = useState<VideoStatus | null>(null)
+  const [voice, setVoice] = useState('')
+  const [ff, setFf] = useState('')
+  const [msg, setMsg] = useState('')
+  const load = useCallback(
+    () =>
+      void window.bax.videoStatus().then((x) => {
+        setSt(x)
+        setVoice(x.voice)
+        setFf(x.configuredFfmpeg)
+      }),
+    []
+  )
+  useEffect(load, [load])
+  const save = (patch: { voice?: string; ffmpeg?: string }): void =>
+    void window.bax.videoSet(patch).then((r) => {
+      if (typeof r === 'string') return setMsg(r)
+      setMsg('Gespeichert')
+      setSt(r)
+    })
+  const ready = !!st?.ffmpeg
+  return (
+    <ConnRow
+      id="video"
+      title="Video"
+      tip="Das Content-Team schreibt ein Drehbuch nach festem Schema, BaxOS rendert daraus die MP4 mit Untertiteln und legt sie im Board ab. ffmpeg findet BaxOS in deinen Brag-Werkzeugen (~/.brag-tools) oder im PATH. Ohne ElevenLabs-Schlüssel entsteht das Video ohne Erzähler. Der Schlüssel bleibt in BaxOS und geht an keinen Agenten."
+      state={<span className={ready ? 'chip ok' : 'chip state-wartet'}>{ready ? (st?.key ? 'bereit' : 'ohne Erzähler') : 'ffmpeg fehlt'}</span>}
+    >
+      <div className="secret">
+        <span className="field-label">ffmpeg</span>
+        <span className={ready ? 'chip ok' : 'chip'}>{st?.ffmpeg ? 'gefunden' : 'nicht gefunden'}</span>
+        {st?.ffmpeg && <span className="muted mono">{st.ffmpeg}</span>}
+      </div>
+      <form
+        className="secret"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save({ ffmpeg: ff })
+        }}
+      >
+        <label htmlFor="video-ffmpeg">Pfad zu ffmpeg (optional)</label>
+        <input id="video-ffmpeg" className="mono" autoComplete="off" spellCheck={false} value={ff} onChange={(e) => setFf(e.target.value)} />
+        <button className="btn" type="submit" disabled={ff.trim() === (st?.configuredFfmpeg ?? '')}>
+          Übernehmen
+        </button>
+      </form>
+      <Secret name="ELEVENLABS_API_KEY" label="ElevenLabs-Schlüssel" tip="ElevenLabs, Profil, API Keys. Rechte: Text to Speech." set={!!st?.key} onChange={load} />
+      <form
+        className="secret"
+        onSubmit={(e) => {
+          e.preventDefault()
+          save({ voice })
+        }}
+      >
+        <label htmlFor="video-voice">Stimmen-ID</label>
+        <input id="video-voice" className="mono" autoComplete="off" spellCheck={false} value={voice} onChange={(e) => setVoice(e.target.value)} />
+        <button className="btn" type="submit" disabled={!voice.trim() || voice.trim() === st?.voice}>
+          Übernehmen
+        </button>
+      </form>
+      {msg && <span className="muted" role="status">{msg}</span>}
     </ConnRow>
   )
 }

@@ -61,6 +61,8 @@ import { readsWatchingNote, registerWatch, watchAssetFile, watchRunOptions, type
 import { registerRemote, RemoteHub, serverRepo } from './remote'
 import { remoteExecutorSystem } from './prompts'
 import { claudeBinary } from './health'
+import { saveVideoConfig, VideoRenderer } from './videoTool' // VIDEO
+import { openFrameSource } from './videoWindow'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -183,6 +185,7 @@ let handover: Handover | undefined
 let implementer: Implementer
 /** ZUSCHAUEN: Video-Auswertung (watch.ts). */
 let watcher: Watcher
+let videos: VideoRenderer
 
 let chatsTimer: NodeJS.Timeout | null = null
 /** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
@@ -273,6 +276,19 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     }
     if (ev.method === 'modell_import') {
       reply(importModel(team, ev.params))
+      return
+    }
+    if (ev.method === 'video_rendern') {
+      void videos.tool(team, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Render fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
+    if (ev.method === 'video_drehbuch') return reply(videos.drehbuch(ev.params as Record<string, unknown>))
+    if (ev.method === 'figma_holen') {
+      void figmaForAgent(team, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht geholt: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
       return
     }
     if (ev.method === 'image_import') {
@@ -765,6 +781,27 @@ function importModel(team: TeamId, p: Record<string, unknown>): string {
   } catch (err) {
     return `Nicht abgelegt: ${err instanceof Error ? err.message : String(err)}`
   }
+}
+
+/** Werkzeug figma_holen: Frames aus einem Figma-Link als Bild-Karten ins Board. Das Token bleibt im Hauptprozess. */
+async function figmaForAgent(team: TeamId, p: Record<string, unknown>): Promise<string> {
+  const url = typeof p.link === 'string' ? p.link.trim() : ''
+  const fig = parseFigmaUrl(url)
+  if (!fig) return 'Das ist kein Figma-Link. Nötig ist ein Link auf eine Datei oder einen Frame (figma.com/design/…).'
+  const token = secretOr('FIGMA_TOKEN')
+  if (!token) return 'Für Figma fehlt das Token. Sag Thomas: unter Verbindungen, Figma, das Token eintragen.'
+  const imgs = await exportFigma(fig, token, { apiFetch: (u, init) => net.fetch(String(u), init as RequestInit), fetchFn: (u, init) => net.fetch(u, init) })
+  if (typeof imgs === 'string') return imgs
+  const ids: string[] = []
+  for (const im of imgs) {
+    const r = board.addFile(`${im.name}.png`, im.data, 'url', { title: im.name, url, origin: 'figma', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['figma'] })
+    if (typeof r !== 'string') {
+      ids.push(`${r.id} (${im.name})`)
+      remember(team, r.id)
+    }
+  }
+  boardChanged()
+  return ids.length ? `Im Board abgelegt: ${ids.join(', ')}.` : 'Figma lieferte keine Bilder.'
 }
 
 /** Werkzeug image_import: Bild von einer https-Adresse laden und als Karte ablegen. */
@@ -1319,6 +1356,26 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   vault.reload()
   ledger = new Ledger(join(ROOT, 'usage.jsonl'))
   board = new Board(ROOT)
+  // VIDEO: Drehbuch → MP4 (videoTool.ts). Vorlagen in resources/video, Erzähler über ElevenLabs.
+  videos = new VideoRenderer({
+    root: ROOT,
+    configFile: join(ROOT, 'video.json'),
+    resDir: join(app.getAppPath(), 'resources', 'video'),
+    home: homedir(),
+    card: (id) => board.cards().find((c) => c.id === id),
+    assetPath: (a) => join(board.assets, a),
+    key: () => secretOr('ELEVENLABS_API_KEY'),
+    fetch: (u, init) => net.fetch(u, init),
+    open: openFrameSource,
+    addVideo: async (file, name, o) => {
+      const r = await board.addFilePath(file, name, 'generiert', { title: o.title, note: o.note, category: 'Content', tags: ['video', 'generiert'], team: o.team, poster: o.poster })
+      if (typeof r !== 'string') {
+        remember(o.team, r.id)
+        boardChanged()
+      }
+      return r
+    }
+  })
   skills = new Skills(VAULT_DIR)
   secrets = new Secrets(join(ROOT, 'secrets.json'), {
     available: () => safeStorage.isEncryptionAvailable(),
@@ -1358,6 +1415,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   // Mitgelieferter Skill für „Fehler untersuchen“, nur wenn das Coding-Team ihn noch nicht hat.
   if (!skills.list('coding').some((x) => x.slug === 'fehler-untersuchen')) skills.create('coding', 'Fehler untersuchen', 'Fehler im Projekt systematisch finden, mit Test nachstellen und beheben', DEBUG_SKILL)
+  // VIDEO: mitgelieferter Skill „Video erstellen“ fürs Content-Team (resources/video/SKILL.md), auf Wunsch von Thomas.
+  seedBaxosSkills(
+    join(app.getAppPath(), 'resources', 'video'),
+    (slug) => skills.list('content').some((x) => x.slug === slug),
+    (x) => void skills.create('content', x.name, x.description, x.body)
+  )
   // Mitgeliefertes Wissen des BaxOS-Teams (resources/baxos-team), vorhandene Skills bleiben unberührt.
   seedBaxosSkills(
     join(app.getAppPath(), 'resources', 'baxos-team'),
@@ -1824,6 +1887,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return added(board.addText(typeof title === 'string' ? title : '', text, source === 'chat' ? 'chat' : 'paste', { team: isTeam(team) ? team : undefined }), true)
   })
   ipcMain.handle('settings:figmaSet', () => !!secretOr('FIGMA_TOKEN'))
+  ipcMain.handle('video:status', () => videos.status())
+  ipcMain.handle('video:set', (_e, patch: unknown) => {
+    if (!isObject(patch)) return 'Ungültig.'
+    const r = saveVideoConfig(join(ROOT, 'video.json'), { ...(typeof patch.voice === 'string' ? { voice: patch.voice } : {}), ...(typeof patch.ffmpeg === 'string' ? { ffmpeg: patch.ffmpeg } : {}) })
+    return typeof r === 'string' ? r : videos.status()
+  })
   ipcMain.handle('board:addUrl', async (_e, url: unknown) => {
     if (typeof url !== 'string') return null
     // Figma: Frames kommen als Bilder ins Board, mit Link zurück in die Datei. Ohne Token bleibt es ein Link mit Hinweis.

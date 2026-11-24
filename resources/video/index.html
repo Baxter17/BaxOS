@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src file: data:; font-src file:; style-src 'unsafe-inline' file:; script-src file:" />
+<link rel="stylesheet" href="video.css" />
+</head>
+<body>
+<!-- BaxOS-Videovorlage. Aufbau nach dem Brag-Kit von Thomas: jedes Bild ist eine reine Funktion der Zeit (window.render(t)). -->
+<div id="stage">
+  <div id="shots"></div>
+  <div id="subs"></div>
+  <div id="vig"></div>
+  <div id="grain"></div>
+</div>
+<script src="core.js"></script>
+<script src="scenes.js"></script>
+</body>
+</html>

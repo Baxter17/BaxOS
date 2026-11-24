@@ -59,6 +59,8 @@ export interface UiApi {
   setBudgetLevel(level: 'knapp' | 'normal' | 'gross'): Promise<'knapp' | 'normal' | 'gross'>
   autoApprove(): Promise<boolean>
   figmaSet(): Promise<boolean>
+  videoStatus(): Promise<VideoStatus>
+  videoSet(patch: { voice?: string; ffmpeg?: string }): Promise<VideoStatus | string>
   setAutoApprove(on: boolean): Promise<boolean>
   userName(): Promise<string>
   /** Speichert den Namen (leer löscht ihn) und gibt den bereinigten Namen zurück. */
@@ -72,4 +74,13 @@ export interface RoleModels {
   executorHeavy: string
   analyzer: string
   critic: string
+}
+
+/** VIDEO: Zustand des Renders (videoTool.ts). */
+export interface VideoStatus {
+  ffmpeg: string | null
+  key: boolean
+  voice: string
+  configuredFfmpeg: string
+  busy: string | null
 }

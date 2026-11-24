@@ -1,0 +1,380 @@
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { delimiter, join } from 'node:path'
+import { alignmentMatches, buildZeitplan, cardsOf, narration, stageSize, type Alignment, type Drehbuch, type VoSeg, type Zeitplan } from '../shared/video'
+
+/*
+ * VIDEO: Render eines Drehbuchs. Ablauf: Erzähler (ElevenLabs, Zeitstempel je Zeichen) → Zeitplan →
+ * Clips in Einzelbilder → Ton mischen → jedes Bild in einem unsichtbaren Fenster abfilmen und an ffmpeg geben.
+ * ffmpeg kommt aus Thomas' Brag-Werkzeugen (~/.brag-tools) oder aus dem PATH. Kein Paket in BaxOS nötig.
+ */
+
+export const FPS = 30
+export const DEFAULT_VOICE = 'JBFqnCBsd6RMkjVDRZzb'
+export const ELEVEN_MODEL = 'eleven_multilingual_v2'
+
+type Exists = (p: string) => boolean
+
+const isFile: Exists = (p) => {
+  try {
+    return statSync(p).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** Sucht ffmpeg: eingestellter Pfad (auch mit Anführungszeichen aus „Als Pfad kopieren“), ~/.brag-tools (ffmpeg-static), dann der PATH. */
+export function findFfmpeg(o: { home: string; configured?: string; path?: string; platform?: NodeJS.Platform; exists?: Exists }): string | null {
+  const ex = o.exists ?? isFile
+  const exe = (o.platform ?? process.platform) === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'
+  const cands = [
+    (o.configured ?? '').trim().replace(/^"(.*)"$/, '$1'),
+    join(o.home, '.brag-tools', 'node_modules', 'ffmpeg-static', exe),
+    ...(o.path ?? '').split(delimiter).filter(Boolean).map((d) => join(d, exe))
+  ].filter(Boolean)
+  return cands.find((c) => ex(c)) ?? null
+}
+
+type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; text(): Promise<string> }>
+
+/** ElevenLabs mit Zeitstempeln. Der Schlüssel geht nur an api.elevenlabs.io. */
+export async function elevenTts(text: string, voice: string, key: string, fetch: Fetch): Promise<{ audio: Buffer; alignment: Alignment }> {
+  if (!/^[A-Za-z0-9]{10,40}$/.test(voice)) throw new Error('Die Stimmen-ID ist ungültig.')
+  const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voice}/with-timestamps?output_format=mp3_44100_128`, {
+    method: 'POST',
+    headers: { 'xi-api-key': key, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ text, model_id: ELEVEN_MODEL, voice_settings: { stability: 0.5, similarity_boost: 0.75 } })
+  })
+  if (!res.ok) {
+    let detail = ''
+    try {
+      detail = (await res.text()).slice(0, 300)
+    } catch {
+      /* leer */
+    }
+    if (res.status === 401) throw new Error('ElevenLabs lehnt den Schlüssel ab. Prüf ihn unter Verbindungen, Video.')
+    if (res.status === 402 || /quota|credits/i.test(detail)) throw new Error('Das ElevenLabs-Kontingent ist aufgebraucht.')
+    if (res.status === 404 || /voice/i.test(detail)) throw new Error('ElevenLabs kennt diese Stimme nicht oder sie ist im Tarif gesperrt. Nimm eine Standardstimme.')
+    if (res.status === 429) throw new Error('ElevenLabs bremst gerade. Versuch es in einer Minute noch einmal.')
+    throw new Error(`ElevenLabs antwortet mit ${res.status}.`)
+  }
+  const j = (await res.json()) as { audio_base64?: string; alignment?: Alignment }
+  if (!j.audio_base64 || !j.alignment?.characters?.length) throw new Error('ElevenLabs lieferte keinen Ton.')
+  return { audio: Buffer.from(j.audio_base64, 'base64'), alignment: j.alignment }
+}
+
+/**
+ * Ruhige Musik, nach dem Ton der Brag-Reels von Thomas: weiche Pad-Akkorde (je Takt 2 s), leise Zupfnoten,
+ * am Ende ausgeblendet. 48 kHz Stereo, 16 Bit. Immer gleich (fester Zufall).
+ */
+export function synthMusic(dur: number): Buffer {
+  const SR = 48000, N = Math.round(SR * dur)
+  const L = new Float32Array(N), R = new Float32Array(N)
+  const mtof = (m: number): number => 440 * Math.pow(2, (m - 69) / 12)
+  const pan = (p: number): [number, number] => [Math.cos(((p + 1) * Math.PI) / 4), Math.sin(((p + 1) * Math.PI) / 4)]
+  const add = (i: number, l: number, r: number): void => {
+    if (i >= 0 && i < N) {
+      L[i] += l
+      R[i] += r
+    }
+  }
+  const CH = [[52, 59, 62, 64, 67], [48, 60, 64, 67, 71], [43, 55, 59, 62, 67], [50, 57, 62, 66, 69]]
+  let seed = 7
+  const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647)
+  for (let bar = 0; bar * 2 < dur; bar++) {
+    const t0 = bar * 2 - 0.05, t1 = bar * 2 + 2.15
+    for (const m of CH[bar % 4]) {
+      for (const [det, side] of [[-0.1, -0.55], [0.1, 0.55]]) {
+        const f = mtof(m) * Math.pow(2, det / 12), [pl, pr] = pan(side)
+        let ph = rnd(), lp = 0
+        for (let i = Math.max(0, Math.floor(t0 * SR)); i < Math.min(N, Math.floor(t1 * SR)); i++) {
+          const t = i / SR, a = Math.min(1, (t - t0) / 0.2) * Math.min(1, (t1 - t) / 0.25)
+          ph += f / SR
+          ph -= Math.floor(ph)
+          lp += 0.04 * (2 * ph - 1 - lp)
+          const v = lp * a * 0.03
+          add(i, v * pl, v * pr)
+        }
+      }
+    }
+  }
+  for (let s = 0; s * 0.5 < dur - 1.5; s++) {
+    const t = s * 0.5, notes = CH[Math.floor(t / 2) % 4], f = mtof(notes[1 + (s % 4)] + 12), i0 = Math.floor(t * SR), [pl, pr] = pan(((s % 5) - 2) * 0.3)
+    for (let k = 0; k < 0.3 * SR; k++) {
+      const tt = k / SR, env = Math.min(1, tt / 0.003) * Math.exp(-tt * 15)
+      const v = Math.sin(2 * Math.PI * f * tt) * env * 0.035
+      add(i0 + k, v * pl, v * pr)
+    }
+  }
+  let pk = 0
+  for (let i = 0; i < N; i++) pk = Math.max(pk, Math.abs(L[i]), Math.abs(R[i]))
+  const g = 0.9 / (pk || 1), buf = Buffer.alloc(44 + N * 4)
+  buf.write('RIFF', 0)
+  buf.writeUInt32LE(36 + N * 4, 4)
+  buf.write('WAVEfmt ', 8)
+  buf.writeUInt32LE(16, 16)
+  buf.writeUInt16LE(1, 20)
+  buf.writeUInt16LE(2, 22)
+  buf.writeUInt32LE(SR, 24)
+  buf.writeUInt32LE(SR * 4, 28)
+  buf.writeUInt16LE(4, 32)
+  buf.writeUInt16LE(16, 34)
+  buf.write('data', 36)
+  buf.writeUInt32LE(N * 4, 40)
+  for (let i = 0; i < N; i++) {
+    const fade = Math.min(1, (dur - i / SR) / 1.2, (i / SR) / 0.3)
+    buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, L[i] * g * fade)) * 32767), 44 + i * 4)
+    buf.writeInt16LE(Math.round(Math.max(-1, Math.min(1, R[i] * g * fade)) * 32767), 46 + i * 4)
+  }
+  return buf
+}
+
+/** Umgebung für ffmpeg: nur das Nötigste, keine Schlüssel. */
+export function ffmpegEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const keep = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'TEMP', 'TMP', 'TMPDIR', 'HOME', 'USERPROFILE', 'LANG']
+  return Object.fromEntries(keep.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]))
+}
+
+/** ffmpeg ohne Shell und ohne stdin ausführen, mit Zeitlimit. Fehlertext kommt gekürzt zurück. */
+export function runFfmpeg(ffmpeg: string, args: string[], timeoutMs = 10 * 60_000): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const p = spawn(ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-y', ...args], { windowsHide: true, env: ffmpegEnv(), stdio: ['ignore', 'ignore', 'pipe'] })
+    let err = ''
+    const timer = setTimeout(() => {
+      p.kill()
+      reject(new Error('ffmpeg brauchte zu lange und wurde beendet.'))
+    }, timeoutMs)
+    p.stderr!.on('data', (d: Buffer) => (err = (err + d.toString()).slice(-2000)))
+    p.on('error', (e) => {
+      clearTimeout(timer)
+      reject(new Error(`ffmpeg ließ sich nicht starten: ${e.message}`))
+    })
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolve()
+      else reject(new Error(`ffmpeg Fehler ${code}: ${err.trim().slice(-400)}`))
+    })
+  })
+}
+
+/**
+ * Argumente für die Tonspur: Erzähler in Abschnitten je Szene an ihre Videozeit gelegt (rückt nach, wenn eine
+ * Szene länger stehen muss), Musik leise darunter, auf −14 LUFS.
+ */
+export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; dauer: number; voOffset: number; out: string }): string[] {
+  const d = o.dauer.toFixed(3)
+  if (!o.vo && !o.music) return ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', d, '-c:a', 'pcm_s16le', o.out]
+  const ins: string[] = []
+  const parts: string[] = []
+  const labels: string[] = []
+  let n = 0
+  if (o.vo) {
+    // Jeder Abschnitt als eigene Eingabe (-ss/-t): kein asplit, das bei leeren Abschnitten hängen bleibt.
+    const segs = o.segs?.length ? o.segs : [{ from: 0, to: 1e6, at: o.voOffset }]
+    segs.forEach((g, k) => {
+      ins.push('-ss', g.from.toFixed(3), ...(g.to >= 1e5 ? [] : ['-t', Math.max(0.05, g.to - g.from).toFixed(3)]), '-i', o.vo!)
+      const ms = Math.round(g.at * 1000)
+      parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,adelay=${ms}|${ms}[v${k}]`)
+      labels.push(`[v${k}]`)
+      n++
+    })
+  }
+  if (o.music) {
+    ins.push('-i', o.music)
+    parts.push(`[${n}:a]volume=${o.vo ? '0.2' : '0.8'}[m]`)
+    labels.push('[m]')
+    n++
+  }
+  const head = labels.length > 1 ? `${labels.join('')}amix=inputs=${labels.length}:duration=longest:normalize=0,` : labels[0]
+  parts.push(`${head}apad,atrim=0:${d},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]`)
+  return [...ins, '-filter_complex', parts.join(';'), '-map', '[a]', '-ac', '2', '-c:a', 'pcm_s16le', '-t', d, o.out]
+}
+
+/** Endkodierung wie im Brag-Master: H.264 High, CRF 16, BT.709, AAC 256 kbit/s, Faststart. Bilder kommen roh (BGRA) über stdin. */
+export function encodeArgs(o: { w: number; h: number; audio: string; dauer: number; out: string }): string[] {
+  return [
+    '-f', 'rawvideo', '-pix_fmt', 'bgra', '-s', `${o.w}x${o.h}`, '-framerate', String(FPS), '-i', '-',
+    '-i', o.audio,
+    '-filter_complex', '[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1[v]',
+    '-map', '[v]', '-map', '1:a',
+    '-c:v', 'libx264', '-profile:v', 'high', '-level:v', '4.2', '-preset', 'medium', '-crf', '16', '-r', String(FPS), '-g', '60',
+    '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
+    '-c:a', 'aac', '-b:a', '256k', '-ac', '2', '-t', o.dauer.toFixed(3), '-movflags', '+faststart', '-tag:v', 'avc1', o.out
+  ]
+}
+
+export interface SceneAsset {
+  src?: string
+  frames?: string[]
+  fps?: number
+}
+
+export interface RenderPlan {
+  w: number
+  h: number
+  dauer: number
+  szenen: Drehbuch['szenen']
+  zeit: Zeitplan
+  assets: (SceneAsset | null)[]
+}
+
+export interface PrepareDeps {
+  ffmpeg: string
+  dir: string
+  drehbuch: Drehbuch
+  /** Dateipfad zu einer Karten-ID oder ein Fehlersatz. */
+  cardFile: (id: string, kind: 'image' | 'video') => string | { error: string }
+  /** Erzähler; null = ohne Erzähler (Zeiten geschätzt). */
+  tts: ((text: string) => Promise<{ audio: Buffer; alignment: Alignment }>) | null
+  /** Ablage für Erzählerspuren (Text + Stimme), damit ein Neuversuch nicht neu bezahlt wird. */
+  voCache?: { dir: string; key: string }
+  toUrl: (file: string) => string
+  progress?: (text: string) => void
+}
+
+/** Alles vor dem Abfilmen: Ton, Zeitplan, Clip-Bilder, Plan für die Vorlage. */
+export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan; audio: string; warnings: string[] }> {
+  mkdirSync(d.dir, { recursive: true })
+  const warnings: string[] = []
+  const db = d.drehbuch
+  // Karten zuerst prüfen, bevor Geld für den Erzähler ausgegeben wird.
+  const files = new Map<number, string>()
+  const missing: string[] = []
+  for (const c of cardsOf(db)) {
+    const f = d.cardFile(c.id, c.kind)
+    if (typeof f === 'string') files.set(c.szene, f)
+    else missing.push(`Szene ${c.szene + 1}: ${f.error}`)
+  }
+  if (missing.length) throw new Error(missing.join(' '))
+  let alignment: Alignment | null = null
+  let vo: string | undefined
+  const { text } = narration(db)
+  if (d.tts && text) {
+    vo = join(d.dir, 'vo.mp3')
+    const h = d.voCache ? createHash('sha256').update(`${d.voCache.key}\n${text}`).digest('hex').slice(0, 24) : ''
+    const cached = d.voCache ? { mp3: join(d.voCache.dir, `${h}.mp3`), json: join(d.voCache.dir, `${h}.json`) } : null
+    if (cached && existsSync(cached.mp3) && existsSync(cached.json)) {
+      copyFileSync(cached.mp3, vo)
+      alignment = JSON.parse(readFileSync(cached.json, 'utf8')) as Alignment
+    } else {
+      d.progress?.('Erzähler spricht ein')
+      const r = await d.tts(text)
+      writeFileSync(vo, r.audio)
+      alignment = r.alignment
+      if (cached) {
+        mkdirSync(d.voCache!.dir, { recursive: true })
+        writeFileSync(cached.mp3, r.audio)
+        writeFileSync(cached.json, JSON.stringify(r.alignment))
+      }
+    }
+    if (!alignmentMatches(alignment, text)) {
+      warnings.push('Die Zeitstempel von ElevenLabs passten nicht zum Text. Szenen und Untertitel sind geschätzt.')
+      alignment = null
+    }
+  } else if (text) warnings.push('Ohne Erzähler gerendert: Für ElevenLabs fehlt der Schlüssel. Szenenlängen sind geschätzt.')
+  const zeit = buildZeitplan(db, alignment)
+  let music: string | undefined
+  if (db.musik === 'ruhig') {
+    music = join(d.dir, 'music.wav')
+    writeFileSync(music, synthMusic(zeit.dauer + 0.5))
+  }
+  const audio = join(d.dir, 'mix.wav')
+  d.progress?.('Ton wird gemischt')
+  await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
+  const assets: (SceneAsset | null)[] = []
+  for (let i = 0; i < db.szenen.length; i++) {
+    const s = db.szenen[i]
+    const f = files.get(i)
+    if (!f) {
+      assets.push(null)
+      continue
+    }
+    if (s.typ === 'clip') {
+      d.progress?.(`Clip für Szene ${i + 1} wird zerlegt`)
+      const out = join(d.dir, `clip${i}`)
+      mkdirSync(out, { recursive: true })
+      const len = zeit.szenen[i].b - zeit.szenen[i].a + 0.3
+      // Auf Rahmengröße (höchstens 900 px breit), damit die Vorlage nicht Gigabytes an Bildern hält.
+      await runFfmpeg(d.ffmpeg, ['-ss', String(s.von ?? 0), '-i', f, '-t', len.toFixed(3), '-vf', `fps=${FPS},scale='min(900,iw)':-2`, '-q:v', '3', join(out, 'f%04d.jpg').replace(/%(?!04d)/g, '%%')])
+      const frames = readdirSync(out).filter((x) => x.endsWith('.jpg')).sort().map((x) => d.toUrl(join(out, x)))
+      if (!frames.length) throw new Error(`Szene ${i + 1}: Aus dem Video ließen sich ab Sekunde ${s.von ?? 0} keine Bilder lesen.`)
+      assets.push({ frames, fps: FPS })
+    } else assets.push({ src: d.toUrl(f) })
+  }
+  const { w, h } = stageSize(db.format)
+  const plan: RenderPlan = { w, h, dauer: zeit.dauer, szenen: db.szenen, zeit, assets }
+  writeFileSync(join(d.dir, 'plan.json'), JSON.stringify(plan, null, 2))
+  return { plan, audio, warnings }
+}
+
+/** Ein Bild der Vorlage: BGRA-Rohdaten in genau w×h. */
+export interface FrameSource {
+  frame(t: number): Promise<Buffer>
+  close(): void
+}
+
+/** Filmt alle Bilder ab und kodiert sie mit dem Ton zur MP4. */
+export async function encodeVideo(o: { ffmpeg: string; plan: RenderPlan; audio: string; out: string; source: FrameSource; progress?: (k: number) => void; signal?: { aborted: boolean } }): Promise<void> {
+  const { w, h, dauer } = o.plan
+  const n = Math.round(dauer * FPS)
+  const p = spawn(o.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-y', ...encodeArgs({ w, h, audio: o.audio, dauer, out: o.out })], { windowsHide: true, env: ffmpegEnv(), stdio: ['pipe', 'ignore', 'pipe'] })
+  let err = ''
+  p.stderr!.on('data', (d: Buffer) => (err = (err + d.toString()).slice(-2000)))
+  let exited = false
+  const closed = new Promise<number | null>((resolve, reject) => {
+    p.on('error', (e) => reject(new Error(`ffmpeg ließ sich nicht starten: ${e.message}`)))
+    p.on('close', (code) => {
+      exited = true
+      resolve(code)
+    })
+  })
+  closed.catch(() => undefined)
+  p.stdin!.on('error', () => undefined)
+  const early = (): Error => new Error(`ffmpeg hat vorzeitig aufgehört: ${err.trim().slice(-400) || 'ohne Meldung'}`)
+  try {
+    for (let f = 0; f < n; f++) {
+      if (o.signal?.aborted) throw new Error('Abgebrochen.')
+      const buf = await o.source.frame(f / FPS)
+      if (buf.length !== w * h * 4) throw new Error(`Bild ${f} hat die falsche Größe (${buf.length} statt ${w * h * 4} Bytes).`)
+      if (exited) throw early()
+      if (!p.stdin!.write(buf)) await Promise.race([new Promise<void>((r) => p.stdin!.once('drain', () => r())), closed.then(() => undefined)])
+      if (f % 15 === 0) o.progress?.(f / n)
+    }
+  } catch (e) {
+    p.kill()
+    throw e
+  } finally {
+    p.stdin!.end()
+  }
+  const code = await closed
+  if (code !== 0) throw new Error(`ffmpeg Fehler ${code}: ${err.trim().slice(-400)}`)
+}
+
+/** Vorschaubild: ein eingeschwungenes Bild der ersten Szene nach dem Hook (oder Mitte). */
+export function posterTime(plan: RenderPlan): number {
+  const s = plan.zeit.szenen[1] ?? plan.zeit.szenen[0]
+  return Math.min(plan.dauer - 0.1, s.a + Math.min(1.4, (s.b - s.a) * 0.6))
+}
+
+/** Bits der Bildnummer, die die Vorlage unten links als Marke malt (je 16 px schwarz oder weiß). */
+export const MARK_BITS = 16
+export const MARK_W = 16
+
+/** Liest die Bildnummer aus der untersten Zeile eines BGRA-Bilds. */
+export function readMark(buf: Buffer, w: number, h: number): number {
+  let n = 0
+  const row = (h - 1) * w * 4
+  for (let b = 0; b < MARK_BITS; b++) {
+    const x = b * MARK_W + MARK_W / 2
+    if (buf[row + x * 4 + 1] > 128) n |= 1 << b
+  }
+  return n
+}
+
+/** Überschreibt die Markenzeile mit der Zeile darüber, damit sie im Video nicht zu sehen ist. */
+export function hideMark(buf: Buffer, w: number, h: number): void {
+  const len = MARK_BITS * MARK_W * 4
+  buf.copy(buf, (h - 1) * w * 4, (h - 2) * w * 4, (h - 2) * w * 4 + len)
+}
+

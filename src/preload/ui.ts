@@ -18,5 +18,7 @@ export const uiApi: UiApi = {
   setAutoApprove: (on) => ipcRenderer.invoke('settings:setAutoApprove', on),
   userName: () => ipcRenderer.invoke('settings:name'),
   figmaSet: () => ipcRenderer.invoke('settings:figmaSet'),
+  videoStatus: () => ipcRenderer.invoke('video:status'),
+  videoSet: (patch: { voice?: string; ffmpeg?: string }) => ipcRenderer.invoke('video:set', patch),
   setUserName: (name) => ipcRenderer.invoke('settings:setName', name)
 }
