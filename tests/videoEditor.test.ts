@@ -135,7 +135,7 @@ describe('Instagram-Skills (mitgeliefert)', () => {
     const names = readdirSync(res).sort()
     expect(names).toEqual(['ig-audit', 'ig-caption', 'ig-carousel', 'ig-comment', 'ig-dm', 'ig-human', 'ig-plan', 'ig-profile', 'ig-reel', 'ig-reply', 'ig-repurpose', 'ig-story', 'ig-viral'])
     for (const n of names) {
-      const t = readFileSync(join(res, n, 'SKILL.md'), 'utf8')
+      const t = readFileSync(join(res, n, 'SKILL.md'), 'utf8').replace(/\r\n/g, '\n') // Windows-Checkout: CRLF
       expect(t).toMatch(new RegExp(`^---\\nname: ${n}\\ndescription: .+\\n---`))
       expect(t).toMatch(/BaxOS-Hinweis/)
       expect(t.split("~/.claude/instagram").length).toBe(2) // nur im BaxOS-Hinweis
