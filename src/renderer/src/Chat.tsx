@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { Markdown } from './Markdown'
+import { asset } from './boardMedia'
 import { ChatApprovals } from './Master'
 import { AutoTextarea, CARD_KIND, Dialog, Disclosure, fmt, IconButton, InfoTip, listDate, Menu, PageHeader, STATUS_LABEL, TeamTile, Tip, useMedia, useOutside } from './ui'
 import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
@@ -1344,7 +1345,10 @@ function Message({ who, text, color, error, rich, login, onKeep, team, at, live 
         {at && !live && <span className="num msg-at">{listDate(at)}</span>}
       </span>
       {rich ? (
-        <Markdown text={splitSummary(text).main} />
+        <>
+          <Markdown text={splitSummary(text).main} />
+          {!live && <ChatVideos text={text} />}
+        </>
       ) : error && explainError(text).details ? (
         <>
           <div className="msg-text">{explainError(text).main}</div>
@@ -1380,6 +1384,38 @@ function Message({ who, text, color, error, rich, login, onKeep, team, at, live 
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** VIDEO: Video-Karten, die eine Antwort nennt, direkt im Chat abspielen statt nur „Zum Board“. */
+function ChatVideos({ text }: { text: string }): React.JSX.Element | null {
+  const ids = useMemo(() => [...new Set(text.match(/\b[a-z0-9]{12,14}\b/g) ?? [])], [text])
+  const [videos, setVideos] = useState<Card[]>([])
+  useEffect(() => {
+    if (!ids.length) return
+    let off = false
+    void window.bax.cards('', '').then((all) => {
+      if (!off) setVideos(all.filter((c) => c.kind === 'video' && c.asset && !c.archived && c.source === 'generiert' && ids.includes(c.id)).slice(-2))
+    })
+    return () => {
+      off = true
+    }
+  }, [ids])
+  if (!videos.length) return null
+  return (
+    <div className="msg-videos">
+      {videos.map((c) => (
+        <figure key={c.id} className="msg-video">
+          <video src={asset(c.asset!)} poster={c.poster ? asset(c.poster) : undefined} controls playsInline preload="metadata" />
+          <figcaption className="muted">
+            {c.title}
+            <button className="btn compact" onClick={() => void window.bax.openInApp({ kind: 'card', id: c.id })}>
+              Im Board öffnen
+            </button>
+          </figcaption>
+        </figure>
+      ))}
     </div>
   )
 }

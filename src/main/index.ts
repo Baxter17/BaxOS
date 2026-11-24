@@ -81,7 +81,7 @@ const isTeamKey = (k: WorkerKey): k is TeamId => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
-const VIDEO_SKILL_032 = 'bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac'
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -1427,7 +1427,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   // Unveränderte Fassung aus 0.32.0 auf den neuen Stand heben (ohne Erzähler, „Brag“). Vom Team geänderte bleiben.
   for (const x of readSeedSkills(join(app.getAppPath(), 'resources', 'video'))) {
     const cur = skills.list('content').find((k) => k.slug === x.slug)
-    if (cur && createHash('sha256').update(skills.body('content', x.slug).replace(/\r\n/g, '\n').trim()).digest('hex') === VIDEO_SKILL_032) skills.improve('content', x.slug, x.body, 'Neue Fassung aus BaxOS: ohne Erzähler, Brag-Videos.')
+    if (cur && VIDEO_SKILL_OLD.includes(createHash('sha256').update(skills.body('content', x.slug).replace(/\r\n/g, '\n').trim()).digest('hex'))) skills.improve('content', x.slug, x.body, 'Neue Fassung aus BaxOS.')
   }
   // Mitgeliefertes Wissen des BaxOS-Teams (resources/baxos-team), vorhandene Skills bleiben unberührt.
   seedBaxosSkills(

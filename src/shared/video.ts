@@ -326,7 +326,8 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
     voSegs.push({ from: round(from), to: round(to), at: round(VO_VORLAUF + shifts[i] + from) })
   })
   const subs: [number, number, string][] = []
-  spoken.forEach((si) => {
+  // Ohne Erzähler keine Untertitel: Sie würden nur den Bildtext wiederholen.
+  if (d.erzaehler !== false) spoken.forEach((si) => {
     const off = VO_VORLAUF + shifts[si]
     const parts = chunkWords(span[si]!.words)
     parts.forEach((p, k) => {

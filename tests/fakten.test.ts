@@ -84,7 +84,11 @@ describe('Was gemacht wurde, was offen ist', () => {
       { text: 'Bild fehlt', source: 'ausfuehrung' },
       { text: 'Hook 2 ist zu lang', source: 'pruefung' },
       { text: 'Kein Beleg für die Zahl', source: 'kritik' },
-      { text: 'Ton zu werblich', source: 'kritik' },
+      { text: 'Verbindung fehlt: Kalender', source: 'verbindung' }
+    ])
+    // Nach der Freigabe zählen alte Mängel aus Prüfung und Kritik nicht mehr.
+    expect(openItems({ ...t, status: 'freigegeben' })).toEqual([
+      { text: 'Bild fehlt', source: 'ausfuehrung' },
       { text: 'Verbindung fehlt: Kalender', source: 'verbindung' }
     ])
     expect(openItems(base({ status: 'wartet', plan: { rueckfrage: 'Für welche Zielgruppe?', komplexitaet: 'M', modell: 'standard', kriterien: [], auftrag: '' } }))).toEqual([{ text: 'Für welche Zielgruppe?', source: 'rueckfrage' }])

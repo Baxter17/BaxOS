@@ -223,6 +223,9 @@ export class Pipeline {
   /** Rückfrage des Plans je Chat, für den nächsten Plan neben der Stand-Datei. */
   private askedBack = new Map<string, string>()
 
+  /** Aufgaben, die ohne Prüfung freigegeben werden (Meldung „Fertig.“ statt „Prüfung bestanden“). */
+  private readonly unreviewed = new Set<string>()
+
   constructor(private readonly d: PipelineDeps) {}
 
   task(team: TeamId): Task | null {
@@ -522,6 +525,7 @@ export class Pipeline {
     // Frage: die Antwort geht direkt an Thomas, ohne Kriterien, Prüfung und Kritik.
     if (plan.art === 'frage' && exec.stopped !== 'budget') {
       this.update(task, { verdict: { pass: true, verletzt: [], hinweise: '' } })
+      this.unreviewed.add(task.id)
       await this.approve(task, false)
       return false
     }
@@ -538,7 +542,8 @@ export class Pipeline {
     const gated = this.d.gate ? await this.d.gate(task) : []
     // EINFACH: Ohne „Ergebnisse prüfen lassen“ keine Prüfung und keine Kritik. Nur rote Projekttests gehen zurück.
     if (this.d.reviewOn && !this.d.reviewOn() && !gated.length) {
-      this.update(task, { verdict: { pass: true, verletzt: [], hinweise: '' } })
+      this.update(task, { verdict: { pass: true, verletzt: [], hinweise: '' }, critiques: [] })
+      this.unreviewed.add(task.id)
       await this.approve(task, false)
       return false
     }
@@ -685,7 +690,7 @@ export class Pipeline {
       // Steht dieser Stand schon im Verlauf (nach einer Eskalation), wird er nicht doppelt gezeigt.
       if (task.shown !== task.result) this.note(task, 'assistant', '', task.result)
     } else this.note(task, 'note', 'Master', 'Die Ausführung hat keinen Ergebnistext geliefert.')
-    this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
+    this.note(task, 'note', manual ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : this.unreviewed.delete(task.id) ? `Fertig.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}` : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
     if (task.workspace && !changed) this.note(task, 'note', 'Master', 'Im Projekt hat sich nichts geändert. Es gibt nichts zu pushen.')
     if (task.workspace && changed && !handed) {
       this.ask(task, {

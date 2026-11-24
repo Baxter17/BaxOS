@@ -348,3 +348,8 @@ button.kpi.lit:hover { background: linear-gradient(var(--accent-soft), var(--acc
   .state-pill .pill-lamp { animation: none; }
   .bar-fill, .composer, .composer-xl, button.kpi { transition: none; }
 }
+/* VIDEO: Video-Karten direkt in der Chat-Antwort */
+.msg-videos { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-top: var(--space-3); }
+.msg-video { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.msg-video video { width: 280px; max-height: 500px; border-radius: 12px; background: #000; border: 1px solid var(--line, rgba(255,255,255,.08)); }
+.msg-video figcaption { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); max-width: 280px; font-size: 13px; }

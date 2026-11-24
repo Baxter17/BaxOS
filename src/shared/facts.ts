@@ -196,12 +196,17 @@ export function openItems(task: Task): OpenItem[] {
   if (task.plan?.rueckfrage && (task.status === 'wartet' || task.status === 'planung')) add(task.plan.rueckfrage, 'rueckfrage')
   if (task.paused) add(task.paused.reason, 'wartet')
   if (task.result) for (const o of parseSummary(task.result).open) add(o, 'ausfuehrung')
-  const fromCritic = new Set((task.critiques ?? []).flatMap((c) => c.punkte.map((p) => clean(p.befund).toLowerCase())))
-  if (task.verdict && !task.verdict.pass) for (const v of task.verdict.verletzt) add(v, fromCritic.has(clean(v).toLowerCase()) ? 'kritik' : 'pruefung')
-  for (const c of task.critiques ?? []) for (const p of c.punkte) if (p.schwere !== 'niedrig') add(p.befund, 'kritik')
+  // Mängel aus Prüfung und Kritik nur, solange die Aufgabe auf dich wartet. Nach Freigabe oder Verwerfen
+  // sind sie erledigt und stehen nicht mehr unter „Offen“ (sonst sammeln sich alte Punkte früherer Versuche).
+  const pending = task.status === 'eskaliert' || task.status === 'wartet'
+  if (pending) {
+    const fromCritic = new Set((task.critiques ?? []).flatMap((c) => c.punkte.map((p) => clean(p.befund).toLowerCase())))
+    if (task.verdict && !task.verdict.pass) for (const v of task.verdict.verletzt) add(v, fromCritic.has(clean(v).toLowerCase()) ? 'kritik' : 'pruefung')
+    for (const c of task.critiques ?? []) for (const p of c.punkte) if (p.schwere === 'hoch') add(p.befund, 'kritik')
+  }
   // Was die Aufgabe am Ende doch benutzt hat, fehlt nicht.
   for (const m of task.missing ?? []) if (!task.connections?.includes(m)) add(`Verbindung fehlt: ${m}`, 'verbindung')
-  return out
+  return out.slice(0, 5)
 }
 
 // ── Agenten des Teams ───────────────────────────────────────────────────────
