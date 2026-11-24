@@ -74,6 +74,75 @@
     };
     const motifTop = (head) => (head ? TOP + (TALL ? 330 : 250) : (TALL ? 300 : 140));
 
+    // 3D: WebGL malt in eine Leinwand außerhalb des DOM, das Bild wird je Frame in eine sichtbare 2D-Fläche
+    // kopiert. So kommt es auch ohne Grafikkarte (Software-WebGL) sicher im abgefilmten Bild an.
+    // Höchstens 8 3D-Flächen je Video (Chromium hält nur gut ein Dutzend WebGL-Kontexte), nur beim Aufbau.
+    let dreiN = 0, aufbauFertig = false, kontextWeg = false;
+    const drei = (host, opt = {}) => {
+      const T = window.THREE;
+      if (aufbauFertig) throw new Error('api.drei nur beim Aufbau aufrufen, nicht in der Bild-Funktion.');
+      if (++dreiN > 8) throw new Error('Höchstens 8 3D-Flächen (api.drei oder modell-Szenen) pro Video.');
+      if (!T) throw new Error('3D ist in dieser Vorlage nicht verfügbar.');
+      const w = opt.w || 1080, h = opt.h || H;
+      const gl = document.createElement('canvas'); gl.width = w; gl.height = h;
+      const out = el('canvas', 'drei'); out.width = w; out.height = h;
+      if (opt.left !== undefined) out.style.left = opt.left + 'px';
+      if (opt.top !== undefined) out.style.top = opt.top + 'px';
+      host.appendChild(out);
+      let r;
+      try { r = new T.WebGLRenderer({ canvas: gl, antialias: true, alpha: true, preserveDrawingBuffer: true }); }
+      catch (e) { throw new Error('3D braucht WebGL, das auf diesem Rechner gerade nicht verfügbar ist (Grafiktreiber?).'); }
+      r.setPixelRatio(1); r.setSize(w, h, false);
+      r.outputColorSpace = T.SRGBColorSpace; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = opt.belichtung || 1;
+      const scene = new T.Scene();
+      scene.environment = new T.PMREMGenerator(r).fromScene(new T.RoomEnvironment(), 0.04).texture;
+      const camera = new T.PerspectiveCamera(opt.fov || 30, w / h, 0.01, 500);
+      camera.position.set(0, 0, 6);
+      gl.addEventListener('webglcontextlost', () => { kontextWeg = true; });
+      const c2 = out.getContext('2d');
+      return { THREE: T, renderer: r, scene, camera, canvas: out, render() {
+        if (kontextWeg) throw new Error('Die 3D-Fläche hat ihren WebGL-Kontext verloren (zu viele 3D-Flächen oder Grafiktreiber).'); r.render(scene, camera); c2.clearRect(0, 0, w, h); c2.drawImage(gl, 0, 0); } };
+    };
+    // GLB aus dem Plan (Base64) laden. Antwort wie GLTFLoader: { scene, animations, … }.
+    const modell = (asset, id) => {
+      const url = asset && asset.glbs && asset.glbs[id];
+      if (!url) return Promise.reject(new Error(`3D-Modell ${id} ist in dieser Szene nicht angegeben (modelle bzw. karte).`));
+      return fetch(url)
+        .then((r) => { if (!r.ok) throw new Error('nicht ladbar'); return r.arrayBuffer(); })
+        .then((bin) => new Promise((res, rej) => new window.THREE.GLTFLoader().parse(bin, '', res, (e) => rej(e))))
+        .catch((e) => { throw new Error(`3D-Modell ${id}: ${(e && e.message) || e}`); });
+    };
+    // Zufall mit festem Startwert (gleiches Bild bei gleicher Zeit).
+    const zufall = (seed = 1) => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+    // Objekt mittig auf den Ursprung, größte Kante = groesse. Gibt eine Gruppe zurück.
+    const einpassen = (obj, groesse = 2) => {
+      const T = window.THREE;
+      const box = new T.Box3().setFromObject(obj);
+      const sz = box.getSize(new T.Vector3()), c = box.getCenter(new T.Vector3());
+      obj.position.sub(c);
+      const g = new T.Group(); g.add(obj);
+      g.scale.setScalar(groesse / Math.max(sz.x, sz.y, sz.z, 1e-6));
+      return g;
+    };
+    // Kameraabstand, bei dem obj ganz ins Bild passt (enger Bildwinkel zählt; rand > 1 lässt Luft).
+    const abstand = (camera, obj, rand = 0.75) => {
+      const T = window.THREE;
+      const sph = new T.Box3().setFromObject(obj).getBoundingSphere(new T.Sphere());
+      const v = (camera.fov * Math.PI) / 360;
+      const h = Math.atan(Math.tan(v) * camera.aspect);
+      return (sph.radius * rand) / Math.sin(Math.min(v, h));
+    };
+    // Eingebaute Animation eines Modells zeitgenau abspielen: gibt (l) => {} zurück.
+    const animation = (gltf, obj, name) => {
+      const T = window.THREE;
+      const clip = (gltf.animations || []).find((a) => !name || a.name === name) || (gltf.animations || [])[0];
+      if (!clip) return () => {};
+      const mixer = new T.AnimationMixer(obj);
+      mixer.clipAction(clip).play();
+      return (l) => mixer.setTime(l);
+    };
+    const federn = (x, k = 0.5) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.exp(-6 * x) * Math.cos((10 + 8 * k) * x));
+
     const scenes = P.szenen.map((s, i) => {
       const node = el('div', 'shot');
       root.appendChild(node);
@@ -302,6 +371,85 @@
             it.style.transform = `translateX(${((1 - e) * -120).toFixed(1)}px)`;
           });
         };
+      } else if (s.typ === 'frei') {
+        // FREIE SZENE: Markup und Stil des Teams, Code als window.__FREI[i] (von BaxOS vorab gesetzt).
+        const host = el('div', 'frei frei-' + i);
+        host.innerHTML = s.html || '';
+        if (s.css) { const st = document.createElement('style'); st.textContent = `.frei-${i}{${s.css}}`; document.head.appendChild(st); }
+        const map = (asset && asset.map) || {};
+        $$('[data-karte]', host).forEach((n) => {
+          const u = map[n.getAttribute('data-karte')];
+          if (!u) return;
+          if (n.tagName === 'IMG') { n.src = u; loads.push(n.decode().catch(() => undefined)); }
+          else n.style.backgroundImage = `url("${u}")`;
+        });
+        node.appendChild(host);
+        const head = s.text ? headEl(s.text) : null; if (head) node.appendChild(head);
+        const fail = (e, wo) => new Error(`Szene ${i + 1} (frei)${wo}: ${(e && e.message) || e}`);
+        const f = window.__FREI && window.__FREI[i];
+        if (typeof f !== 'function') throw fail('Code fehlt', '');
+        const api = {
+          W: 1080, H, TALL, TOP, dauer: sc.b - sc.a,
+          bild: (id) => map[id] || '',
+          prog, lerp, clamp, eOut, eIn: K.eIn, eInOut, federn, rise, slam,
+          aufbau: (n, l, start, step) => build(n, l, start, step), woerter: words, esc, el,
+          ringe: (cy) => { const r = ringsEl(cy); host.appendChild(r); return (l) => rings(r, l); },
+          symbol: (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${window.SYMBOLS[name] || ''}</svg>`,
+          finger: POINTER, haken: CHECK,
+          drei: (opt) => drei(host, opt), modell: (id) => modell(asset, id), einpassen, abstand, animation, zufall,
+          THREE: window.THREE
+        };
+        let fn = null;
+        const set = (v) => {
+          fn = typeof v === 'function' ? v : v && typeof v.frame === 'function' ? v.frame.bind(v) : null;
+          if (!fn) throw fail('js muss eine Funktion (l, d) => { … } zurückgeben (oder ein Promise darauf)', '');
+        };
+        let r0;
+        try { r0 = f(host, api); } catch (e) { throw fail(e, ' beim Start'); }
+        if (r0 && typeof r0.then === 'function') loads.push(Promise.resolve(r0).then(set, (e) => { throw fail(e, ' beim Laden'); }));
+        else set(r0);
+        sc.draw = (t, l, d) => {
+          if (head) build(head, l, 0.04, 0.12);
+          let r1;
+          try { r1 = fn(l, d); } catch (e) { throw fail(e, ` bei ${l.toFixed(2)} s`); }
+          if (r1 && typeof r1.then === 'function') throw fail('Die Bild-Funktion muss sofort malen und darf kein Promise zurückgeben (Laden gehört in den Aufbau).', '');
+        };
+      } else if (s.typ === 'modell') {
+        // 3D-MODELL: GLB aus dem Board, Kamera nach Wahl, eingebaute Animation läuft mit.
+        const head = headEl(s.text); if (head) node.appendChild(head);
+        const r = ringsEl(H * 0.55); node.appendChild(r);
+        const v = drei(node, { fov: 28 });
+        let obj = null, anim = () => {}, D = 6;
+        loads.push(modell(asset, s.karte).then((g) => {
+          obj = einpassen(g.scene, 2);
+          obj.userData.k0 = obj.scale.x;
+          v.scene.add(obj);
+          // Unter dem Satz bleibt weniger Höhe: etwas mehr Abstand.
+          D = abstand(v.camera, obj, head ? 0.8 : 0.72);
+          anim = animation(g, g.scene);
+        }));
+        const kam = s.kamera || 'drehen';
+        sc.draw = (t, l, d) => {
+          if (head) build(head, l, 0.04, 0.12);
+          rings(r, l);
+          if (!obj) return;
+          const p = clamp(l / Math.max(d, 0.1));
+          const inn = eOut(prog(l, 0, 0.7));
+          const y = head ? -0.25 : 0;
+          obj.position.set(0, y + (1 - inn) * -0.6, 0);
+          obj.scale.setScalar(obj.userData.k0 * lerp(0.82, 1, inn));
+          let ry = 0, cz = D, cx = 0, cy = D * 0.06;
+          if (kam === 'drehen') ry = lerp(-0.9, 0.9, eInOut(p)) + (1 - inn) * -0.8;
+          else if (kam === 'heran') { cz = D * lerp(1.25, 0.88, eInOut(p)); ry = lerp(-0.35, 0.15, p); }
+          else if (kam === 'schwenk') { cx = D * lerp(-0.4, 0.4, eInOut(p)); cz = D * 1.08; }
+          else if (kam === 'flug') { cz = D * lerp(1.5, 1, eOut(p)); cy = D * lerp(0.4, 0.06, eOut(p)); ry = lerp(-1.6, 0.4, eOut(p)); }
+          else ry = Math.sin(l * 0.8) * 0.12;
+          obj.rotation.y = ry;
+          v.camera.position.set(cx, cy, cz);
+          v.camera.lookAt(0, y * 0.5, 0);
+          anim(l);
+          v.render();
+        };
       } else if (s.typ === 'outro') {
         const r = ringsEl(H * 0.45); node.appendChild(r);
         const o = el('div', 'outro');
@@ -355,7 +503,7 @@
     };
     // Schriften ausdrücklich laden: Szenen sind anfangs versteckt und lösen das Laden sonst nicht aus.
     const fonts = ['500', '600', '700', '800', '900'].map((w) => document.fonts.load(`${w} 100px Inter`, 'Aä€0'));
-    window.__ready = Promise.all([...fonts, ...loads]).then(() => document.fonts.ready).then(() => Promise.resolve(window.render(0))).then(() => true);
+    window.__ready = Promise.all([...fonts, ...loads]).then(() => { aufbauFertig = true; }).then(() => document.fonts.ready).then(() => Promise.resolve(window.render(0))).then(() => true);
     return true;
   };
 })();

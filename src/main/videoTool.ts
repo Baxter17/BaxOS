@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { parseDrehbuch, type Drehbuch } from '../shared/video'
+import { MODELL_MAX_BYTES, parseDrehbuch, type Drehbuch } from '../shared/video'
 import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
@@ -42,10 +42,16 @@ export interface VideoDeps {
   fetch: Parameters<typeof elevenTts>[3]
   /** Openverse-Stück laden (VIDEO + OPENVERSE). */
   audio?: (id: string) => Promise<{ file: string; credit: string }>
-  open: (resDir: string, plan: RenderPlan) => Promise<FrameSource & { image(t: number): Promise<{ toJPEG(q: number): Buffer }> }>
+  open: (resDir: string, plan: RenderPlan) => Promise<FrameSource & { image(t: number): Promise<{ toJPEG(q: number): Buffer; resize?(o: { width: number }): { toJPEG(q: number): Buffer } }> }>
   addVideo: (file: string, name: string, opts: { title: string; note: string; team: TeamId; poster: Buffer }) => Promise<Card | string>
   progress?: (team: TeamId, text: string) => void
+  /** Ablage der Probebilder, die die Agents mit Read ansehen dürfen (im Board-Asset-Ordner). */
+  probeDir?: string
 }
+
+/** Höchstens so viele Probebilder je Aufruf; Breite der Probebilder in Pixeln. */
+export const PROBE_MAX = 12
+const PROBE_W = 540
 
 export class VideoRenderer {
   private busy: string | null = null
@@ -63,12 +69,15 @@ export class VideoRenderer {
   }
 
   /** Karte zu einer Szene: muss es geben, nicht archiviert, und die passende Art haben. */
-  private cardFile(id: string, kind: 'image' | 'video'): string | { error: string } {
+  private cardFile(id: string, kind: 'image' | 'video' | 'model'): string | { error: string } {
     const c = this.d.card(id)
     if (!c || c.archived) return { error: `Die Karte ${id} gibt es nicht.` }
-    if (c.kind !== kind || !c.asset) return { error: `Die Karte ${id} ist ${c.kind === 'video' ? 'ein Video' : c.kind === 'image' ? 'ein Bild' : 'keine Bild- oder Video-Datei'}, gebraucht wird ${kind === 'video' ? 'ein Video' : 'ein Bild'}.` }
+    const name = (k: string): string => (k === 'video' ? 'ein Video' : k === 'image' ? 'ein Bild' : k === 'model' ? 'ein 3D-Modell (.glb)' : 'keine Datei')
+    if (c.kind !== kind || !c.asset) return { error: `Die Karte ${id} ist ${name(c.kind)}, gebraucht wird ${name(kind)}.` }
     const f = this.d.assetPath(c.asset)
-    return existsSync(f) ? f : { error: `Die Datei der Karte ${id} fehlt.` }
+    if (!existsSync(f)) return { error: `Die Datei der Karte ${id} fehlt.` }
+    if (kind === 'model' && statSync(f).size > MODELL_MAX_BYTES) return { error: `Das 3D-Modell ${id} ist größer als ${MODELL_MAX_BYTES / 1024 / 1024} MB. Für Videos bitte verkleinern (z. B. Texturen auf 2K).` }
+    return f
   }
 
   /** Werkzeug video_rendern. Antwortet mit der Karten-ID oder mit Fehlern, die der Agent selbst beheben kann. */
@@ -85,6 +94,78 @@ export class VideoRenderer {
       return `Render fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`
     } finally {
       this.busy = null
+    }
+  }
+
+  /**
+   * Werkzeug video_probe: rendert einzelne Bilder eines Drehbuchs (ohne Ton und Erzähler, Zeiten geschätzt),
+   * damit das Team sie mit Read ansieht und mit den Referenzen vergleicht, bevor es das ganze Video rendert.
+   */
+  async probe(p: Record<string, unknown>): Promise<string> {
+    const parsed = parseDrehbuch(p.drehbuch)
+    if (!parsed.ok) return `Drehbuch nicht angenommen:\n- ${parsed.fehler.join('\n- ')}`
+    if (!this.d.probeDir) return 'Probebilder sind hier nicht verfügbar.'
+    if (this.busy) return `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.`
+    const db = parsed.drehbuch
+    // ffmpeg nur für Clip-Szenen (Bilder aus dem Video lesen).
+    const ff = this.ffmpeg() ?? ''
+    if (!ff && db.szenen.some((x) => x.typ === 'clip')) return 'Für Probebilder von Clip-Szenen fehlt ffmpeg (Thomas: Verbindungen, Video).'
+    const nur = Array.isArray(p.szenen) ? p.szenen.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= db.szenen.length) : []
+    if (Array.isArray(p.szenen) && p.szenen.length && !nur.length) return `Keine der angegebenen Szenen gibt es (das Drehbuch hat ${db.szenen.length}).`
+    const id = `probe-${Date.now().toString(36)}`
+    const dir = join(this.d.root, 'video', id)
+    this.busy = `Probebilder: ${db.titel}`
+    let src: Awaited<ReturnType<VideoDeps['open']>> | null = null
+    try {
+      const { plan } = await prepareRender({ ffmpeg: ff, dir, drehbuch: db, cardFile: (cid, kind) => this.cardFile(cid, kind), tts: null, toUrl: (f) => pathToFileURL(f).href, ohneTon: true })
+      // Zeiten: ausdrücklich angegeben, sonst je Szene Mitte und kurz vor Ende (Bewegung und Endbild).
+      let zeiten: { t: number; i: number }[] = Array.isArray(p.zeiten)
+        ? p.zeiten.map(Number).filter((t) => Number.isFinite(t) && t >= 0 && t <= plan.dauer).map((t) => {
+            const i = plan.zeit.szenen.findIndex((z) => t >= z.a && t < z.b)
+            return { t, i: i < 0 ? plan.zeit.szenen.length - 1 : i }
+          })
+        : plan.zeit.szenen.filter((z) => !nur.length || nur.includes(z.i + 1)).flatMap((z) => [{ t: z.a + (z.b - z.a) * 0.4, i: z.i }, { t: z.a + (z.b - z.a) * 0.9, i: z.i }])
+      const gekuerzt = zeiten.length > PROBE_MAX
+      zeiten = zeiten.slice(0, PROBE_MAX)
+      if (!zeiten.length) return 'Keine gültigen Zeiten.'
+      src = await this.d.open(this.d.resDir, plan)
+      mkdirSync(this.d.probeDir, { recursive: true })
+      this.cleanProbes()
+      const out: string[] = []
+      for (const [k, z] of zeiten.entries()) {
+        const im = await src.image(z.t)
+        const small = 'resize' in im && typeof im.resize === 'function' ? im.resize({ width: PROBE_W }) : im
+        const f = join(this.d.probeDir, `${id}-${k + 1}.jpg`)
+        writeFileSync(f, small.toJPEG(82))
+        out.push(`- ${z.t.toFixed(2)} s, Szene ${z.i + 1} (${db.szenen[z.i]?.typ}): ${f}`)
+      }
+      const rest = gekuerzt ? [`Nur die ersten ${PROBE_MAX} Bilder. Für die übrigen Szenen video_probe mit szenen erneut aufrufen.`] : []
+      return [`Probebilder (ohne Ton, Zeiten geschätzt, Länge etwa ${plan.dauer.toFixed(1)} s). Sieh sie mit Read an und vergleiche mit den Referenzen:`, ...out, ...rest].join('\n')
+    } catch (e) {
+      return `Probebilder fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`
+    } finally {
+      src?.close()
+      this.busy = null
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        /* egal */
+      }
+    }
+  }
+
+  /** Probebilder älter als ein Tag weg. */
+  private cleanProbes(): void {
+    const d = this.d.probeDir
+    if (!d || !existsSync(d)) return
+    const old = Date.now() - 24 * 3600_000
+    for (const f of readdirSync(d)) {
+      const fp = join(d, f)
+      try {
+        if (statSync(fp).mtimeMs < old) rmSync(fp, { force: true })
+      } catch {
+        /* egal */
+      }
     }
   }
 

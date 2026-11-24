@@ -17,7 +17,7 @@ export interface Punkt {
 }
 
 /** Optional in jeder Szene: Geräusch von Openverse zum Szenenbeginn („openverse:<id>“). */
-export type Szene = SzeneBasis & { geraeusch?: string; uebergang?: Uebergang }
+export type Szene = SzeneBasis & { geraeusch?: string; uebergang?: Uebergang; /** Mindestdauer in Sekunden (0,8 bis 15). */ dauer?: number }
 /** Übergang in diese Szene. Ohne Angabe wechseln zoom, schieben und kreis ab. */
 export type Uebergang = 'zoom' | 'schieben' | 'kreis' | 'wisch' | 'schnitt'
 export const UEBERGAENGE = ['zoom', 'schieben', 'kreis', 'wisch', 'schnitt'] as const
@@ -32,6 +32,20 @@ type SzeneBasis =
   /** Produkt-Szene nach der Claude-Referenz: Handy in 3D, 1 bis 3 Screens nacheinander, Satz daneben, optional Tippen und Zoom. */
   | { typ: 'screen'; karten: string[]; text: string; seite: 'links' | 'rechts'; tipp?: Punkt; zoom?: Punkt; sprecher: string }
   | { typ: 'outro'; marke: string; claim: string; cta?: string; url?: string; karte?: string; sprecher?: string }
+  /**
+   * FREIE SZENE: eigener Animationscode des Teams (HTML, CSS, JS). Das JS ist der Rumpf von function (root, api)
+   * und gibt eine Funktion (l, d) zurück, die das Bild zur Szenenzeit l (Sekunden) malt. Bilder über data-karte,
+   * 3D-Modelle über api.modell(id). Läuft im abgeschotteten Render-Fenster ohne Netz.
+   */
+  | { typ: 'frei'; html?: string; css?: string; js: string; karten?: string[]; modelle?: string[]; text?: string; sprecher?: string }
+  /** 3D-MODELL: ein .glb aus dem Board in Bewegung (Kamera), optional mit Satz darüber. */
+  | { typ: 'modell'; karte: string; text?: string; kamera?: ModellKamera; sprecher?: string }
+
+export const MODELL_KAMERAS = ['drehen', 'heran', 'schwenk', 'ruhig', 'flug'] as const
+export type ModellKamera = (typeof MODELL_KAMERAS)[number]
+/** Größen für freie Szenen (Zeichen) und 3D-Modelle im Video (Bytes). */
+export const FREI_MAX = { html: 20000, css: 20000, js: 40000, gesamt: 150000, karten: 8, modelle: 2 } as const
+export const MODELL_MAX_BYTES = 40 * 1024 * 1024
 
 /** Stil aus dem Video-Editor. Alles optional: Drehbücher der Teams kommen ohne aus und sehen aus wie bisher. */
 export interface VideoStil {
@@ -63,7 +77,7 @@ export interface Drehbuch {
 /** Verweis auf ein Stück bei Openverse. */
 export const OPENVERSE_REF = /^openverse:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 
-export const SZENEN_TYPEN = ['hook', 'screen', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro'] as const
+export const SZENEN_TYPEN = ['hook', 'screen', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro', 'frei', 'modell'] as const
 export const MAX_SZENEN = 12
 export const MAX_SPRECHER = 240
 export const MAX_SPRECHER_GESAMT = 1100
@@ -73,6 +87,9 @@ export const MAX_ZEILE = 30
 export const WORTE_PRO_SEKUNDE = 2.4
 
 const str = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '')
+/** Code bleibt wie geschrieben (Zeilenumbrüche!), nur \r fällt weg. */
+const code = (v: unknown): string => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n') : '')
+const ids = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.map((x) => str(x)).filter(Boolean).slice(0, max) : [])
 const words = (s: string): number => (s ? s.split(' ').length : 0)
 
 /**
@@ -109,7 +126,8 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
     const typ = s.typ
     if (!SZENEN_TYPEN.includes(typ as (typeof SZENEN_TYPEN)[number])) return void f.push(`${n}: typ muss einer von ${SZENEN_TYPEN.join(', ')} sein.`)
     const sprecher = str(s.sprecher)
-    if (typ !== 'outro' && !sprecher) f.push(`${n}: sprecher fehlt (der Satz des Erzählers zu dieser Szene).`)
+    const stumm = typ === 'outro' || typ === 'frei' || typ === 'modell'
+    if (!stumm && !sprecher) f.push(`${n}: sprecher fehlt (der Satz des Erzählers zu dieser Szene).`)
     if (sprecher.length > MAX_SPRECHER) f.push(`${n}: sprecher ist länger als ${MAX_SPRECHER} Zeichen. Teile die Szene.`)
     const karte = str(s.karte) || undefined
     const titelS = str(s.titel) || undefined
@@ -193,6 +211,29 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
         szenen.push({ typ, symbol: symbol ?? 'haken', text, sprecher })
         break
       }
+      case 'frei': {
+        const html = code(s.html)
+        const css = code(s.css)
+        const js = code(s.js)
+        if (!js.trim()) f.push(`${n}: js fehlt (Rumpf von function (root, api), gibt (l, d) => { … } zurück).`)
+        if (html.length > FREI_MAX.html) f.push(`${n}: html hat höchstens ${FREI_MAX.html} Zeichen.`)
+        if (css.length > FREI_MAX.css) f.push(`${n}: css hat höchstens ${FREI_MAX.css} Zeichen.`)
+        if (js.length > FREI_MAX.js) f.push(`${n}: js hat höchstens ${FREI_MAX.js} Zeichen.`)
+        if (/<(script|iframe|object|embed|style|link|meta|base)\b|\bon[a-z]+\s*=/i.test(html)) f.push(`${n}: html ohne <script>, <style>, <link>, <iframe> und on…-Attribute. Stil gehört ins css, Logik ins js.`)
+        const karten = ids(s.karten, FREI_MAX.karten)
+        const modelle = ids(s.modelle, FREI_MAX.modelle)
+        const text = str(s.text).slice(0, 120) || undefined
+        szenen.push({ typ, js, ...(html ? { html } : {}), ...(css ? { css } : {}), ...(karten.length ? { karten } : {}), ...(modelle.length ? { modelle } : {}), ...(text ? { text } : {}), ...(sprecher ? { sprecher } : {}) })
+        break
+      }
+      case 'modell': {
+        if (!karte) f.push(`${n}: karte fehlt (ID einer 3D-Modell-Karte aus dem Board).`)
+        const text = str(s.text).slice(0, 60) || undefined
+        const kamera = MODELL_KAMERAS.find((k) => k === s.kamera)
+        if (s.kamera !== undefined && !kamera) f.push(`${n}: kamera ist eine von ${MODELL_KAMERAS.join(', ')}.`)
+        szenen.push({ typ, karte: karte ?? '', ...(text ? { text } : {}), ...(kamera ? { kamera } : {}), ...(sprecher ? { sprecher } : {}) })
+        break
+      }
       case 'outro': {
         const marke = str(s.marke).slice(0, 40)
         const claim = str(s.claim).slice(0, 70)
@@ -209,6 +250,11 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
       if (!u) f.push(`${n}: uebergang ist einer von ${UEBERGAENGE.join(', ')}.`)
       else szenen[szenen.length - 1].uebergang = u
     }
+    if (s.dauer !== undefined && szenen.length) {
+      const d = Number(s.dauer)
+      if (!Number.isFinite(d) || d < 0.8 || d > 15) f.push(`${n}: dauer in Sekunden, 0,8 bis 15.`)
+      else szenen[szenen.length - 1].dauer = Math.round(d * 100) / 100
+    }
     const g = str(s.geraeusch)
     if (g && szenen.length) {
       const m = OPENVERSE_REF.exec(g)
@@ -221,6 +267,8 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (szenen.some((s, i) => s.typ === 'outro' && i !== szenen.length - 1)) f.push('Das outro steht am Ende.')
   if (szenen.filter((s) => s.typ === 'hook').length > 1) f.push('Nur ein hook pro Video.')
   if (szenen.filter((s) => s.typ === 'outro').length > 1) f.push('Nur ein outro pro Video.')
+  const codeGesamt = szenen.reduce((n, s) => n + (s.typ === 'frei' ? s.js.length + (s.html?.length ?? 0) + (s.css?.length ?? 0) : 0), 0)
+  if (codeGesamt > FREI_MAX.gesamt) f.push(`Der Code der freien Szenen ist zusammen länger als ${FREI_MAX.gesamt} Zeichen.`)
   const gesamt = szenen.reduce((n, s) => n + (s.sprecher?.length ?? 0), 0)
   if (gesamt > MAX_SPRECHER_GESAMT) f.push(`Der Erzählertext ist zusammen länger als ${MAX_SPRECHER_GESAMT} Zeichen (etwa 60 s). Kürze ihn.`)
   if (f.length) return { ok: false, fehler: f }
@@ -241,10 +289,14 @@ export function parseStil(v: unknown): VideoStil | undefined {
 }
 
 /** Karten-IDs, die das Drehbuch braucht, mit der erwarteten Art. */
-export function cardsOf(d: Drehbuch): { id: string; kind: 'image' | 'video'; szene: number }[] {
-  const out: { id: string; kind: 'image' | 'video'; szene: number }[] = []
+export function cardsOf(d: Drehbuch): { id: string; kind: 'image' | 'video' | 'model'; szene: number }[] {
+  const out: { id: string; kind: 'image' | 'video' | 'model'; szene: number }[] = []
   d.szenen.forEach((s, i) => {
     if (s.typ === 'screen') for (const k of s.karten) out.push({ id: k, kind: 'image', szene: i })
+    else if (s.typ === 'frei') {
+      for (const k of s.karten ?? []) out.push({ id: k, kind: 'image', szene: i })
+      for (const k of s.modelle ?? []) out.push({ id: k, kind: 'model', szene: i })
+    } else if (s.typ === 'modell') out.push({ id: s.karte, kind: 'model', szene: i })
     else if (s.typ === 'clip') out.push({ id: s.karte, kind: 'video', szene: i })
     else if ('karte' in s && s.karte) out.push({ id: s.karte, kind: 'image', szene: i })
   })
@@ -395,7 +447,9 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
     cutBefore.set(i, (prev.b + span[i]!.a) / 2)
   })
   // Ohne Erzähler muss der Text im Bild lesbar sein: Szenen stehen etwas länger.
-  const MIN = d.stil?.tempo ?? (d.erzaehler === false ? 2.2 : MIN_SZENE)
+  const MIN0 = d.stil?.tempo ?? (d.erzaehler === false ? 2.2 : MIN_SZENE)
+  // Eine Szene mit eigener dauer steht mindestens so lange.
+  const minOf = (i: number): number => Math.max(MIN0, d.szenen[i]?.dauer ?? 0)
   const starts: number[] = []
   const shifts: number[] = []
   let shift = 0
@@ -407,15 +461,15 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
     if (i === 0) a = 0
     else if (sp) {
       const want = VO_VORLAUF + shift + sp.a - 0.15
-      a = Math.max(last + MIN, want)
+      a = Math.max(last + minOf(i - 1), want)
       shift += a - want
-    } else a = Math.max(last + MIN, prevSpeechEnd + 0.25)
+    } else a = Math.max(last + minOf(i - 1), prevSpeechEnd + 0.25)
     shifts.push(shift)
     if (sp) prevSpeechEnd = VO_VORLAUF + shift + sp.b
     starts.push(a)
     last = a
   }
-  const dauer = Math.max(starts[n - 1] + OUTRO_NACHLAUF, prevSpeechEnd + OUTRO_NACHLAUF)
+  const dauer = Math.max(starts[n - 1] + Math.max(OUTRO_NACHLAUF, d.szenen[n - 1]?.dauer ?? 0), prevSpeechEnd + OUTRO_NACHLAUF)
   const szenen = starts.map((a, i) => ({ i, a: round(a), b: round(i + 1 < n ? starts[i + 1] : dauer) }))
   const voSegs: VoSeg[] = []
   spoken.forEach((i, k) => {

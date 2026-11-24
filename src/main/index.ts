@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { homedir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
@@ -20,7 +20,7 @@ import { exportFigma, parseFigmaUrl } from './figma'
 import { ArtifactLinks, frameKeys, isArtifactFrameUrl, parseSnapshot, scopeOf, SNAPSHOT_JS, standalonePage } from './claudeArtifacts'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
-import { fetchImage } from './imports'
+import { fetchImage, fetchVideo } from './imports'
 import { agentEnv, autoApproves, isDeploy, persistableReason, projectAllows, TaskGrants } from './policy'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
@@ -66,7 +66,7 @@ import { VideoScripts } from './videoScripts'
 import { parseDrehbuch } from '../shared/video'
 import { STANDARD_STIL } from '../shared/videoEditor'
 import type { VideoVorlage } from '../shared/uiTypes'
-import { openFrameSource } from './videoWindow'
+import { GLB_SCHEME, openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
 import { credit, fetchTrack, listText, searchAudio } from './openverse'
@@ -88,7 +88,7 @@ const isTeamKey = (k: WorkerKey): k is TeamId => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2']
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -122,7 +122,10 @@ function debugPlan(project: string, fehler: string, schritte: string, erwartet: 
 // Bilder aus dem Asset-Ordner laufen über ein eigenes Schema, damit das Fenster keinen Dateizugriff braucht.
 // stream: Videos spielen über Teilabrufe.
 // corsEnabled + supportFetchAPI: das Zerlegen lädt Videos mit crossOrigin und den Ton per fetch (CORS nur fürs eigene Fenster).
-protocol.registerSchemesAsPrivileged([{ scheme: 'bax-asset', privileges: { standard: true, secure: true, stream: true, corsEnabled: true, supportFetchAPI: true } }, { scheme: FRAME_SCHEME, privileges: { standard: true, secure: true } }])
+// Nur für Tests ohne Grafikkarte (z. B. CI): Software-WebGL für 3D-Szenen. Im Alltag aus, weil BaxOS auch
+// fremde Seiten in Webviews zeigt.
+if (process.env.BAXOS_SOFTWARE_GL === '1') app.commandLine.appendSwitch('enable-unsafe-swiftshader')
+protocol.registerSchemesAsPrivileged([{ scheme: GLB_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }, { scheme: 'bax-asset', privileges: { standard: true, secure: true, stream: true, corsEnabled: true, supportFetchAPI: true } }, { scheme: FRAME_SCHEME, privileges: { standard: true, secure: true } }])
 
 interface ActiveRun {
   runId: string
@@ -296,6 +299,14 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       return
     }
     if (ev.method === 'video_drehbuch') return reply(videos.drehbuch(ev.params as Record<string, unknown>))
+    if (ev.method === 'video_probe') {
+      void videos.probe(ev.params as Record<string, unknown>).then(reply)
+      return
+    }
+    if (ev.method === 'clip_import') {
+      void importClip(team, ev.params as Record<string, unknown>).then(reply)
+      return
+    }
     // VIDEO-EDITOR: Skripte im eigenen Reiter statt im Referenz-Board.
     if (ev.method === 'skript_speichern') {
       const p = ev.params as Record<string, unknown>
@@ -889,6 +900,43 @@ async function figmaForAgent(team: TeamId, p: Record<string, unknown>): Promise<
 }
 
 /** Werkzeug image_import: Bild von einer https-Adresse laden und als Karte ablegen. */
+/**
+ * KI-CLIPS: Video aus ChatGPT/Sora (oder einem anderen Dienst) ins Board, als Clip-Szene nutzbar.
+ * Entweder https-Adresse oder Datei aus Arbeitsordner, Temp, BaxOS-Ordner oder Downloads (Browser-Download).
+ */
+async function importClip(team: TeamId, p: Record<string, unknown>): Promise<string> {
+  try {
+    const title = (typeof p.titel === 'string' && p.titel.trim().slice(0, 120)) || 'KI-Clip'
+    const opts = { title, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['ki-clip', 'generiert'], team, only: 'video' as const }
+    let card: Card | string
+    if (typeof p.url === 'string' && p.url.trim()) {
+      const { data, ext } = await fetchVideo(p.url.trim())
+      card = board.addFile(`clip.${ext}`, data, 'generiert', { ...opts, note: `Quelle: ${p.url.slice(0, 500)}` })
+    } else {
+      const raw = typeof p.pfad === 'string' ? p.pfad.trim() : ''
+      if (!raw) return 'Nicht abgelegt: url oder pfad fehlt.'
+      const file = resolve(raw)
+      // Echte Pfade vergleichen (Verknüpfungen aufgelöst), unter Windows ohne Groß/Klein.
+      const real = (x: string): string => {
+        const r = realpathSync(x)
+        return process.platform === 'win32' ? r.toLowerCase() : r
+      }
+      const allowed = [pipeline.task(team)?.workspace?.path, tmpdir(), ROOT, app.getPath('downloads')].filter((x): x is string => !!x && existsSync(x)).map(real)
+      if (!existsSync(file)) return 'Nicht abgelegt: Die Datei gibt es nicht.'
+      const rf = real(file)
+      if (!allowed.some((dir) => rf.startsWith(dir + sep))) return 'Nicht abgelegt: Die Datei liegt außerhalb von Arbeitsordner, Temp, BaxOS-Ordner und Downloads.'
+      if (!/\.(mp4|webm|mov)$/i.test(file)) return 'Nicht abgelegt: Nur MP4, WebM oder MOV.'
+      card = await board.addFilePath(file, basename(file), 'generiert', opts)
+    }
+    if (typeof card === 'string') return `Nicht abgelegt: ${card}`
+    remember(team, card.id)
+    boardChanged()
+    return `Clip im Board abgelegt. Karte: ${card.id}. Im Drehbuch: {"typ": "clip", "karte": "${card.id}", …} oder als Hintergrund einer freien Szene.`
+  } catch (err) {
+    return `Nicht importiert: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
 async function importImage(team: TeamId, p: Record<string, unknown>): Promise<string> {
   try {
     const { data, ext } = await fetchImage(typeof p.url === 'string' ? p.url : '')
@@ -1458,6 +1506,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const r = await fetchTrack((u, init) => net.fetch(u, init), id, join(ROOT, 'video', 'openverse'))
       return { file: r.file, credit: credit(r.track) }
     },
+    probeDir: join(board.assets, 'probe'),
     // Fortschritt auch an die Oberfläche (Video-Editor zeigt ihn beim eigenen Render).
     progress: (_team, text) => win?.webContents.send('video:progress', text),
     addVideo: async (file, name, o) => {

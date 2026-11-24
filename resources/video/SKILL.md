@@ -1,22 +1,69 @@
 ---
 name: Video erstellen
-description: Reels und Werbevideos (auch „Brag“-Videos) nach festem Schema: Drehbuch schreiben, Board-Karten und Figma-Elemente einsetzen, mit video_rendern als MP4 ins Board
+description: Hochwertige Reels und Werbevideos (auch „Brag“): Referenzen deuten, feste und freie Szenen (eigene Animation, 3D-Modelle, KI-Clips), Probebilder prüfen, mit video_rendern als MP4 ins Board
 ---
 
-Videos entstehen in BaxOS immer gleich: Du schreibst nur das Drehbuch. Aussehen, Schnitt, Untertitel, Erzähler und Musik macht BaxOS mit festen Vorlagen nach Thomas' Referenzen, in 60 fps: Schwarz mit blauen Ringen, Text baut sich Wort für Wort auf, Screens kippen in 3D ins Bild, weiße Strichzeichnungen als Motiv, weiche Übergänge. Thomas will dynamische Videos, die nicht generiert wirken: saubere Übergänge, ruhige, flüssige Bewegung, Abwechslung zwischen den Szenentypen. Die App muss nicht in jeder Szene vorkommen. Du baust kein eigenes HTML und erzeugst keine KI-Bilder oder KI-Clips, auch keine Platzhalter-Fotos. Bilder im Video sind immer echte Karten aus dem Board (App-Screens, Aufnahmen, Figma-Grafiken, Logo). Fehlt ein passendes Bild, nimm eine Text-Szene (`aussage`, `zahl`, `liste`) statt ein Bild zu erzeugen.
+Thomas will hochwertige Videos, die nicht generiert wirken: saubere Übergänge, flüssige Bewegung in 60 fps, echte Animation statt eingeblendeter Bilder. Referenzen aus dem Board **deutest** du (Bewegung, Tempo, Farben, Typo, Bildaufbau) und baust ihre Wirkung nach. Du klebst sie nicht als Bild ins Video.
 
-1. **Material sammeln.** Die aktuellen App-Screens liegen im Canvas (Design-File): Liste sie mit `canvas_list` und nimm die passenden mit `canvas_als_bild` als Bild-Karten auf. Viele Elemente sind Übersichten mit mehreren Screens nebeneinander: Sieh dir die Karte mit Read an und hol einzelne Screens mit `ausschnitt` {x, y, w, h} in Pixeln des Elements (Größe steht in der Antwort). Ein Handy-Screen ist hochkant (etwa 390 × 844), ein Web-Screen breit. Das ist die erste Quelle für Screens, alte Screenshots im Board nur, wenn Thomas sie nennt. Dazu mit board_search: Bildschirmaufnahmen (Video-Karten), Logo. Grafiken aus Figma holst du mit figma_holen (Link von Thomas). Sieh dir jede Karte an, bevor du sie einsetzt (board_get, Read). Für Video-Karten liefert video_ansehen Szenen und Zeiten, damit du `von` richtig setzt. Gibt es Referenzvideos im Board, nimm Rhythmus und Hook-Muster daraus.
-2. **Aufbau für ganze Videos.** 6 bis 9 Szenen, 15 bis 30 Sekunden. Für Teile (nur ein Outro, nur ein Intro, ein einzelner Clip) genügen 1 bis 3 passende Szenen:
-   - Szene 1 ist der `hook`: höchstens 4 Wörter, eine Frage oder ein Schmerz. Die Aussage steht in den ersten 3 Sekunden, nicht das Logo.
-   - Danach Wechsel aus Produkt (`screen`, `bild`, `clip`), `symbol`-Szenen für Fragen und Schritte, Ergebnis (`zahl`) oder Nutzen (`liste`) und eine `aussage` als Pointe.
-   - `screen` ist die stärkste Szene (wie die Claude-Referenz): kurzer Satz, Handy daneben, 1 bis 3 Screens wechseln, optional `tipp` auf einen Knopf und `zoom` auf eine Stelle. Die Punkte gibst du als Anteil des Screens an (x und y von 0 bis 1, von links oben); schau dir den Screen vorher an.
-   - Die letzte Szene ist das `outro` mit Marke, Claim, CTA und URL.
-   - Eine Szene zeigt genau ein Motiv und steht 2 bis 3 Sekunden, nie länger als 4. Lieber mehr kurze Szenen als wenige lange. Nie zwei gleiche Typen direkt hintereinander, außer zwei kurze `bild`.
-3. **Ton.** Musik suchst du mit `musik_suchen` bei Openverse (freie Lizenzen, Begriffe auf Englisch, z. B. "calm corporate", "upbeat electronic"), Länge passend zum Video. Im Drehbuch `"musik": "openverse:<id>"`; ohne passendes Stück `"ruhig"`. Akzente wie Whoosh oder Klick: `musik_suchen` mit art `geraeusch`, dann in der Szene `"geraeusch": "openverse:<id>"` (höchstens 3 im Video). Die Namensnennung steht danach in der Notiz der Video-Karte; nenne sie Thomas.
-4. **Erzähler.** Jede Szene außer dem Outro hat einen `sprecher`-Satz, Du-Form, kurz, gesprochen statt geschrieben. Etwa 2,5 Wörter pro Sekunde, also 6 bis 15 Wörter je Szene. Der Erzähler ergänzt das Bild und liest Titel nicht wörtlich vor (nur der Hook darf seinen Text sprechen). Zahlen schreibst du wie im Bild („480 Euro“), ElevenLabs spricht sie richtig.
-5. **Texte im Bild.** `titel` und `zeile2` je höchstens 30 Zeichen (eine Zeile), `aussage.text` höchstens 48 Zeichen, keine Emoji, keine Anglizismen. Nur echte Funktionen und echte UI-Texte zeigen. Bei ImmoMVP gelten die Demo-Daten und Regeln aus dem Brandbook (Werte weiß, Farbe nur für Status, Null ist neutral).
-6. **Drehbuch schreiben** (JSON-Objekt oder JSON-Text) und mit `video_rendern` übergeben. Kommt eine Fehlerliste zurück, korrigierst du genau diese Punkte und rufst erneut auf. Das fertige Video liegt als Karte im Board. Nenne Thomas die Karten-ID und die Länge. Veröffentliche nie ohne Freigabe (ask_approval).
-7. **Überarbeiten.** Das Drehbuch einer Video-Karte holst du mit `video_drehbuch`. Für eine neue Fassung änderst du es und renderst neu. Ein unveränderter Erzählertext kostet dabei nichts extra. Am Schema änderst du nichts.
+Du hast zwei Arten von Szenen:
+- **Feste Szenen** (`hook`, `screen`, `bild`, `clip`, `zahl`, `liste`, `aussage`, `symbol`, `outro`): fertige Vorlagen im BaxOS-Look (schwarz, blaue Ringe, Wortaufbau, Handy in 3D). Schnell und sicher.
+- **Freie Szenen** (`frei`) und **3D-Szenen** (`modell`): eigene Animation in HTML, CSS und JS, 3D-Modelle aus dem Board, Bilder und KI-Clips als Material. Damit entstehen Geschichten wie „Schlüssel wird übergeben, Haken erscheint“. Ein gutes Video mischt beides: freie Szenen für die Momente, die hängen bleiben sollen, feste Szenen für Screens, Zahlen und Outro.
+
+## Ablauf
+
+1. **Referenzen deuten.** Hol die Referenzen, die Thomas nennt (board_get, Read; bei Videos video_ansehen mit Schlüsselbildern und Bewegungsregeln). Schreib dir eine kurze Stil-Notiz: Farben, Schriftgewicht und -größe, Tempo (Schnitte pro Sekunde), Bewegungsmuster (Federn, Gleiten, Maskieren, Kamera), Bildaufbau, Übergänge. An diese Notiz hältst du dich in jeder freien Szene.
+2. **Szenenplan.** Ganze Videos: 6 bis 9 Szenen, 15 bis 30 Sekunden. Szene 1 ist der Hook (höchstens 4 Wörter, in den ersten 3 Sekunden die Aussage, nicht das Logo), die letzte das `outro`. Eine Szene, ein Motiv, 2 bis 4 Sekunden. Nie zwei gleiche Typen hintereinander.
+3. **Material.** App-Screens aus dem Canvas (`canvas_list`, `canvas_als_bild`, bei Übersichten mit `ausschnitt`). 3D-Modelle: board_search nach „3d“ oder der Karte, die Thomas nennt (Art model, .glb). Logo und Aufnahmen aus dem Board. Fehlt ein Bild oder eine Filmszene mit Menschen und Stimmung, erzeugst du sie mit **KI** (siehe unten). App-Oberflächen erzeugst du nie mit KI, die kommen immer aus dem Canvas.
+4. **Freie Szenen schreiben** (Aufbau unten). Bewegung ist eine reine Funktion der Zeit: gleiche Zeit, gleiches Bild.
+5. **Probebilder.** Ruf `video_probe` mit dem ganzen Drehbuch auf (oder `szenen: [3, 5]` für einzelne). Sieh jedes Bild mit Read an und vergleich es mit den Referenzen und deiner Stil-Notiz: Lesbarkeit, Abstände, Größen, Schnitt am Rand, Farben, ob die Animation an der Stelle steht, wo sie soll. Verbessere und prüf erneut. Mindestens eine Runde, bis zu drei. Fehler im Code kommen hier mit Szene und Sekunde zurück.
+6. **Rendern** mit `video_rendern`. Nenne Thomas die Karten-ID, die Länge und in einem Satz, was du aus den Referenzen übernommen hast. Veröffentliche nie ohne Freigabe (ask_approval).
+7. **Überarbeiten:** `video_drehbuch` liefert das Drehbuch einer Video-Karte; ändern, neu rendern. Ein unveränderter Erzählertext kostet nichts extra.
+
+## Freie Szene
+
+```json
+{ "typ": "frei", "dauer": 3.2, "karten": ["<Bild-Karte>"], "modelle": ["<3D-Karte>"],
+  "html": "<div class=\"bg\"></div><img class=\"hand\" data-karte=\"<Bild-Karte>\"><div class=\"key\"></div><div class=\"t\">Übergabe erledigt.</div>",
+  "css": ".bg{position:absolute;inset:0;background:radial-gradient(60% 40% at 50% 45%,#12305a,#05070c)} .hand{position:absolute;width:620px;left:230px;top:760px} .t{position:absolute;left:80px;right:80px;top:300px;font:800 92px/1.05 Inter;color:#fff;text-align:center}",
+  "js": "const t = root.querySelector('.t'); const hand = root.querySelector('.hand');\nreturn (l, d) => {\n  const k = api.eOut(api.prog(l, 0.1, 0.7));\n  hand.style.transform = `translateY(${api.lerp(300, 0, k)}px) rotate(${api.lerp(-8, 0, k)}deg)`;\n  t.style.opacity = api.prog(l, 0.8, 1.2);\n};",
+  "sprecher": "Schlüssel übergeben, Protokoll unterschrieben, fertig." }
+```
+
+- **html/css:** Bühne ist 1080 × 1920 (9:16) bzw. 1080 × 1350 (4:5), Ursprung oben links, alles `position:absolute`. Schrift Inter (500 bis 900). Schreib dein CSS für die Elemente dieser Szene (BaxOS setzt es unter die Szene); kein `<script>`, `<style>` oder `<link>` im html, keine on…-Attribute. Eine 3D-Fläche (`api.drei`) liegt unter deinem HTML: Text darüber braucht kein z-index. Bilder aus dem Board: `<img data-karte="ID">` oder ein Element mit `data-karte` (wird Hintergrundbild); die IDs müssen in `karten` stehen.
+- **js** ist der Rumpf von `function (root, api)`. Er baut einmal auf und gibt `(l, d) => { … }` zurück: `l` = Sekunden seit Szenenbeginn, `d` = Szenenlänge. Darf auch ein Promise auf diese Funktion zurückgeben (z. B. nach dem Laden eines 3D-Modells). Kein `setTimeout`, kein `requestAnimationFrame`, kein `Date`, kein `Math.random` (für Zufall `api.zufall(startwert)`, liefert eine Funktion wie Math.random): jedes Bild hängt nur von `l` ab. Die Bild-Funktion malt sofort, ohne Promise. Kein Netz, keine Dateien außer den angegebenen Karten.
+- **api:** `W`, `H`, `dauer`, `TALL` (9:16), `TOP` (Höhe der Textzeile oben); Zeit: `prog(l, a, b)` (0→1 zwischen a und b), `lerp(a, b, k)`, `clamp(k)`, `eOut`, `eIn`, `eInOut`, `federn(k)` (Feder mit Überschwingen); Bausteine im BaxOS-Look: `aufbau(el, l, start, schritt)` (Wort-für-Wort-Aufbau für Elemente mit `api.woerter(text)`), `rise(el, l, start, dauer)`, `slam(el, l, start, dauer)`, `ringe(y)` (gibt `(l) => {}` zurück), `symbol(name)` (SVG-Strich), `finger` und `haken` (SVG); `bild(id)` (URL einer Karte); 3D: `drei({ fov, w, h, left, top, belichtung })` → `{ THREE, scene, camera, renderer, render() }` (render() in jedem Bild aufrufen), `modell(id)` → Promise auf `{ scene, animations }`, `einpassen(obj, groesse)` (mittig, größte Kante = groesse), `abstand(camera, obj, rand)` (Kameraabstand, bei dem obj ins Bild passt; rand 0,7 bis 1), `animation(gltf, obj)` → `(l) => {}` für die eingebaute Animation; `THREE` direkt; `el(tag, klasse, html)` und `esc(text)` als Helfer. `drei()` nur beim Aufbau, höchstens 8 je Video.
+- `text` (optional) setzt einen Satz oben im BaxOS-Stil, der sich Wort für Wort aufbaut.
+- `dauer` (0,8 bis 15 s, bei jeder Szene möglich) ist die Mindestlänge; mit Erzähler kann die Szene länger werden.
+
+**3D in einer freien Szene:**
+```js
+const v = api.drei({ fov: 28 });
+return api.modell('<3D-Karte>').then((g) => {
+  const m = api.einpassen(g.scene, 2.2); v.scene.add(m);
+  const anim = api.animation(g, g.scene);
+  return (l, d) => {
+    const k = api.eOut(api.prog(l, 0, 0.8));
+    m.rotation.y = api.lerp(-1.2, 0.3, k) + l * 0.15;
+    v.camera.position.set(0, 0.4, api.abstand(v.camera, m, 0.85) * api.lerp(1.4, 1, k)); v.camera.lookAt(0, 0, 0);
+    anim(l); v.render();
+  };
+});
+```
+
+**Nur ein Modell zeigen** geht schneller mit der festen 3D-Szene: `{ "typ": "modell", "karte": "<3D-Karte>", "kamera": "drehen", "text": "Dein Objekt. In 3D.", "dauer": 3 }`. kamera: drehen, heran, schwenk, flug oder ruhig. Eingebaute Animationen des Modells laufen mit.
+
+## KI-Bilder und KI-Clips
+
+Wenn ein Motiv fehlt (Menschen, Wohnung, Übergabe, Stimmung), erzeugst du es mit ChatGPT im angemeldeten Browser über die Chrome-Erweiterung, sofern Thomas das Konto und Chrome für dein Team angeschaltet hat (sonst sag ihm genau das). Bilder: in ChatGPT erzeugen, Adresse des Bildes mit `image_import` ins Board. Kurze Filmclips (Sora in ChatGPT): 3 bis 6 Sekunden, Hochformat, ruhige Kamera, eine Handlung, kein Text im Bild, keine Logos; die fertige Datei mit `clip_import` ins Board: am sichersten herunterladen und `pfad` aus Downloads angeben (Adressen mit Weiterleitung lehnt BaxOS ab, dann geht nur der Download), dann als `clip`-Szene oder per `data-karte` als Bild in einer freien Szene. Beschreib im Prompt den Stil aus deiner Stil-Notiz (Licht, Farben, Kamera). Nie App-Oberflächen oder echte Personen erzeugen. Ein Clip pro Video reicht meist; Thomas zahlt dafür.
+
+## Ton, Erzähler, Texte
+
+- **Musik:** `musik_suchen` bei Openverse (Begriffe auf Englisch), im Drehbuch `"musik": "openverse:<id>"`, sonst `"ruhig"`. Akzente (Whoosh, Klick) mit art `geraeusch`, je Szene `"geraeusch": "openverse:<id>"`, höchstens 3. Namensnennung steht danach in der Notiz der Video-Karte; nenne sie Thomas.
+- **Erzähler:** Feste Szenen außer dem Outro brauchen einen `sprecher`-Satz (Du-Form, 6 bis 15 Wörter, gesprochen statt geschrieben). Freie und 3D-Szenen dürfen ohne sein, dann bestimmt `dauer` die Länge. Ohne Erzähler: `"erzaehler": false`.
+- **Texte im Bild:** kurz, keine Emoji, keine Anglizismen, nur echte Funktionen und echte UI-Texte. Bei ImmoMVP gelten Brandbook und Demo-Daten (Werte weiß, Farbe nur für Status).
+- **Stil fürs ganze Video** (optional): `"stil": { "motion": "dynamisch", "ringe": false, "koernung": true, "untertitel": true, "tempo": 2.4 }`.
+
+## Feste Szenen
 
 Schema:
 

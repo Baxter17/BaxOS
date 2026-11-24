@@ -200,3 +200,13 @@ export async function fetchImage(raw: string, fetchFn?: FetchLike, resolve?: Res
     throw err
   }
 }
+
+/** KI-CLIPS: Video von einer https-Adresse (z. B. aus ChatGPT/Sora), bis 300 MB, 2 Minuten Zeit. */
+export const CLIP_MAX_BYTES = 300 * 1024 * 1024
+export async function fetchVideo(raw: string, fetchFn?: FetchLike, resolve?: Resolver, timeoutMs = 120_000): Promise<{ data: Buffer; ext: string }> {
+  const { data, type } = await safeFetch(raw, { maxBytes: CLIP_MAX_BYTES, timeoutMs, accept: 'video/mp4,video/webm,video/quicktime,application/octet-stream', fetchFn, resolve, tooBig: 'Das Video ist größer als 300 MB.', slow: 'Das Laden hat länger als 2 Minuten gedauert.' })
+  const t = type.split(';')[0].trim().toLowerCase()
+  const ext = t === 'video/webm' ? 'webm' : t === 'video/quicktime' ? 'mov' : t === 'video/mp4' || t === 'application/octet-stream' || !t ? 'mp4' : ''
+  if (!ext) throw new Error(`Kein unterstütztes Video (${t}). Erlaubt sind MP4, WebM und MOV.`)
+  return { data, ext }
+}

@@ -7,6 +7,8 @@ import { CATEGORIES, type Artifact, type ArtifactKind, type ArtifactView, type B
 import { BLOCK_LABEL, blockDetail, blocksFor, isBlockKind, normalizeBlock } from './blocks'
 import { checkMedia, imageSize, isAnimated, KNOWN_EXT, linkOrigin, MEDIA_LIMIT_TEXT, MEDIA_MAX, ratioOf, READ_WHOLE_MAX, sniffMedia, type MediaKind } from './media'
 
+const KIND_NAME: Record<MediaKind, string> = { image: 'kein Bild', video: 'kein Video', model: 'kein 3D-Modell' }
+
 /** Was Thomas selbst sammelt, landet zuerst im Eingang. 'cloud' = vom Handy über den Cloud-Eingang. */
 const INBOX_SOURCES = new Set<Card['source']>(['drop', 'paste', 'url', 'cloud'])
 const ARTIFACT_EXT: Record<ArtifactKind, string> = { html: 'html', markdown: 'md', text: 'txt' }
@@ -126,7 +128,7 @@ export class Board {
   addFile(name: string, data: Buffer, source: Card['source'], opts: FileOpts = {}): Card | string {
     const m = checkMedia(name, data)
     if ('error' in m) return m.error
-    if (opts.only && m.kind !== opts.only) return `„${name}“ ist kein Bild.`
+    if (opts.only && m.kind !== opts.only) return `„${name}“ ist ${KIND_NAME[opts.only]}.`
     const asset = this.putAsset(data, m.ext)
     return this.fileCard(name, asset, m.kind, data, data.length, source, opts)
   }
@@ -162,7 +164,7 @@ export class Board {
     }
     const m = sniffMedia(head.subarray(0, n))
     if (!m || m.kind === 'image') return done(`„${name}“ ließ sich nicht als Video oder 3D-Modell lesen.`)
-    if (opts.only && m.kind !== opts.only) return done(`„${name}“ ist kein Bild.`)
+    if (opts.only && m.kind !== opts.only) return done(`„${name}“ ist ${KIND_NAME[opts.only]}.`)
     if (size > MEDIA_MAX[m.kind]) return done(`„${name}“ ist zu groß. Erlaubt sind ${MEDIA_LIMIT_TEXT}.`)
     // Prüfsumme: schon beim Herunterladen berechnet (Cloud-Abgleich) oder hier gestreamt.
     let digest = opts.sha256 && /^[a-f0-9]{64}$/.test(opts.sha256) ? opts.sha256 : ''

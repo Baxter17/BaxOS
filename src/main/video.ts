@@ -217,6 +217,10 @@ export function encodeArgs(o: { w: number; h: number; audio: string; dauer: numb
 }
 
 export interface SceneAsset {
+  /** Freie Szene: Karten-ID → Bild-URL. */
+  map?: Record<string, string>
+  /** 3D-Modelle: Karten-ID → Adresse der GLB-Datei. */
+  glbs?: Record<string, string>
   src?: string
   /** Mehrere Screens einer screen-Szene. */
   srcs?: string[]
@@ -240,7 +244,7 @@ export interface PrepareDeps {
   dir: string
   drehbuch: Drehbuch
   /** Dateipfad zu einer Karten-ID oder ein Fehlersatz. */
-  cardFile: (id: string, kind: 'image' | 'video') => string | { error: string }
+  cardFile: (id: string, kind: 'image' | 'video' | 'model') => string | { error: string }
   /** Erzähler; null = ohne Erzähler (Zeiten geschätzt). */
   tts: ((text: string) => Promise<{ audio: Buffer; alignment: Alignment }>) | null
   /** Stück von Openverse laden (Datei im Zwischenspeicher) mit Namensnennung. */
@@ -249,6 +253,8 @@ export interface PrepareDeps {
   voCache?: { dir: string; key: string }
   toUrl: (file: string) => string
   progress?: (text: string) => void
+  /** Probebilder: ohne Ton (kein Mischen, keine Musik, keine Geräusche). */
+  ohneTon?: boolean
 }
 
 /** Alles vor dem Abfilmen: Ton, Zeitplan, Clip-Bilder, Plan für die Vorlage. */
@@ -258,11 +264,14 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
   const db = d.drehbuch
   // Karten zuerst prüfen, bevor Geld für den Erzähler ausgegeben wird.
   const files = new Map<number, string[]>()
+  const byId = new Map<number, { id: string; kind: string; f: string }[]>()
   const missing: string[] = []
   for (const c of cardsOf(db)) {
     const f = d.cardFile(c.id, c.kind)
-    if (typeof f === 'string') files.set(c.szene, [...(files.get(c.szene) ?? []), f])
-    else missing.push(`Szene ${c.szene + 1}: ${f.error}`)
+    if (typeof f === 'string') {
+      files.set(c.szene, [...(files.get(c.szene) ?? []), f])
+      byId.set(c.szene, [...(byId.get(c.szene) ?? []), { id: c.id, kind: c.kind, f }])
+    } else missing.push(`Szene ${c.szene + 1}: ${f.error}`)
   }
   if (missing.length) throw new Error(missing.join(' '))
   let alignment: Alignment | null = null
@@ -300,7 +309,9 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
     if (!credits.includes(r.credit)) credits.push(r.credit)
     return r.file
   }
-  if (db.musik === 'ruhig') {
+  if (d.ohneTon) {
+    /* Probebilder brauchen keinen Ton. */
+  } else if (db.musik === 'ruhig') {
     music = join(d.dir, 'music.wav')
     writeFileSync(music, synthMusic(zeit.dauer + 0.5))
   } else if (db.musik.startsWith('openverse:')) {
@@ -308,13 +319,13 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
     music = await loadAudio(db.musik)
   }
   const sfx: { file: string; at: number }[] = []
-  for (let i = 0; i < db.szenen.length; i++) {
+  for (let i = 0; i < db.szenen.length && !d.ohneTon; i++) {
     const g = db.szenen[i].geraeusch
     if (g) sfx.push({ file: await loadAudio(g), at: zeit.szenen[i].a })
   }
   const audio = join(d.dir, 'mix.wav')
-  d.progress?.('Ton wird gemischt')
-  await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, musicLoop: db.musik.startsWith('openverse:'), sfx, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
+  if (!d.ohneTon) d.progress?.('Ton wird gemischt')
+  if (!d.ohneTon) await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, musicLoop: db.musik.startsWith('openverse:'), sfx, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
   const assets: (SceneAsset | null)[] = []
   for (let i = 0; i < db.szenen.length; i++) {
     const s = db.szenen[i]
@@ -324,7 +335,16 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
       assets.push(null)
       continue
     }
-    if (s.typ === 'clip') {
+    if (s.typ === 'frei' || s.typ === 'modell') {
+      const map: Record<string, string> = {}
+      const glbs: Record<string, string> = {}
+      for (const x of byId.get(i) ?? []) {
+        // Modelle als Datei-Adresse; das Render-Fenster liefert sie über ein eigenes Schema aus.
+        if (x.kind === 'model') glbs[x.id] = d.toUrl(x.f)
+        else map[x.id] = d.toUrl(x.f)
+      }
+      assets.push({ map, glbs })
+    } else if (s.typ === 'clip') {
       d.progress?.(`Clip für Szene ${i + 1} wird zerlegt`)
       const out = join(d.dir, `clip${i}`)
       mkdirSync(out, { recursive: true })
