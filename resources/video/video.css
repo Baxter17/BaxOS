@@ -5,8 +5,8 @@
 html, body { margin: 0; background: #000; overflow: hidden; }
 #stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #000; font-family: var(--font); color: #fff; -webkit-font-smoothing: antialiased; }
 .shot { position: absolute; inset: 0; overflow: hidden; display: none; }
-.glow { position: absolute; left: 50%; top: 55%; width: 1700px; height: 1700px; margin: -850px 0 0 -850px; pointer-events: none;
-        background: radial-gradient(closest-side, rgba(10,132,255,.16), rgba(10,132,255,0) 70%); }
+.glow { position: absolute; left: 50%; top: 52%; width: 1900px; height: 1900px; margin: -950px 0 0 -950px; pointer-events: none;
+        background: radial-gradient(closest-side, rgba(10,92,255,.34), rgba(10,60,200,.12) 45%, rgba(10,132,255,0) 72%); }
 .glow.gruen { background: radial-gradient(closest-side, rgba(48,209,88,.16), rgba(48,209,88,0) 70%); }
 .glow.rot { background: radial-gradient(closest-side, rgba(255,69,58,.15), rgba(255,69,58,0) 70%); }
 .glow.orange { background: radial-gradient(closest-side, rgba(255,159,10,.15), rgba(255,159,10,0) 70%); }
@@ -25,11 +25,30 @@ html, body { margin: 0; background: #000; overflow: hidden; }
 
 .botfade { position: absolute; left: 0; right: 0; bottom: 0; height: 520px; z-index: 25; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,0) 0, rgba(0,0,0,.85) 70%, #000 100%); }
 
-/* Hook und Aussage */
-.big { position: absolute; left: 70px; right: 70px; z-index: 30; text-align: left; }
-.big .w { display: inline-block; font: 800 158px/.98 var(--font); letter-spacing: -.05em; margin-right: .2em; }
-.big .sub { display: block; font: 600 58px/1.15 var(--font); color: var(--dim); letter-spacing: -.02em; margin-top: 34px; }
-.big.aus .w { font-size: 112px; line-height: 1.02; }
+/* Text oben (Versalien, mittig, baut sich Wort für Wort auf) */
+.head { position: absolute; left: 70px; right: 70px; z-index: 30; text-align: center; text-wrap: balance; }
+.head .hl { font: 900 78px/1.06 var(--font); letter-spacing: -.035em; text-transform: uppercase; }
+.head .hs { font: 700 46px/1.15 var(--font); letter-spacing: -.02em; text-transform: uppercase; margin-top: 18px; }
+.w { display: inline-block; will-change: transform, opacity; }
+
+/* Hook und Aussage: großer Satz in der Mitte */
+.big { position: absolute; left: 60px; right: 60px; z-index: 30; text-align: center; transform-origin: 50% 50%; text-wrap: balance; }
+.big .hl { font: 900 132px/1 var(--font); letter-spacing: -.05em; text-transform: uppercase; }
+.big .hs { font: 700 54px/1.15 var(--font); letter-spacing: -.02em; text-transform: uppercase; margin-top: 34px; }
+.big.aus .hl { font-size: 104px; line-height: 1.02; }
+
+/* Blaue Ringe hinter dem Motiv */
+.rings { position: absolute; left: 50%; width: 0; height: 0; z-index: 5; pointer-events: none; }
+.rings i { position: absolute; left: 0; top: 0; width: 1100px; height: 1100px; border-radius: 50%; border: 26px solid rgba(10,132,255,.22); box-shadow: 0 0 80px rgba(10,132,255,.18) inset; }
+
+/* 3D-Rahmen für Handy und Screens */
+.p3d { position: absolute; z-index: 20; transform-style: preserve-3d; }
+.p3d .frame { position: absolute; inset: 0; }
+
+/* Strichzeichnung */
+.sym { position: absolute; left: 50%; width: 460px; height: 460px; margin-left: -230px; z-index: 20; filter: drop-shadow(0 0 28px rgba(255,255,255,.22)); }
+.sym svg { width: 100%; height: 100%; display: block; }
+.ground { position: absolute; left: 50%; width: 760px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.85); z-index: 20; transform-origin: 50% 50%; }
 
 /* Zahl mit Micro-Label (Lupen-Karte) */
 .zahl { position: absolute; left: 90px; right: 90px; z-index: 30; padding: 56px 60px; background: var(--card); border: 1.5px solid var(--hair); border-radius: 44px; box-shadow: 0 40px 100px rgba(0,0,0,.6); }

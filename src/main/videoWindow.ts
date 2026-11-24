@@ -1,4 +1,4 @@
-import { BrowserWindow, nativeImage, type NativeImage } from 'electron'
+import { BrowserWindow, nativeImage, screen, type NativeImage } from 'electron'
 import { join } from 'node:path'
 import { hideMark, MARK_BITS, readMark, type FrameSource, type RenderPlan } from './video'
 
@@ -7,15 +7,28 @@ import { hideMark, MARK_BITS, readMark, type FrameSource, type RenderPlan } from
  * Kein Node, Sandbox, keine Navigation. Damit nie ein altes Bild im Video landet, malt die Vorlage die
  * Bildnummer als Marke in die unterste Zeile; BaxOS nimmt erst das paint-Bild mit der richtigen Nummer.
  */
+/**
+ * Verkleinerung des Fensters: Windows begrenzt auch unsichtbare Fenster auf die Bildschirmhöhe (1080 × 1920
+ * wurde dort 1080 × 1032). Darum ist das Fenster k-mal kleiner, die Seite mit Zoom 1/k gleich aufgebaut und
+ * mit Gerätefaktor k gemalt: Das Bild hat wieder genau w × h Pixel, scharf. k teilt Breite und Höhe ohne Rest.
+ */
+export function renderScale(w: number, h: number, maxW: number, maxH: number): number {
+  for (const k of [1, 2, 3, 4, 5, 6]) if (w % k === 0 && h % k === 0 && w / k <= maxW && h / k <= maxH) return k
+  return 6
+}
+
 export async function openFrameSource(resDir: string, plan: RenderPlan): Promise<FrameSource & { image(t: number): Promise<NativeImage> }> {
+  const area = screen.getPrimaryDisplay().workAreaSize
+  const forced = Number(process.env.BAXOS_VIDEO_SCALE)
+  const k = forced >= 1 && forced <= 6 ? forced : renderScale(plan.w, plan.h, area.width - 40, area.height - 40)
   const win = new BrowserWindow({
     show: false,
-    width: plan.w,
-    height: plan.h,
+    width: plan.w / k,
+    height: plan.h / k,
     useContentSize: true,
     enableLargerThanScreen: true,
     frame: false,
-    webPreferences: { offscreen: { deviceScaleFactor: 1 }, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false }
+    webPreferences: { offscreen: { deviceScaleFactor: k }, zoomFactor: 1 / k, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false, spellcheck: false }
   })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   win.webContents.on('will-navigate', (e) => e.preventDefault())
@@ -52,7 +65,8 @@ export async function openFrameSource(resDir: string, plan: RenderPlan): Promise
     })
   try {
     await win.loadFile(join(resDir, 'index.html'))
-    win.setContentSize(w, h)
+    win.setContentSize(w / k, h / k)
+    win.webContents.setZoomFactor(1 / k)
     const ok = await withTimeout(win.webContents.executeJavaScript(`window.PLAN = ${JSON.stringify(plan)}; window.__init().then(() => window.__ready)`), 60_000, 'Die Videovorlage lud nicht (Zeitlimit).')
     if (ok !== true) throw new Error('Die Videovorlage ließ sich nicht starten.')
   } catch (e) {

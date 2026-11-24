@@ -81,7 +81,7 @@ const isTeamKey = (k: WorkerKey): k is TeamId => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f']
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -1081,10 +1081,13 @@ function transcribe(file: string): Promise<string> {
  */
 async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}, origin: 'du' | 'queue' | 'move' = 'du', chatId?: string): Promise<void> {
   const chatIdResolved = chats.resolve(team, chatId).id
+  // Angehängte Karten sichtbar an der eigenen Nachricht (der Chat zeigt sie als Vorschaubilder).
+  const attachedCards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
+  const shown = attachedCards.length ? `${text}\n\nReferenz-Karten im Board: ${attachedCards.map((c) => `${c.id} (${(c.title || 'ohne Titel').replace(/[(),]/g, ' ').trim()})`).join(', ')}` : text
   if (busy.has(team)) {
     // Beschäftigt: Nachricht sichtbar in die Warteschlange, sie startet danach von selbst. Workflows starten nicht hier.
     if (preset) return
-    if (origin !== 'move') say(team, 'user', '', text, chatIdResolved)
+    if (origin !== 'move') say(team, 'user', '', shown, chatIdResolved)
     queue.add(team, text, options, chatIdResolved)
     const running = pipeline.task(team)?.chatId
     const behind = running && running !== chatIdResolved ? chats.get(running)?.title : undefined
@@ -1094,7 +1097,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
   busy.add(team)
   // Eine neue Nachricht beantwortet offene Rückfragen dieses Chats.
   attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage' && (i.chatId ?? chatOf(team)) === chatIdResolved, 'ok')
-  if (origin === 'du') say(team, 'user', '', text, chatIdResolved)
+  if (origin === 'du') say(team, 'user', '', shown, chatIdResolved)
   else if (origin === 'queue') say(team, 'note', 'Master', `Aus der Warteschlange gestartet: „${text.slice(0, 80)}${text.length > 80 ? '…' : ''}“`, chatIdResolved)
   try {
     // Das BaxOS-Team braucht seinen Klon. Fehlt er, sagt der Chat in einem Satz, was fehlt.

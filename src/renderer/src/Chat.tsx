@@ -347,7 +347,8 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                 ) : m.role === 'user' ? (
                   <div key={m.id} className="msg mine">
                     <span className="sr-only">Du: </span>
-                    <div className="msg-text">{withCommands(m.text)}</div>
+                    <div className="msg-text">{withCommands(ownText(m.text))}</div>
+                    <AttachedCards text={m.text} />
                   </div>
                 ) : (
                   <Message
@@ -1384,6 +1385,38 @@ function Message({ who, text, color, error, rich, login, onKeep, team, at, live 
           )}
         </div>
       )}
+    </div>
+  )
+}
+
+/** Angehängte Karten an der eigenen Nachricht: kleine Vorschau, Klick öffnet die Karte im Board. */
+function AttachedCards({ text }: { text: string }): React.JSX.Element | null {
+  const ids = useMemo(() => {
+    const part = text.split('\n\nReferenz-Karten im Board: ')[1]
+    return part ? [...part.matchAll(/\b([a-z0-9]{10,16}) \(/g)].map((x) => x[1]) : []
+  }, [text])
+  const [cards, setCards] = useState<Card[]>([])
+  useEffect(() => {
+    if (!ids.length) return
+    let off = false
+    void window.bax.cards('', '').then((all) => !off && setCards(ids.map((id) => all.find((c) => c.id === id)).filter((c): c is Card => !!c)))
+    return () => {
+      off = true
+    }
+  }, [ids])
+  if (!ids.length) return null
+  return (
+    <div className="msg-cards" aria-label="Angehängte Karten">
+      {cards.map((c) => {
+        const thumb = c.kind === 'image' && c.asset ? c.asset : c.poster
+        return (
+          <button key={c.id} className="msg-card" title="Im Board öffnen" onClick={() => void window.bax.openInApp({ kind: 'card', id: c.id })}>
+            {thumb ? <img src={asset(thumb)} alt="" /> : <span className="msg-card-kind mono">{c.kind}</span>}
+            <span className="ellipsis">{c.title || 'Ohne Titel'}</span>
+          </button>
+        )
+      })}
+      {cards.length < ids.length && <span className="muted">{ids.length - cards.length} Karte(n) nicht mehr im Board</span>}
     </div>
   )
 }

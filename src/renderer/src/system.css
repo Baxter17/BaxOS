@@ -353,3 +353,9 @@ button.kpi.lit:hover { background: linear-gradient(var(--accent-soft), var(--acc
 .msg-video { margin: 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .msg-video video { width: 280px; max-height: 500px; border-radius: 12px; background: #000; border: 1px solid var(--line, rgba(255,255,255,.08)); }
 .msg-video figcaption { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); max-width: 280px; font-size: 13px; }
+/* Angehängte Karten an der eigenen Nachricht */
+.msg-cards { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); justify-content: flex-end; }
+.msg-card { display: inline-flex; align-items: center; gap: 8px; max-width: 220px; padding: 4px 10px 4px 4px; border-radius: 10px; border: 1px solid var(--line, rgba(255,255,255,.1)); background: rgba(255,255,255,.04); color: inherit; font: inherit; font-size: 13px; cursor: pointer; }
+.msg-card:hover { background: rgba(255,255,255,.08); }
+.msg-card img { width: 36px; height: 36px; object-fit: cover; border-radius: 7px; flex: none; }
+.msg-card-kind { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 7px; background: rgba(255,255,255,.06); font-size: 10px; flex: none; }

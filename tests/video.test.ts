@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { alignmentMatches, buildZeitplan, chunkWords, narration, parseDrehbuch, wordsFromAlignment, type Alignment, type Drehbuch } from '../src/shared/video'
+import { SYMBOLE, alignmentMatches, buildZeitplan, chunkWords, narration, parseDrehbuch, wordsFromAlignment, type Alignment, type Drehbuch } from '../src/shared/video'
 import { elevenTts, encodeArgs, ffmpegEnv, findFfmpeg, hideMark, mixArgs, prepareRender, readMark, runFfmpeg, synthMusic } from '../src/main/video'
 import { loadVideoConfig, saveVideoConfig } from '../src/main/videoTool'
 
@@ -52,8 +52,13 @@ describe('Drehbuch prüfen', () => {
     expect(all).toMatch(/höchstens 4 Wörter/)
     expect(all).toMatch(/2 bis 5 punkte/)
     expect(all).toMatch(/Szene 4: typ muss/)
-    expect(all).toMatch(/erste Szene ist immer ein hook/)
-    expect(all).toMatch(/letzte Szene ist immer ein outro/)
+  })
+
+  it('erlaubt Teile wie ein Outro allein, verlangt das Outro aber am Ende', () => {
+    expect(parseDrehbuch({ titel: 'Outro', szenen: [gut.szenen[3]] }).ok).toBe(true)
+    const r = parseDrehbuch({ titel: 'X', szenen: [gut.szenen[3], gut.szenen[0]] })
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.fehler.join()).toMatch(/outro steht am Ende/)
   })
 
   it('lehnt zu lange Bildtexte ab statt still zu kürzen', () => {
@@ -135,6 +140,19 @@ describe('Zeitplan und Untertitel', () => {
   it('bricht Untertitel am Satzende und nach etwa 22 Zeichen', () => {
     const ws = ['Du', 'fotografierst', 'die', 'Rechnung.', 'Fertig.'].map((w, i) => ({ w, a: i, b: i + 0.5 }))
     expect(chunkWords(ws).map((c) => c.map((x) => x.w).join(' '))).toEqual(['Du fotografierst die', 'Rechnung.', 'Fertig.'])
+  })
+})
+
+describe('Vorlage', () => {
+  it('hat für jedes Symbol des Schemas eine vollständige Strichzeichnung', () => {
+    const src = readFileSync(join(__dirname, '..', 'resources', 'video', 'symbols.js'), 'utf8')
+    const map = JSON.parse(src.slice(src.indexOf('{'), src.lastIndexOf('}') + 1)) as Record<string, string>
+    for (const k of SYMBOLE) {
+      expect(map[k], k).toBeTruthy()
+      // Lucide-Icons bestehen aus mehreren Teilen; keins darf leer oder abgeschnitten sein.
+      expect(map[k].match(/<(path|circle|rect|line|polyline|polygon) [^>]+\/>/g)?.length ?? 0, k).toBeGreaterThan(0)
+    }
+    expect(map.euro.split('<path').length - 1).toBe(3)
   })
 })
 

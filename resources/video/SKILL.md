@@ -3,12 +3,12 @@ name: Video erstellen
 description: Reels und Werbevideos (auch „Brag“-Videos) nach festem Schema: Drehbuch schreiben, Board-Karten und Figma-Elemente einsetzen, mit video_rendern als MP4 ins Board
 ---
 
-Videos entstehen in BaxOS immer gleich: Du schreibst nur das Drehbuch. Aussehen, Schnitt, Untertitel, Erzähler und Musik macht BaxOS mit festen Vorlagen (Apple-Dark, Inter, Blau als Akzent, Whip-Schnitte). Du baust kein eigenes HTML und erzeugst keine KI-Bilder oder KI-Clips, auch keine Platzhalter-Fotos. Bilder im Video sind immer echte Karten aus dem Board (App-Screens, Aufnahmen, Figma-Grafiken, Logo). Fehlt ein passendes Bild, nimm eine Text-Szene (`aussage`, `zahl`, `liste`) statt ein Bild zu erzeugen.
+Videos entstehen in BaxOS immer gleich: Du schreibst nur das Drehbuch. Aussehen, Schnitt, Untertitel, Erzähler und Musik macht BaxOS mit festen Vorlagen nach Thomas' Referenzen: Schwarz mit blauen Ringen, Text in Versalien baut sich Wort für Wort auf, Handy-Screens kippen in 3D ins Bild, weiße Strichzeichnungen als Motiv, Whip-Schnitte. Du baust kein eigenes HTML und erzeugst keine KI-Bilder oder KI-Clips, auch keine Platzhalter-Fotos. Bilder im Video sind immer echte Karten aus dem Board (App-Screens, Aufnahmen, Figma-Grafiken, Logo). Fehlt ein passendes Bild, nimm eine Text-Szene (`aussage`, `zahl`, `liste`) statt ein Bild zu erzeugen.
 
 1. **Material sammeln.** Suche passende Karten mit board_search: Screenshots der App, Bildschirmaufnahmen (Video-Karten), Logo. Grafiken aus Figma holst du mit figma_holen (Link von Thomas). Sieh dir jede Karte an, bevor du sie einsetzt (board_get, Read). Für Video-Karten liefert video_ansehen Szenen und Zeiten, damit du `von` richtig setzt. Gibt es Referenzvideos im Board, nimm Rhythmus und Hook-Muster daraus.
-2. **Aufbau (verbindlich).** 6 bis 9 Szenen, 20 bis 40 Sekunden:
+2. **Aufbau für ganze Videos.** 6 bis 9 Szenen, 15 bis 30 Sekunden. Für Teile (nur ein Outro, nur ein Intro, ein einzelner Clip) genügen 1 bis 3 passende Szenen:
    - Szene 1 ist der `hook`: höchstens 4 Wörter, eine Frage oder ein Schmerz. Die Aussage steht in den ersten 3 Sekunden, nicht das Logo.
-   - Danach der Beweis in der App (`bild` oder `clip`), dann Ergebnis (`zahl`) oder Nutzen (`liste`), eine `aussage` als Pointe.
+   - Danach der Beweis in der App (`bild` oder `clip`), dazwischen `symbol`-Szenen für Fragen und Schritte, dann Ergebnis (`zahl`) oder Nutzen (`liste`), eine `aussage` als Pointe.
    - Die letzte Szene ist das `outro` mit Marke, Claim, CTA und URL.
    - Eine Szene zeigt genau ein Motiv und steht 2 bis 3 Sekunden, nie länger als 4. Lieber mehr kurze Szenen als wenige lange. Nie zwei gleiche Typen direkt hintereinander, außer zwei kurze `bild`.
 3. **Erzähler.** Jede Szene außer dem Outro hat einen `sprecher`-Satz, Du-Form, kurz, gesprochen statt geschrieben. Etwa 2,5 Wörter pro Sekunde, also 6 bis 15 Wörter je Szene. Der Erzähler ergänzt das Bild und liest Titel nicht wörtlich vor (nur der Hook darf seinen Text sprechen). Zahlen schreibst du wie im Bild („480 Euro“), ElevenLabs spricht sie richtig.
@@ -28,6 +28,7 @@ Schema:
     { "typ": "bild", "karte": "<Bild-Karte>", "titel": "Foto machen.", "zeile2": "Den Rest macht die KI.", "kamera": "rein", "sprecher": "Du fotografierst die Rechnung, die App liest Betrag, Datum und Firma aus." },
     { "typ": "clip", "karte": "<Video-Karte>", "von": 2.5, "titel": "Abgleich mit der Bank.", "sprecher": "Der passende Bankumsatz wird automatisch gefunden." },
     { "typ": "zahl", "wert": "480,00 €", "label": "Betrag erkannt", "farbe": "gruen", "sprecher": "480 Euro, sauber erkannt." },
+    { "typ": "symbol", "symbol": "lupe", "text": "Alles auf einen Blick", "sprecher": "Und du siehst sofort, was fehlt." },
     { "typ": "liste", "titel": "Was du sparst", "punkte": ["Kein Abtippen", "Kein Suchen im Konto", "Alles für die Abrechnung"], "sprecher": "Kein Abtippen, kein Suchen, alles bereit für die Abrechnung." },
     { "typ": "aussage", "text": "Ein Foto statt Zettelwirtschaft.", "sprecher": "Ein Foto statt Zettelwirtschaft." },
     { "typ": "outro", "marke": "ImmoMVP", "claim": "Dein ganzes Portfolio. Ein ruhiges Cockpit.", "cta": "Kostenlos starten", "url": "immomvp.de", "karte": "<Logo-Karte>" }
@@ -36,5 +37,7 @@ Schema:
 ```
 
 Ohne Erzähler: `"erzaehler": false` setzen. Die `sprecher`-Sätze schreibst du trotzdem, kurz (4 bis 8 Wörter): Sie bestimmen nur die Szenenlänge und erscheinen nicht im Bild. Was gelesen werden soll, gehört in `text` oder `titel`.
+
+`symbol`: weiße Strichzeichnung, die sich selbst zeichnet, mit Text darüber (höchstens 48 Zeichen). Symbole: haken, uhr, dokument, euro, haus, lupe, kalender, warnung, pokal, stern, schloss, glocke, handy, ordner, wachstum, frage, beleg, sparschwein, blitz, funken, liste, schutz.
 
 Felder: `format` "9:16" (Reels, Storys, TikTok) oder "4:5" (Feed-Anzeigen). `musik` "ruhig" oder "keine". `kamera` bei `bild`: "rein", "raus", "schwenk" oder "ruhig". `farbe` bei `zahl`: "gruen" (positiv, bezahlt), "rot" (überfällig), "orange" (Warnung), "blau" (neutral). `karte` bei `hook` und `zahl` ist ein optionales, abgedunkeltes Hintergrundbild, beim `outro` das Logo.

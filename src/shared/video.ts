@@ -7,6 +7,9 @@
 export type VideoFormat = '9:16' | '4:5'
 export type Kamera = 'ruhig' | 'rein' | 'raus' | 'schwenk'
 export type Farbe = 'blau' | 'gruen' | 'rot' | 'orange'
+/** Linien-Symbole der Vorlage (resources/video/symbols.js). */
+export const SYMBOLE = ['haken', 'uhr', 'dokument', 'euro', 'haus', 'lupe', 'kalender', 'warnung', 'pokal', 'stern', 'schloss', 'glocke', 'handy', 'ordner', 'wachstum', 'frage', 'beleg', 'sparschwein', 'blitz', 'funken', 'liste', 'schutz'] as const
+export type Symbol = (typeof SYMBOLE)[number]
 
 export type Szene =
   | { typ: 'hook'; text: string; zeile2?: string; karte?: string; sprecher: string }
@@ -15,6 +18,7 @@ export type Szene =
   | { typ: 'zahl'; wert: string; label: string; titel?: string; farbe?: Farbe; karte?: string; sprecher: string }
   | { typ: 'liste'; titel: string; punkte: string[]; sprecher: string }
   | { typ: 'aussage'; text: string; zeile2?: string; sprecher: string }
+  | { typ: 'symbol'; symbol: Symbol; text: string; sprecher: string }
   | { typ: 'outro'; marke: string; claim: string; cta?: string; url?: string; karte?: string; sprecher?: string }
 
 export interface Drehbuch {
@@ -26,7 +30,7 @@ export interface Drehbuch {
   szenen: Szene[]
 }
 
-export const SZENEN_TYPEN = ['hook', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'outro'] as const
+export const SZENEN_TYPEN = ['hook', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro'] as const
 export const MAX_SZENEN = 12
 export const MAX_SPRECHER = 240
 export const MAX_SPRECHER_GESAMT = 1100
@@ -60,7 +64,7 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (o.format !== undefined && o.format !== '9:16' && o.format !== '4:5') f.push('format muss "9:16" oder "4:5" sein.')
   const musik = o.musik === 'keine' ? 'keine' : 'ruhig'
   const roh = Array.isArray(o.szenen) ? o.szenen : []
-  if (roh.length < 3) f.push('Mindestens 3 Szenen: hook, mindestens eine weitere, outro.')
+  if (roh.length < 1) f.push('Mindestens eine Szene.')
   if (roh.length > MAX_SZENEN) f.push(`Höchstens ${MAX_SZENEN} Szenen.`)
   const szenen: Szene[] = []
   roh.slice(0, MAX_SZENEN).forEach((x, i) => {
@@ -123,6 +127,15 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
         szenen.push({ typ, text, ...(zeile2 ? { zeile2 } : {}), sprecher })
         break
       }
+      case 'symbol': {
+        const text = str(s.text)
+        const symbol = SYMBOLE.find((k) => k === s.symbol)
+        if (!symbol) f.push(`${n}: symbol muss einer von ${SYMBOLE.join(', ')} sein.`)
+        if (!text) f.push(`${n}: text fehlt.`)
+        if (text.length > 48) f.push(`${n}: text hat höchstens 48 Zeichen.`)
+        szenen.push({ typ, symbol: symbol ?? 'haken', text, sprecher })
+        break
+      }
       case 'outro': {
         const marke = str(s.marke).slice(0, 40)
         const claim = str(s.claim).slice(0, 70)
@@ -135,8 +148,9 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
       }
     }
   })
-  if (szenen.length && szenen[0].typ !== 'hook') f.push('Die erste Szene ist immer ein hook.')
-  if (szenen.length && szenen[szenen.length - 1].typ !== 'outro') f.push('Die letzte Szene ist immer ein outro.')
+  // Hook vorn und Outro hinten sind die Regel für ganze Videos (Skill), aber kein Muss: Ein Outro allein, ein
+  // Intro oder ein einzelner Clip sind erlaubt. Steht ein Outro, dann am Ende.
+  if (szenen.some((s, i) => s.typ === 'outro' && i !== szenen.length - 1)) f.push('Das outro steht am Ende.')
   if (szenen.filter((s) => s.typ === 'hook').length > 1) f.push('Nur ein hook pro Video.')
   if (szenen.filter((s) => s.typ === 'outro').length > 1) f.push('Nur ein outro pro Video.')
   const gesamt = szenen.reduce((n, s) => n + (s.sprecher?.length ?? 0), 0)
@@ -298,6 +312,8 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
     const prev = span[spoken[k - 1]]!
     cutBefore.set(i, (prev.b + span[i]!.a) / 2)
   })
+  // Ohne Erzähler muss der Text im Bild lesbar sein: Szenen stehen etwas länger.
+  const MIN = d.erzaehler === false ? 2.2 : MIN_SZENE
   const starts: number[] = []
   const shifts: number[] = []
   let shift = 0
@@ -309,9 +325,9 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
     if (i === 0) a = 0
     else if (sp) {
       const want = VO_VORLAUF + shift + sp.a - 0.15
-      a = Math.max(last + MIN_SZENE, want)
+      a = Math.max(last + MIN, want)
       shift += a - want
-    } else a = Math.max(last + MIN_SZENE, prevSpeechEnd + 0.25)
+    } else a = Math.max(last + MIN, prevSpeechEnd + 0.25)
     shifts.push(shift)
     if (sp) prevSpeechEnd = VO_VORLAUF + shift + sp.b
     starts.push(a)
