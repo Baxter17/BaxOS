@@ -464,7 +464,8 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         cwd: dir ?? work,
         tools: dir ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep'],
         roots: { read: [...(dir ? [dir] : []), VAULT_DIR, board.assets, work], write: dir ? [dir] : [] },
-        maxTurns: step.maxTurns ?? (project ? 60 : 25),
+        // Browser-Arbeit (ChatGPT, Canvas) braucht viele kleine Schritte; 25 reichten dafür nicht.
+        maxTurns: step.maxTurns ?? 60,
         mcpServers: c.mcpServers,
         extraArgs: c.extraArgs,
         autoAllow: c.autoAllowBy,
