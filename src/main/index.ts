@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamDef, type TeamId, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamDef, type TeamId, type Lane, laneOf, laneTeam, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
@@ -63,6 +63,7 @@ import { remoteExecutorSystem } from './prompts'
 import { claudeBinary } from './health'
 import { saveVideoConfig, VideoRenderer } from './videoTool' // VIDEO
 import { VideoScripts } from './videoScripts'
+import { lanesFor, pickLane } from './lanes'
 import { parseDrehbuch } from '../shared/video'
 import { STANDARD_STIL } from '../shared/videoEditor'
 import type { VideoVorlage } from '../shared/uiTypes'
@@ -83,8 +84,8 @@ const CAL_CACHE = join(ROOT, 'calendar-cache.json')
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'
 
 // ZUSCHAUEN: 'watch' ist der eigene Worker für die Video-Auswertung, nie der eines Teams.
-type WorkerKey = TeamId | 'system' | 'watch'
-const isTeamKey = (k: WorkerKey): k is TeamId => k !== 'system' && k !== 'watch'
+type WorkerKey = Lane | 'system' | 'watch'
+const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
@@ -171,13 +172,23 @@ function hasCodex(): boolean {
 }
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
-const busy = new Set<TeamId>()
+/** PARALLEL: belegte Spuren (Team oder Team~n). */
+const busy = new Set<Lane>()
+/** PARALLEL: so viele Aufgaben arbeitet ein Team ohne Projekt gleichzeitig ab, jede in eigenem Agent-Prozess. */
+const MAX_LANES = 3
+const lanesOf = (team: TeamId): Lane[] => lanesFor(team, MAX_LANES)
+/** Teams mit Projekt (Code im selben Ordner) bleiben bei einer Aufgabe zur Zeit, sonst kämen sich Änderungen in die Quere. */
+const maxLanes = (team: TeamId): number => (team === BAXOS_TEAM || activeProject(team) ? 1 : MAX_LANES)
+const freeLane = (team: TeamId): Lane | undefined => lanesOf(team).slice(0, maxLanes(team)).find((l) => !busy.has(l))
+const teamBusy = (team: TeamId): boolean => lanesOf(team).some((l) => busy.has(l))
+/** Spur, in der gerade die Aufgabe dieses Chats läuft. Ein Chat arbeitet immer nur eine Aufgabe zur Zeit ab. */
+const laneOfChat = (team: TeamId, chatId: string): Lane | undefined => lanesOf(team).find((l) => busy.has(l) && pipeline.task(l)?.chatId === chatId)
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
-const permissions = new Map<string, { team: TeamId; permId: string; key: string; taskId?: string; command?: string; projectId?: string }>()
+const permissions = new Map<string, { team: Lane; permId: string; key: string; taskId?: string; command?: string; projectId?: string }>()
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
-const approvals = new Map<string, { team: TeamId; answer: (approved: boolean) => void }>()
+const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void }>()
 /** Aufgaben und Warteschlange über einen Neustart hinweg (tasks.json). */
 let store: TaskStore
 let queue: TaskQueue
@@ -255,41 +266,44 @@ function worker(team: WorkerKey): UtilityProcess {
   return w
 }
 
-function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
-  const run = runs.get(team)
+function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
+  // PARALLEL: key ist die Spur (z. B. „design~2“), team das Team dahinter (Einstellungen, Name, Skills).
+  const run = runs.get(key)
+  const lane = key as Lane
+  const team = laneTeam(key)
   if (!run || run.runId !== ev.runId) return
   if (ev.type === 'delta') {
-    if (run.stream && isTeamKey(team)) emit({ team, chatId: pipeline.task(team)?.chatId, type: 'delta', text: ev.text })
+    if (run.stream && isTeamKey(key)) emit({ team, chatId: pipeline.task(lane)?.chatId, type: 'delta', text: ev.text })
   } else if (ev.type === 'rpc') {
-    const reply = (result: string): void => void workers.get(team)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
-    if (!isTeamKey(team)) return reply('Nicht verfügbar.')
+    const reply = (result: string): void => void workers.get(key)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
+    if (!isTeamKey(key)) return reply('Nicht verfügbar.')
     // ZUSCHAUEN: Seh-Notiz und Bilder eines Videos, startet sonst die Auswertung.
     if (ev.method === 'video_ansehen') return reply(watcher.tool(ev.params, team))
     if (ev.method === 'image_generate') {
-      void agentImages(team, ev.params).then(reply)
+      void agentImages(lane, ev.params).then(reply)
       return
     }
-    if (CANVAS_METHODS.has(ev.method)) return reply(canvasHub.rpc(team, ev.method, ev.params))
+    if (CANVAS_METHODS.has(ev.method)) return reply(canvasHub.rpc(lane, ev.method, ev.params))
     if (ev.method === 'ask_approval') {
-      if (canvasHub.askDraft(team, ev.params, reply)) return
-      askApproval(team, ev.params, reply)
+      if (canvasHub.askDraft(lane, ev.params, reply)) return
+      askApproval(lane, ev.params, reply)
       return
     }
     if (ev.method.startsWith('calendar_')) {
-      void calendarTool(team, ev.method, ev.params).then(reply)
+      void calendarTool(lane, ev.method, ev.params).then(reply)
       return
     }
     if (ev.method === 'skill_vorschlag') {
       const p = ev.params as Record<string, unknown>
       const name = typeof p.name === 'string' ? p.name.trim().slice(0, 60) : ''
       const body = typeof p.anleitung === 'string' ? p.anleitung.trim().slice(0, 8000) : ''
-      if (!isTeamKey(team) || !name || !body) return void reply('Nicht angelegt: Name und Anleitung fehlen.')
+      if (!isTeamKey(key) || !name || !body) return void reply('Nicht angelegt: Name und Anleitung fehlen.')
       const s = library.proposeSkill({ kind: 'skill-neu', team, title: `Neuer Skill „${name}“`, why: 'Vom Team auf Wunsch von Thomas angelegt.', payload: { name, slug: slugify(name), description: typeof p.beschreibung === 'string' ? p.beschreibung.slice(0, 200) : '', body } })
       libraryChanged()
       return void reply(`Als Vorschlag abgelegt (${s.id}). Thomas bestätigt ihn unter Skills und Lernen, danach gilt der Skill für das Team.`)
     }
     if (ev.method === 'modell_import') {
-      reply(importModel(team, ev.params))
+      reply(importModel(lane, ev.params))
       return
     }
     if (ev.method === 'video_rendern') {
@@ -304,7 +318,7 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       return
     }
     if (ev.method === 'clip_import') {
-      void importClip(team, ev.params as Record<string, unknown>).then(reply)
+      void importClip(lane, ev.params as Record<string, unknown>).then(reply)
       return
     }
     // VIDEO-EDITOR: Skripte im eigenen Reiter statt im Referenz-Board.
@@ -330,23 +344,23 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       return
     }
     if (ev.method === 'canvas_als_bild') {
-      void canvasAsCards(team, ev.params as Record<string, unknown>)
+      void canvasAsCards(lane, ev.params as Record<string, unknown>)
         .catch((e: unknown) => `Nicht aufgenommen: ${e instanceof Error ? e.message : String(e)}`)
         .then(reply)
       return
     }
     if (ev.method === 'figma_holen') {
-      void figmaForAgent(team, ev.params as Record<string, unknown>)
+      void figmaForAgent(lane, ev.params as Record<string, unknown>)
         .catch((e: unknown) => `Nicht geholt: ${e instanceof Error ? e.message : String(e)}`)
         .then(reply)
       return
     }
     if (ev.method === 'image_import') {
-      void importImage(team, ev.params).then(reply)
+      void importImage(lane, ev.params).then(reply)
       return
     }
     if (/^(chat|todo)_/.test(ev.method)) {
-      const t = pipeline.task(team)
+      const t = pipeline.task(lane)
       try {
         reply(handover ? handover.tool(ev.method, ev.params, { team, chatId: t?.chatId, taskId: t?.id }) : 'Nicht verfügbar.')
       } catch (err) {
@@ -356,16 +370,16 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     }
     const r = board.tool(ev.method, ev.params, team)
     reply(r.text)
-    if (r.used) noteBlocksUsed(pipeline.task(team), r.used)
+    if (r.used) noteBlocksUsed(pipeline.task(lane), r.used)
     if (r.blockChanged) boardChanged()
     if (r.changed) {
-      if (r.changed.kind === 'artifact') remember(team, r.changed.id)
+      if (r.changed.kind === 'artifact') remember(lane, r.changed.id)
       boardChanged(r.changed.kind === 'artifact' ? r.changed.id : undefined)
     }
   } else if (ev.type === 'permission') {
-    if (!isTeamKey(team)) return void workers.get(team)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow: false } satisfies WorkerRequest)
-    const taskId = pipeline.task(team)?.id
-    const reply = (allow: boolean): void => void workers.get(team)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow } satisfies WorkerRequest)
+    if (!isTeamKey(key)) return void workers.get(key)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow: false } satisfies WorkerRequest)
+    const taskId = pipeline.task(lane)?.id
+    const reply = (allow: boolean): void => void workers.get(key)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow } satisfies WorkerRequest)
     // Für diese Aufgabe schon erlaubt: gilt nur für genau denselben Befehl bzw. Chrome-Server.
     if (ev.kind !== 'mcp' && grants.has(team, taskId, ev.key)) return reply(true)
     const name = teamDef(team).name
@@ -373,19 +387,19 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
     const chrome = ev.kind === 'chrome'
     // „Für dieses Projekt immer erlauben“: nur exakter Befehlstext, nur Test, Analyse, Installation.
     const command = bash && ev.key.startsWith('bash:') ? ev.key.slice(5) : ''
-    const proj = bash ? projectOf(pipeline.task(team)) : null
-    const roots = proj ? taskRoots(pipeline.task(team), proj) : null
+    const proj = bash ? projectOf(pipeline.task(lane)) : null
+    const roots = proj ? taskRoots(pipeline.task(lane), proj) : null
     if (command && proj && roots && projectAllows(command, proj.allowedCommands, roots)) return reply(true)
     // Automatik-Modus: Test-, Analyse- und Installationsbefehle gibt BaxOS selbst frei und schreibt es in den Chat.
     if (command && roots && loadSettings(SETTINGS_FILE).autoApprove === true && autoApproves(command, roots)) {
-      say(team, 'note', 'Master', `Automatisch freigegeben: ${command}`, pipeline.task(team)?.chatId)
+      say(team, 'note', 'Master', `Automatisch freigegeben: ${command}`, pipeline.task(lane)?.chatId)
       return reply(true)
     }
     const persist = !!(command && proj && roots && !persistableReason(command, roots))
     const item = attention.add({
       team,
       taskId,
-      ...(pipeline.task(team)?.chatId ? { chatId: pipeline.task(team)?.chatId } : {}),
+      ...(pipeline.task(lane)?.chatId ? { chatId: pipeline.task(lane)?.chatId } : {}),
       kind: 'freigabe',
       title: bash && isDeploy(ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input) ? 'Freigabe für einen Deploy (live)' : bash ? 'Freigabe für einen Befehl' : chrome ? 'Freigabe im Browser' : 'Freigabe für eine Aktion',
       detail: bash
@@ -409,18 +423,18 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
               { id: 'deny', label: 'Ablehnen' }
             ]
     })
-    permissions.set(item.id, { team, permId: ev.permId, key: ev.kind === 'mcp' ? '' : ev.key, taskId, command: persist ? command : undefined, projectId: persist ? proj?.id : undefined })
-    pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
+    permissions.set(item.id, { team: lane, permId: ev.permId, key: ev.kind === 'mcp' ? '' : ev.key, taskId, command: persist ? command : undefined, projectId: persist ? proj?.id : undefined })
+    pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
   } else if (ev.type === 'done' || ev.type === 'error') {
-    runs.delete(team)
-    if (isTeamKey(team)) closeStalePermissions(team)
+    runs.delete(key)
+    if (isTeamKey(key)) closeStalePermissions(lane)
     if (ev.type === 'done') {
       const at = new Date().toISOString()
       let tokens = 0
       let costUsd = 0
       // Fortgesetzte Sitzungen melden die Summe seit Beginn, gebucht wird nur der Zuwachs.
       for (const u of sessionTotals.delta(ev.sessionId, !!run.resume, ev.usage)) {
-        ledger.add({ at, team: isTeamKey(team) ? team : 'system', role: run.role, ...u })
+        ledger.add({ at, team: isTeamKey(key) ? team : 'system', role: run.role, ...u })
         tokens += u.inputTokens + u.outputTokens
         costUsd += usageCost(u)
       }
@@ -447,17 +461,17 @@ const workPath = (task: Task | null, p: { path: string } | null): string | null 
 function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise<StepResult> {
   return new Promise((resolve, reject) => {
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
-    const work = join(WORK_DIR, team)
+    const work = join(WORK_DIR, team.replace('~', '-'))
     mkdirSync(work, { recursive: true })
     const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd }
     // ZUSCHAUEN: nur Read, nur Leserecht auf den Bildordner der Karte.
     if (team === 'watch' && watchDir) Object.assign(req, watchRunOptions(watchDir))
     if (step.tools && isTeamKey(team)) {
       const st = loadSettings(SETTINGS_FILE)
-      const c = connectorsFor(st, team, env())
+      const c = connectorsFor(st, laneTeam(team), env())
       // Mit Projekt arbeitet der Ausführer im Klon und darf dort schreiben, sonst nur lesen.
       // Bei einer Arbeitskopie gelten Rechte und Arbeitsordner nur dort, der Ordner des Nutzers bleibt tabu.
-      const project = step.role === 'executor' ? activeProject(team, st) : null
+      const project = step.role === 'executor' ? activeProject(laneTeam(team), st) : null
       const dir = workPath(pipeline.task(team), project)
       if (dir && !existsSync(dir)) return reject(new Error(`Die Arbeitskopie ${dir} fehlt. Starte die Aufgabe neu.`))
       Object.assign(req, {
@@ -480,8 +494,9 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
 }
 
 /** Merkt eine Karte (Artifact oder Bild), die in der laufenden Aufgabe des Teams entstand. */
-function remember(team: TeamId, cardId: string): void {
-  const id = pipeline.task(team)?.id
+function remember(lane: Lane, cardId: string): void {
+  const team = laneTeam(lane)
+  const id = pipeline.task(lane)?.id
   if (!id) return
   const set = outputs.get(id) ?? new Set<string>()
   set.add(cardId)
@@ -534,20 +549,20 @@ function taskRoots(task: Task | null, p: { path: string }): { cwd: string; read:
 }
 
 /** Offene Freigaben eines Teams, deren Lauf vorbei ist, sind nicht mehr bedienbar. */
-function closeStalePermissions(team: TeamId): void {
+function closeStalePermissions(lane: Lane): void {
   for (const [id, p] of permissions) {
-    if (p.team !== team) continue
+    if (p.team !== lane) continue
     permissions.delete(id)
     attention.close(id, 'abgelaufen')
   }
   for (const [id, a] of approvals) {
-    if (a.team !== team) continue
+    if (a.team !== lane) continue
     approvals.delete(id)
     a.answer(false)
     attention.close(id, 'abgelaufen')
   }
-  canvasHub.closeStale(team)
-  pipeline.unpause(team)
+  canvasHub.closeStale(lane)
+  pipeline.unpause(lane)
 }
 
 /**
@@ -559,7 +574,7 @@ async function pushTask(task: Task | null): Promise<string> {
   if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
   if (task.status === 'cloud') return 'Die Aufgabe läuft in der Cloud. Erst abbrechen.'
   if (task.status !== 'freigegeben' && !task.interrupted) return 'Gepusht wird erst nach der Freigabe der Aufgabe.'
-  if (busy.has(task.team) && pipeline.task(task.team)?.id === task.id) return 'Das Team arbeitet noch.'
+  if (busy.has(laneOf(task)) && pipeline.task(laneOf(task))?.id === task.id) return 'Das Team arbeitet noch.'
   try {
     const dir = workPath(task, p)!
     if (!existsSync(dir)) return 'Die Arbeitskopie dieser Aufgabe fehlt.'
@@ -703,7 +718,8 @@ function agentInput(p: Record<string, unknown>, base?: EventInput): EventInput {
  * Kalender-Werkzeuge der Teams. Lesen läuft direkt. Anlegen, Ändern und Löschen legt immer einen
  * Master-Eintrag mit allen Angaben an, ausgeführt wird erst nach der Freigabe, vom Main-Prozess.
  */
-async function calendarTool(team: TeamId, method: string, p: Record<string, unknown>): Promise<string> {
+async function calendarTool(lane: Lane, method: string, p: Record<string, unknown>): Promise<string> {
+  const team = laneTeam(lane)
   try {
     if (method === 'calendar_list') {
       const day = (v: unknown, fallback: number): number => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? Date.parse(`${v}T00:00:00Z`) : fallback)
@@ -756,9 +772,9 @@ async function calendarTool(team: TeamId, method: string, p: Record<string, unkn
     } else return 'Unbekanntes Kalender-Werkzeug.'
     // Immer einzeln freigeben, keine Freigabe für die ganze Aufgabe.
     const approved = await new Promise<boolean>((resolve) => {
-      const item = attention.add({ team, taskId: pipeline.task(team)?.id, ...(pipeline.task(team)?.chatId ? { chatId: pipeline.task(team)?.chatId } : {}), kind: 'freigabe', title, detail, actions: [{ id: 'approve', label: 'Freigeben', primary: true }, { id: 'deny', label: 'Ablehnen' }] })
-      approvals.set(item.id, { team, answer: resolve })
-      pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
+      const item = attention.add({ team, taskId: pipeline.task(lane)?.id, ...(pipeline.task(lane)?.chatId ? { chatId: pipeline.task(lane)?.chatId } : {}), kind: 'freigabe', title, detail, actions: [{ id: 'approve', label: 'Freigeben', primary: true }, { id: 'deny', label: 'Ablehnen' }] })
+      approvals.set(item.id, { team: lane, answer: resolve })
+      pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
     })
     if (!approved) return 'Von Thomas abgelehnt, nichts geändert.'
     const result = await run()
@@ -793,14 +809,15 @@ async function connectGoogle(): Promise<string> {
   }
 }
 
-function askApproval(team: TeamId, p: Record<string, unknown>, reply: (r: string) => void): void {
+function askApproval(lane: Lane, p: Record<string, unknown>, reply: (r: string) => void): void {
+  const team = laneTeam(lane)
   const send = (ok: boolean): void => reply(ok ? 'Freigegeben' : 'Abgelehnt, nicht ausführen')
   const aktion = (typeof p.aktion === 'string' ? p.aktion : 'Aktion').trim().slice(0, 200) || 'Aktion'
   const inhalt = (typeof p.inhalt === 'string' ? p.inhalt : '').slice(0, 8000)
   const item = attention.add({
     team,
-    taskId: pipeline.task(team)?.id,
-    ...(pipeline.task(team)?.chatId ? { chatId: pipeline.task(team)?.chatId } : {}),
+    taskId: pipeline.task(lane)?.id,
+    ...(pipeline.task(lane)?.chatId ? { chatId: pipeline.task(lane)?.chatId } : {}),
     kind: 'freigabe',
     title: `Freigabe: ${aktion}`,
     detail: `Das ${teamDef(team).name}-Team fragt vor dieser Aktion:\n${inhalt || '(ohne Inhalt)'}`,
@@ -809,24 +826,25 @@ function askApproval(team: TeamId, p: Record<string, unknown>, reply: (r: string
       { id: 'deny', label: 'Ablehnen' }
     ]
   })
-  approvals.set(item.id, { team, answer: send })
-  pipeline.pause(team, 'Wartet auf deine Freigabe im Master.')
+  approvals.set(item.id, { team: lane, answer: send })
+  pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
 }
 
 /** Werkzeug modell_import: eine .glb von der Festplatte ins Board. Nur aus dem Arbeitsordner der Aufgabe, dem Temp-Ordner oder dem BaxOS-Ordner. */
-function importModel(team: TeamId, p: Record<string, unknown>): string {
+function importModel(lane: Lane, p: Record<string, unknown>): string {
+  const team = laneTeam(lane)
   try {
     const raw = typeof p.pfad === 'string' ? p.pfad.trim() : ''
     if (!raw) return 'Nicht abgelegt: Es fehlt der Pfad.'
     const file = resolve(raw)
-    const allowed = [pipeline.task(team)?.workspace?.path, tmpdir(), ROOT].filter((x): x is string => !!x).map((x) => resolve(x))
+    const allowed = [pipeline.task(lane)?.workspace?.path, tmpdir(), ROOT].filter((x): x is string => !!x).map((x) => resolve(x))
     if (!allowed.some((dir) => file === dir || file.startsWith(dir + sep))) return 'Nicht abgelegt: Die Datei liegt außerhalb des Arbeitsordners, des Temp-Ordners und des BaxOS-Ordners.'
     if (!/\.glb$/i.test(file)) return 'Nicht abgelegt: Nur .glb-Dateien. Exportiere in Blender mit bpy.ops.export_scene.gltf(filepath=…, export_format="GLB").'
     if (statSync(file).size > 150 * 1024 * 1024) return 'Nicht abgelegt: Die Datei ist größer als 150 MB.'
     const title = (typeof p.titel === 'string' && p.titel.trim()) || basename(file, '.glb')
     const card = board.addFile(basename(file), readFileSync(file), 'generiert', { title, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['3d', 'generiert'], team, only: 'model' })
     if (typeof card === 'string') return `Nicht abgelegt: ${card}`
-    remember(team, card.id)
+    remember(lane, card.id)
     boardChanged()
     return `Im Board abgelegt, Thomas sieht es im Reiter 3D. Karte: ${card.id}.`
   } catch (err) {
@@ -854,7 +872,8 @@ async function shootCanvas(el: NonNullable<ReturnType<typeof canvasHub.canvas.ge
  * Werkzeug canvas_als_bild: Canvas-Elemente (einzeln oder eine ganze Seite) als Bild-Karten ins Board, damit
  * Videos echte Screens aus dem Design-File zeigen. Höchstens 12 je Aufruf.
  */
-async function canvasAsCards(team: TeamId, p: Record<string, unknown>): Promise<string> {
+async function canvasAsCards(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const team = laneTeam(lane)
   const ids = (Array.isArray(p.ids) ? p.ids : typeof p.id === 'string' ? [p.id] : []).filter((x): x is string => typeof x === 'string').slice(0, 12)
   const page = typeof p.seite === 'string' ? p.seite : ''
   const els = page ? canvasHub.canvas.list(page).slice(0, 12) : ids.map((id) => canvasHub.canvas.get(id)).filter((e): e is NonNullable<typeof e> => !!e)
@@ -871,7 +890,7 @@ async function canvasAsCards(team: TeamId, p: Record<string, unknown>): Promise<
     const r = board.addFile(`${el.name || 'screen'}${crop ? '-ausschnitt' : ''}.png`, png, 'generiert', { title: `${el.name || 'Screen aus dem Canvas'}${crop ? ` (Ausschnitt ${Math.round(crop.x)},${Math.round(crop.y)})` : ''}`, origin: 'canvas', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['canvas', 'screen'] })
     if (typeof r === 'string') out.push(`${el.name}: ${r}`)
     else {
-      remember(team, r.id)
+      remember(lane, r.id)
       out.push(`${r.id} (${el.name}, Element ${v.w}×${v.h} px${crop ? `, Ausschnitt ${Math.round(crop.w)}×${Math.round(crop.h)}` : ''})`)
     }
   }
@@ -880,7 +899,8 @@ async function canvasAsCards(team: TeamId, p: Record<string, unknown>): Promise<
 }
 
 /** Werkzeug figma_holen: Frames aus einem Figma-Link als Bild-Karten ins Board. Das Token bleibt im Hauptprozess. */
-async function figmaForAgent(team: TeamId, p: Record<string, unknown>): Promise<string> {
+async function figmaForAgent(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const team = laneTeam(lane)
   const url = typeof p.link === 'string' ? p.link.trim() : ''
   const fig = parseFigmaUrl(url)
   if (!fig) return 'Das ist kein Figma-Link. Nötig ist ein Link auf eine Datei oder einen Frame (figma.com/design/…).'
@@ -893,7 +913,7 @@ async function figmaForAgent(team: TeamId, p: Record<string, unknown>): Promise<
     const r = board.addFile(`${im.name}.png`, im.data, 'url', { title: im.name, url, origin: 'figma', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['figma'] })
     if (typeof r !== 'string') {
       ids.push(`${r.id} (${im.name})`)
-      remember(team, r.id)
+      remember(lane, r.id)
     }
   }
   boardChanged()
@@ -905,7 +925,8 @@ async function figmaForAgent(team: TeamId, p: Record<string, unknown>): Promise<
  * KI-CLIPS: Video aus ChatGPT/Sora (oder einem anderen Dienst) ins Board, als Clip-Szene nutzbar.
  * Entweder https-Adresse oder Datei aus Arbeitsordner, Temp, BaxOS-Ordner oder Downloads (Browser-Download).
  */
-async function importClip(team: TeamId, p: Record<string, unknown>): Promise<string> {
+async function importClip(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const team = laneTeam(lane)
   try {
     const title = (typeof p.titel === 'string' && p.titel.trim().slice(0, 120)) || 'KI-Clip'
     const opts = { title, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['ki-clip', 'generiert'], team, only: 'video' as const }
@@ -922,7 +943,7 @@ async function importClip(team: TeamId, p: Record<string, unknown>): Promise<str
         const r = realpathSync(x)
         return process.platform === 'win32' ? r.toLowerCase() : r
       }
-      const allowed = [pipeline.task(team)?.workspace?.path, tmpdir(), ROOT, app.getPath('downloads')].filter((x): x is string => !!x && existsSync(x)).map(real)
+      const allowed = [pipeline.task(lane)?.workspace?.path, tmpdir(), ROOT, app.getPath('downloads')].filter((x): x is string => !!x && existsSync(x)).map(real)
       if (!existsSync(file)) return 'Nicht abgelegt: Die Datei gibt es nicht.'
       const rf = real(file)
       if (!allowed.some((dir) => rf.startsWith(dir + sep))) return 'Nicht abgelegt: Die Datei liegt außerhalb von Arbeitsordner, Temp, BaxOS-Ordner und Downloads.'
@@ -930,7 +951,7 @@ async function importClip(team: TeamId, p: Record<string, unknown>): Promise<str
       card = await board.addFilePath(file, basename(file), 'generiert', opts)
     }
     if (typeof card === 'string') return `Nicht abgelegt: ${card}`
-    remember(team, card.id)
+    remember(lane, card.id)
     boardChanged()
     return `Clip im Board abgelegt. Karte: ${card.id}. Im Drehbuch: {"typ": "clip", "karte": "${card.id}", …} oder als Hintergrund einer freien Szene.`
   } catch (err) {
@@ -938,13 +959,14 @@ async function importClip(team: TeamId, p: Record<string, unknown>): Promise<str
   }
 }
 
-async function importImage(team: TeamId, p: Record<string, unknown>): Promise<string> {
+async function importImage(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const team = laneTeam(lane)
   try {
     const { data, ext } = await fetchImage(typeof p.url === 'string' ? p.url : '')
     const title = (typeof p.titel === 'string' && p.titel.trim()) || 'Importiertes Bild'
     const card = board.addImage(`import.${ext}`, data, 'generiert', { title, note: `Quelle: ${String(p.url).slice(0, 500)}`, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['generiert', 'import'], team })
     if (!card) return 'Das Bild ließ sich nicht ablegen.'
-    remember(team, card.id)
+    remember(lane, card.id)
     boardChanged()
     return `Im Board abgelegt. Karte: ${card.id}.`
   } catch (err) {
@@ -953,7 +975,8 @@ async function importImage(team: TeamId, p: Record<string, unknown>): Promise<st
 }
 
 /** Bildgenerierung im Auftrag eines Teams. Die Antwort geht als kurzer Text an den Agenten zurück. */
-async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<string> {
+async function agentImages(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const team = laneTeam(lane)
   const st = loadSettings(SETTINGS_FILE)
   if (!st.images.agentsMayGenerate) return 'Bildgenerierung durch Teams ist in den Einstellungen abgeschaltet.'
   if (st.images.provider === 'chatgpt-browser' || st.images.provider === 'gemini-browser') {
@@ -969,7 +992,7 @@ async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<st
     return b && !b.draft && (b.teams === 'alle' || b.teams.includes(team)) ? [b] : []
   })
   if (Array.isArray(p.bausteine) && p.bausteine.length && !usedBlocks.length) return 'Nicht gestartet: Baustein nicht gefunden. Die Kennungen liefert baustein_get ohne id.'
-  noteBlocksUsed(pipeline.task(team), usedBlocks)
+  noteBlocksUsed(pipeline.task(lane), usedBlocks)
   try {
     const job = await images.generate(
       {
@@ -983,7 +1006,7 @@ async function agentImages(team: TeamId, p: Record<string, unknown>): Promise<st
       },
       team
     )
-    for (const c of job.cards) remember(team, c.id)
+    for (const c of job.cards) remember(lane, c.id)
     boardChanged()
     if (job.status === 'fehler') return `Fehlgeschlagen: ${job.error}`
     return `${job.cards.length} Bild(er) erzeugt und im Board abgelegt. Karten: ${job.cards.map((c) => c.id).join(', ')}.${job.error ? ` ${job.error}` : ''}`
@@ -1128,12 +1151,12 @@ function compactMemory(): void {
     const today = localDay()
     const state = readJson<CompactState>(COMPACT_FILE, {}, { valid: (v): v is CompactState => isObject(v) })
     for (const t of TEAMS) {
-      if (!compactDue(state, t.id, today) || busy.has(t.id)) continue
+      if (!compactDue(state, t.id, today) || teamBusy(t.id)) continue
       const r = await compactTeam({
         vault,
         team: t.id,
         today,
-        isBusy: () => busy.has(t.id),
+        isBusy: () => teamBusy(t.id),
         summarize: async (system, prompt) => (await runStep('system', { role: 'categorizer', model: loadSettings(SETTINGS_FILE).models.analyzer, system, prompt, tools: false, stream: false })).text
       }).catch((err: unknown) => ({ status: 'fehler' as const, message: err instanceof Error ? err.message : String(err) }))
       if (r.status === 'beschaeftigt') continue
@@ -1214,17 +1237,22 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
   // Angehängte Karten sichtbar an der eigenen Nachricht (der Chat zeigt sie als Vorschaubilder).
   const attachedCards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
   const shown = attachedCards.length ? `${text}\n\nReferenz-Karten im Board: ${attachedCards.map((c) => `${c.id} (${(c.title || 'ohne Titel').replace(/[(),]/g, ' ').trim()})`).join(', ')}` : text
-  if (busy.has(team)) {
+  // PARALLEL: Läuft in diesem Chat schon eine Aufgabe, reiht sich die Nachricht dahinter ein (der Chat baut aufeinander
+  // auf). Sonst bekommt sie eine freie Spur des Teams; sind alle belegt, wartet sie in der Schlange.
+  const pick = pickLane({ team, chatId: chatIdResolved, max: maxLanes(team), all: MAX_LANES, busy: (l) => busy.has(l), chatOf: (l) => pipeline.task(l)?.chatId })
+  const sameChat = 'wait' in pick && pick.wait === 'chat'
+  const lane = pick.lane
+  if (!lane) {
     // Beschäftigt: Nachricht sichtbar in die Warteschlange, sie startet danach von selbst. Workflows starten nicht hier.
     if (preset) return
     if (origin !== 'move') say(team, 'user', '', shown, chatIdResolved)
     queue.add(team, text, options, chatIdResolved)
-    const running = pipeline.task(team)?.chatId
+    const running = sameChat ? chatIdResolved : pipeline.task(team)?.chatId
     const behind = running && running !== chatIdResolved ? chats.get(running)?.title : undefined
-    say(team, 'note', 'Master', behind ? `In der Warteschlange, startet nach „${behind}“.` : 'In der Warteschlange, startet danach.', chatIdResolved)
+    say(team, 'note', 'Master', sameChat ? 'In der Warteschlange, startet nach der laufenden Aufgabe dieses Chats.' : maxLanes(team) > 1 ? 'In der Warteschlange, startet, sobald das Team eine Aufgabe abgeschlossen hat.' : behind ? `In der Warteschlange, startet nach „${behind}“.` : 'In der Warteschlange, startet danach.', chatIdResolved)
     return
   }
-  busy.add(team)
+  busy.add(lane)
   // Eine neue Nachricht beantwortet offene Rückfragen dieses Chats.
   attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage' && (i.chatId ?? chatOf(team)) === chatIdResolved, 'ok')
   if (origin === 'du') say(team, 'user', '', shown, chatIdResolved)
@@ -1251,21 +1279,32 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'))
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
-    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */ }, chatIdResolved)
+    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */ }, chatIdResolved, lane)
   } finally {
-    release(team)
+    release(lane)
   }
 }
 
-function release(team: TeamId): void {
-  busy.delete(team)
-  emit({ team, type: 'idle' })
+function release(lane: Lane): void {
+  busy.delete(lane)
+  const team = laneTeam(lane)
+  // Die Oberfläche kennt nur Teams: „frei“ erst, wenn keine Spur des Teams mehr arbeitet.
+  if (!teamBusy(team)) emit({ team, type: 'idle' })
   // REMOTE: eingereihte Team-Aufträge (Cloud-Ergebnis übernehmen) vor der nächsten Nachricht.
-  if (runTeamJob(team)) return
-  // Nächste Nachricht aus der Warteschlange. Wartet die Aufgabe auf eine Entscheidung, geht es trotzdem weiter:
-  // die neue Nachricht ist eine neue Aufgabe, die alte bleibt im Master bedienbar.
-  const next = queue.next(team)
-  if (next) void send(team, next.text, undefined, next.options ?? {}, 'queue', next.chatId)
+  if (!teamBusy(team) && runTeamJob(team)) return
+  // Nächste Nachricht aus der Warteschlange, deren Chat gerade nicht arbeitet. Wartet die Aufgabe auf eine
+  // Entscheidung, geht es trotzdem weiter: die neue Nachricht ist eine neue Aufgabe, die alte bleibt im Master bedienbar.
+  startQueued(team)
+}
+
+/** PARALLEL: so viele eingereihte Nachrichten starten, wie Spuren frei sind (je Chat höchstens eine). */
+function startQueued(team: TeamId): void {
+  while (freeLane(team)) {
+    // Den Chat so auflösen wie send, sonst würde send die Nachricht sofort wieder einreihen (Endlosschleife).
+    const next = queue.next(team, (e) => !laneOfChat(team, chats.resolve(team, e.chatId).id))
+    if (!next) return
+    void send(team, next.text, undefined, next.options ?? {}, 'queue', next.chatId)
+  }
 }
 
 // ── REMOTE: Team-Aufträge ohne Nachricht ────────────────────────────────────
@@ -1276,7 +1315,7 @@ let remoteHub: RemoteHub | null = null
 /** Reiht einen Auftrag ein. Ist das Team frei, startet er sofort, sonst nach dem laufenden Schritt (release). */
 function enqueueTeamJob(team: TeamId, job: () => Promise<void>): void {
   teamJobs.set(team, [...(teamJobs.get(team) ?? []), job])
-  if (!busy.has(team)) runTeamJob(team)
+  if (!teamBusy(team)) runTeamJob(team)
 }
 
 /** Nächsten Team-Auftrag starten. false = keiner da. */
@@ -1377,12 +1416,12 @@ function moveChat(chatId: string, team: TeamId): string {
   if (c.team === team) return ''
   const from = c.team
   const task = pipeline.byChat(chatId)
-  const running = !!task && pipeline.task(from)?.id === task.id && busy.has(from)
+  const running = !!task && pipeline.task(laneOf(task))?.id === task.id && busy.has(laneOf(task))
   const plan = planMove(task, queue.all().filter((q) => q.chatId === chatId), running)
   for (const id of plan.unqueue) queue.take(id)
   if (plan.abort) {
     pipeline.abort(plan.abort)
-    workers.get(from)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    workers.get(task ? laneOf(task) : from)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
   }
   if (plan.discard) pipeline.discard(plan.discard, plan.started ? 'Abgebrochen, startet im anderen Team neu.' : 'Ins andere Team verschoben.')
   chats.update(chatId, { team, routed: undefined })
@@ -1751,7 +1790,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (task.status === 'verworfen') outputs.delete(task.id)
       emit({ team: task.team, chatId: task.chatId, type: 'task', task })
       // Änderungen ohne Lauf (Freigabe, Push, Warteschlange): das Fenster soll das Team nicht für beschäftigt halten.
-      if (!busy.has(task.team)) emit({ team: task.team, type: 'idle' })
+      if (!teamBusy(task.team)) emit({ team: task.team, type: 'idle' })
     },
     attention: (item) => void attention.add(item),
     saveSessionNote: (team, task, note) => {
@@ -1833,7 +1872,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     exists: existsSync,
     createChat: (title) => chats.create('coding', { title }).id,
     start: (chatId, text, preset) => send('coding', text, preset, {}, 'du', chatId),
-    busy: () => busy.has('coding')
+    busy: () => teamBusy('coding')
   })
   registerImplement(implementer, () => {})
   implementer.resume()
@@ -1890,11 +1929,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('chat:cancel', (_e, team: unknown, chatId: unknown) => {
     if (!isTeam(team)) return
     // Aus einem Chat: nur, wenn gerade dessen Aufgabe läuft.
-    if (isChatId(chatId) && pipeline.task(team)?.chatId !== chatId) return
-    workers.get(team)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    // PARALLEL: die Spur, in der die Aufgabe dieses Chats läuft; ohne Chat die erste Spur des Teams.
+    const targets = isChatId(chatId) ? [...busy].filter((l) => laneTeam(l) === team && pipeline.task(l)?.chatId === chatId) : lanesOf(team).filter((l) => busy.has(l))
+    for (const lane of targets) workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
   })
   ipcMain.handle('chats:list', () => {
-    const running = new Map<TeamId, string | undefined>([...busy].map((t) => [t, pipeline.task(t)?.chatId]))
+    const running = new Map<TeamId, (string | undefined)[]>()
+    for (const l of busy) running.set(laneTeam(l), [...(running.get(laneTeam(l)) ?? []), pipeline.task(l)?.chatId])
     const needs = new Set(attention.list().filter((i) => !i.resolved && i.chatId && i.kind !== 'fehler' && i.kind !== 'neustart').map((i) => i.chatId!))
     return chatViews(chats.all(), { running, taskOf: (id) => pipeline.byChat(id), needs, queue: queue.all() }).map((c) => {
       const n = handover?.newCount(c.id) ?? 0
@@ -1973,7 +2014,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       permissions.delete(item.id)
       if (p) {
         // Die Aufgaben-Freigabe gilt nur, solange dieselbe Aufgabe läuft.
-        if (action === 'allow-task' && p.key && p.taskId && pipeline.task(p.team)?.id === p.taskId) grants.grant(p.team, p.taskId, p.key)
+        if (action === 'allow-task' && p.key && p.taskId && pipeline.task(p.team)?.id === p.taskId) grants.grant(laneTeam(p.team), p.taskId, p.key)
         // Für dieses Projekt immer erlauben: exakter Befehlstext, in den Projekteinstellungen widerrufbar.
         if (action === 'allow-project' && p.command && p.projectId) {
           const st = loadSettings(SETTINGS_FILE)
@@ -1981,14 +2022,15 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
           if (proj) {
             proj.allowedCommands = [...new Set([...(proj.allowedCommands ?? []), p.command])].slice(-50)
             saveSettings(SETTINGS_FILE, st)
-            say(p.team, 'note', 'Master', `Für das Projekt ${proj.name} immer erlaubt: ${p.command}`)
+            say(laneTeam(p.team), 'note', 'Master', `Für das Projekt ${proj.name} immer erlaubt: ${p.command}`, pipeline.task(p.team)?.chatId)
           }
         }
         const allow = action === 'allow' || ((action === 'allow-task' || action === 'allow-project') && !!p.key)
         workers.get(p.team)?.postMessage({ type: 'permission-reply', permId: p.permId, allow } satisfies WorkerRequest)
       }
       // Gibt es keine weitere offene Freigabe des Teams, läuft die Aufgabe sichtbar weiter.
-      if (![...permissions.values()].some((x) => x.team === item.team) && ![...approvals.values()].some((x) => x.team === item.team) && !canvasHub.hasPending(item.team)) pipeline.unpause(item.team)
+      const plane: Lane = p?.team ?? answer?.team ?? item.team
+      if (![...permissions.values()].some((x) => x.team === plane) && ![...approvals.values()].some((x) => x.team === plane) && !canvasHub.hasPending(plane)) pipeline.unpause(plane)
       return
     }
     if (!item.taskId) return
@@ -2019,15 +2061,22 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     }
     if (item.kind === 'eskalation' || item.kind === 'budget' || item.kind === 'fehler') {
       if (action === 'discard') return void pipeline.resolve(item.taskId, action)
-      if (busy.has(item.team)) {
-        // Das Team arbeitet an etwas anderem: der Eintrag bleibt offen.
+      // PARALLEL: die Aufgabe läuft in ihrer Spur weiter; ist die belegt, in einer freien Spur des Teams.
+      const t0 = pipeline.byId(item.taskId)
+      const own = t0 ? laneOf(t0) : item.team
+      // Ein Chat, eine laufende Aufgabe: arbeitet sein Chat schon an etwas Neuem, bleibt der Eintrag offen.
+      const chatRuns = item.chatId ? laneOfChat(item.team, item.chatId) : undefined
+      const lane = chatRuns ? undefined : !busy.has(own) ? own : freeLane(item.team)
+      if (!lane) {
+        // Alle Spuren arbeiten: der Eintrag bleibt offen.
         const { id: _id, at: _at, resolved: _r, ...rest } = item
         attention.add(rest)
-        say(item.team, 'note', 'Master', 'Das Team arbeitet gerade an einer anderen Aufgabe. Der Eintrag bleibt im Master offen.', item.chatId)
+        say(item.team, 'note', 'Master', chatRuns ? 'In diesem Chat läuft gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.' : 'Das Team arbeitet gerade an mehreren Aufgaben. Der Eintrag bleibt im Master offen.', item.chatId)
         return
       }
-      busy.add(item.team)
-      void pipeline.resolve(item.taskId, action).finally(() => release(item.team))
+      if (lane !== own) pipeline.setLane(item.taskId, lane)
+      busy.add(lane)
+      void pipeline.resolve(item.taskId, action).finally(() => release(lane))
     }
   })
   ipcMain.handle('board:cards', (_e, q: unknown, cat: unknown) => board.cards(typeof q === 'string' ? q : '', typeof cat === 'string' ? cat : ''))
@@ -2290,7 +2339,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('workflows:run', (_e, id: unknown, team: unknown, input: unknown) => {
     if (typeof id !== 'string' || !isTeam(team)) return 'Workflow nicht gefunden.'
-    if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
+    if (!freeLane(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an anderen Aufgaben.`
+    if (laneOfChat(team, chats.resolve(team).id)) return 'Im zuletzt benutzten Chat des Teams läuft gerade eine Aufgabe. Starte den Workflow aus einem neuen Chat.'
     const values = typeof input === 'string' ? input : isObject(input) ? Object.fromEntries(Object.entries(input).filter((e): e is [string, string] => typeof e[1] === 'string').map(([k, v]) => [k.slice(0, 40), v.slice(0, 4000)])) : ''
     const p = library.planFor(id, values)
     if (!p) return 'Workflow nicht gefunden.'
@@ -2376,7 +2426,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!b || !isTeam(team)) return 'Board nicht gefunden.'
     const c = connectorsFor(loadSettings(SETTINGS_FILE), team, env())
     if (!c.labels.includes('Bild- und Videogenerierung')) return `Für das ${teamDef(team).name}-Team ist keine Bild- und Videogenerierung verbunden. Richte sie unter Verbindungen ein.`
-    if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
+    if (!freeLane(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an anderen Aufgaben.`
+    if (laneOfChat(team, chats.resolve(team).id)) return 'Im zuletzt benutzten Chat des Teams läuft gerade eine Aufgabe. Starte das Board aus einem neuen Chat.'
     const brief = motionBrief(b, (cid) => board.card(cid)?.title ?? null, (bid) => board.block(bid))
     if ('error' in brief) return brief.error
     void send(team, brief.text)
@@ -2643,7 +2694,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (provider === 'chatgpt-browser' || provider === 'gemini-browser') {
       const blocker = browserImageBlocker(st, provider === 'chatgpt-browser' ? 'chatgpt' : 'gemini')
       if (blocker) return blocker
-      if (busy.has('design')) return 'Das Design-Team arbeitet gerade an einer anderen Aufgabe. Versuch es gleich noch einmal.'
+      if (!freeLane('design')) return 'Das Design-Team arbeitet gerade an anderen Aufgaben. Versuch es gleich noch einmal.'
       const refCards = Array.isArray(r.refCards) ? r.refCards.filter((x): x is string => typeof x === 'string' && !!board.card(x)).slice(0, 4) : []
       const count = typeof r.count === 'number' ? Math.min(4, Math.max(1, Math.round(r.count))) : 1
       void send('design', browserImageTask(provider, { prompt: r.prompt.trim().slice(0, 4000), ratio: typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1', count, refCards, category: CATEGORIES.find((c) => c === r.category) ?? 'Content', blocks: blockIds }))
@@ -2801,7 +2852,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const p = projectOf(task)
     if (!task?.workspace?.worktree || !p || !task.workspace.path) return 'Zu dieser Aufgabe gehört keine Arbeitskopie.'
     if (task.status === 'cloud') return 'Die Aufgabe läuft in der Cloud. Erst abbrechen.'
-    if (isTeam(team) && busy.has(team) && pipeline.task(team)?.id === task.id) return 'Das Team arbeitet noch in der Arbeitskopie.'
+    if (busy.has(laneOf(task)) && pipeline.task(laneOf(task))?.id === task.id) return 'Das Team arbeitet noch in der Arbeitskopie.'
     try {
       await projects.removeWorktree(p.path, task.workspace.path, p.defaultBranch, confirmed === true)
       pipeline.ship(task.id, { removed: true })
@@ -2820,7 +2871,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!isTeam(team)) return 'Unbekanntes Team.'
     const p = activeProject(team)
     if (!p) return 'Für dieses Team ist kein Projekt verbunden.'
-    if (busy.has(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
+    if (!freeLane(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
     const fehler = typeof r?.fehler === 'string' ? r.fehler.trim().slice(0, 12000) : ''
     if (!fehler) return 'Beschreib den Fehler oder füg die Fehlermeldung ein.'
     const plan = debugPlan(p.name, fehler, typeof r?.schritte === 'string' ? r.schritte.trim().slice(0, 4000) : '', typeof r?.erwartet === 'string' ? r.erwartet.trim().slice(0, 2000) : '')
@@ -2896,10 +2947,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   buildMenu()
   createWindow()
   // Nachrichten, die vor dem Neustart in der Warteschlange standen, starten jetzt.
-  for (const t of queue.teams()) {
-    const n = !busy.has(t) ? queue.next(t) : null
-    if (n) void send(t, n.text, undefined, n.options ?? {}, 'queue', n.chatId)
-  }
+  for (const t of queue.teams()) startQueued(t)
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

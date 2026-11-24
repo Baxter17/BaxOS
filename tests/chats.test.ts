@@ -171,7 +171,7 @@ describe('Zustand je Chat', () => {
   it('arbeitet nur der Chat, dessen Aufgabe gerade läuft', () => {
     const a = info({ id: 'a' })
     const b = info({ id: 'b' })
-    const d = lamp({ running: new Map([['content', 'a']]), taskOf: (id) => (id === 'a' ? task({ chatId: 'a', status: 'ausfuehrung' }) : null), queue: [{ id: 'q', team: 'content', chatId: 'b', text: 'zweites', at: '' }] })
+    const d = lamp({ running: new Map([['content', ['a']]]), taskOf: (id) => (id === 'a' ? task({ chatId: 'a', status: 'ausfuehrung' }) : null), queue: [{ id: 'q', team: 'content', chatId: 'b', text: 'zweites', at: '' }] })
     expect(chatLamp(a, d)).toBe('arbeitet')
     expect(chatLamp(b, d)).toBe('eingereiht')
     const views = chatViews([a, b], d)
@@ -180,7 +180,7 @@ describe('Zustand je Chat', () => {
   })
   it('wartet auf dich vor allem anderen, neu nach Eingereiht', () => {
     expect(chatLamp(info({}), lamp({ taskOf: () => task({ status: 'eskaliert' }) }))).toBe('wartet')
-    expect(chatLamp(info({}), lamp({ taskOf: () => task({ status: 'ausfuehrung', paused: { reason: 'Freigabe', since: '' } }), running: new Map([['content', 'c1']]) }))).toBe('wartet')
+    expect(chatLamp(info({}), lamp({ taskOf: () => task({ status: 'ausfuehrung', paused: { reason: 'Freigabe', since: '' } }), running: new Map([['content', ['c1']]]) }))).toBe('wartet')
     expect(chatLamp(info({}), lamp({ needs: new Set(['c1']) }))).toBe('wartet')
     expect(chatLamp(info({ unread: true }), lamp())).toBe('neu')
     expect(chatLamp(info({}), lamp())).toBe('ruhig')

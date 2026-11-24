@@ -1,4 +1,5 @@
-import type { AgentRole, AttentionItem, ChatMessage, Critique, Plan, Role, Task, TaskAgent, TaskOutput, TaskStep, TeamId, Verdict } from '../shared/types'
+import type { AgentRole, AttentionItem, ChatMessage, Critique, Lane, Plan, Role, Task, TaskAgent, TaskOutput, TaskStep, TeamId, Verdict } from '../shared/types'
+import { laneOf } from '../shared/types'
 import type { RemoteTaskState } from '../shared/remoteTypes'
 import { BAXOS_DONE_NOTE } from './baxosTeam'
 import { UI_CRITERION, uiPlanField } from './draftGate'
@@ -59,7 +60,7 @@ export interface TaskOutcome {
 }
 
 export interface PipelineDeps {
-  run(team: TeamId, req: StepRequest): Promise<StepResult>
+  run(team: Lane, req: StepRequest): Promise<StepResult>
   models(): { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string; critic?: string }
   orchestratorSystem(team: TeamId): string
   executorSystem(team: TeamId): string
@@ -210,7 +211,8 @@ export function namedSkills(texts: string[], skills: { slug: string; name: strin
  */
 export class Pipeline {
   private tasks = new Map<string, Task>()
-  private current = new Map<TeamId, string>()
+  /** PARALLEL: laufende Aufgabe je Spur (Team oder Team~n). */
+  private current = new Map<string, string>()
   private lastContext = new Map<string, string>()
   private defects = new Map<string, string[]>()
   private stage = new Map<string, TaskStep>()
@@ -228,7 +230,7 @@ export class Pipeline {
 
   constructor(private readonly d: PipelineDeps) {}
 
-  task(team: TeamId): Task | null {
+  task(team: Lane): Task | null {
     const id = this.current.get(team)
     return (id && this.tasks.get(id)) || null
   }
@@ -241,7 +243,7 @@ export class Pipeline {
   restore(list: Task[]): void {
     for (const t of [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
       this.tasks.set(t.id, { ...t })
-      this.current.set(t.team, t.id)
+      this.current.set(laneOf(t), t.id)
       // Aufgaben, die vor dem Neustart schon beendet waren, haben ihren Ausgang schon gemeldet.
       if (t.status === 'verworfen' || t.status === 'freigegeben' || t.interrupted) this.outcomes.add(t.id)
     }
@@ -287,7 +289,7 @@ export class Pipeline {
     const role = this.begin(task, req)
     let r: StepResult
     try {
-      r = await this.d.run(task.team, req)
+      r = await this.d.run(laneOf(task), req)
     } catch (err) {
       if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'fehler' }), req.model) })
       throw err
@@ -365,13 +367,13 @@ export class Pipeline {
    * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean } = {}, chatId?: string): Promise<void> {
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean } = {}, chatId?: string, lane: Lane = team): Promise<void> {
     // REMOTE: „Cloud“ im Eingabefeld. Nur mit eingerichtetem Server, sonst läuft die Aufgabe lokal (Hinweis unten).
     const cloud = !!choice.cloud && !!this.d.remoteReady?.()
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}) }
-    const previous = this.task(team)
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}) }
+    const previous = this.task(lane)
     this.tasks.set(task.id, task)
-    this.current.set(team, task.id)
+    this.current.set(lane, task.id)
     if (previous?.queued?.length) task.queued = previous.queued
     const missing = this.d.missing?.(team, text) ?? []
     if (missing.length) task.missing = missing
@@ -583,7 +585,7 @@ export class Pipeline {
   async resumeRemote(taskId: string, exec: StepResult): Promise<void> {
     const task = this.tasks.get(taskId)
     if (!task || task.status !== 'cloud' || !task.plan) return
-    this.current.set(task.team, task.id)
+    this.current.set(laneOf(task), task.id)
     try {
       this.book(task, { role: 'executor', model: task.model ?? '' }, exec)
       this.update(task, { remote: { ...task.remote, state: 'fertig', lines: undefined, error: undefined, costUsd: (task.remote?.costUsd ?? 0) + (exec.costUsd ?? 0) } })
@@ -804,7 +806,18 @@ export class Pipeline {
   }
 
   /** Die Aufgabe wartet auf eine Antwort von Thomas (Freigabe im Master): sichtbar pausiert. */
-  pause(team: TeamId, reason: string): void {
+  /** PARALLEL: Aufgabe in eine andere (freie) Spur umsetzen, bevor sie weiterläuft. */
+  setLane(taskId: string, lane: Lane): void {
+    const task = this.tasks.get(taskId)
+    if (!task) return
+    const old = laneOf(task)
+    if (this.current.get(old) === taskId) this.current.delete(old)
+    // Neue Spur = neuer Arbeitsordner: die alte Sitzung wäre dort nicht auffindbar, also ohne Fortsetzen weiter.
+    this.update(task, { lane: lane === task.team ? undefined : lane, sessionId: undefined })
+    this.current.set(lane, taskId)
+  }
+
+  pause(team: Lane, reason: string): void {
     const task = this.task(team)
     if (!task || task.paused || !['planung', 'ausfuehrung', 'pruefung', 'nachbessern'].includes(task.status)) return
     this.beforePause.set(task.id, task.status)
@@ -812,7 +825,7 @@ export class Pipeline {
   }
 
   /** Antwort ist da, die Aufgabe läuft weiter. */
-  unpause(team: TeamId): void {
+  unpause(team: Lane): void {
     const task = this.task(team)
     if (!task?.paused) return
     const status = this.beforePause.get(task.id) ?? 'ausfuehrung'
@@ -821,7 +834,7 @@ export class Pipeline {
   }
 
   /** Warteschlange des Teams am aktuellen Eintrag zeigen. */
-  setQueued(team: TeamId, queued: Task['queued']): void {
+  setQueued(team: Lane, queued: Task['queued']): void {
     const task = this.task(team)
     const next = queued?.length ? queued : undefined
     if (!task || JSON.stringify(task.queued ?? null) === JSON.stringify(next ?? null)) return
@@ -872,7 +885,7 @@ export class Pipeline {
     const retry = task.status === 'fehler' && action === 'retry' && !task.interrupted
     const decide = (task.status === 'eskaliert' || task.status === 'wartet') && !!task.plan && !task.plan.rueckfrage && ['approve', 'continue', 'retry-strong'].includes(action)
     // Was weiterläuft, ist wieder die aktuelle Aufgabe des Teams (Arbeitsordner, Freigaben).
-    if (retry || decide) this.current.set(task.team, task.id)
+    if (retry || decide) this.current.set(laneOf(task), task.id)
     if (action === 'discard' && task.status !== 'verworfen' && !['planung', 'ausfuehrung', 'pruefung', 'nachbessern'].includes(task.status)) return this.discard(taskId)
     try {
       if (retry) {

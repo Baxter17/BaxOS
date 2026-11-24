@@ -146,8 +146,8 @@ export class TaskQueue {
   }
 
   /** Nächste Nachricht eines Teams, aus der Schlange genommen. */
-  next(team: TeamId): QueueEntry | null {
-    const i = this.items.findIndex((x) => x.team === team)
+  next(team: TeamId, ok: (e: QueueEntry) => boolean = () => true): QueueEntry | null {
+    const i = this.items.findIndex((x) => x.team === team && ok(x))
     if (i < 0) return null
     const [e] = this.items.splice(i, 1)
     this.onChange(this.all())

@@ -1,5 +1,6 @@
 import type { IpcMain } from 'electron'
-import type { AttentionItem, Card, Task, TeamId } from '../shared/types'
+import type { AttentionItem, Card, Lane, Task, TeamId } from '../shared/types'
+import { laneTeam } from '../shared/types'
 import { TEAMS } from '../shared/types'
 import type { AssetSource, CanvasElement, DraftAnswerInput, ElementPatch } from '../shared/canvasTypes'
 import { STATE_LABEL } from '../shared/canvasTypes'
@@ -18,11 +19,11 @@ export interface HubDeps {
   board: Board
   attention: { add(item: Omit<AttentionItem, 'id' | 'at'>): AttentionItem; resolve(id: string, action: string): AttentionItem | null; close(id: string, reason: string): void; list(): AttentionItem[] }
   /** Aktuelle Aufgabe eines Teams. */
-  task(team: TeamId): Task | null
+  task(team: Lane): Task | null
   taskById(id: string): Task | null
-  pause(team: TeamId, reason: string): void
+  pause(team: Lane, reason: string): void
   /** Lässt die Aufgabe weiterlaufen, wenn keine andere Freigabe des Teams mehr offen ist. */
-  unpauseIfIdle(team: TeamId): void
+  unpauseIfIdle(team: Lane): void
   say(team: TeamId, role: 'note' | 'error', who: string, text: string, chatId?: string): void
   /** Nachricht ans Fenster. */
   emit(channel: string, ...args: unknown[]): void
@@ -63,13 +64,14 @@ export function createCanvasHub(d: HubDeps) {
   const systems = new DesignSystems(d.root)
   const gate = DraftGate.at(d.root)
   /** Offene Freigaben „Entwurf ansehen“: Master-Eintrag → Antwort an den Agenten. */
-  const drafts = new Map<string, { team: TeamId; taskId?: string; elements: string[]; reply: (text: string) => void }>()
+  const drafts = new Map<string, { team: TeamId; lane: Lane; taskId?: string; elements: string[]; reply: (text: string) => void }>()
   const changed = (): void => d.emit('canvas:changed')
   /** Elemente, die eine Aufgabe nach der Freigabe gelesen hat: die setzt sie um. */
   const readAfterApproval = new Map<string, Set<string>>()
 
-  const ctxOf = (team: TeamId, p: Record<string, unknown>): WriteCtx => {
-    const t = d.task(team)
+  const ctxOf = (lane: Lane, p: Record<string, unknown>): WriteCtx => {
+    const team = laneTeam(lane)
+    const t = d.task(lane)
     const sources = Array.isArray(p.quellen)
       ? p.quellen.filter((q): q is Record<string, unknown> => !!q && typeof q === 'object').map((q) => ({ ref: str(q.datei, 80).replace(/^bax-asset:\/\/a\//, '').toLowerCase(), cardId: str(q.karte, 80) || undefined, blockId: str(q.baustein, 80) || undefined }))
       : undefined
@@ -82,8 +84,8 @@ export function createCanvasHub(d: HubDeps) {
     }
   }
 
-  const noteUsed = (team: TeamId, used: { id: string; name: string }[]): void => {
-    const t = d.task(team)
+  const noteUsed = (lane: Lane, used: { id: string; name: string }[]): void => {
+    const t = d.task(lane)
     if (!t || !used.length) return
     const list = [...(t.canvasUsed ?? [])]
     for (const u of used) if (!list.some((x) => x.id === u.id)) list.push(u)
@@ -94,9 +96,11 @@ export function createCanvasHub(d: HubDeps) {
   const systemFor = (team: TeamId) => systems.forProject(d.projectFor(team)?.id)
 
   /** Werkzeuge der Agents. Gibt immer einen kurzen Text zurück. */
-  function rpc(team: TeamId, method: string, p: Record<string, unknown>): string {
+  function rpc(lane: Lane, method: string, p: Record<string, unknown>): string {
+    // PARALLEL: lane = Spur des Laufs, team = Team dahinter.
+    const team = laneTeam(lane)
     if (method === 'canvas_gate') {
-      const t = d.task(team)
+      const t = d.task(lane)
       if (!gate.locked(t)) return 'frei'
       // „Umsetzen lassen“ mit schon freigegebenen Elementen: der Entwurf ist freigegeben.
       const refs = t ? approvedRefs(t) : []
@@ -107,7 +111,7 @@ export function createCanvasHub(d: HubDeps) {
       return 'gesperrt'
     }
     if (method === 'canvas_blocked') {
-      const t = d.task(team)
+      const t = d.task(lane)
       const files = Array.isArray(p.files) ? p.files.filter((x): x is string => typeof x === 'string').slice(0, 6) : []
       if (t && gate.firstBlock(t.id, team)) {
         d.say(team, 'note', 'Master', `Schreibzugriff abgewiesen: ${files.join(', ') || 'Oberflächen-Datei'}. Erst Entwurf, dann Code: das Team legt zuerst einen Entwurf auf dem Canvas an.`, t.chatId)
@@ -135,9 +139,9 @@ export function createCanvasHub(d: HubDeps) {
       }
       return systemDetail(s, canvas.list(), systems.staleness(s))
     }
-    const r = canvas.tool(method, p, team, ctxOf(team, p))
-    if (r.used) noteUsed(team, r.used)
-    const t = d.task(team)
+    const r = canvas.tool(method, p, team, ctxOf(lane, p))
+    if (r.used) noteUsed(lane, r.used)
+    const t = d.task(lane)
     if (t && method === 'canvas_get' && r.used?.length && (gate.get(t.id)?.approvedAt || approvedRefs(t).length)) {
       const set = readAfterApproval.get(t.id) ?? new Set<string>()
       for (const u of r.used) set.add(u.id)
@@ -160,11 +164,12 @@ export function createCanvasHub(d: HubDeps) {
   }
 
   /** ask_approval mit Verweis auf Canvas-Elemente ist eine Freigabe „Entwurf ansehen“. */
-  function askDraft(team: TeamId, p: Record<string, unknown>, reply: (text: string) => void): boolean {
+  function askDraft(lane: Lane, p: Record<string, unknown>, reply: (text: string) => void): boolean {
+    const team = laneTeam(lane)
     const text = `${str(p.aktion, 200)}\n${str(p.inhalt, 8000)}`
     const els = elementsIn(text)
     if (!els.length) return false
-    const t = d.task(team)
+    const t = d.task(lane)
     const list = els.map((e) => `• ${e.name} (${STATE_LABEL[e.state]}, ${e.w} × ${e.h})`).join('\n')
     const item = d.attention.add({
       team,
@@ -180,8 +185,8 @@ export function createCanvasHub(d: HubDeps) {
         { id: 'draft-mine', label: 'Meine Änderungen übernehmen' }
       ]
     })
-    drafts.set(item.id, { team, taskId: t?.id, elements: els.map((e) => e.id), reply })
-    d.pause(team, 'Wartet auf deine Freigabe des Entwurfs.')
+    drafts.set(item.id, { team, lane, taskId: t?.id, elements: els.map((e) => e.id), reply })
+    d.pause(lane, 'Wartet auf deine Freigabe des Entwurfs.')
     return true
   }
 
@@ -217,7 +222,7 @@ export function createCanvasHub(d: HubDeps) {
       pending.reply(`Nicht freigegeben. Thomas hat den Entwurf (${ids}) selbst von Hand geändert. Lies die Elemente mit canvas_get, übernimm seine Änderungen vollständig (auch in Varianten) und frag dann erneut mit ask_approval.`)
       d.say(pending.team, 'note', 'Master', 'Entwurf: deine Handänderungen werden übernommen.', chatId)
     }
-    d.unpauseIfIdle(pending.team)
+    d.unpauseIfIdle(pending.lane)
     changed()
     return ''
   }
@@ -232,17 +237,17 @@ export function createCanvasHub(d: HubDeps) {
   }
 
   /** Lauf zu Ende: offene Entwurfs-Fragen des Teams verfallen. */
-  function closeStale(team: TeamId): void {
+  function closeStale(lane: Lane): void {
     for (const [id, x] of drafts) {
-      if (x.team !== team) continue
+      if (x.lane !== lane) continue
       drafts.delete(id)
       x.reply('Abgelaufen.')
       d.attention.close(id, 'abgelaufen')
     }
   }
 
-  function hasPending(team: TeamId): boolean {
-    return [...drafts.values()].some((x) => x.team === team)
+  function hasPending(lane: Lane): boolean {
+    return [...drafts.values()].some((x) => x.lane === lane)
   }
 
   /** Aufgabe geändert: nach der Freigabe gelten umgesetzte Elemente als „umgesetzt“. */

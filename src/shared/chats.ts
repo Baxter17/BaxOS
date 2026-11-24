@@ -61,8 +61,8 @@ export function executionStarted(task: Task | null): boolean {
 }
 
 export interface LampInput {
-  /** Teams, die gerade arbeiten, mit dem Chat ihrer laufenden Aufgabe. */
-  running: Map<TeamId, string | undefined>
+  /** Teams, die gerade arbeiten, mit den Chats ihrer laufenden Aufgaben (PARALLEL: mehrere je Team). */
+  running: Map<TeamId, (string | undefined)[]>
   /** Jüngste Aufgabe je Chat. */
   taskOf: (chatId: string) => Task | null
   /** Chats mit offenem Master-Eintrag, der dich braucht. */
@@ -76,7 +76,7 @@ export function chatLamp(chat: ChatInfo, d: LampInput): ChatLamp {
   const task = d.taskOf(chat.id)
   if (!chat.team) return chat.routing ? 'arbeitet' : chat.pending ? 'wartet' : 'ruhig'
   if (task?.paused || d.needs.has(chat.id) || (task && (task.status === 'wartet' || task.status === 'eskaliert'))) return 'wartet'
-  if (chat.team && d.running.has(chat.team) && d.running.get(chat.team) === chat.id && task && RUNNING.has(task.status)) return 'arbeitet'
+  if (chat.team && d.running.get(chat.team)?.includes(chat.id) && task && RUNNING.has(task.status)) return 'arbeitet'
   if (d.queue.some((q) => q.chatId === chat.id)) return 'eingereiht'
   if (chat.unread) return 'neu'
   return 'ruhig'
@@ -88,8 +88,8 @@ export function chatViews(list: ChatInfo[], d: LampInput): ChatView[] {
   return list.map((c) => {
     const queued = d.queue.filter((q) => q.chatId === c.id).map(({ id, text, at }) => ({ id, text, at }))
     // Läuft gerade die eigene Aufgabe, wartet die Nachricht nur hinter ihr: dann kein Titel.
-    const run = c.team && d.running.has(c.team) ? d.running.get(c.team) : undefined
-    const behind = queued.length && run && run !== c.id ? title(run) : undefined
+    const runs = (c.team && d.running.get(c.team)) || []
+    const behind = queued.length && runs.length && !runs.includes(c.id) ? title(runs.find(Boolean)) : undefined
     return { ...c, state: chatLamp(c, d), queued, ...(behind ? { behind } : {}), started: executionStarted(d.taskOf(c.id)) }
   })
 }

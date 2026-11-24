@@ -11,6 +11,13 @@ import type { CanvasApi } from './canvasTypes'
 import type { RemoteApi, RemoteTaskState } from './remoteTypes'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
+/**
+ * PARALLEL: Spur eines Teams. Ein Team kann mehrere Aufgaben gleichzeitig bearbeiten, jede in einer eigenen
+ * Spur mit eigenem Agent-Prozess: die erste heißt wie das Team („design“), weitere „design~2“, „design~3“ …
+ */
+export type Lane = TeamId | `${TeamId}~${number}`
+export const laneTeam = (l: string): TeamId => l.split('~')[0] as TeamId
+export const laneOf = (t: { team: TeamId; lane?: string }): Lane => (t.lane as Lane | undefined) ?? t.team
 
 export interface TeamDef {
   id: TeamId
@@ -86,6 +93,8 @@ export interface Verdict {
 export interface Task {
   id: string
   team: TeamId
+  /** PARALLEL: Spur, in der die Aufgabe läuft (fehlt = erste Spur des Teams). */
+  lane?: string
   text: string
   status: TaskStatus
   plan?: Plan
