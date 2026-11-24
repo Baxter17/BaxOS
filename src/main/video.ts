@@ -231,6 +231,8 @@ export interface RenderPlan {
   szenen: Drehbuch['szenen']
   zeit: Zeitplan
   assets: (SceneAsset | null)[]
+  /** Stil aus dem Video-Editor (Ringe, Leuchten, Körnung, Motion, Darstellung). */
+  stil?: Drehbuch['stil']
 }
 
 export interface PrepareDeps {
@@ -336,7 +338,7 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
     else assets.push({ src: d.toUrl(f) })
   }
   const { w, h } = stageSize(db.format)
-  const plan: RenderPlan = { w, h, dauer: zeit.dauer, szenen: db.szenen, zeit, assets }
+  const plan: RenderPlan = { w, h, dauer: zeit.dauer, szenen: db.szenen, zeit, assets, ...(db.stil ? { stil: db.stil } : {}) }
   writeFileSync(join(d.dir, 'plan.json'), JSON.stringify(plan, null, 2))
   return { plan, audio, warnings, credits }
 }

@@ -64,6 +64,24 @@ export interface UiApi {
   figmaSet(): Promise<boolean>
   videoStatus(): Promise<VideoStatus>
   videoSet(patch: { voice?: string; ffmpeg?: string }): Promise<VideoStatus | string>
+  /** VIDEO-EDITOR */
+  videoSkripte(): Promise<VideoSkript[]>
+  videoSkriptSave(input: { id?: string; titel: string; text: string; notiz?: string }): Promise<VideoSkript | string>
+  videoSkriptRemove(id: string): Promise<boolean>
+  onVideoSkripteChanged(cb: () => void): () => void
+  videoCanvasElements(): Promise<EditorCanvasElement[]>
+  /** Vorschaubild eines Canvas-Elements als data-URL (JPEG), null bei Fehler. */
+  videoCanvasThumb(id: string): Promise<string | null>
+  /** Canvas-Element (oder Ausschnitt in Element-Pixeln) als Bild-Karte. Gleiche Fassung = gleiche Karte. */
+  videoScreen(input: { element: string; ausschnitt?: { x: number; y: number; w: number; h: number } }): Promise<{ id: string; asset: string; name: string } | string>
+  /** Rendert ein Drehbuch aus dem Editor. Antwort: Ergebnis-Satz („Video im Board abgelegt. Karte: <id> …“ oder Fehler). */
+  videoRender(drehbuch: import('./video').Drehbuch): Promise<string>
+  onVideoProgress(cb: (text: string) => void): () => void
+  /** Musik bei Openverse suchen (frei, gewerblich nutzbar). Fehlersatz oder Treffer. */
+  videoMusikSuchen(q: string): Promise<{ id: string; title: string; creator: string; dauer?: number; license: string }[] | string>
+  videoVorlagen(): Promise<VideoVorlage[]>
+  videoVorlageSave(v: VideoVorlage): Promise<VideoVorlage[]>
+  videoVorlageRemove(name: string): Promise<VideoVorlage[]>
   setAutoApprove(on: boolean): Promise<boolean>
   userName(): Promise<string>
   /** Speichert den Namen (leer löscht ihn) und gibt den bereinigten Namen zurück. */
@@ -80,6 +98,33 @@ export interface RoleModels {
 }
 
 /** VIDEO: Zustand des Renders (videoTool.ts). */
+/** VIDEO-EDITOR: ein Skript im Reiter „Skripte“ (eine Zeile pro Szene). */
+export interface VideoSkript {
+  id: string
+  titel: string
+  text: string
+  /** 'du' oder die Team-ID, die es abgelegt hat. */
+  von: string
+  notiz?: string
+  erstellt: number
+  geaendert: number
+}
+
+/** Gespeicherte Stil-Vorlage des Editors. */
+export interface VideoVorlage {
+  name: string
+  stil: import('./videoEditor').EditorStil
+}
+
+/** Canvas-Element für die Screen-Auswahl im Editor. */
+export interface EditorCanvasElement {
+  id: string
+  name: string
+  seite: string
+  w: number
+  h: number
+}
+
 export interface VideoStatus {
   ffmpeg: string | null
   key: boolean

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Bell, CalendarDays, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, MessagesSquare, Mic, Network, PanelLeft, Play, Plus, Search, Send, Settings, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
+import { ArrowLeft, Bell, CalendarDays, Clapperboard, CornerDownLeft, FileText, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, MessagesSquare, Mic, Network, PanelLeft, Play, Plus, Search, Send, Settings, Workflow as WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type ChatView, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { LAMP_LABEL } from '../../shared/chats'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, IconButton, teamColor, teamName, type Area } from './ui'
@@ -31,7 +31,7 @@ interface Item {
 
 type Mode = { kind: 'root' } | { kind: 'task'; team: TeamId } | { kind: 'flow'; flow: Workflow }
 
-const AREA_ICON: Record<Area, LucideIcon> = { overview: Gauge, master: Bell, claude: MessageSquare, termine: CalendarDays, board: LayoutGrid, images: ImageIcon, motion: WorkflowIcon, memory: Network, skills: GraduationCap, connections: Settings }
+const AREA_ICON: Record<Area, LucideIcon> = { overview: Gauge, master: Bell, claude: MessageSquare, termine: CalendarDays, board: LayoutGrid, images: ImageIcon, video: Clapperboard, motion: WorkflowIcon, memory: Network, skills: GraduationCap, connections: Settings }
 const norm = (s: string): string => s.toLocaleLowerCase('de-DE').normalize('NFD').replace(/[̀-ͯ]/g, '')
 
 /** Chats zur Suche: ohne Suchtext die fünf jüngsten, sonst alle mit passendem Titel oder Team (Archiv zuletzt). */

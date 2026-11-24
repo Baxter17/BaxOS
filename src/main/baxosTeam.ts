@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { slugify, type Project } from '../shared/types'
 
@@ -74,10 +74,10 @@ export interface SeedSkill {
 }
 
 /** Liest die mitgelieferten Skills aus resources/baxos-team (Markdown mit name und description im Kopf). */
-export function readSeedSkills(dir: string): SeedSkill[] {
+export function readSeedSkills(dir: string, only?: string): SeedSkill[] {
   if (!existsSync(dir)) return []
   const out: SeedSkill[] = []
-  for (const f of readdirSync(dir).filter((x) => x.endsWith('.md')).sort()) {
+  for (const f of readdirSync(dir).filter((x) => (only ? x === only : x.endsWith('.md'))).sort()) {
     const text = readFileSync(join(dir, f), 'utf8')
     const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text)
     const meta: Record<string, string> = {}
@@ -102,6 +102,33 @@ export function seedBaxosSkills(dir: string, has: (slug: string) => boolean, cre
     if (has(s.slug)) continue
     create(s)
     added.push(s.name)
+  }
+  return added
+}
+
+/**
+ * Mitgelieferte Skills als Ordner (je Ordner eine SKILL.md plus Daten wie hooks.json). Legt fehlende Skills an
+ * und kopiert die Daten dazu. Vorhandene Skills bleiben unberührt; fehlende Datendateien werden ergänzt.
+ */
+export function seedSkillFolders(dir: string, d: { has: (slug: string) => boolean; create: (s: SeedSkill) => void; folder: (slug: string) => string }): string[] {
+  if (!existsSync(dir)) return []
+  const added: string[] = []
+  for (const name of readdirSync(dir).sort()) {
+    const sub = join(dir, name)
+    if (!existsSync(join(sub, 'SKILL.md'))) continue
+    const s = readSeedSkills(sub, 'SKILL.md')[0]
+    if (!s) continue
+    if (!d.has(s.slug)) {
+      d.create(s)
+      if (!d.has(s.slug)) continue
+      added.push(s.name)
+    }
+    const target = d.folder(s.slug)
+    for (const f of readdirSync(sub)) {
+      if (f === 'SKILL.md' || !statSync(join(sub, f)).isFile()) continue
+      const to = join(target, f)
+      if (!existsSync(to)) copyFileSync(join(sub, f), to)
+    }
   }
   return added
 }

@@ -11,7 +11,9 @@
   const CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="#30D158" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 
   // Wortaufbau: jedes Wort kommt grau und leicht versetzt, wird dann weiß. Gibt das Ende des Aufbaus zurück.
+  let STEP = 1;
   const build = (root, l, start = 0.05, step = 0.13) => {
+    step *= STEP;
     const ws = $$('.w', root);
     ws.forEach((w, i) => {
       const a = start + i * step;
@@ -40,6 +42,13 @@
 
   window.__init = async () => {
     const P = window.PLAN;
+    // Stil aus dem Video-Editor. Ohne Angabe alles wie bisher.
+    const ST = P.stil || {};
+    if (ST.ringe === false) document.body.classList.add('no-rings');
+    if (ST.leuchten === false) document.body.classList.add('no-glow');
+    if (ST.koernung === false) document.body.classList.add('no-grain');
+    if (ST.motion === 'dynamisch') { K.tempo(0.7); STEP = 0.75; }
+    const FLAT = ST.darstellung === 'flach', FULL = ST.darstellung === 'vollbild';
     // Seitenverhältnis jeder Karte vorab, damit der Rahmen passt.
     await Promise.all(P.assets.map(async (a) => {
       if (!a) return;
@@ -134,8 +143,9 @@
           const k = eOut(prog(l, 0.0, 0.5));
           const p = eInOut(clamp(l / d));
           // 3D: kippt beim Reinkommen, dreht langsam weiter, schwebt leicht.
-          const ry = phone ? lerp(-34, 0, k) + lerp(0, cam === 'schwenk' ? 16 : 9, p) * (cam === 'ruhig' ? 0.3 : 1) : lerp(-14, 0, k) + lerp(0, 5, p);
-          const rx = phone ? lerp(16, 6, k) - lerp(0, 4, p) : lerp(10, 3, k);
+          const flat = FLAT || FULL ? 0 : 1;
+          const ry = flat * (phone ? lerp(-34, 0, k) + lerp(0, cam === 'schwenk' ? 16 : 9, p) * (cam === 'ruhig' ? 0.3 : 1) : lerp(-14, 0, k) + lerp(0, 5, p));
+          const rx = flat * (phone ? lerp(16, 6, k) - lerp(0, 4, p) : lerp(10, 3, k));
           const float = Math.sin(l * 1.6) * 8;
           const z = cam === 'rein' ? lerp(1, 1.08, p) : cam === 'raus' ? lerp(1.1, 1, p) : 1.02;
           wrap.style.opacity = clamp(k * 1.5).toFixed(3);
@@ -148,20 +158,26 @@
         const right = s.seite !== 'links';
         const ratio = asset?.ratio || 0.46;
         const isPhone = ratio < 0.7;
-        const pw = isPhone ? (TALL ? 700 : 520) : (TALL ? 1040 : 820), ph = pw / ratio;
-        const head = el('div', 'side-head' + (right ? '' : ' r'));
+        let pw = isPhone ? (TALL ? 700 : 520) : (TALL ? 1040 : 820), ph = pw / ratio;
+        // Vollbild: Rahmen im Seitenverhältnis des Screens, damit Tippen und Zoom die gewählte Stelle treffen.
+        if (FULL) { pw = 1080; ph = 1080 / ratio; }
+        const head = el('div', 'side-head' + (FULL ? ' full' : right ? '' : ' r'));
         head.style.top = (TOP + 10) + 'px';
         head.innerHTML = `<div class="hl">${words(s.text)}</div>`;
         node.appendChild(head);
-        const ptop = isPhone ? (TALL ? 560 : 400) : (TALL ? 700 : 460);
-        const r = ringsEl(ptop + Math.min(ph, H - ptop) * 0.45); r.style.left = (right ? 690 : 390) + 'px'; node.appendChild(r);
+        // Hohe Screens ragen unten hinaus; die Stelle (Tippen/Zoom) bleibt im Bild.
+        const fp = s.tipp || s.zoom;
+        const ptop = FULL ? (ph <= H ? (H - ph) / 2 : Math.max(H - ph, Math.min(0, H * 0.55 - (fp ? fp.y : 0) * ph))) : isPhone ? (TALL ? 560 : 400) : (TALL ? 700 : 460);
+        const r = ringsEl(ptop + Math.min(ph, H - ptop) * 0.45); r.style.left = (right ? 690 : 390) + 'px'; if (!FULL) node.appendChild(r);
         const wrap = el('div', 'p3d');
-        const pleft = isPhone ? (right ? 1080 - pw + 20 : -20) : (1080 - pw) / 2 + (right ? 90 : -90);
+        const pleft = FULL ? 0 : isPhone ? (right ? 1080 - pw + 20 : -20) : (1080 - pw) / 2 + (right ? 90 : -90);
         Object.assign(wrap.style, { left: pleft + 'px', top: ptop + 'px', width: pw + 'px', height: ph + 'px' });
-        const fr = el('div', 'frame' + (isPhone ? ' phone' : ''));
+        const fr = el('div', 'frame' + (FULL ? ' full' : isPhone ? ' phone' : ''));
         wrap.appendChild(fr);
         node.appendChild(wrap);
-        if (ptop + ph > H - 40) node.appendChild(el('div', 'botfade'));
+        // Vollbild: Satz unten über einem dunklen Verlauf, damit er den Kopf des Screens nicht überdeckt.
+        if (FULL) { const tf = el('div', 'fullfade'); tf.style.height = Math.round(H * 0.5) + 'px'; node.appendChild(tf); head.style.top = Math.round(H * (TALL ? 0.68 : 0.64)) + 'px'; }
+        if (!FULL && ptop + ph > H - 40) node.appendChild(el('div', 'botfade'));
         const srcs = asset?.srcs?.length ? asset.srcs : asset ? [asset.src] : [];
         const ims = srcs.map((src) => { const im = img(src); im.className = 'scr'; fr.appendChild(im); return im; });
         let finger = null, ripple = null;
@@ -203,20 +219,22 @@
           const p = eInOut(clamp(l / d));
           const zm = s.zoom ? eInOut(prog(l, zoomFrom, d - 0.2)) : 0;
           const dir = right ? 1 : -1;
-          const ry = (lerp(-38, -16, k) + lerp(0, 8, p)) * dir * (1 - zm);
-          const rx = lerp(14, 6, k) * (1 - zm);
-          const float = Math.sin(l * 1.5) * 10 * (1 - zm);
-          let tx = (1 - k) * 260 * dir, ty = (1 - k) * 120 + float, z = lerp(0.88, 1, k);
+          const tilt = FLAT || FULL ? 0 : 1;
+          const ry = (lerp(-38, -16, k) + lerp(0, 8, p)) * dir * (1 - zm) * tilt;
+          const rx = lerp(14, 6, k) * (1 - zm) * tilt;
+          const float = Math.sin(l * 1.5) * 10 * (1 - zm) * (FULL ? 0 : 1);
+          let tx = FULL ? 0 : (1 - k) * 260 * dir, ty = FULL ? 0 : (1 - k) * 120 + float, z = FULL ? lerp(1.0, 1.06, p) : lerp(0.88, 1, k);
           if (s.zoom) {
             // Die Zoom-Stelle wandert in die Bildmitte, das Handy wird groß.
             const cx = pleft + s.zoom.x * pw, cy = ptop + s.zoom.y * ph;
             const big = lerp(1, 2.1, zm);
             wrap.style.transformOrigin = `${(s.zoom.x * 100).toFixed(1)}% ${(s.zoom.y * 100).toFixed(1)}%`;
             tx += (540 - cx) * zm; ty += (H * 0.55 - cy) * zm; z *= big;
+            if (FULL) { tx = 0; ty = 0; }
             head.style.opacity = (1 - zm).toFixed(3);
           }
           wrap.style.opacity = clamp(k * 1.5).toFixed(3);
-          wrap.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) perspective(1800px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateZ(${(dir * lerp(-3, 0, k) * (1 - zm)).toFixed(2)}deg) scale(${z.toFixed(4)})`;
+          wrap.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) perspective(1800px) rotateY(${ry.toFixed(2)}deg) rotateX(${rx.toFixed(2)}deg) rotateZ(${(dir * lerp(-3, 0, k) * (1 - zm) * tilt).toFixed(2)}deg) scale(${z.toFixed(4)})`;
         };
       } else if (s.typ === 'symbol') {
         const head = headEl(s.text); node.appendChild(head);

@@ -29,7 +29,7 @@ import { gitRunner, projectFor, Projects, pullRequest } from './projects'
 import { Ledger, SessionTotals, usageCost } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
-import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkills, seedBaxosSkills } from './baxosTeam'
+import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders } from './baxosTeam'
 import { Secrets } from './secrets'
 import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
 import { autoApplySkill, Skills, slugify } from './skills'
@@ -62,6 +62,10 @@ import { registerRemote, RemoteHub, serverRepo } from './remote'
 import { remoteExecutorSystem } from './prompts'
 import { claudeBinary } from './health'
 import { saveVideoConfig, VideoRenderer } from './videoTool' // VIDEO
+import { VideoScripts } from './videoScripts'
+import { parseDrehbuch } from '../shared/video'
+import { STANDARD_STIL } from '../shared/videoEditor'
+import type { VideoVorlage } from '../shared/uiTypes'
 import { openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
@@ -192,6 +196,7 @@ let implementer: Implementer
 /** ZUSCHAUEN: Video-Auswertung (watch.ts). */
 let watcher: Watcher
 let videos: VideoRenderer
+let skripte: VideoScripts
 
 let chatsTimer: NodeJS.Timeout | null = null
 /** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
@@ -291,6 +296,20 @@ function onWorkerEvent(team: WorkerKey, ev: WorkerEvent): void {
       return
     }
     if (ev.method === 'video_drehbuch') return reply(videos.drehbuch(ev.params as Record<string, unknown>))
+    // VIDEO-EDITOR: Skripte im eigenen Reiter statt im Referenz-Board.
+    if (ev.method === 'skript_speichern') {
+      const p = ev.params as Record<string, unknown>
+      const r = skripte.save({ id: typeof p.id === 'string' && p.id ? p.id : undefined, titel: p.titel, text: p.text, notiz: p.notiz }, team)
+      if (typeof r === 'string') return reply(r)
+      win?.webContents.send('video:skripteChanged')
+      return reply(`Skript gespeichert (${r.id}, ${r.text.split('\n').filter((z) => z.trim()).length} Zeilen). Thomas findet es im Video-Editor unter „Skripte“.`)
+    }
+    if (ev.method === 'skript_liste') return reply(skripte.listText())
+    if (ev.method === 'skript_lesen') {
+      const id = String((ev.params as Record<string, unknown>).id ?? '')
+      const s = skripte.get(id)
+      return reply(s ? `${s.titel}\n\n${s.text}${s.notiz ? `\n\nNotiz: ${s.notiz}` : ''}` : `Das Skript ${id} gibt es nicht.`)
+    }
     if (ev.method === 'musik_suchen') {
       const p = ev.params as Record<string, unknown>
       void searchAudio((u, init) => net.fetch(u, init), typeof p.suche === 'string' ? p.suche : '', p.art === 'geraeusch' ? 'geraeusch' : 'musik')
@@ -803,6 +822,22 @@ function importModel(team: TeamId, p: Record<string, unknown>): string {
   }
 }
 
+/** Bild eines Canvas-Elements (letzte Fassung), optional nur ein Ausschnitt in Element-Pixeln. */
+async function shootCanvas(el: NonNullable<ReturnType<typeof canvasHub.canvas.get>>, crop: { x: number; y: number; w: number; h: number } | null): Promise<Buffer> {
+  const v = el.versions[el.versions.length - 1]
+  const sys = canvasHub.systems.get(el.systemId ?? canvasHub.canvas.page(el.pageId)?.systemId)
+  let png = await shootElement({ resDir: join(app.getAppPath(), 'resources', 'video'), html: v.html, css: v.css, vars: tokenCss(sys?.tokens ?? []), w: v.w, h: v.h })
+  if (crop) {
+    const im = nativeImage.createFromBuffer(png)
+    const f = im.getSize().width / v.w
+    const x = Math.round(Math.min(crop.x, v.w - 10) * f)
+    const y = Math.round(Math.min(crop.y, v.h - 10) * f)
+    const cut = im.crop({ x, y, width: Math.max(10, Math.min(Math.round(crop.w * f), im.getSize().width - x)), height: Math.max(10, Math.min(Math.round(crop.h * f), im.getSize().height - y)) })
+    png = cut.toPNG()
+  }
+  return png
+}
+
 /**
  * Werkzeug canvas_als_bild: Canvas-Elemente (einzeln oder eine ganze Seite) als Bild-Karten ins Board, damit
  * Videos echte Screens aus dem Design-File zeigen. Höchstens 12 je Aufruf.
@@ -820,16 +855,7 @@ async function canvasAsCards(team: TeamId, p: Record<string, unknown>): Promise<
   for (const el of els) {
     const v = el.versions[el.versions.length - 1]
     if (!v) continue
-    const sys = canvasHub.systems.get(el.systemId ?? canvasHub.canvas.page(el.pageId)?.systemId)
-    let png = await shootElement({ resDir: join(app.getAppPath(), 'resources', 'video'), html: v.html, css: v.css, vars: tokenCss(sys?.tokens ?? []), w: v.w, h: v.h })
-    if (crop) {
-      const im = nativeImage.createFromBuffer(png)
-      const f = im.getSize().width / v.w
-      const x = Math.round(Math.min(crop.x, v.w - 10) * f)
-      const y = Math.round(Math.min(crop.y, v.h - 10) * f)
-      const cut = im.crop({ x, y, width: Math.max(10, Math.min(Math.round(crop.w * f), im.getSize().width - x)), height: Math.max(10, Math.min(Math.round(crop.h * f), im.getSize().height - y)) })
-      png = cut.toPNG()
-    }
+    const png = await shootCanvas(el, crop)
     const r = board.addFile(`${el.name || 'screen'}${crop ? '-ausschnitt' : ''}.png`, png, 'generiert', { title: `${el.name || 'Screen aus dem Canvas'}${crop ? ` (Ausschnitt ${Math.round(crop.x)},${Math.round(crop.y)})` : ''}`, origin: 'canvas', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['canvas', 'screen'] })
     if (typeof r === 'string') out.push(`${el.name}: ${r}`)
     else {
@@ -1432,6 +1458,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const r = await fetchTrack((u, init) => net.fetch(u, init), id, join(ROOT, 'video', 'openverse'))
       return { file: r.file, credit: credit(r.track) }
     },
+    // Fortschritt auch an die Oberfläche (Video-Editor zeigt ihn beim eigenen Render).
+    progress: (_team, text) => win?.webContents.send('video:progress', text),
     addVideo: async (file, name, o) => {
       const r = await board.addFilePath(file, name, 'generiert', { title: o.title, note: o.note, category: 'Content', tags: ['video', 'generiert'], team: o.team, poster: o.poster })
       if (typeof r !== 'string') {
@@ -1441,6 +1469,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       return r
     }
   })
+  skripte = new VideoScripts(ROOT)
   skills = new Skills(VAULT_DIR)
   secrets = new Secrets(join(ROOT, 'secrets.json'), {
     available: () => safeStorage.isEncryptionAvailable(),
@@ -1491,6 +1520,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const cur = skills.list('content').find((k) => k.slug === x.slug)
     if (cur && VIDEO_SKILL_OLD.includes(createHash('sha256').update(skills.body('content', x.slug).replace(/\r\n/g, '\n').trim()).digest('hex'))) skills.improve('content', x.slug, x.body, 'Neue Fassung aus BaxOS.')
   }
+  // Instagram-Skills (ig-reel, ig-caption …) fürs Content-Team, auf Wunsch von Thomas. Original: MIT, Jake Schincariol.
+  seedSkillFolders(join(app.getAppPath(), 'resources', 'instagram'), {
+    has: (slug) => skills.list('content').some((x) => x.slug === slug),
+    create: (x) => void skills.create('content', x.name, x.description, x.body),
+    folder: (slug) => skills.folder('content', slug)
+  })
   // Mitgeliefertes Wissen des BaxOS-Teams (resources/baxos-team), vorhandene Skills bleiben unberührt.
   seedBaxosSkills(
     join(app.getAppPath(), 'resources', 'baxos-team'),
@@ -1963,6 +1998,102 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!isObject(patch)) return 'Ungültig.'
     const r = saveVideoConfig(join(ROOT, 'video.json'), { ...(typeof patch.voice === 'string' ? { voice: patch.voice } : {}), ...(typeof patch.ffmpeg === 'string' ? { ffmpeg: patch.ffmpeg } : {}) })
     return typeof r === 'string' ? r : videos.status()
+  })
+  // VIDEO-EDITOR: Skripte, Screens aus dem Canvas, Render, Stil-Vorlagen.
+  const skripteChanged = (): void => win?.webContents.send('video:skripteChanged')
+  ipcMain.handle('video:skripte', () => skripte.list())
+  ipcMain.handle('video:skriptSave', (_e, input: unknown) => {
+    if (!isObject(input)) return 'Ungültig.'
+    const r = skripte.save({ id: typeof input.id === 'string' && input.id ? input.id : undefined, titel: input.titel, text: input.text, notiz: input.notiz }, 'du')
+    if (typeof r !== 'string') skripteChanged()
+    return r
+  })
+  ipcMain.handle('video:skriptRemove', (_e, id: unknown) => {
+    const ok = typeof id === 'string' && skripte.remove(id)
+    if (ok) skripteChanged()
+    return ok
+  })
+  ipcMain.handle('video:canvasElements', () => {
+    const pages = new Map(canvasHub.canvas.pages().map((p) => [p.id, p.name]))
+    return canvasHub.canvas
+      .list()
+      .map((e) => {
+        const v = e.versions[e.versions.length - 1]
+        return v ? { id: e.id, name: e.name || 'Element', seite: pages.get(e.pageId) ?? '', w: v.w, h: v.h } : null
+      })
+      .filter(Boolean)
+  })
+  const thumbs = new Map<string, string>()
+  ipcMain.handle('video:canvasThumb', async (_e, id: unknown) => {
+    const el = typeof id === 'string' ? canvasHub.canvas.get(id) : null
+    if (!el || !el.versions.length) return null
+    const key = `${el.id}@${el.versions[el.versions.length - 1].n}`
+    if (thumbs.has(key)) return thumbs.get(key)
+    try {
+      const im = nativeImage.createFromBuffer(await shootCanvas(el, null))
+      const w = Math.min(480, im.getSize().width)
+      const url = `data:image/jpeg;base64,${im.resize({ width: w, quality: 'good' }).toJPEG(82).toString('base64')}`
+      if (thumbs.size > 200) thumbs.clear()
+      thumbs.set(key, url)
+      return url
+    } catch {
+      return null
+    }
+  })
+  // Gleiche Fassung und gleicher Ausschnitt = gleiche Karte, damit das Board nicht vollläuft.
+  const screenCache = join(ROOT, 'video', 'editor-screens.json')
+  ipcMain.handle('video:screen', async (_e, input: unknown) => {
+    if (!isObject(input) || typeof input.element !== 'string') return 'Ungültig.'
+    const el = canvasHub.canvas.get(input.element)
+    if (!el || !el.versions.length) return 'Das Canvas-Element gibt es nicht mehr.'
+    const a = isObject(input.ausschnitt) ? input.ausschnitt : null
+    const crop = a ? { x: Number(a.x), y: Number(a.y), w: Number(a.w), h: Number(a.h) } : null
+    if (crop && ![crop.x, crop.y, crop.w, crop.h].every((n) => Number.isFinite(n) && n >= 0) ) return 'Ungültiger Ausschnitt.'
+    if (crop && (crop.w < 20 || crop.h < 20)) return 'Der Ausschnitt ist zu klein.'
+    const key = `${el.id}@${el.versions[el.versions.length - 1].n}${crop ? `:${[crop.x, crop.y, crop.w, crop.h].map(Math.round).join(',')}` : ''}`
+    const cache = readJson<Record<string, unknown>>(screenCache, {}, { valid: isObject }) as Record<string, string>
+    const known = cache[key] ? board.cards().find((c) => c.id === cache[key] && !c.archived && c.kind === 'image' && c.asset) : undefined
+    if (known?.asset) return { id: known.id, asset: known.asset, name: el.name }
+    const png = await shootCanvas(el, crop)
+    const r = board.addFile(`${el.name || 'screen'}${crop ? '-ausschnitt' : ''}.png`, png, 'generiert', { title: `${el.name || 'Screen aus dem Canvas'}${crop ? ' (Ausschnitt)' : ''}`, origin: 'canvas', only: 'image', category: 'Content', tags: ['canvas', 'screen', 'video-editor'] })
+    if (typeof r === 'string') return r
+    cache[key] = r.id
+    mkdirSync(join(ROOT, 'video'), { recursive: true })
+    writeJson(screenCache, cache)
+    boardChanged()
+    return { id: r.id, asset: r.asset ?? '', name: el.name }
+  })
+  ipcMain.handle('video:render', async (_e, raw: unknown) => {
+    const parsed = parseDrehbuch(raw)
+    if (!parsed.ok) return `Drehbuch nicht angenommen:\n- ${parsed.fehler.join('\n- ')}`
+    return videos.tool('content', { drehbuch: parsed.drehbuch }).catch((e: unknown) => `Render fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`)
+  })
+  ipcMain.handle('video:musikSuchen', async (_e, q: unknown) => {
+    try {
+      const r = await searchAudio((u, init) => net.fetch(u, init), typeof q === 'string' ? q : '', 'musik')
+      return typeof r === 'string' ? r : r.map((t) => ({ id: t.id, title: t.title, creator: t.creator, ...(t.dauer ? { dauer: t.dauer } : {}), license: t.license }))
+    } catch (e) {
+      return `Openverse nicht erreichbar: ${e instanceof Error ? e.message : String(e)}`
+    }
+  })
+  const vorlagenFile = join(ROOT, 'video', 'vorlagen.json')
+  const vorlagen = (): VideoVorlage[] => readJson<VideoVorlage[]>(vorlagenFile, [], { valid: (v): v is VideoVorlage[] => Array.isArray(v) }).filter((x) => isObject(x) && typeof x.name === 'string' && isObject(x.stil))
+  ipcMain.handle('video:vorlagen', () => vorlagen())
+  ipcMain.handle('video:vorlageSave', (_e, v: unknown) => {
+    if (!isObject(v) || typeof v.name !== 'string' || !v.name.trim() || !isObject(v.stil)) return vorlagen()
+    const name = v.name.trim().slice(0, 60)
+    // Nur bekannte Stil-Felder mit dem Typ des Standards übernehmen.
+    const stil = Object.fromEntries(Object.entries(STANDARD_STIL).map(([k, d]) => [k, typeof (v.stil as Record<string, unknown>)[k] === typeof d ? (v.stil as Record<string, unknown>)[k] : d])) as VideoVorlage['stil']
+    const next = [{ name, stil }, ...vorlagen().filter((x) => x.name !== name)].slice(0, 30)
+    mkdirSync(join(ROOT, 'video'), { recursive: true })
+    writeJson(vorlagenFile, next)
+    return next
+  })
+  ipcMain.handle('video:vorlageRemove', (_e, name: unknown) => {
+    const next = vorlagen().filter((x) => x.name !== name)
+    mkdirSync(join(ROOT, 'video'), { recursive: true })
+    writeJson(vorlagenFile, next)
+    return next
   })
   ipcMain.handle('board:addUrl', async (_e, url: unknown) => {
     if (typeof url !== 'string') return null

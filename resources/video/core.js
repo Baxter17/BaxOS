@@ -15,6 +15,8 @@ window.K = (() => {
   // zoom: alte Szene wächst und blendet aus, neue kommt leicht vergrößert scharf. schieben: Push nach oben.
   // kreis: neue Szene öffnet sich als Kreis. wisch: schneller seitlicher Wisch mit leichter Unschärfe.
   const T = { zoom: 0.5, schieben: 0.55, kreis: 0.6, wisch: 0.28, schnitt: 0 };
+  // Editor-Stil „dynamisch“: alle Übergänge kürzer.
+  const tempo = (f) => { for (const k of Object.keys(T)) T[k] = T[k] * f; };
   const eIO = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
   function shot(el, t, a, b, enter, exit, H) {
     const ti = T[enter] || 0, to = T[exit] || 0;
@@ -71,5 +73,5 @@ window.K = (() => {
     return k;
   };
   const de = (n, d = 0) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
-  return { $, $$, clamp, lerp, prog, eOut, eIn, eInOut, shot, cap, rise, slam, de };
+  return { $, $$, clamp, lerp, prog, eOut, eIn, eInOut, shot, cap, rise, slam, de, tempo };
 })();

@@ -82,6 +82,11 @@ export class Skills {
     return join(this.root, team, slug)
   }
 
+  /** Ordner eines Skills (für mitgelieferte Daten neben der SKILL.md). */
+  folder(team: TeamId, slug: string): string {
+    return this.dir(team, slug)
+  }
+
   private parse(team: TeamId, slug: string): { info: SkillInfo; body: string } | null {
     const file = join(this.dir(team, slug), 'SKILL.md')
     if (!existsSync(file)) return null

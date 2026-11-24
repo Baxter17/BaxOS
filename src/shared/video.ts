@@ -33,7 +33,24 @@ type SzeneBasis =
   | { typ: 'screen'; karten: string[]; text: string; seite: 'links' | 'rechts'; tipp?: Punkt; zoom?: Punkt; sprecher: string }
   | { typ: 'outro'; marke: string; claim: string; cta?: string; url?: string; karte?: string; sprecher?: string }
 
+/** Stil aus dem Video-Editor. Alles optional: Drehbücher der Teams kommen ohne aus und sehen aus wie bisher. */
+export interface VideoStil {
+  /** ruhig = wie bisher, dynamisch = schnellere Übergänge und Wortaufbau. */
+  motion?: 'ruhig' | 'dynamisch'
+  /** Darstellung der Screens: Handy in 3D (Standard), flach ohne Kippen, Vollbild. */
+  darstellung?: 'handy' | 'flach' | 'vollbild'
+  ringe?: boolean
+  leuchten?: boolean
+  koernung?: boolean
+  /** Untertitel ein- oder ausschalten. Ohne Angabe: nur mit Erzähler. */
+  untertitel?: boolean
+  /** Mindestdauer einer Szene in Sekunden (1,2 bis 6). */
+  tempo?: number
+}
+export const STIL_TEMPO = { min: 1.2, max: 6 } as const
+
 export interface Drehbuch {
+  stil?: VideoStil
   titel: string
   format: VideoFormat
   /** ruhig = eingebaute Musik, keine, oder ein Stück von Openverse („openverse:<id>“). */
@@ -207,7 +224,20 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   const gesamt = szenen.reduce((n, s) => n + (s.sprecher?.length ?? 0), 0)
   if (gesamt > MAX_SPRECHER_GESAMT) f.push(`Der Erzählertext ist zusammen länger als ${MAX_SPRECHER_GESAMT} Zeichen (etwa 60 s). Kürze ihn.`)
   if (f.length) return { ok: false, fehler: f }
-  return { ok: true, drehbuch: { titel, format, musik, erzaehler: o.erzaehler !== false, szenen } }
+  const stil = parseStil(o.stil)
+  return { ok: true, drehbuch: { titel, format, musik, erzaehler: o.erzaehler !== false, szenen, ...(stil ? { stil } : {}) } }
+}
+
+/** Stil nur mit gültigen Werten übernehmen, Unbekanntes fällt still weg. */
+export function parseStil(v: unknown): VideoStil | undefined {
+  if (!v || typeof v !== 'object') return undefined
+  const o = v as Record<string, unknown>
+  const out: VideoStil = {}
+  if (o.motion === 'ruhig' || o.motion === 'dynamisch') out.motion = o.motion
+  if (o.darstellung === 'handy' || o.darstellung === 'flach' || o.darstellung === 'vollbild') out.darstellung = o.darstellung
+  for (const k of ['ringe', 'leuchten', 'koernung', 'untertitel'] as const) if (typeof o[k] === 'boolean') out[k] = o[k] as boolean
+  if (typeof o.tempo === 'number' && Number.isFinite(o.tempo)) out.tempo = Math.min(STIL_TEMPO.max, Math.max(STIL_TEMPO.min, Math.round(o.tempo * 10) / 10))
+  return Object.keys(out).length ? out : undefined
 }
 
 /** Karten-IDs, die das Drehbuch braucht, mit der erwarteten Art. */
@@ -365,7 +395,7 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
     cutBefore.set(i, (prev.b + span[i]!.a) / 2)
   })
   // Ohne Erzähler muss der Text im Bild lesbar sein: Szenen stehen etwas länger.
-  const MIN = d.erzaehler === false ? 2.2 : MIN_SZENE
+  const MIN = d.stil?.tempo ?? (d.erzaehler === false ? 2.2 : MIN_SZENE)
   const starts: number[] = []
   const shifts: number[] = []
   let shift = 0
@@ -395,7 +425,8 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
   })
   const subs: [number, number, string][] = []
   // Ohne Erzähler keine Untertitel: Sie würden nur den Bildtext wiederholen.
-  if (d.erzaehler !== false) spoken.forEach((si) => {
+  // Der Editor kann sie ausdrücklich ein- oder ausschalten.
+  if (d.stil?.untertitel ?? d.erzaehler !== false) spoken.forEach((si) => {
     const off = VO_VORLAUF + shifts[si]
     const parts = chunkWords(span[si]!.words)
     parts.forEach((p, k) => {

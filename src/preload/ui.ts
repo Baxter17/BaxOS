@@ -22,5 +22,26 @@ export const uiApi: UiApi = {
   figmaSet: () => ipcRenderer.invoke('settings:figmaSet'),
   videoStatus: () => ipcRenderer.invoke('video:status'),
   videoSet: (patch: { voice?: string; ffmpeg?: string }) => ipcRenderer.invoke('video:set', patch),
+  videoSkripte: () => ipcRenderer.invoke('video:skripte'),
+  videoSkriptSave: (input) => ipcRenderer.invoke('video:skriptSave', input),
+  videoSkriptRemove: (id) => ipcRenderer.invoke('video:skriptRemove', id),
+  onVideoSkripteChanged: (cb) => {
+    const fn = (): void => cb()
+    ipcRenderer.on('video:skripteChanged', fn)
+    return () => ipcRenderer.removeListener('video:skripteChanged', fn)
+  },
+  videoCanvasElements: () => ipcRenderer.invoke('video:canvasElements'),
+  videoCanvasThumb: (id) => ipcRenderer.invoke('video:canvasThumb', id),
+  videoScreen: (input) => ipcRenderer.invoke('video:screen', input),
+  videoRender: (drehbuch) => ipcRenderer.invoke('video:render', drehbuch),
+  onVideoProgress: (cb) => {
+    const fn = (_e: unknown, text: string): void => cb(text)
+    ipcRenderer.on('video:progress', fn)
+    return () => ipcRenderer.removeListener('video:progress', fn)
+  },
+  videoMusikSuchen: (q) => ipcRenderer.invoke('video:musikSuchen', q),
+  videoVorlagen: () => ipcRenderer.invoke('video:vorlagen'),
+  videoVorlageSave: (v) => ipcRenderer.invoke('video:vorlageSave', v),
+  videoVorlageRemove: (name) => ipcRenderer.invoke('video:vorlageRemove', name),
   setUserName: (name) => ipcRenderer.invoke('settings:setName', name)
 }

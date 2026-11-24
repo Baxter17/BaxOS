@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
+import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, Clapperboard, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { Board } from './Board'
@@ -11,6 +11,7 @@ import { ClaudeTab } from './ClaudeTab'
 import { Connections } from './Connections'
 import { Master, needsYou } from './Master'
 import { Images } from './Images'
+import { VideoEditor } from './VideoEditor'
 import { Memory } from './Memory'
 import { Motion } from './Motion'
 import { Overview } from './Overview'
@@ -364,6 +365,7 @@ export function App(): React.JSX.Element {
             </div>
             {item('board', 'Referenz-Board', LayoutGrid, newArtifact && screen.kind !== 'board' ? 1 : 0)}
             {item('images', 'Bilder', ImageIcon)}
+            {item('video', 'Video', Clapperboard)}
             {item('motion', 'Motion', Workflow)}
             {item('memory', 'Gedächtnis', Network)}
             {item('skills', 'Skills und Lernen', GraduationCap, proposals)}
@@ -386,6 +388,7 @@ export function App(): React.JSX.Element {
         {screen.kind === 'board' && <Board focus={boardFocus} inboxAt={boardInbox} onOpenTeam={openTeam} />}
         {screen.kind === 'images' && <Images onOpenConnections={() => openConnections('bilder')} onOpenCard={openCard} onOpenTeam={openTeam} onSent={markBusy} />}
         {screen.kind === 'skills' && <SkillsScreen onOpenTeam={openTeam} />}
+        {screen.kind === 'video' && <VideoEditor onOpenCard={openCard} />}
         {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} onOpenConnections={() => openConnections('motion')} />}
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}
       </main>
