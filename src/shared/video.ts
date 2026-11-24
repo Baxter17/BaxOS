@@ -21,6 +21,8 @@ export interface Drehbuch {
   titel: string
   format: VideoFormat
   musik: 'ruhig' | 'keine'
+  /** false = ohne Erzählerstimme; die sprecher-Sätze stehen dann nur als Untertitel im Bild. */
+  erzaehler: boolean
   szenen: Szene[]
 }
 
@@ -140,7 +142,7 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   const gesamt = szenen.reduce((n, s) => n + (s.sprecher?.length ?? 0), 0)
   if (gesamt > MAX_SPRECHER_GESAMT) f.push(`Der Erzählertext ist zusammen länger als ${MAX_SPRECHER_GESAMT} Zeichen (etwa 60 s). Kürze ihn.`)
   if (f.length) return { ok: false, fehler: f }
-  return { ok: true, drehbuch: { titel, format, musik, szenen } }
+  return { ok: true, drehbuch: { titel, format, musik, erzaehler: o.erzaehler !== false, szenen } }
 }
 
 /** Karten-IDs, die das Drehbuch braucht, mit der erwarteten Art. */

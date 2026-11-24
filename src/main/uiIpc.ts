@@ -93,6 +93,14 @@ export function registerUi(deps: UiDeps): void {
   })
   // Automatisch freigeben: nur Unriskantes, die Regeln dafür stehen in policy.ts (autoApproves).
   ipcMain.handle('settings:autoApprove', () => loadSettings(settingsFile).autoApprove === true)
+  ipcMain.handle('settings:review', () => loadSettings(settingsFile).review === true)
+  ipcMain.handle('settings:setReview', (_e, on: unknown) => {
+    const st = loadSettings(settingsFile)
+    if (on === true) st.review = true
+    else delete st.review
+    saveSettings(settingsFile, st)
+    return st.review === true
+  })
   ipcMain.handle('settings:setAutoApprove', (_e, on: unknown) => {
     const st = loadSettings(settingsFile)
     if (on === true) st.autoApprove = true

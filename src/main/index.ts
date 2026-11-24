@@ -29,7 +29,7 @@ import { gitRunner, projectFor, Projects, pullRequest } from './projects'
 import { Ledger, SessionTotals, usageCost } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
-import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, seedBaxosSkills } from './baxosTeam'
+import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkills, seedBaxosSkills } from './baxosTeam'
 import { Secrets } from './secrets'
 import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
 import { autoApplySkill, Skills, slugify } from './skills'
@@ -80,6 +80,9 @@ type WorkerKey = TeamId | 'system' | 'watch'
 const isTeamKey = (k: WorkerKey): k is TeamId => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
+/** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
+const VIDEO_SKILL_032 = 'bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac'
+
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
   '2. Den Code an dieser Stelle und seine Aufrufer lesen, bevor du etwas änderst. Mit Grep nach verwandten Stellen suchen.',
@@ -1421,6 +1424,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     (slug) => skills.list('content').some((x) => x.slug === slug),
     (x) => void skills.create('content', x.name, x.description, x.body)
   )
+  // Unveränderte Fassung aus 0.32.0 auf den neuen Stand heben (ohne Erzähler, „Brag“). Vom Team geänderte bleiben.
+  for (const x of readSeedSkills(join(app.getAppPath(), 'resources', 'video'))) {
+    const cur = skills.list('content').find((k) => k.slug === x.slug)
+    if (cur && createHash('sha256').update(skills.body('content', x.slug).replace(/\r\n/g, '\n').trim()).digest('hex') === VIDEO_SKILL_032) skills.improve('content', x.slug, x.body, 'Neue Fassung aus BaxOS: ohne Erzähler, Brag-Videos.')
+  }
   // Mitgeliefertes Wissen des BaxOS-Teams (resources/baxos-team), vorhandene Skills bleiben unberührt.
   seedBaxosSkills(
     join(app.getAppPath(), 'resources', 'baxos-team'),
@@ -1537,6 +1545,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     run: runStep,
     models: () => loadSettings(SETTINGS_FILE).models,
     budgetFactor: () => BUDGET_FACTOR[budgetLevel(loadSettings(SETTINGS_FILE).budget)],
+    reviewOn: () => loadSettings(SETTINGS_FILE).review === true,
     orchestratorSystem: (team) => orchestratorSystem(teamDef(team)),
     executorSystem: (team) => {
       const st = loadSettings(SETTINGS_FILE)

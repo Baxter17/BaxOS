@@ -58,6 +58,9 @@ export interface UiApi {
   budgetLevel(): Promise<'knapp' | 'normal' | 'gross'>
   setBudgetLevel(level: 'knapp' | 'normal' | 'gross'): Promise<'knapp' | 'normal' | 'gross'>
   autoApprove(): Promise<boolean>
+  /** Prüfung und Kritik nach jeder Aufgabe (Standard aus). */
+  review(): Promise<boolean>
+  setReview(on: boolean): Promise<boolean>
   figmaSet(): Promise<boolean>
   videoStatus(): Promise<VideoStatus>
   videoSet(patch: { voice?: string; ffmpeg?: string }): Promise<VideoStatus | string>

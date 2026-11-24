@@ -90,6 +90,21 @@ describe('Pipeline', () => {
     expect(parsePlan('{"art": "frage", "oberflaeche": true, "kriterien": ["a"], "auftrag": "Bau den Screen"}', 'Bau den Screen', 'coding').art).toBeUndefined()
   })
 
+  it('ohne „Ergebnisse prüfen lassen“: ein Lauf, keine Prüfung, keine Kritik, Ergebnis direkt freigegeben', async () => {
+    const s = setup({ orchestrator: [PLAN], executor: ['Ergebnis'], analyzer: [fail('würde nachbessern')], consolidator: [NOTE] }, 1000, { reviewOn: () => false })
+    await s.p.start(team, 'x')
+    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 1, result: 'Ergebnis' })
+    expect(s.calls.filter((c) => c.role === 'executor')).toHaveLength(1)
+    expect(s.calls.some((c) => c.role === 'analyzer' || c.role === 'critic')).toBe(false)
+  })
+
+  it('ohne Prüfung gehen rote Projekttests trotzdem zur Nachbesserung zurück', async () => {
+    let n = 0
+    const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], consolidator: [NOTE] }, 1000, { reviewOn: () => false, gate: async () => (n++ === 0 ? ['Test rot'] : []) })
+    await s.p.start(team, 'x')
+    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 2, result: 'v2' })
+  })
+
   it('keine Budgetbremse: teure Nachbesserung läuft ohne Pause durch, ohne Kostengrenze für den Ausführer', async () => {
     const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('a'), PASS], consolidator: [NOTE] }, 10, {}, 0.6)
     await s.p.start(team, 'x')

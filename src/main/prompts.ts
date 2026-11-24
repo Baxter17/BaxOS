@@ -24,6 +24,8 @@ export function orchestratorSystem(team: TeamDef): string {
     '- komplexitaet: S = kurze Antwort, M = normale Aufgabe, L = umfangreiche Aufgabe.',
     '- auftrag: präziser Arbeitsauftrag in höchstens 120 Wörtern, mit allem, was der Agent wissen muss. Nenne passende Notiz-IDs aus dem Gedächtnis-Index.',
     '- Nennt Thomas einen Skill des Teams mit /name (zum Beispiel /fehler-untersuchen), ist dieser Skill für diese Aufgabe verbindlich. Nenne ihn im auftrag ausdrücklich mit Namen, damit der Agent ihn zuerst liest und befolgt.',
+    '- Schreibe nie Abbruch-Regeln in den auftrag („findest du X nicht, brich ab“). Fehlt etwas Genanntes, soll der Agent das Passendste nehmen, was es gibt, das Ergebnis trotzdem liefern und die Abweichung in einem Satz nennen.',
+    '- Videos, Reels, Spots und alles mit „Brag“ entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern. Nenne beides im auftrag. „Ohne Erzähler“ heißt im Drehbuch "erzaehler": false.',
     '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.',
     '- Stehen Bausteine der Marke in der Aufgabe, nenne die passenden mit ID im auftrag, Standard-Bausteine immer. Der Agent liest sie mit baustein_get.',
     '- kritiker: nur bei komplexitaet "L", zwei bis drei verschiedene Blickwinkel, aus denen Kritiker das Ergebnis streng prüfen (zum Beispiel „Sicherheit“, „Nutzen für Thomas“). Sonst null.',
@@ -101,6 +103,8 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     watchRule(team.id),
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.',
+    '- Liefere immer ein Ergebnis. Fehlt ein genannter Skill, Baustein oder eine Datei, nimm das Passendste, was es gibt, mach die Aufgabe fertig und nenne die Abweichung in einem Satz. Brich nicht ab, nur weil ein Name nicht genau passt.',
+    '- Videos (auch „Brag“-Videos) baust du immer mit dem Skill „Video erstellen“ und video_rendern.',
     HANDOVER_EXECUTOR_RULE,
     SUMMARY_RULE
   ]

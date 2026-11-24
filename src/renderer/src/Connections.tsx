@@ -28,6 +28,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon; i
 /** Bereich jeder bekannten Zeile. Alles andere (weitere Dienste) steht unter „Erweitert“. */
 const ROW_SECTION: Record<string, SettingsSection> = {
   automatik: 'allgemein',
+  pruefung: 'allgemein',
   diktat: 'allgemein',
   updates: 'allgemein',
   modelle: 'teams',
@@ -48,6 +49,7 @@ export const sectionOf = (id: string | undefined): SettingsSection => (!id ? 'al
 /** Ein Satz je Einstellung: was sie bewirkt. Einzelheiten stehen im Hinweis daneben. */
 const DESC: Record<string, string> = {
   automatik: 'Tests, Analysen und Installationen gibt BaxOS selbst frei. Alles andere fragt dich vorher.',
+  pruefung: 'Aus: Das Ergebnis kommt direkt. An: Prüfung und Kritik mit Nachbesserung, kostet mehr.',
   diktat: 'Wandelt Gesprochenes im Eingabefeld in Text um, wenn du auf das Mikrofon klickst.',
   updates: 'Neue Fassungen von BaxOS laden ohne Installer. Danach reicht ein Neustart.',
   modelle: 'Legt fest, welches Modell plant, ausführt, prüft und kritisiert. Die Voreinstellung passt fast immer.',
@@ -264,6 +266,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
           {section === 'allgemein' && (
             <div className="panel conn-list">
               <AutoApproveRow />
+              <ReviewRow />
               <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
               <UpdatesRow />
             </div>
@@ -331,6 +334,20 @@ function AutoApproveRow(): React.JSX.Element {
       title="Unriskantes automatisch freigeben"
       tip="BaxOS gibt Test-, Analyse- und Installationsbefehle (zum Beispiel flutter analyze oder npm test) selbst frei und schreibt es in den Chat. Alles andere fragt weiter bei dir nach: andere Befehle, Browser, Kalender, Push und Zusammenführen. Gesperrte Befehle bleiben gesperrt."
       action={<Switch checked={auto} label="Unriskantes automatisch freigeben" onChange={(v) => void window.bax.setAutoApprove(v).then(setAuto)} />}
+    />
+  )
+}
+
+/** Prüfung: aus = Plan, Ausführung, Ergebnis. An = Prüfung und Kritik mit bis zu zwei Nachbesserungen. */
+function ReviewRow(): React.JSX.Element {
+  const [on, setOn] = useState(false)
+  useEffect(() => void window.bax.review().then(setOn), [])
+  return (
+    <ConnRow
+      id="pruefung"
+      title="Ergebnisse prüfen lassen"
+      tip="Aus (empfohlen): Jede Aufgabe läuft einmal, das Ergebnis kommt direkt zu dir. An: Ein zweites Modell prüft das Ergebnis gegen Kriterien, Kritiker bewerten es, bei Mängeln wird bis zu zweimal nachgebessert. Das kostet deutlich mehr. Tests in Projekten laufen in beiden Fällen."
+      action={<Switch checked={on} label="Ergebnisse prüfen lassen" onChange={(v) => void window.bax.setReview(v).then(setOn)} />}
     />
   )
 }

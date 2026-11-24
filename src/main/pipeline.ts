@@ -87,6 +87,8 @@ export interface PipelineDeps {
   skillsOf?(team: TeamId): { slug: string; name: string }[]
   /** Genau ein Aufruf je beendeter Aufgabe. */
   outcome?: (o: TaskOutcome) => void
+  /** false = keine Prüfung und Kritik, das Ergebnis geht direkt an Thomas (nur rote Projekttests gehen zurück). Fehlt: mit Prüfung. */
+  reviewOn?: () => boolean
   /** Faktor auf das Budget je Aufgabe aus den Einstellungen (knapp 0,5, normal 1, großzügig 3). */
   budgetFactor?: () => number
   /** Verbindungen, die die Aufgabe dem Text nach braucht und die dem Team fehlen. */
@@ -534,6 +536,12 @@ export class Pipeline {
     const artifacts = this.d.artifacts?.(task) ?? ''
     // UMSETZUNG: Projektprüfung durch BaxOS vor Prüfung und Kritik. Rot geht ohne Modellaufruf als Mangel zurück.
     const gated = this.d.gate ? await this.d.gate(task) : []
+    // EINFACH: Ohne „Ergebnisse prüfen lassen“ keine Prüfung und keine Kritik. Nur rote Projekttests gehen zurück.
+    if (this.d.reviewOn && !this.d.reviewOn() && !gated.length) {
+      this.update(task, { verdict: { pass: true, verletzt: [], hinweise: '' } })
+      await this.approve(task, false)
+      return false
+    }
     const { verdict, critiques } = gated.length ? { verdict: { pass: false, verletzt: gated, hinweise: '' }, critiques: [] as Critique[] } : await this.check(task, plan, exec.text, changes, artifacts)
     const fromCritic = defectsFrom(critiques)
     const defects = [...verdict.verletzt, ...fromCritic]

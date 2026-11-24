@@ -1,6 +1,6 @@
 ---
 name: Video erstellen
-description: Reels und Werbevideos nach festem Schema: Drehbuch schreiben, Board-Karten und Figma-Elemente einsetzen, mit video_rendern als MP4 ins Board
+description: Reels und Werbevideos (auch „Brag“-Videos) nach festem Schema: Drehbuch schreiben, Board-Karten und Figma-Elemente einsetzen, mit video_rendern als MP4 ins Board
 ---
 
 Videos entstehen in BaxOS immer gleich: Du schreibst nur das Drehbuch. Aussehen, Schnitt, Untertitel, Erzähler und Musik macht BaxOS mit festen Vorlagen (Apple-Dark, Inter, Blau als Akzent, Whip-Schnitte). Du baust kein eigenes HTML, erzeugst keine KI-Clips und keine KI-Bilder für Screens.
@@ -34,5 +34,7 @@ Schema:
   ]
 }
 ```
+
+Ohne Erzähler: `"erzaehler": false` setzen. Die `sprecher`-Sätze schreibst du trotzdem, sie erscheinen dann nur als Untertitel und bestimmen die Szenenlänge.
 
 Felder: `format` "9:16" (Reels, Storys, TikTok) oder "4:5" (Feed-Anzeigen). `musik` "ruhig" oder "keine". `kamera` bei `bild`: "rein", "raus", "schwenk" oder "ruhig". `farbe` bei `zahl`: "gruen" (positiv, bezahlt), "rot" (überfällig), "orange" (Warnung), "blau" (neutral). `karte` bei `hook` und `zahl` ist ein optionales, abgedunkeltes Hintergrundbild, beim `outro` das Logo.

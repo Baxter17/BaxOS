@@ -257,6 +257,16 @@ describe.skipIf(!FF)('Render-Vorbereitung mit ffmpeg', () => {
     expect(second.warnings).toEqual([])
   }, 60000)
 
+  it('spricht mit "erzaehler": false nichts ein, Untertitel bleiben', async () => {
+    let called = false
+    const r = parseDrehbuch({ ...gut, erzaehler: false, musik: 'keine', szenen: [gut.szenen[0], { typ: 'aussage', text: 'Test', sprecher: 'Ein Satz.' }, gut.szenen[3]] }) as { ok: true; drehbuch: Drehbuch }
+    expect(r.drehbuch.erzaehler).toBe(false)
+    const out = await prepareRender({ ffmpeg: FF!, dir: mkdtempSync(join(tmpdir(), 'vidstumm-')), drehbuch: r.drehbuch, cardFile: () => ({ error: 'x' }), tts: async () => ((called = true), { audio: Buffer.alloc(0), alignment: align('x') }), toUrl: (f) => f })
+    expect(called).toBe(false)
+    expect(out.warnings).toEqual([])
+    expect(out.plan.zeit.subs.length).toBeGreaterThan(0)
+  }, 60000)
+
   it('bricht vor dem Erzähler ab, wenn eine Karte fehlt', async () => {
     let called = false
     const r = parseDrehbuch(gut) as { ok: true; drehbuch: Drehbuch }

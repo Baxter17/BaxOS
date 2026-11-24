@@ -250,7 +250,7 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
   let alignment: Alignment | null = null
   let vo: string | undefined
   const { text } = narration(db)
-  if (d.tts && text) {
+  if (d.tts && text && db.erzaehler !== false) {
     vo = join(d.dir, 'vo.mp3')
     const h = d.voCache ? createHash('sha256').update(`${d.voCache.key}\n${text}`).digest('hex').slice(0, 24) : ''
     const cached = d.voCache ? { mp3: join(d.voCache.dir, `${h}.mp3`), json: join(d.voCache.dir, `${h}.json`) } : null
@@ -272,7 +272,7 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
       warnings.push('Die Zeitstempel von ElevenLabs passten nicht zum Text. Szenen und Untertitel sind geschätzt.')
       alignment = null
     }
-  } else if (text) warnings.push('Ohne Erzähler gerendert: Für ElevenLabs fehlt der Schlüssel. Szenenlängen sind geschätzt.')
+  } else if (text && db.erzaehler !== false) warnings.push('Ohne Erzähler gerendert: Für ElevenLabs fehlt der Schlüssel. Szenenlängen sind geschätzt.')
   const zeit = buildZeitplan(db, alignment)
   let music: string | undefined
   if (db.musik === 'ruhig') {
