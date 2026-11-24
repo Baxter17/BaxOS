@@ -182,7 +182,9 @@ describe('Erkennung und Aufräumen', () => {
     expect(openaiError(429).message).toMatch(/später/)
     expect(openaiError(404)).toMatchObject({ action: 'connections' })
     expect(openaiError(500).message).toMatch(/Fehler 500/)
-    expect(whisperArgs('/t/a.wav', '/t', 'de', 'small')).toEqual(['/t/a.wav', '--output_format', 'txt', '--output_dir', '/t', '--language', 'de', '--task', 'transcribe', '--model', 'small'])
+    expect(whisperArgs('/t/a.wav', '/t', 'de', 'medium')).toEqual(['/t/a.wav', '--output_format', 'txt', '--output_dir', '/t', '--language', 'de', '--task', 'transcribe', '--model', 'medium', '--fp16', 'False'])
+    // Ohne eigene Wahl: small statt des langsamen Standards (turbo).
+    expect(whisperArgs('/t/a.wav', '/t', 'de')).toContain('small')
   })
 })
 

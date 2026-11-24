@@ -85,8 +85,11 @@ export function checkWav(b: Buffer): string {
 }
 
 /** Argumente für das lokale Whisper: dieselben wie bei der Transkription von Videos, dazu Sprache und optional Modell. */
+// Diktat: ohne eigene Wahl das Modell „small“. Der Standard des Programms (turbo) braucht ohne Grafikkarte
+// für vier Sätze rund 40 Sekunden, small etwa ein Viertel davon bei gutem Deutsch.
+export const DIKTAT_MODEL = 'small'
 export function whisperArgs(file: string, outDir: string, language: string, model = ''): string[] {
-  return [file, '--output_format', 'txt', '--output_dir', outDir, '--language', language, '--task', 'transcribe', ...(model ? ['--model', model] : [])]
+  return [file, '--output_format', 'txt', '--output_dir', outDir, '--language', language, '--task', 'transcribe', '--model', model || DIKTAT_MODEL, '--fp16', 'False']
 }
 
 export type Exec = (cmd: string, args: string[], opts: { timeout: number }) => Promise<void>
