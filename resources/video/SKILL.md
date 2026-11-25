@@ -138,6 +138,16 @@ return api.modell('<3D-Karte>').then((g) => {
 
 **Nur ein Modell zeigen** geht schneller mit der festen 3D-Szene: `{ "typ": "modell", "karte": "<3D-Karte>", "kamera": "drehen", "text": "Dein Objekt. In 3D.", "dauer": 3 }`. kamera: drehen, heran, schwenk, flug oder ruhig. Eingebaute Animationen des Modells laufen mit.
 
+## Echte 3D-Clips vom 3D-Team
+
+Zeigt eine Referenz echten 3D-Look (weiches Licht, Materialien, Tiefe, eine Kamera, die durch einen Raum fährt, wie aus Blender oder Cinema 4D), baust du das nicht in HTML nach. Das 3D-Team baut den Clip in Blender:
+
+1. Mit `auftrag_an_team` an „3D“: was zu sehen ist, Länge in Sekunden (3 bis 8), Format 9:16, Stil aus deiner Stil-Notiz (Farben, Licht, Materialien, Bewegung), wo oben und unten Platz für Text bleibt, Referenz-Karten unter `karten`, App-Screens als Bild-Karten (z. B. von `canvas_als_bild`).
+2. Lauf mit kurzem Zwischenstand beenden (was du schon vorbereitet hast). BaxOS setzt dich mit der Karten-ID des Clips fort.
+3. Einbauen: `{ "typ": "clip", "karte": "<Clip-Karte>", "vollbild": true, "titel": "…", "sprecher": "…" }`. `vollbild` füllt das ganze Bild ohne Rahmen; `titel`/`zeile2` stehen oben über einem weichen Verlauf. Für eigenen Text über dem Clip eine freie Szene davor oder danach.
+
+Ein 3D-Clip pro Video reicht meist (Renderzeit). Den Rest (Text, App, Logo, Übergänge) baust du wie gewohnt.
+
 ## KI-Bilder und KI-Clips
 
 Wenn ein Motiv fehlt (Menschen, Wohnung, Übergabe, Stimmung), erzeugst du es mit ChatGPT im angemeldeten Browser über die Chrome-Erweiterung, sofern Thomas das Konto und Chrome für dein Team angeschaltet hat (sonst sag ihm genau das). Bilder: in ChatGPT erzeugen, Adresse des Bildes mit `image_import` ins Board. Kurze Filmclips (Sora in ChatGPT): 3 bis 6 Sekunden, Hochformat, ruhige Kamera, eine Handlung, kein Text im Bild, keine Logos; die fertige Datei mit `clip_import` ins Board: am sichersten herunterladen und `pfad` aus Downloads angeben (Adressen mit Weiterleitung lehnt BaxOS ab, dann geht nur der Download), dann als `clip`-Szene oder per `data-karte` als Bild in einer freien Szene. Beschreib im Prompt den Stil aus deiner Stil-Notiz (Licht, Farben, Kamera). Nie App-Oberflächen oder echte Personen erzeugen. Ein Clip pro Video reicht meist; Thomas zahlt dafür.

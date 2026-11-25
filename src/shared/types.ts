@@ -10,7 +10,7 @@ import type { CanvasApi } from './canvasTypes'
 // ── REMOTE: Cloud-Coding (remoteTypes.ts) ──
 import type { RemoteApi, RemoteTaskState } from './remoteTypes'
 
-export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos'
+export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos' | '3d'
 /**
  * PARALLEL: Spur eines Teams. Ein Team kann mehrere Aufgaben gleichzeitig bearbeiten, jede in einer eigenen
  * Spur mit eigenem Agent-Prozess: die erste heißt wie das Team („design“), weitere „design~2“, „design~3“ …
@@ -32,7 +32,9 @@ export const TEAMS: TeamDef[] = [
   { id: 'marketing', name: 'Marketing', colorVar: '--team-marketing', focus: 'Kampagnen, Anzeigen, Positionierung' },
   { id: 'content', name: 'Content', colorVar: '--team-content', focus: 'Artikel, Social-Media-Texte, Redaktionsplan' },
   { id: 'assistenz', name: 'Assistenz', colorVar: '--team-assistenz', focus: 'Termine, Planung, Organisation, Recherche' },
-  { id: 'baxos', name: 'BaxOS', colorVar: '--team-baxos', focus: 'BaxOS selbst weiterentwickeln: Quelltext, Tests, Oberfläche' }
+  { id: 'baxos', name: 'BaxOS', colorVar: '--team-baxos', focus: 'BaxOS selbst weiterentwickeln: Quelltext, Tests, Oberfläche' },
+  // 3D: baut Szenen, Modelle und Kamerafahrten in Blender (blenderJobs.ts), meist im Auftrag anderer Teams.
+  { id: '3d', name: '3D', colorVar: '--team-3d', focus: '3D-Szenen, Modelle, Kamerafahrten und Clips in Blender' }
 ]
 
 export interface ChatMessage {
@@ -130,6 +132,13 @@ export interface Task {
   paused?: { reason: string; since: string }
   /** true = durch einen Neustart von BaxOS beendet. */
   interrupted?: boolean
+  // ── AUFTRAG: Aufträge an andere Teams mit Rückweg (auftraege.ts) ──
+  /** Aufträge dieser Aufgabe an andere Teams (auftrag_an_team). */
+  auftraege?: TeamAuftrag[]
+  /** Gesetzt, solange die Aufgabe auf Ergebnisse ihrer Aufträge wartet. Belegt dabei keine Spur. */
+  auftragWarten?: { seit: string }
+  /** Diese Aufgabe ist ein Auftrag einer anderen Aufgabe (eine Ebene tief, gibt nicht weiter). */
+  auftragVon?: { taskId: string; nr: string; team: TeamId; chatId?: string }
   /** Wer das Ergebnis freigegeben hat: nur die Prüfung oder Thomas selbst (Klick im Master oder Push). */
   approval?: 'pruefung' | 'nutzer'
   /** Push- und Pull-Request-Stand bei Projekt-Aufgaben. */
@@ -178,6 +187,31 @@ export interface TaskAgent {
 }
 
 /** Etwas, das in der Aufgabe entstanden ist, als Karte im Board. */
+/** AUFTRAG: ein Auftrag an ein anderes Team, dessen Ergebnis die Aufgabe abwartet. */
+export interface TeamAuftrag {
+  /** A1, A2, A3 je Aufgabe. */
+  nr: string
+  team: TeamId
+  /** Chat im anderen Team, in dem der Auftrag läuft. */
+  chatId: string
+  aufgabe: string
+  zusammenhang?: string
+  karten?: string[]
+  /** Aufgabe im anderen Team, sobald sie gestartet ist. */
+  taskId?: string
+  state: 'laeuft' | 'fertig' | 'abgelehnt' | 'rueckfrage' | 'zeit'
+  /** Ergebnis, Rückfrage oder Grund, gekürzt. */
+  ergebnis?: string
+  /** Karten, die im Auftrag entstanden sind. */
+  ergebnisKarten?: string[]
+  seit: string
+  ende?: string
+  /** true = das Ergebnis ist an den Auftraggeber zurückgegangen. */
+  gemeldet?: boolean
+  /** Zuletzt im Chat des Auftraggebers gemeldeter Halt des Kindes („fehler“, „eskaliert“), gegen Wiederholungen. */
+  hinweis?: string
+}
+
 export interface TaskOutput {
   cardId: string
   title: string
@@ -638,6 +672,8 @@ export interface SendOptions {
   cards?: string[]
   // REMOTE: Umschalter „Lokal | Cloud“ im Eingabefeld des Coding-Chats.
   where?: 'lokal' | 'cloud'
+  /** AUFTRAG: nur BaxOS selbst setzt das (auftrag_an_team), nie die Oberfläche (parseSendOptions lässt es weg). */
+  auftragVon?: Task['auftragVon']
 }
 
 /** Kurzname für /befehle, wie bei Skills: klein, ohne Umlaute und Leerzeichen. */
@@ -810,6 +846,8 @@ export interface RunRequest {
   extraDirs?: string[]
   /** Kostengrenze des Laufs in US-Dollar (maxBudgetUsd im SDK). */
   maxBudgetUsd?: number
+  /** 3D: der Lauf bekommt die Blender-Werkzeuge (nur das 3D-Team). */
+  blender?: boolean
 }
 
 export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permission-reply'; permId: string; allow: boolean } | { type: 'rpc-reply'; rpcId: string; result: string }

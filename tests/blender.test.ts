@@ -1,0 +1,189 @@
+import { execFileSync } from 'node:child_process'
+import { EventEmitter } from 'node:events'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { BlenderJobs, blenderEnv, parseFortschritt, parseVersion } from '../src/main/blenderJobs'
+
+describe('Blender: Hilfen', () => {
+  it('liest Version und Fortschritt', () => {
+    expect(parseVersion('Blender 4.2.3 LTS\n\tbuild date: …')).toEqual([4, 2, 3])
+    expect(parseVersion('Blender 5.0')).toEqual([5, 0, 0])
+    expect(parseVersion('kein Blender')).toBeNull()
+    expect(parseFortschritt('BAXOS_FORTSCHRITT 12 60 33.5')).toEqual({ k: 12, n: 60, sek: 33.5 })
+    expect(parseFortschritt('Fra:12 Mem:...')).toBeNull()
+  })
+  it('gibt Blender keine Schlüssel und einen eigenen Temp-Ordner', () => {
+    const env = blenderEnv({ PATH: '/bin', HOME: '/h', GITHUB_TOKEN: 'g', ELEVENLABS_API_KEY: 'e', OPENAI_API_KEY: 'o', PYTHONPATH: '/evil', PYTHONHOME: '/evil', ANTHROPIC_API_KEY: 'a', TEMP: '/tmp' }, '/job/tmp')
+    expect(env).toMatchObject({ PATH: '/bin', HOME: '/h', TEMP: '/job/tmp', TMP: '/job/tmp', TMPDIR: '/job/tmp', PYTHONNOUSERSITE: '1' })
+    for (const k of ['GITHUB_TOKEN', 'ELEVENLABS_API_KEY', 'OPENAI_API_KEY', 'PYTHONPATH', 'PYTHONHOME', 'ANTHROPIC_API_KEY']) expect(env[k], k).toBeUndefined()
+  })
+})
+
+type Verhalten = 'normal' | 'haengt' | 'startfehler'
+
+/** BlenderJobs mit unechtem Blender: der „Prozess“ schreibt das Ergebnis, das der Test vorgibt. */
+function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, unknown>, version: string | (() => string) = 'Blender 4.2.1', verhalten: (auftrag: Record<string, unknown>) => Verhalten = () => 'normal') {
+  const base = mkdtempSync(join(tmpdir(), 'baxos-blender-'))
+  const res = join(base, 'res')
+  mkdirSync(join(res, 'fonts'), { recursive: true })
+  const calls: { args: string[]; env: NodeJS.ProcessEnv; signale: (string | undefined)[] }[] = []
+  const models: { file: string; taskId?: string }[] = []
+  const jobs = new BlenderJobs({
+    root: join(base, 'daten'),
+    resDir: res,
+    find: () => '/opt/blender/blender',
+    versionText: async () => (typeof version === 'function' ? version() : version),
+    card: (id) => (id === 'k1' ? ({ id, kind: 'image', asset: 'k1.png' } as never) : undefined),
+    assetPath: (a) => join(base, a),
+    probeDir: join(base, 'probe'),
+    ffmpeg: () => '/gibt/es/nicht/ffmpeg',
+    addClip: async () => 'nicht im Test',
+    addModel: async (file, _name, o) => {
+      models.push({ file, ...(o.taskId ? { taskId: o.taskId } : {}) })
+      return { id: 'm1' } as never
+    },
+    killMs: { hart: 20, aufgeben: 60 },
+    spawnBlender: ((_cmd: string, args: string[], opts: { env: NodeJS.ProcessEnv }) => {
+      const call = { args, env: opts.env, signale: [] as (string | undefined)[] }
+      calls.push(call)
+      const p = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: (sig?: string) => void; pid: number }
+      p.stdout = new EventEmitter()
+      p.stderr = new EventEmitter()
+      p.pid = 4242
+      const auftrag = JSON.parse(readFileSync(args[args.length - 1], 'utf8')) as Record<string, unknown>
+      const v = verhalten(auftrag)
+      // Hängt: ignoriert jedes Beenden (Treiber), sonst endet er beim Beenden.
+      p.kill = (sig?: string) => {
+        call.signale.push(sig)
+        if (v !== 'haengt') setTimeout(() => p.emit('close', null), 1)
+      }
+      setTimeout(() => {
+        if (v === 'haengt') return
+        if (v === 'startfehler') {
+          p.emit('error', new Error('spawn ENOENT'))
+          p.emit('close', -2)
+          return
+        }
+        const r = antwort(auftrag)
+        if (auftrag.art === 'szene' && r.ok) writeFileSync(String(auftrag.blend), 'BLEND')
+        if (r.bilder) for (const b of r.bilder as string[]) writeFileSync(b, 'PNG')
+        writeFileSync(String(auftrag.ergebnis), JSON.stringify({ fehler: [], warnungen: [], info: {}, bilder: [], ...r }))
+        p.emit('exit', 0)
+        p.emit('close', 0)
+      }, 5)
+      return p
+    }) as never
+  })
+  writeFileSync(join(base, 'k1.png'), 'PNG')
+  return { jobs, calls, base, models }
+}
+
+const SZENE_OK = (a: Record<string, unknown>) => ({ ok: true, info: { version: '4.2.1', engine: 'EEVEE', breite: a.breite, hoehe: a.hoehe, bilder: 90, sekunden: 3, fps: 30, kamera: 'Kamera', objekte: { MESH: 2 }, vorschau_bild: 45, vorschau_sekunden: 4 }, bilder: [join(String(a.ordner), 'vorschau.png')] })
+
+describe('Blender: Aufträge', () => {
+  const ctx = { team: '3d' as const, lane: '3d' }
+  it('nur das 3D-Team, nur ab Blender 4.2, eine fehlende Version sperrt nicht dauerhaft', async () => {
+    const h = harness(() => ({ ok: true }))
+    expect(await h.jobs.tool('blender_szene', { skript: 'x' }, { team: 'content', lane: 'content' })).toContain('nur das 3D-Team')
+    const alt = harness(() => ({ ok: true }), 'Blender 3.6.5')
+    expect(await alt.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('zu alt')
+    // Erster Start dauert zu lange (keine Ausgabe): beim nächsten Aufruf wird neu gefragt.
+    let n = 0
+    const langsam = harness(SZENE_OK, () => (n++ === 0 ? '' : 'Blender 4.2.1'))
+    expect(await langsam.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('meldet keine Version')
+    expect(await langsam.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('gebaut (neu)')
+  })
+  it('startet Blender abgeschottet und legt die Szene erst nach Erfolg ab', async () => {
+    const h = harness(SZENE_OK)
+    const r = await h.jobs.tool('blender_szene', { skript: 'import bpy', titel: 'Test', bilder: ['k1'], format: '16:9' }, ctx)
+    expect(r).toContain('gebaut (neu)')
+    expect(r).toContain('1920×1080')
+    const id = /Szene (s[a-z0-9]+)/.exec(r)![1]
+    expect(existsSync(join(h.base, 'daten', id, 'szene.blend'))).toBe(true)
+    const { args, env } = h.calls[0]
+    expect(args.slice(0, 5)).toEqual(['-b', '--factory-startup', '--disable-autoexec', '--offline-mode', '--python-exit-code'])
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined()
+    const auftrag = JSON.parse(readFileSync(args[args.length - 1], 'utf8'))
+    expect(auftrag.bilder).toEqual({ k1: join(h.base, 'k1.png') })
+    expect(Object.keys(auftrag.schriften)).toEqual(['inter-400', 'inter-600', 'inter-800', 'serif', 'serif-kursiv'])
+    expect(await h.jobs.tool('blender_probe', { szene: 'sgibtsnicht1' }, ctx)).toContain('gibt es nicht')
+  })
+  it('meldet Fehler des Skripts und hinterlässt bei einer neuen Szene keinen Ordner', async () => {
+    const h = harness(() => ({ ok: false, fehler: ['Schutzprüfung: Zeile 1: Import „os“ ist nicht erlaubt.'] }))
+    const r = await h.jobs.tool('blender_szene', { skript: 'import os' }, ctx)
+    expect(r).toContain('Import „os“')
+    expect(existsSync(join(h.base, 'daten')) ? readdirSync(join(h.base, 'daten')) : []).toEqual([])
+  })
+  it('lehnt unbekannte und falsche Karten ab, bevor Blender startet', async () => {
+    const h = harness(() => ({ ok: true }))
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', bilder: ['nix'] }, ctx)).toContain('gibt es nicht')
+    expect(h.calls).toHaveLength(0)
+  })
+  it('Abbruch: hängender Blender wird hart beendet, Eingereihtes dieser Spur startet nicht, andere Spuren laufen', async () => {
+    const h = harness(SZENE_OK, 'Blender 4.2.1', (a) => (String(a.skript).endsWith('.py') && readFileSync(String(a.skript), 'utf8') === 'haengt' ? 'haengt' : 'normal'))
+    const a = h.jobs.tool('blender_szene', { skript: 'haengt' }, ctx)
+    await new Promise((r) => setTimeout(r, 20))
+    const b = h.jobs.tool('blender_szene', { skript: 'zwei' }, ctx)
+    const c = h.jobs.tool('blender_szene', { skript: 'drei' }, { team: '3d', lane: '3d~2' })
+    h.jobs.cancel('3d')
+    expect(await a).toContain('beendet')
+    expect(await b).toMatch(/^Abgebrochen/)
+    expect(await c).toContain('gebaut (neu)')
+    expect(h.calls).toHaveLength(2)
+    expect(h.calls[0].signale).toEqual([undefined, 'SIGKILL'])
+  })
+  it('Startfehler beendet den Lauf einmal, der nächste läuft normal', async () => {
+    let erst = true
+    const h = harness(SZENE_OK, 'Blender 4.2.1', () => (erst ? ((erst = false), 'startfehler') : 'normal'))
+    expect(await h.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('ließ sich nicht starten')
+    expect(await h.jobs.tool('blender_szene', { skript: 'y' }, ctx)).toContain('gebaut (neu)')
+  })
+  it('Render räumt Einzelbilder auch nach Fehlern weg; Modelle gehören zur Aufgabe des Aufrufs', async () => {
+    const h = harness((a) => {
+      if (a.art === 'szene') return SZENE_OK(a)
+      if (a.art === 'render') {
+        mkdirSync(join(String(a.ordner), 'bilder'), { recursive: true })
+        writeFileSync(join(String(a.ordner), 'bilder', '00001.png'), 'PNG')
+        return { ok: false, fehler: ['Speicher voll'] }
+      }
+      const m = join(String(a.ordner), 'modell.glb')
+      writeFileSync(m, 'GLB')
+      return { ok: true, modell: m }
+    })
+    const id = /Szene (s[a-z0-9]+)/.exec(await h.jobs.tool('blender_szene', { skript: 'x' }, ctx))![1]
+    expect(await h.jobs.tool('blender_render', { szene: id }, ctx)).toContain('Speicher voll')
+    const auftraege = join(h.base, 'daten', id, 'auftraege')
+    for (const j of readdirSync(auftraege)) expect(existsSync(join(auftraege, j, 'bilder')), j).toBe(false)
+    expect(await h.jobs.tool('blender_modell', { szene: id }, { ...ctx, taskId: 'aufgabe-7' })).toContain('Karte m1')
+    expect(h.models[0].taskId).toBe('aufgabe-7')
+  })
+})
+
+/** Schutzprüfung (Python). Läuft, wenn ein Python 3 da ist. */
+function python(): string | null {
+  for (const p of ['python3', 'python']) {
+    try {
+      if (/Python 3/.test(execFileSync(p, ['--version'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))) return p
+    } catch {
+      // weiter
+    }
+  }
+  return null
+}
+const py = python()
+describe.skipIf(!py)('Blender: Schutzprüfung der Skripte (schutz.py)', () => {
+  const pruefe = (codes: string[]): string[][] => {
+    const script = `import json,sys\nsys.path.insert(0, ${JSON.stringify(join(process.cwd(), 'resources', 'blender'))})\nsys.dont_write_bytecode=True\nimport schutz\nprint(json.dumps([schutz.pruefe(c) for c in json.loads(sys.stdin.read())]))`
+    return JSON.parse(execFileSync(py!, ['-I', '-c', script], { input: JSON.stringify(codes), encoding: 'utf8' })) as string[][]
+  }
+  it('lässt normale Szenen-Skripte durch', () => {
+    const ok = ["import bpy, math\nfrom mathutils import Vector\nbpy.ops.mesh.primitive_cube_add(size=2)\no = bpy.context.object\no.modifiers.new(name='R', type='BEVEL')\nm = baxos.material('A', '#FF00AA', art='glanz')\nc = bpy.data.curves.new('T', type='FONT'); c.body = 'Hallo'; c.font = baxos.schrift('inter', 800)\nk = bpy.context.scene.camera\nk.constraints.new('FOLLOW_PATH').use_curve_follow = True\nprint(f'{len([1,2])}')"]
+    expect(pruefe(ok)).toEqual([[]])
+  })
+  it('sperrt Dateien, System, Interna und Code in der Szene', () => {
+    const bad = ['import os', "__import__('os')", "open('x')", "getattr(bpy, 'utils')", 'x = (1).__class__', "'{0.__class__}'.format(1)", "bpy.data.images.load('C:/x.png')", "bpy.context.scene.render.filepath = 'x'", "bpy.ops.wm.save_as_mainfile(filepath='x')", "bpy.ops.export_scene.gltf()", "bpy.data.texts.new('x')", "o.driver_add('location')", "m.node_tree.nodes.new('ShaderNodeScript')", "bpy.context.window_manager.clipboard", 'class A:\n  pass', "g = (x for x in []); g.gi_frame.f_globals", 'import bpy_extras', 'bpy.app.handlers.frame_change_pre.append(f)', "bpy.ops.text.run_script()"]
+    for (const [i, r] of pruefe(bad).entries()) expect(r.length, bad[i]).toBeGreaterThan(0)
+  })
+})

@@ -11,6 +11,14 @@ describe('PARALLEL: Spuren eines Teams', () => {
     expect(laneOf({ team: 'design', lane: 'design~3' })).toBe('design~3')
   })
 
+  it('meidet Spuren mit einer wartenden Aufgabe, solange eine andere frei ist', () => {
+    const busy = new Set<Lane>()
+    const pick = () => pickLane({ team: 'design', chatId: 'x', max: 3, all: 3, busy: (l) => busy.has(l), chatOf: () => undefined, avoid: (l) => l === 'design' })
+    expect(pick()).toEqual({ lane: 'design~2' })
+    busy.add('design~2').add('design~3')
+    expect(pick()).toEqual({ lane: 'design' })
+  })
+
   it('wählt die erste freie Spur; derselbe Chat wartet; voll wartet', () => {
     const busy = new Map<Lane, string>()
     const pick = (chatId: string, max = 3) => pickLane({ team: 'design', chatId, max, all: 3, busy: (l) => busy.has(l), chatOf: (l) => busy.get(l) })

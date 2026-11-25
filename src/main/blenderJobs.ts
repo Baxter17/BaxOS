@@ -1,0 +1,528 @@
+import { spawn, execFile } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { Card, TeamId } from '../shared/types'
+import { runFfmpeg } from './video'
+
+/*
+ * 3D: Szenen des 3D-Teams in Blender (ohne Oberfläche). Das Team schreibt ein Blender-Skript, BaxOS prüft es
+ * (resources/blender/schutz.py), führt es in einer leeren Szene aus, speichert die Szene als .blend und rendert
+ * Vorschau, Probebilder oder den ganzen Clip. Dateipfade setzt nur BaxOS, nie das Skript.
+ *
+ * Immer nur ein Blender zur Zeit (Grafikkarte). Blender läuft mit --factory-startup (keine Add-ons von Thomas),
+ * --disable-autoexec, --offline-mode und einer Umgebung ohne Schlüssel. Endet der Lauf des Agenten, wird Blender
+ * beendet.
+ */
+
+export const BLENDER_FORMATE = { '9:16': [1080, 1920], '16:9': [1920, 1080], '1:1': [1080, 1080], '4:5': [1080, 1350] } as const
+export type BlenderFormat = keyof typeof BLENDER_FORMATE
+/** Mindestversion: EEVEE Next, --offline-mode. */
+export const BLENDER_MIN: [number, number] = [4, 2]
+export const SKRIPT_MAX = 120_000
+const MAX_BILDER = 12
+const MAX_MODELLE = 4
+const MAX_PROBE = 8
+const ZEIT = { szene: 15 * 60_000, probe: 20 * 60_000, modell: 10 * 60_000, render: 180 * 60_000 }
+const SZENE_ID = /^s[a-z0-9]{6,24}$/
+const AUFTRAEGE_BEHALTEN = 8
+/** Nach dem Beenden: so lange auf das Prozessende warten, dann hart beenden, dann ohne Prozess weiter. */
+const KILL_HART_MS = 10_000
+const KILL_AUFGEBEN_MS = 30_000
+/** Probebilder im Board-Ordner (Ansicht für den Agenten) bleiben so lange liegen. */
+const PROBE_ALTER_MS = 3 * 24 * 60 * 60_000
+
+/** Abbruch eines Werkzeug-Aufrufs: gesetzt, wenn der Lauf des Agenten endet oder abgebrochen wird. */
+interface Token {
+  lane: string
+  cancelled: boolean
+}
+
+export interface BlenderDeps {
+  /** Ablage der Szenen (…/BaxOS/blender). */
+  root: string
+  /** resources/blender: runner.py, schutz.py, fonts. */
+  resDir: string
+  /** Pfad zu Blender oder null. */
+  find(): string | null
+  card(id: string): Card | undefined
+  assetPath(asset: string): string
+  /** Ordner, aus dem Agenten Bilder mit Read ansehen dürfen (im Board-Asset-Ordner). */
+  probeDir: string
+  ffmpeg(): string | null
+  addClip(file: string, name: string, opts: { title: string; note: string; team: TeamId; taskId?: string; poster?: Buffer }): Promise<Card | string>
+  addModel(file: string, name: string, opts: { title: string; note: string; team: TeamId; taskId?: string }): Promise<Card | string>
+  /** PNG als JPEG (Vorschaubild der Clip-Karte). */
+  jpeg?(png: string): Buffer | null
+  /** Für Tests: eigener Prozessstart und eigene Versionsabfrage. */
+  spawnBlender?: typeof spawn
+  versionText?: (path: string) => Promise<string>
+  killMs?: { hart: number; aufgeben: number }
+}
+
+export interface BlenderCtx {
+  team: TeamId
+  /** Spur des Agenten: endet ihr Lauf, wird Blender beendet und eingereihte Läufe dieser Spur entfallen. */
+  lane: string
+  /** Aufgabe, zu der Clip und Modell gehören (zum Zeitpunkt des Aufrufs). */
+  taskId?: string
+  /** Kurze Zeile im Chat der Aufgabe (Warten, Fortschritt beim Rendern). */
+  progress?(text: string): void
+}
+
+interface Meta {
+  id: string
+  titel: string
+  team: TeamId
+  format: BlenderFormat
+  bilder: string[]
+  modelle: string[]
+  erstellt: string
+  geaendert: string
+  info?: Record<string, unknown>
+}
+
+interface Ergebnis {
+  ok: boolean
+  fehler: string[]
+  warnungen: string[]
+  info: Record<string, unknown>
+  bilder: string[]
+  ordner_bilder?: string
+  modell?: string
+}
+
+/** Umgebung für Blender: nur das Nötigste, keine Schlüssel, Temp im Auftragsordner, kein fremdes Python. */
+export function blenderEnv(env: NodeJS.ProcessEnv, tmp: string): NodeJS.ProcessEnv {
+  const keep = ['PATH', 'Path', 'SystemRoot', 'SYSTEMROOT', 'windir', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'PROGRAMDATA', 'ProgramData', 'LANG', 'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS']
+  const out: NodeJS.ProcessEnv = Object.fromEntries(keep.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]))
+  out.TEMP = tmp
+  out.TMP = tmp
+  out.TMPDIR = tmp
+  out.PYTHONNOUSERSITE = '1'
+  out.PYTHONDONTWRITEBYTECODE = '1'
+  return out
+}
+
+/** „Blender 4.2.3 LTS“ → [4, 2, 3]. */
+export function parseVersion(text: string): number[] | null {
+  const m = /Blender\s+(\d+)\.(\d+)(?:\.(\d+))?/.exec(text)
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null
+}
+
+const versionOk = (v: number[]): boolean => v[0] > BLENDER_MIN[0] || (v[0] === BLENDER_MIN[0] && v[1] >= BLENDER_MIN[1])
+
+/** Fortschritts-Zeile des Runners: „BAXOS_FORTSCHRITT 12 60 33.5“. */
+export function parseFortschritt(line: string): { k: number; n: number; sek: number } | null {
+  const m = /^BAXOS_FORTSCHRITT (\d+) (\d+) ([\d.]+)/.exec(line.trim())
+  return m ? { k: Number(m[1]), n: Number(m[2]), sek: Number(m[3]) } : null
+}
+
+const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
+const ids = (v: unknown, max: number): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(x)))].slice(0, max) : [])
+const min = (sek: number): string => (sek < 90 ? `${Math.max(1, Math.round(sek))} s` : `${Math.round(sek / 60)} Min.`)
+
+export class BlenderJobs {
+  private chain: Promise<unknown> = Promise.resolve()
+  private running: { lane: string; kill: () => void } | null = null
+  private tokens = new Set<Token>()
+  private version: { key: string; v: number[] | null; text: string } | null = null
+  private jobNr = 0
+
+  constructor(private readonly d: BlenderDeps) {}
+
+  /**
+   * Lauf des Agenten beendet oder abgebrochen: laufender Blender dieser Spur wird beendet, eingereihte Läufe
+   * starten nicht mehr, und nichts landet mehr im Board.
+   */
+  cancel(lane: string): void {
+    for (const t of this.tokens) if (t.lane === lane) t.cancelled = true
+    if (this.running?.lane === lane) this.running.kill()
+  }
+
+  private dir(id: string): string {
+    return join(this.d.root, id)
+  }
+
+  private meta(id: string): Meta | null {
+    if (!SZENE_ID.test(id)) return null
+    try {
+      return JSON.parse(readFileSync(join(this.dir(id), 'meta.json'), 'utf8')) as Meta
+    } catch {
+      return null
+    }
+  }
+
+  private saveMeta(m: Meta): void {
+    writeFileSync(join(this.dir(m.id), 'meta.json'), JSON.stringify(m, null, 2), 'utf8')
+  }
+
+  /** Blender finden und Version prüfen. Fehlertext oder Pfad. */
+  async blender(): Promise<{ path: string; version: string } | { error: string }> {
+    const path = this.d.find()
+    if (!path) return { error: 'Blender ist auf Thomas’ Rechner nicht zu finden. Sag Thomas: Blender 4.2 oder neuer von blender.org installieren (Standard-Ordner), dann geht es ohne weitere Einstellung.' }
+    let key = path
+    try {
+      key = `${path}|${statSync(path).mtimeMs}`
+    } catch {
+      // Pfad ohne stat (Store-Verknüpfung): nur der Pfad als Schlüssel.
+    }
+    if (this.version?.key !== key) {
+      const text = this.d.versionText
+        ? await this.d.versionText(path)
+        : await new Promise<string>((resolve) => {
+            execFile(path, ['--factory-startup', '--version'], { timeout: 60_000, windowsHide: true, env: blenderEnv(process.env, this.d.root) }, (_e, out) => resolve(String(out ?? '')))
+          })
+      const parsed = parseVersion(text)
+      // Nur eine gelesene Version merken: ein Zeitlimit beim ersten Start sperrt Blender sonst bis zum Neustart.
+      if (!parsed) return { error: `Blender unter ${path} meldet keine Version. Sag Thomas, er soll Blender einmal von Hand starten und prüfen, ob es läuft.` }
+      this.version = { key, v: parsed, text }
+    }
+    const v = this.version.v
+    if (!v) return { error: `Blender unter ${path} meldet keine Version. Sag Thomas, er soll Blender einmal von Hand starten und prüfen, ob es läuft.` }
+    if (!versionOk(v)) return { error: `Blender ${v.join('.')} ist zu alt. BaxOS braucht Blender 4.2 oder neuer (blender.org).` }
+    return { path, version: v.join('.') }
+  }
+
+  /** Werkzeug des 3D-Teams. Antwort als Text für den Agenten. */
+  async tool(method: string, p: Record<string, unknown>, ctx: BlenderCtx): Promise<string> {
+    if (ctx.team !== '3d') return 'In Blender baut nur das 3D-Team. Gib die Aufgabe mit auftrag_an_team an das 3D-Team.'
+    // Sofort anmelden (vor jedem await), damit ein Abbruch auch diesen Aufruf erfasst.
+    const token: Token = { lane: ctx.lane, cancelled: false }
+    this.tokens.add(token)
+    try {
+      const b = await this.blender()
+      if ('error' in b) return b.error
+      if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet.'
+      if (method === 'blender_szene') return await this.szene(b.path, p, ctx, token)
+      if (method === 'blender_probe') return await this.probe(b.path, p, ctx, token)
+      if (method === 'blender_render') return await this.render(b.path, p, ctx, token)
+      if (method === 'blender_modell') return await this.modell(b.path, p, ctx, token)
+      return 'Unbekanntes Blender-Werkzeug.'
+    } catch (err) {
+      return `Blender: ${err instanceof Error ? err.message : String(err)}`
+    } finally {
+      this.tokens.delete(token)
+    }
+  }
+
+  /** Ein Blender-Lauf in der Warteschlange. */
+  private run(blender: string, ctx: BlenderCtx, token: Token, job: Record<string, unknown>, zeit: number, onLine?: (line: string) => void): Promise<{ ergebnis: Ergebnis | null; log: string }> {
+    const lane = ctx.lane
+    if (this.running) ctx.progress?.('Wartet auf Blender (läuft gerade für eine andere Aufgabe).')
+    const next = this.chain.then(
+      () =>
+        new Promise<{ ergebnis: Ergebnis | null; log: string }>((resolve) => {
+          // Lauf des Agenten inzwischen beendet: gar nicht erst starten.
+          if (token.cancelled) return resolve({ ergebnis: null, log: '[BaxOS] Abgebrochen, bevor Blender startete.' })
+          const ordner = String(job.ordner)
+          const tmp = join(ordner, 'tmp')
+          mkdirSync(tmp, { recursive: true })
+          const auftrag = join(ordner, 'auftrag.json')
+          const ergebnisDatei = join(ordner, 'ergebnis.json')
+          writeFileSync(auftrag, JSON.stringify({ ...job, ergebnis: ergebnisDatei }), 'utf8')
+          const runner = join(this.d.resDir, 'runner.py')
+          const args = ['-b', '--factory-startup', '--disable-autoexec', '--offline-mode', '--python-exit-code', '3', '--python', runner, '--', auftrag]
+          const proc = (this.d.spawnBlender ?? spawn)(blender, args, { cwd: ordner, env: blenderEnv(process.env, tmp), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+          let log = ''
+          let rest = ''
+          let killed = false
+          let finished = false
+          const timers: NodeJS.Timeout[] = []
+          const hart = (): void => {
+            try {
+              // Windows: mit allen Unterprozessen (Shader-Übersetzung), sonst bleiben Pipes offen.
+              if (process.platform === 'win32' && proc.pid) execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true, timeout: 15_000 }, () => {})
+              else proc.kill('SIGKILL')
+            } catch {
+              // schon beendet
+            }
+          }
+          const kill = (): void => {
+            if (killed || finished) return
+            killed = true
+            try {
+              // Windows: gleich mit allen Unterprozessen (Shader-Übersetzung belegt sonst die Grafikkarte weiter).
+              if (process.platform === 'win32' && proc.pid) execFile('taskkill', ['/pid', String(proc.pid), '/T', '/F'], { windowsHide: true, timeout: 15_000 }, () => {})
+              else proc.kill()
+            } catch {
+              // schon beendet
+            }
+            timers.push(setTimeout(hart, this.d.killMs?.hart ?? KILL_HART_MS))
+            // Kommt auch danach kein Ende (Treiber hängt), geht die Warteschlange ohne diesen Prozess weiter.
+            timers.push(setTimeout(() => done(), this.d.killMs?.aufgeben ?? KILL_AUFGEBEN_MS))
+          }
+          this.running = { lane, kill }
+          timers.push(setTimeout(kill, zeit))
+          const take = (d: Buffer): void => {
+            const text = d.toString()
+            log = (log + text).slice(-20_000)
+            rest += text
+            const lines = rest.split(/\r?\n/)
+            rest = lines.pop() ?? ''
+            for (const l of lines) onLine?.(l)
+          }
+          proc.stdout?.on('data', take)
+          proc.stderr?.on('data', (d: Buffer) => (log = (log + d.toString()).slice(-20_000)))
+          const done = (): void => {
+            // Einmal: bei einem Startfehler kommen „error“ und „close“, und der nächste Lauf könnte schon laufen.
+            if (finished) return
+            finished = true
+            for (const t of timers) clearTimeout(t)
+            if (this.running?.kill === kill) this.running = null
+            let ergebnis: Ergebnis | null = null
+            try {
+              ergebnis = JSON.parse(readFileSync(ergebnisDatei, 'utf8')) as Ergebnis
+            } catch {
+              ergebnis = null
+            }
+            if (killed && !ergebnis) log += '\n[BaxOS] Blender wurde beendet (Zeitlimit oder Lauf abgebrochen).'
+            resolve({ ergebnis, log })
+          }
+          proc.on('error', (e) => {
+            log += `\n[BaxOS] Blender ließ sich nicht starten: ${e.message}`
+            done()
+          })
+          proc.on('close', done)
+          // Hält ein Unterprozess die Ausgabe offen, kommt „close“ nie: kurz nach dem Prozessende trotzdem weiter.
+          proc.on('exit', () => {
+            timers.push(setTimeout(done, 5_000))
+          })
+        })
+    )
+    this.chain = next.catch(() => undefined)
+    return next
+  }
+
+  private nr(): string {
+    this.jobNr += 1
+    return `${Date.now().toString(36).padStart(9, '0')}-${String(this.jobNr).padStart(4, '0')}`
+  }
+
+  /** Bild- und Modell-Karten aus dem Board als erlaubte Dateien. Fehlertexte für den Agenten. */
+  private karten(list: string[], kind: 'image' | 'model'): { map: Record<string, string>; fehler: string[] } {
+    const map: Record<string, string> = {}
+    const fehler: string[] = []
+    for (const id of list) {
+      const c = this.d.card(id)
+      if (!c || c.archived || !c.asset) fehler.push(`Die Karte ${id} gibt es nicht oder sie hat keine Datei.`)
+      else if (c.kind !== kind) fehler.push(`Die Karte ${id} ist kein ${kind === 'image' ? 'Bild' : '3D-Modell'}.`)
+      else {
+        const f = this.d.assetPath(c.asset)
+        if (!existsSync(f)) fehler.push(`Die Datei der Karte ${id} fehlt.`)
+        else if (kind === 'model' && !/\.(glb|gltf)$/i.test(f)) fehler.push(`Die Karte ${id} ist kein .glb.`)
+        else map[id] = f
+      }
+    }
+    return { map, fehler }
+  }
+
+  private schriften(): Record<string, string> {
+    const f = (n: string): string => join(this.d.resDir, 'fonts', n)
+    return { 'inter-400': f('inter-400.woff2'), 'inter-600': f('inter-600.woff2'), 'inter-800': f('inter-800.woff2'), serif: f('serif.woff2'), 'serif-kursiv': f('serif-kursiv.woff2') }
+  }
+
+  /** Bilder des Runners in den Probe-Ordner kopieren (dort darf der Agent lesen). */
+  private zeigen(id: string, job: string, bilder: string[]): string[] {
+    const ziel = join(this.d.probeDir, 'blender')
+    mkdirSync(ziel, { recursive: true })
+    this.probenAufraeumen(ziel)
+    return bilder
+      .filter((b) => existsSync(b))
+      .map((b, i) => {
+        const out = join(ziel, `${id}-${job}-${i}-${b.split(/[\\/]/).pop()}`)
+        copyFileSync(b, out)
+        return out
+      })
+  }
+
+  /** Probebilder älter als PROBE_ALTER_MS entfernen. */
+  private probenAufraeumen(ziel: string): void {
+    try {
+      const grenze = Date.now() - PROBE_ALTER_MS
+      for (const f of readdirSync(ziel)) {
+        const pfad = join(ziel, f)
+        if (statSync(pfad).mtimeMs < grenze) rmSync(pfad, { force: true })
+      }
+    } catch {
+      // nichts aufzuräumen
+    }
+  }
+
+  private fehlerText(r: { ergebnis: Ergebnis | null; log: string }, was: string): string {
+    if (r.ergebnis?.fehler?.length) return `${was} nicht gelungen:\n- ${r.ergebnis.fehler.join('\n- ')}`
+    const tail = r.log
+      .split('\n')
+      .filter((l) => l.trim() && !/^(Fra:|Blender \d|Read prefs|Info: |Warning: .*deprecat)/.test(l))
+      .slice(-8)
+      .join('\n')
+    return `${was} nicht gelungen. Blender meldet:\n${tail || '(keine Ausgabe)'}`
+  }
+
+  private infoText(info: Record<string, unknown>): string {
+    const o = (info.objekte ?? {}) as Record<string, number>
+    const teile = Object.entries(o).map(([k, v]) => `${v} ${({ MESH: 'Netze', LIGHT: 'Lichter', CAMERA: 'Kameras', FONT: 'Texte', CURVE: 'Kurven', EMPTY: 'Leere' } as Record<string, string>)[k] ?? k}`)
+    return `Blender ${info.version}, ${info.engine}, ${info.breite}×${info.hoehe}, ${info.bilder} Bilder = ${String(info.sekunden).replace('.', ',')} s bei ${info.fps} fps, Kamera „${info.kamera}“${info.brennweite ? ` ${info.brennweite} mm` : ''}, ${teile.join(', ')}${info.bewegungsunschaerfe ? ', Bewegungsunschärfe an' : ''}${info.samples ? `, ${info.samples} Samples` : ''}`
+  }
+
+  private async szene(blender: string, p: Record<string, unknown>, ctx: BlenderCtx, token: Token): Promise<string> {
+    const skript = typeof p.skript === 'string' ? p.skript : ''
+    if (!skript.trim()) return 'Nicht gebaut: skript fehlt.'
+    if (skript.length > SKRIPT_MAX) return `Nicht gebaut: Das Skript ist länger als ${SKRIPT_MAX} Zeichen.`
+    const vorhanden = str(p.szene, 40)
+    let meta = vorhanden ? this.meta(vorhanden) : null
+    if (vorhanden && !meta) return `Die Szene ${vorhanden} gibt es nicht. Lass szene weg, um eine neue anzulegen.`
+    const format = (Object.keys(BLENDER_FORMATE) as BlenderFormat[]).find((f) => f === p.format) ?? meta?.format ?? '9:16'
+    const bilder = this.karten(ids(p.bilder, MAX_BILDER), 'image')
+    const modelle = this.karten(ids(p.modelle, MAX_MODELLE), 'model')
+    if (bilder.fehler.length || modelle.fehler.length) return `Nicht gebaut:\n- ${[...bilder.fehler, ...modelle.fehler].join('\n- ')}`
+    const now = new Date().toISOString()
+    if (!meta) meta = { id: `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, titel: str(p.titel, 120) || '3D-Szene', team: ctx.team, format, bilder: [], modelle: [], erstellt: now, geaendert: now }
+    const dir = this.dir(meta.id)
+    mkdirSync(dir, { recursive: true })
+    const job = this.nr()
+    const ordner = join(dir, 'auftraege', job)
+    mkdirSync(ordner, { recursive: true })
+    const skriptDatei = join(ordner, 'szene.py')
+    writeFileSync(skriptDatei, skript, 'utf8')
+    const [breite, hoehe] = BLENDER_FORMATE[format]
+    const blend = join(ordner, 'szene.blend')
+    const vorschau = typeof p.vorschau === 'number' && Number.isInteger(p.vorschau) ? p.vorschau : undefined
+    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), skala: 0.4, ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
+    if (!r.ergebnis?.ok || !existsSync(blend)) {
+      // Eine neue Szene, die nie gebaut wurde, hinterlässt keinen Ordner.
+      if (!vorhanden) rmSync(dir, { recursive: true, force: true })
+      return this.fehlerText(r, 'Szene')
+    }
+    // Erst nach Erfolg gilt die neue Fassung: Skript und .blend an die feste Stelle der Szene.
+    copyFileSync(blend, join(dir, 'szene.blend'))
+    copyFileSync(skriptDatei, join(dir, 'szene.py'))
+    rmSync(blend, { force: true })
+    this.aufraeumen(meta.id)
+    Object.assign(meta, { titel: str(p.titel, 120) || meta.titel, format, bilder: Object.keys(bilder.map), modelle: Object.keys(modelle.map), geaendert: now, info: r.ergebnis.info })
+    this.saveMeta(meta)
+    const [bild] = this.zeigen(meta.id, job, r.ergebnis.bilder)
+    const w = r.ergebnis.warnungen ?? []
+    return [
+      `Szene ${meta.id} gebaut (${vorhanden ? 'neue Fassung' : 'neu'}): ${this.infoText(r.ergebnis.info)}.`,
+      bild ? `Vorschau (Bild ${r.ergebnis.info.vorschau_bild}, 40 %): ${bild} — sieh sie mit Read an. Die Vorschau brauchte ${min(Number(r.ergebnis.info.vorschau_sekunden) || 0)} (mit Übersetzen der Shader).` : '',
+      w.length ? `Hinweise:\n- ${w.join('\n- ')}` : '',
+      `Szene für Thomas in Blender: ${join(dir, 'szene.blend')}`,
+      'Weiter: blender_probe für mehrere Bilder der Bewegung, dann blender_render für den Clip.'
+    ]
+      .filter(Boolean)
+      .join('\n')
+  }
+
+  /** Ältere Auftragsordner einer Szene entfernen, die letzten AUFTRAEGE_BEHALTEN bleiben (Probebilder, Skripte). */
+  private aufraeumen(id: string): void {
+    const ordner = join(this.dir(id), 'auftraege')
+    try {
+      const alle = readdirSync(ordner).sort()
+      for (const alt of alle.slice(0, Math.max(0, alle.length - AUFTRAEGE_BEHALTEN))) rmSync(join(ordner, alt), { recursive: true, force: true })
+    } catch {
+      // nichts aufzuräumen
+    }
+  }
+
+  private szeneOderFehler(p: Record<string, unknown>): Meta | string {
+    const id = str(p.szene, 40)
+    const meta = id ? this.meta(id) : null
+    if (!meta) return `Die Szene ${id || '(ohne Angabe)'} gibt es nicht. Baue sie zuerst mit blender_szene.`
+    if (!existsSync(join(this.dir(meta.id), 'szene.blend'))) return `Zur Szene ${meta.id} fehlt die .blend-Datei. Baue sie neu mit blender_szene.`
+    this.aufraeumen(meta.id)
+    return meta
+  }
+
+  private async probe(blender: string, p: Record<string, unknown>, ctx: BlenderCtx, token: Token): Promise<string> {
+    const meta = this.szeneOderFehler(p)
+    if (typeof meta === 'string') return meta
+    const frames = Array.isArray(p.bilder) ? p.bilder.filter((x): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < 100_000).slice(0, MAX_PROBE) : []
+    const skala = typeof p.skala === 'number' && Number.isFinite(p.skala) ? Math.min(1, Math.max(0.2, p.skala)) : 0.5
+    const job = this.nr()
+    const ordner = join(this.dir(meta.id), 'auftraege', job)
+    const [breite, hoehe] = BLENDER_FORMATE[meta.format]
+    const r = await this.run(blender, ctx, token, { art: 'probe', ordner, blend: join(this.dir(meta.id), 'szene.blend'), breite, hoehe, frames, skala }, ZEIT.probe)
+    if (!r.ergebnis?.ok) return this.fehlerText(r, 'Probe')
+    const [kachel, ...einzeln] = this.zeigen(meta.id, job, r.ergebnis.bilder)
+    const info = r.ergebnis.info
+    const nummern = (info.probe_bilder as number[] | undefined) ?? []
+    const voll = Number(info.schaetzung_sekunden_voll) || 0
+    return [
+      `Probe der Szene ${meta.id}: ${nummern.length} Bilder (${Math.round(skala * 100)} %).`,
+      kachel ? `Kachel (von links oben nach rechts unten Bild ${nummern.join(', ')}): ${kachel} — sieh sie mit Read an.` : '',
+      einzeln.length ? `Einzelbilder: ${einzeln.join(', ')}` : '',
+      `Zeit je Bild: ${(info.sekunden_je_bild as number[] | undefined)?.map((s) => `${String(s).replace('.', ',')} s`).join(', ') ?? '?'}. Grob geschätzt für den ganzen Clip in voller Größe: ${min(voll)}`
+    ]
+      .filter(Boolean)
+      .join('\n')
+  }
+
+  private async render(blender: string, p: Record<string, unknown>, ctx: BlenderCtx, token: Token): Promise<string> {
+    const meta = this.szeneOderFehler(p)
+    if (typeof meta === 'string') return meta
+    const ff = this.d.ffmpeg()
+    if (!ff) return 'Für den Clip fehlt ffmpeg. Sag Thomas: unter Verbindungen, Video, den Pfad zu ffmpeg eintragen.'
+    const job = this.nr()
+    const ordner = join(this.dir(meta.id), 'auftraege', job)
+    // Die Einzelbilder sind nur ein Zwischenschritt (bis zu einigen GB): danach immer weg, auch bei Fehlern.
+    try {
+      return await this.renderIn(blender, p, ctx, token, meta, ff, ordner)
+    } finally {
+      rmSync(join(ordner, 'bilder'), { recursive: true, force: true })
+    }
+  }
+
+  private async renderIn(blender: string, p: Record<string, unknown>, ctx: BlenderCtx, token: Token, meta: Meta, ff: string, ordner: string): Promise<string> {
+    const [breite, hoehe] = BLENDER_FORMATE[meta.format]
+    const von = typeof p.von === 'number' && Number.isInteger(p.von) ? p.von : undefined
+    const bis = typeof p.bis === 'number' && Number.isInteger(p.bis) ? p.bis : undefined
+    let gemeldet = -1
+    const start = Date.now()
+    const r = await this.run(blender, ctx, token, { art: 'render', ordner, blend: join(this.dir(meta.id), 'szene.blend'), breite, hoehe, ...(von !== undefined ? { von } : {}), ...(bis !== undefined ? { bis } : {}) }, ZEIT.render, (line) => {
+      const f = parseFortschritt(line)
+      if (!f) return
+      const stufe = Math.floor((f.k / f.n) * 10)
+      if (stufe === gemeldet && f.k !== 1) return
+      gemeldet = stufe
+      const rest = f.k > 1 ? ((Date.now() - start) / 1000 / f.k) * (f.n - f.k) : 0
+      ctx.progress?.(`3D-Clip: Bild ${f.k} von ${f.n}${rest ? `, noch etwa ${min(rest)}` : ''}`)
+    })
+    if (!r.ergebnis?.ok || !r.ergebnis.ordner_bilder) return this.fehlerText(r, 'Render')
+    const frames = r.ergebnis.ordner_bilder
+    const anzahl = readdirSync(frames).filter((f) => f.endsWith('.png')).length
+    if (!anzahl) return 'Render nicht gelungen: Blender hat keine Bilder geschrieben.'
+    if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
+    const fps = Number(r.ergebnis.info.fps) || 30
+    const mp4 = join(ordner, 'clip.mp4')
+    await runFfmpeg(ff, ['-framerate', String(fps), '-i', join(frames, '%05d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '14', '-preset', 'medium', '-movflags', '+faststart', mp4], 30 * 60_000)
+    const posterPng = join(frames, `${String(Math.max(1, Math.round(anzahl / 2))).padStart(5, '0')}.png`)
+    const poster = this.d.jpeg?.(posterPng) ?? undefined
+    const sek = (anzahl / fps).toFixed(1).replace('.', ',')
+    if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
+    const card = await this.d.addClip(mp4, `${meta.id}.mp4`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster })
+    if (typeof card === 'string') return `Der Clip ist gerendert, ließ sich aber nicht ins Board legen: ${card}`
+    meta.geaendert = new Date().toISOString()
+    this.saveMeta(meta)
+    return [
+      `Clip gerendert: Karte ${card.id} (${sek} s, ${breite}×${hoehe}, ${fps} fps, Renderzeit ${min(Number(r.ergebnis.info.renderzeit) || 0)}).`,
+      `Im Drehbuch des Content-Teams: {"typ": "clip", "karte": "${card.id}", "vollbild": true, "sprecher": "…"}`,
+      `Szene für Thomas in Blender: ${join(this.dir(meta.id), 'szene.blend')}`
+    ].join('\n')
+  }
+
+  private async modell(blender: string, p: Record<string, unknown>, ctx: BlenderCtx, token: Token): Promise<string> {
+    const meta = this.szeneOderFehler(p)
+    if (typeof meta === 'string') return meta
+    const job = this.nr()
+    const ordner = join(this.dir(meta.id), 'auftraege', job)
+    const [breite, hoehe] = BLENDER_FORMATE[meta.format]
+    const r = await this.run(blender, ctx, token, { art: 'modell', ordner, blend: join(this.dir(meta.id), 'szene.blend'), breite, hoehe }, ZEIT.modell)
+    if (!r.ergebnis?.ok || !r.ergebnis.modell || !existsSync(r.ergebnis.modell)) return this.fehlerText(r, 'Export')
+    if (statSync(r.ergebnis.modell).size > 150 * 1024 * 1024) return 'Das Modell ist größer als 150 MB. Verkleinere Texturen oder Netze.'
+    if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, das Modell kommt nicht ins Board.'
+    const card = await this.d.addModel(r.ergebnis.modell, `${meta.id}.glb`, { title: str(p.titel, 120) || meta.titel, note: `3D-Modell aus Blender (Szene ${meta.id}).`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}) })
+    if (typeof card === 'string') return `Export gelungen, aber nicht im Board: ${card}`
+    const w = r.ergebnis.warnungen ?? []
+    return [`Modell im Board: Karte ${card.id}. Thomas sieht es im Reiter 3D.`, w.length ? `Hinweise:\n- ${w.join('\n- ')}` : ''].filter(Boolean).join('\n')
+  }
+}

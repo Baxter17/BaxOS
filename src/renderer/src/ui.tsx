@@ -1,6 +1,6 @@
 import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Boxes, CalendarCheck, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CodeXml, Info, Megaphone, Newspaper, PenTool, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { Boxes, CalendarCheck, Cuboid, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CodeXml, Info, Megaphone, Newspaper, PenTool, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 
@@ -210,7 +210,7 @@ export const fmt = new Intl.NumberFormat('de-DE')
 /* ── Bausteine der Richtung „Werkstatt bei Abendlicht“ (0.16, docs/DESIGN.md) ───────────────────────── */
 
 /** Symbol je Team auf seiner Kachel. Coding und Content teilen den Anfangsbuchstaben, deshalb Symbole. */
-export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: CodeXml, design: PenTool, marketing: Megaphone, content: Newspaper, assistenz: CalendarCheck, baxos: Boxes }
+export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: CodeXml, design: PenTool, marketing: Megaphone, content: Newspaper, assistenz: CalendarCheck, baxos: Boxes, '3d': Cuboid }
 
 /**
  * Teamkachel: abgerundetes Quadrat in der pastellenen Teamfarbe mit dunklem Symbol (wie die Buchstaben-Kacheln bei

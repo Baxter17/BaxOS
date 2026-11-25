@@ -36,8 +36,32 @@ async function draftLock(runId: string, tool: string, input: Record<string, unkn
   return d
 }
 
+/** 3D: Blender-Werkzeuge, nur für das 3D-Team (RunRequest.blender). Ausführung in blenderJobs.ts. */
+function blenderTools(call: (method: string) => (params: Record<string, unknown>) => Promise<{ content: { type: 'text'; text: string }[] }>) {
+  const format = z.enum(['9:16', '16:9', '1:1', '4:5'])
+  return [
+    tool(
+      'blender_szene',
+      'Baut eine 3D-Szene in Blender aus deinem Python-Skript (bpy) und rendert ein Vorschaubild. BaxOS prüft das Skript vorher: nur bpy, bmesh, mathutils, math, random, colorsys, itertools; keine Dateien, kein Netz, kein System. Bilder und Modelle aus dem Board nur über baxos.bild(karte) und baxos.modell(karte), Schriften über baxos.schrift(), Materialien über baxos.material(), Licht über baxos.studio(). Die Szene startet leer (30 fps, Bild 1 bis 90). Mit szene überarbeitest du eine vorhandene Szene (das Skript baut sie ganz neu). Liefert die Szenen-ID, Angaben zur Szene und den Pfad der Vorschau (mit Read ansehen) oder die Fehler mit Zeilennummer.',
+      {
+        skript: z.string().max(120000).describe('Vollständiges Blender-Python-Skript, das die Szene von leer an aufbaut'),
+        titel: z.string().max(120).optional(),
+        szene: z.string().max(40).optional().describe('ID einer vorhandenen Szene, um sie neu zu bauen'),
+        format: format.optional().describe('Bildformat, Standard 9:16 (1080×1920)'),
+        bilder: z.array(z.string()).max(12).optional().describe('IDs von Bild-Karten, die das Skript mit baxos.bild(id) laden darf'),
+        modelle: z.array(z.string()).max(4).optional().describe('IDs von 3D-Modell-Karten (.glb) für baxos.modell(id)'),
+        vorschau: z.number().int().min(0).max(100000).optional().describe('Bildnummer der Vorschau, Standard die Mitte')
+      },
+      call('blender_szene')
+    ),
+    tool('blender_probe', 'Rendert bis zu 8 Bilder einer Szene verkleinert und legt sie als eine Kachel zusammen (mit Read ansehen). Nutze das, um Bewegung, Licht und Bildaufbau mit den Referenzen zu vergleichen, bevor du den ganzen Clip renderst. Meldet auch eine grobe Renderzeit für den ganzen Clip.', { szene: z.string().max(40), bilder: z.array(z.number().int().min(0).max(100000)).max(8).optional().describe('Bildnummern, Standard 4 gleichmäßig verteilt'), skala: z.number().min(0.2).max(1).optional().describe('Größe, Standard 0.5') }, call('blender_probe')),
+    tool('blender_render', 'Rendert die ganze Szene (oder von bis) in voller Größe und legt den Clip als Video-Karte im Board ab. Kann je nach Grafikkarte viele Minuten dauern, der Fortschritt steht im Chat. Liefert die Karten-ID für die clip-Szene im Drehbuch.', { szene: z.string().max(40), titel: z.string().max(120).optional(), von: z.number().int().min(0).max(100000).optional(), bis: z.number().int().min(0).max(100000).optional() }, call('blender_render')),
+    tool('blender_modell', 'Exportiert die Szene als 3D-Modell (.glb) ins Board, Thomas sieht es im Reiter 3D. Texte und Kurven vorher in Netze umwandeln.', { szene: z.string().max(40), titel: z.string().max(120).optional() }, call('blender_modell'))
+  ]
+}
+
 /** BaxOS-eigene Werkzeuge. Die Daten liegen im Main-Prozess, der Worker fragt dort an. */
-function boardServer(runId: string): Options['mcpServers'] {
+function boardServer(runId: string, extra: { blender?: boolean } = {}): Options['mcpServers'] {
   const call = (method: string) => async (params: Record<string, unknown>) => {
     const result = await rpc(runId, method, params)
     return { content: [{ type: 'text' as const, text: result }] }
@@ -87,7 +111,8 @@ function boardServer(runId: string): Options['mcpServers'] {
         tool('musik_suchen', 'Sucht freie Musik oder Geräusche (Creative Commons, gewerblich nutzbar) bei Openverse für Videos. Liefert IDs mit Titel, Länge, Lizenz. Im Drehbuch: "musik": "openverse:<id>" oder je Szene "geraeusch": "openverse:<id>". Suchbegriffe am besten auf Englisch.', { suche: z.string().max(120), art: z.enum(['musik', 'geraeusch']).optional() }, call('musik_suchen')),
         tool('canvas_als_bild', 'Nimmt Canvas-Elemente (Screens aus dem Design-File) als Bild-Karten ins Board auf, damit Videos echte Screens zeigen. Gib ids (Element-IDs aus canvas_list) oder seite (ganze Seite, höchstens 12) an. Liefert die Karten-IDs.', { ids: z.array(z.string()).max(12).optional(), seite: z.string().optional(), ausschnitt: z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() }).optional().describe('Nur ein Teil des Elements, in Pixeln des Elements (bei genau einer ID), z. B. ein einzelner Screen aus einer Übersicht'), kategorie: kategorie.optional() }, call('canvas_als_bild')),
         tool('figma_holen', 'Holt Frames aus einem Figma-Link als Bild-Karten ins Referenz-Board (z. B. Grafiken für ein Video). Liefert die Karten-IDs.', { link: z.string().max(500).describe('Figma-Link auf eine Datei oder einen Frame'), kategorie: kategorie.optional() }, call('figma_holen')),
-        tool('image_import', 'Holt ein Bild von einer https-Adresse ins Referenz-Board, z. B. ein in ChatGPT oder Gemini erzeugtes Bild. Nur PNG, JPEG, WebP oder GIF bis 50 MB.', { url: z.string().url(), titel: z.string().max(120), kategorie }, call('image_import'))
+        tool('image_import', 'Holt ein Bild von einer https-Adresse ins Referenz-Board, z. B. ein in ChatGPT oder Gemini erzeugtes Bild. Nur PNG, JPEG, WebP oder GIF bis 50 MB.', { url: z.string().url(), titel: z.string().max(120), kategorie }, call('image_import')),
+        ...(extra.blender ? blenderTools(call) : [])
       ]
     })
   }
@@ -137,7 +162,7 @@ async function run(req: RunRequest): Promise<void> {
       includePartialMessages: req.stream,
       abortController: own,
       resume: req.sessionId,
-      mcpServers: { ...(req.mcpServers as Options['mcpServers']), ...(req.boardTools ? boardServer(runId) : {}) },
+      mcpServers: { ...(req.mcpServers as Options['mcpServers']), ...(req.boardTools ? boardServer(runId, { blender: req.blender }) : {}) },
       extraArgs: req.extraArgs,
       // Ersetzt die Umgebung des Claude-Code-Prozesses vollständig: ohne Zugangsdaten anderer Dienste.
       env: agentEnv(process.env),

@@ -25,7 +25,7 @@ export const UEBERGAENGE = ['zoom', 'schieben', 'kreis', 'wisch', 'schnitt'] as 
 type SzeneBasis =
   | { typ: 'hook'; text: string; zeile2?: string; karte?: string; sprecher: string }
   | { typ: 'bild'; karte: string; titel?: string; zeile2?: string; kamera?: Kamera; sprecher: string }
-  | { typ: 'clip'; karte: string; von?: number; titel?: string; zeile2?: string; sprecher: string }
+  | { typ: 'clip'; karte: string; von?: number; titel?: string; zeile2?: string; /** 3D: Clip füllt das ganze Bild (z. B. vom 3D-Team), ohne Rahmen und Neigung. */ vollbild?: boolean; sprecher: string }
   | { typ: 'zahl'; wert: string; label: string; titel?: string; farbe?: Farbe; karte?: string; sprecher: string }
   | { typ: 'liste'; titel: string; punkte: string[]; sprecher: string }
   | { typ: 'aussage'; text: string; zeile2?: string; sprecher: string }
@@ -284,7 +284,7 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
           szenen.push({ typ, ...base, kamera })
         } else {
           const von = typeof s.von === 'number' && Number.isFinite(s.von) && s.von >= 0 ? s.von : 0
-          szenen.push({ typ, ...base, von })
+          szenen.push({ typ, ...base, von, ...(s.vollbild === true ? { vollbild: true } : {}) })
         }
         break
       }

@@ -61,6 +61,11 @@ export function findBlender(o: FindOpts = {}): string | null {
         if (exists(exe)) return exe
       }
     }
+    // Steam-Ausgabe von Blender.
+    for (const base of [env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', env.ProgramFiles ?? 'C:\\Program Files']) {
+      const steam = win32.join(base, 'Steam', 'steamapps', 'common', 'Blender', 'blender.exe')
+      if (exists(steam)) return steam
+    }
     const store = win32.join(env.LOCALAPPDATA ?? '', 'Microsoft', 'WindowsApps', 'blender.exe')
     if (env.LOCALAPPDATA && exists(store)) return store
   }

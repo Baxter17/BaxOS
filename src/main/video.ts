@@ -365,8 +365,13 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
       const out = join(d.dir, `clip${i}`)
       mkdirSync(out, { recursive: true })
       const len = zeit.szenen[i].b - zeit.szenen[i].a + 0.3
-      // Auf Rahmengröße (höchstens 900 px breit), damit die Vorlage nicht Gigabytes an Bildern hält.
-      await runFfmpeg(d.ffmpeg, ['-ss', String(s.von ?? 0), '-i', f, '-t', len.toFixed(3), '-vf', `fps=${CLIP_FPS},scale='min(900,iw)':-2`, '-q:v', '3', join(out, 'f%04d.jpg').replace(/%(?!04d)/g, '%%')])
+      // Auf Rahmengröße (höchstens 900 px breit), damit die Vorlage nicht Gigabytes an Bildern hält. Im Vollbild volle Breite und bessere Qualität.
+      const voll = s.vollbild === true
+      // Vollbild: erst mittig auf das Seitenverhältnis des Videos zuschneiden (wie beim Zeichnen), dann auf
+      // höchstens Bildbreite. Ein Querformat-Clip wird so nicht aus 1080 px Breite auf das Ganze hochgezogen.
+      const st = stageSize(db.format)
+      const vf = voll ? `fps=${CLIP_FPS},crop='min(iw,ih*${st.w}/${st.h})':'min(ih,iw*${st.h}/${st.w})',scale='min(${st.w},iw)':-2` : `fps=${CLIP_FPS},scale='min(900,iw)':-2`
+      await runFfmpeg(d.ffmpeg, ['-ss', String(s.von ?? 0), '-i', f, '-t', len.toFixed(3), '-vf', vf, '-q:v', voll ? '2' : '3', join(out, 'f%04d.jpg').replace(/%(?!04d)/g, '%%')])
       const frames = readdirSync(out).filter((x) => x.endsWith('.jpg')).sort().map((x) => d.toUrl(join(out, x)))
       if (!frames.length) throw new Error(`Szene ${i + 1}: Aus dem Video ließen sich ab Sekunde ${s.von ?? 0} keine Bilder lesen.`)
       assets.push({ frames, fps: CLIP_FPS })

@@ -7,7 +7,7 @@ import { homedir } from 'node:os'
 import { basename, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamDef, type TeamId, type Lane, laneOf, laneTeam, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamAuftrag, type TeamDef, type TeamId, type Lane, laneOf, laneTeam, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
@@ -15,6 +15,8 @@ import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
 import { assetCors, assetResponse, ownOrigin } from './assetProtocol'
 import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
+import { BlenderJobs } from './blenderJobs'
+import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { exportFigma, parseFigmaUrl } from './figma'
 import { ArtifactLinks, frameKeys, isArtifactFrameUrl, parseSnapshot, scopeOf, SNAPSHOT_JS, standalonePage } from './claudeArtifacts'
@@ -89,7 +91,7 @@ const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6']
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -211,6 +213,8 @@ let implementer: Implementer
 let watcher: Watcher
 let videos: VideoRenderer
 let skripte: VideoScripts
+/** 3D: Blender-Szenen des 3D-Teams. */
+let blenderJobs: BlenderJobs | undefined
 
 let chatsTimer: NodeJS.Timeout | null = null
 /** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
@@ -257,6 +261,8 @@ function worker(team: WorkerKey): UtilityProcess {
   w.on('message', (ev: WorkerEvent) => onWorkerEvent(team, ev))
   w.on('exit', () => {
     workers.delete(team)
+    // Agent-Prozess weg: sein Blender (laufend oder eingereiht) ebenfalls.
+    blenderJobs?.cancel(team)
     const run = runs.get(team)
     runs.delete(team)
     if (isTeamKey(team)) closeStalePermissions(team)
@@ -313,6 +319,24 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       return
     }
     if (ev.method === 'video_drehbuch') return reply(videos.drehbuch(ev.params as Record<string, unknown>))
+    // AUFTRAG: Auftrag an ein anderes Team, das Ergebnis kommt zurück (auftraege.ts).
+    if (ev.method === 'auftrag_an_team') {
+      try {
+        return reply(auftragAnTeam(lane, ev.params as Record<string, unknown>))
+      } catch (err) {
+        return reply(`Nicht übergeben: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    // 3D: Szenen in Blender (blenderJobs.ts). Fortschritt als Zeile im Chat der Aufgabe.
+    if (ev.method.startsWith('blender_')) {
+      const chatId = pipeline.task(lane)?.chatId
+      if (!blenderJobs) return reply('Blender ist noch nicht bereit.')
+      void blenderJobs
+        .tool(ev.method, ev.params as Record<string, unknown>, { team, lane, taskId: pipeline.task(lane)?.id, progress: (text) => say(team, 'note', 'Blender', text, chatId) })
+        .catch((e: unknown) => `Blender: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
     if (ev.method === 'video_probe') {
       void videos.probe(ev.params as Record<string, unknown>).then(reply)
       return
@@ -433,6 +457,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
   } else if (ev.type === 'done' || ev.type === 'error') {
     runs.delete(key)
+    // Lauf vorbei oder abgebrochen: ein noch laufendes Blender dieser Spur wird beendet.
+    blenderJobs?.cancel(key)
     if (isTeamKey(key)) closeStalePermissions(lane)
     if (ev.type === 'done') {
       const at = new Date().toISOString()
@@ -493,6 +519,8 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         autoAllow: c.autoAllowBy,
         chromeAllow: c.chromeAllow || undefined,
         boardTools: true,
+        // 3D: Blender-Werkzeuge nur für das 3D-Team.
+        blender: laneTeam(team) === '3d',
         extraDirs: [board.assets, work]
       })
     }
@@ -503,9 +531,12 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
 
 /** Merkt eine Karte (Artifact oder Bild), die in der laufenden Aufgabe des Teams entstand. */
 function remember(lane: Lane, cardId: string): void {
-  const team = laneTeam(lane)
-  const id = pipeline.task(lane)?.id
-  if (!id) return
+  rememberTask(pipeline.task(lane)?.id, cardId)
+}
+
+/** Karte als Ergebnis einer bestimmten Aufgabe merken (auch wenn die Spur inzwischen eine andere zeigt). */
+function rememberTask(id: string | undefined, cardId: string): void {
+  if (!id || !pipeline.byId(id)) return
   const set = outputs.get(id) ?? new Set<string>()
   set.add(cardId)
   outputs.set(id, set)
@@ -1240,20 +1271,42 @@ function transcribe(file: string): Promise<string> {
  * Auftrag an ein Team in einem Chat. Ohne chatId: der zuletzt benutzte Chat des Teams.
  * origin: du = neue Nachricht, queue = aus der Warteschlange, move = nach „Anderes Team“ (die Nachricht steht schon im Chat).
  */
-async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}, origin: 'du' | 'queue' | 'move' = 'du', chatId?: string): Promise<void> {
+async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}, origin: 'du' | 'queue' | 'move' | 'auftrag' = 'du', chatId?: string): Promise<void> {
   const chatIdResolved = chats.resolve(team, chatId).id
+  // AUFTRAG: Nachrichten anderer Teams stehen als Notiz mit Absender im Chat, nicht als Nachricht von Thomas.
+  const fromTeam = options.auftragVon ? `${teamDef(options.auftragVon.team).name}-Team` : ''
+  const sayIncoming = (body: string): void => void (origin === 'auftrag' ? say(team, 'note', fromTeam || 'Auftrag', body, chatIdResolved) : say(team, 'user', '', body, chatIdResolved))
+  // AUFTRAG: Wartet niemand mehr auf diesen Auftrag (Auftraggeber fertig oder verworfen, Zeit abgelaufen), startet er nicht.
+  if (options.auftragVon && !auftragWartet(options.auftragVon)) {
+    say(team, 'note', 'Master', `Auftrag ${options.auftragVon.nr} entfällt: das ${teamDef(options.auftragVon.team).name}-Team wartet nicht mehr darauf.`, chatIdResolved)
+    return
+  }
+  // AUFTRAG: Wartet die letzte Aufgabe dieses Chats auf ein anderes Team, reiht sich die Nachricht dahinter ein.
+  if (chatWaits(chatIdResolved)) {
+    // Workflows reihen sich nicht ein: sie starten nur auf Knopfdruck.
+    if (preset) {
+      say(team, 'note', 'Master', 'Der Chat wartet gerade auf das Ergebnis eines anderen Teams. Starte den Workflow danach oder in einem neuen Chat.', chatIdResolved)
+      return
+    }
+    if (origin !== 'move' && origin !== 'queue') sayIncoming(text)
+    queue.add(team, text, options, chatIdResolved)
+    if (origin !== 'queue') say(team, 'note', 'Master', 'In der Warteschlange: der Chat wartet gerade auf das Ergebnis eines anderen Teams.', chatIdResolved)
+    return
+  }
   // Angehängte Karten sichtbar an der eigenen Nachricht (der Chat zeigt sie als Vorschaubilder).
   const attachedCards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
   const shown = attachedCards.length ? `${text}\n\nReferenz-Karten im Board: ${attachedCards.map((c) => `${c.id} (${(c.title || 'ohne Titel').replace(/[(),]/g, ' ').trim()})`).join(', ')}` : text
   // PARALLEL: Läuft in diesem Chat schon eine Aufgabe, reiht sich die Nachricht dahinter ein (der Chat baut aufeinander
   // auf). Sonst bekommt sie eine freie Spur des Teams; sind alle belegt, wartet sie in der Schlange.
-  const pick = pickLane({ team, chatId: chatIdResolved, max: maxLanes(team), all: MAX_LANES, busy: (l) => busy.has(l), chatOf: (l) => pipeline.task(l)?.chatId })
+  // AUFTRAG: Spuren mit einer wartenden Aufgabe nur, wenn keine andere frei ist (sie setzt dort mit ihrer Sitzung fort).
+  const waitingLanes = new Set(pipeline.waitingForOrders().map((t) => laneOf(t)))
+  const pick = pickLane({ team, chatId: chatIdResolved, max: maxLanes(team), all: MAX_LANES, busy: (l) => busy.has(l), chatOf: (l) => pipeline.task(l)?.chatId, avoid: (l) => waitingLanes.has(l) })
   const sameChat = 'wait' in pick && pick.wait === 'chat'
   const lane = pick.lane
   if (!lane) {
     // Beschäftigt: Nachricht sichtbar in die Warteschlange, sie startet danach von selbst. Workflows starten nicht hier.
     if (preset) return
-    if (origin !== 'move') say(team, 'user', '', shown, chatIdResolved)
+    if (origin !== 'move') sayIncoming(shown)
     queue.add(team, text, options, chatIdResolved)
     const running = sameChat ? chatIdResolved : pipeline.task(team)?.chatId
     const behind = running && running !== chatIdResolved ? chats.get(running)?.title : undefined
@@ -1263,7 +1316,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
   busy.add(lane)
   // Eine neue Nachricht beantwortet offene Rückfragen dieses Chats.
   attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage' && (i.chatId ?? chatOf(team)) === chatIdResolved, 'ok')
-  if (origin === 'du') say(team, 'user', '', shown, chatIdResolved)
+  if (origin === 'du' || origin === 'auftrag') sayIncoming(shown)
   else if (origin === 'queue') say(team, 'note', 'Master', `Aus der Warteschlange gestartet: „${text.slice(0, 80)}${text.length > 80 ? '…' : ''}“`, chatIdResolved)
   try {
     // Das BaxOS-Team braucht seinen Klon. Fehlt er, sagt der Chat in einem Satz, was fehlt.
@@ -1287,8 +1340,10 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'))
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
-    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */ }, chatIdResolved, lane)
+    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}) }, chatIdResolved, lane)
   } finally {
+    // AUFTRAG: Kam keine Aufgabe zustande (BaxOS-Projekt fehlt, Fehler vor dem Start), wartet der Auftraggeber nicht umsonst.
+    if (options.auftragVon && !auftragItem(options.auftragVon)?.item.taskId) auftragOhneErgebnis(options.auftragVon, 'Der Auftrag konnte im anderen Team nicht starten.')
     release(lane)
   }
 }
@@ -1296,6 +1351,12 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
 function release(lane: Lane): void {
   busy.delete(lane)
   const team = laneTeam(lane)
+  // AUFTRAG: eine wartende Aufgabe dieser Spur setzt mit den Ergebnissen fort, vor allem anderen. Andere freie
+  // Spuren des Teams nehmen trotzdem eingereihte Nachrichten.
+  if (runLaneJob(lane)) {
+    startQueued(team)
+    return
+  }
   // Die Oberfläche kennt nur Teams: „frei“ erst, wenn keine Spur des Teams mehr arbeitet.
   if (!teamBusy(team)) emit({ team, type: 'idle' })
   // REMOTE: eingereihte Team-Aufträge (Cloud-Ergebnis übernehmen) vor der nächsten Nachricht.
@@ -1309,9 +1370,190 @@ function release(lane: Lane): void {
 function startQueued(team: TeamId): void {
   while (freeLane(team)) {
     // Den Chat so auflösen wie send, sonst würde send die Nachricht sofort wieder einreihen (Endlosschleife).
-    const next = queue.next(team, (e) => !laneOfChat(team, chats.resolve(team, e.chatId).id))
+    const next = queue.next(team, (e) => {
+      const c = chats.resolve(team, e.chatId).id
+      return !laneOfChat(team, c) && !chatWaits(c)
+    })
     if (!next) return
     void send(team, next.text, undefined, next.options ?? {}, 'queue', next.chatId)
+  }
+}
+
+// ── AUFTRAG: Aufträge an andere Teams mit Rückweg (auftraege.ts) ─────────────
+
+/** Fortsetzungen wartender Aufgaben je Spur: dieselbe Spur, damit die Sitzung des Ausführers fortgesetzt werden kann. */
+const laneJobs = new Map<Lane, (() => Promise<void>)[]>()
+
+function enqueueLaneJob(lane: Lane, job: () => Promise<void>): void {
+  laneJobs.set(lane, [...(laneJobs.get(lane) ?? []), job])
+  if (!busy.has(lane)) runLaneJob(lane)
+}
+
+function runLaneJob(lane: Lane): boolean {
+  const job = laneJobs.get(lane)?.shift()
+  if (!job) return false
+  busy.add(lane)
+  void job()
+    .catch(() => {})
+    .finally(() => release(lane))
+  return true
+}
+
+/** true = die jüngste Aufgabe des Chats wartet auf Aufträge an andere Teams. */
+function chatWaits(chatId: string): boolean {
+  const t = pipeline?.byChat(chatId)
+  return !!t?.auftragWarten && t.status === 'wartet'
+}
+
+/** Wartet der Auftraggeber noch auf diesen Auftrag (nicht beendet, nicht durch einen Neustart unterbrochen)? */
+function auftragWartet(von: NonNullable<Task['auftragVon']>): boolean {
+  const a = auftragItem(von)
+  return !!a && a.item.state === 'laeuft' && !a.parent.interrupted && a.parent.status !== 'verworfen' && a.parent.status !== 'freigegeben'
+}
+
+/** Eintrag des Auftrags bei der auftraggebenden Aufgabe. */
+function auftragItem(von: NonNullable<Task['auftragVon']>): { parent: Task; item: TeamAuftrag } | null {
+  const parent = pipeline?.byId(von.taskId)
+  const item = parent?.auftraege?.find((i) => i.nr === von.nr)
+  return parent && item ? { parent, item } : null
+}
+
+/** Auftrag ohne Ergebnis abschließen (nicht gestartet, aus der Warteschlange genommen). Der Auftraggeber macht weiter. */
+function auftragOhneErgebnis(von: NonNullable<Task['auftragVon']>, grund: string): void {
+  const a = auftragItem(von)
+  if (!a || a.item.state !== 'laeuft') return
+  pipeline.setOrders(a.parent.id, a.parent.auftraege!.map((i) => (i.nr === von.nr ? { ...i, state: 'abgelehnt' as const, ergebnis: grund, ende: new Date().toISOString() } : i)))
+  say(a.parent.team, 'note', 'Master', `Auftrag ${von.nr} vom ${teamDef(a.item.team).name}-Team: nicht erledigt. ${grund}`, a.parent.chatId)
+  continueIfReady(a.parent.id)
+}
+
+/** Letzter Zeitpunkt, zu dem das andere Team am Auftrag gearbeitet hat (oder er eingereiht war). Nur im Speicher. */
+const auftragAktiv = new Map<string, number>()
+
+/**
+ * Das Kind eines Auftrags, auf den niemand mehr wartet, anhalten: eingereiht herausnehmen, laufend abbrechen
+ * (mit Blender), sonst verwerfen. Fertige Kinder bleiben, wie sie sind.
+ */
+function kindBeenden(parentId: string, item: TeamAuftrag, grund: string): void {
+  for (const q of queue.all())
+    if (q.options?.auftragVon?.taskId === parentId && q.options.auftragVon.nr === item.nr && queue.remove(q.team, q.id)) say(q.team, 'note', 'Master', `Auftrag ${item.nr} entfällt: ${grund}`, q.chatId)
+  const child = item.taskId ? pipeline.byId(item.taskId) : null
+  if (!child || child.status === 'freigegeben' || child.status === 'verworfen') return
+  const lane = laneOf(child)
+  if (busy.has(lane) && pipeline.task(lane)?.id === child.id && (kindArbeitet(child) || !!child.paused)) {
+    pipeline.abort(child.id, `Abgebrochen: ${grund}`)
+    workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    blenderJobs?.cancel(lane)
+    say(child.team, 'note', 'Master', `Wird abgebrochen: ${grund}`, child.chatId)
+  } else pipeline.discard(child.id, `Verworfen: ${grund}`)
+}
+
+/** Auftraggeber beendet (verworfen, freigegeben): laufende Aufträge schließen und ihre Kinder anhalten. */
+function auftraegeBeenden(parentId: string, grund: string): void {
+  const parent = pipeline.byId(parentId)
+  const offen = parent?.auftraege?.filter((i) => i.state === 'laeuft') ?? []
+  if (!parent || !offen.length) return
+  const ende = new Date().toISOString()
+  pipeline.setOrders(parent.id, parent.auftraege!.map((i) => (i.state === 'laeuft' ? { ...i, state: 'abgelehnt' as const, ergebnis: grund, ende, gemeldet: true } : i)))
+  for (const i of offen) kindBeenden(parent.id, i, grund)
+}
+
+/** Werkzeug auftrag_an_team: Auftrag anlegen und im anderen Team sofort starten. */
+function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
+  const parent = pipeline.task(lane)
+  const ok = auftragPruefen(parent, p, TEAMS)
+  if (typeof ok === 'string') return ok
+  const task = parent!
+  // Direkt im Projektordner (ohne eigene Arbeitskopie) würde eine andere Aufgabe den Ordner ändern, während diese wartet.
+  if (task.workspace && !task.workspace.worktree) return 'Diese Aufgabe arbeitet direkt im Projektordner, ohne eigene Arbeitskopie. Dort kann sie nicht auf ein anderes Team warten. Mach es selbst oder nenne es in deinem Ergebnis unter „Offen“.'
+  const karten = ok.karten.filter((id) => board.card(id))
+  const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
+  const title = `Aufträge von „${vonChat}“`.slice(0, 80)
+  const chat = chats.all().find((c) => c.team === ok.ziel.id && c.title === title && !c.archived) ?? chats.create(ok.ziel.id, { title })
+  const nr = `A${(task.auftraege?.length ?? 0) + 1}`
+  const item: TeamAuftrag = { nr, team: ok.ziel.id, chatId: chat.id, aufgabe: ok.aufgabe, ...(ok.zusammenhang ? { zusammenhang: ok.zusammenhang } : {}), ...(karten.length ? { karten } : {}), state: 'laeuft', seit: new Date().toISOString() }
+  pipeline.setOrders(task.id, [...(task.auftraege ?? []), item])
+  say(task.team, 'note', 'Master', `Auftrag ${nr} an das ${ok.ziel.name}-Team: ${ok.aufgabe}`, task.chatId)
+  if (task.chatId) pipeline.useChat(task.id, chat.id)
+  const text = auftragText({ von: teamDef(task.team), vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: ok.zusammenhang })
+  void send(ok.ziel.id, text, undefined, { cards: karten, auftragVon: { taskId: task.id, nr, team: task.team, ...(task.chatId ? { chatId: task.chatId } : {}) } }, 'auftrag', chat.id)
+  chatsChanged()
+  return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.`
+}
+
+/** Stand eines Auftrags nachziehen, wenn sich die Aufgabe im anderen Team ändert; ist alles da, geht es weiter. */
+function syncAuftrag(child: Task): void {
+  const von = child.auftragVon
+  const parent = von ? pipeline?.byId(von.taskId) : null
+  const prev = parent?.auftraege?.find((i) => i.nr === von?.nr)
+  if (!von || !parent?.auftraege || !prev) return
+  // Startete das Kind, obwohl niemand mehr wartet (Auftraggeber endete währenddessen): gleich wieder anhalten.
+  if (prev.state !== 'laeuft' && !prev.taskId) {
+    const parentId = parent.id
+    queueMicrotask(() => kindBeenden(parentId, { ...prev, taskId: child.id }, 'Auf diesen Auftrag wartet niemand mehr.'))
+    return
+  }
+  if (prev.state === 'laeuft' && kindArbeitet(child)) auftragAktiv.set(`${parent.id}:${prev.nr}`, Date.now())
+  let next = auftragMitKind(prev, child)
+  // Hält das Kind an einer Entscheidung von Thomas (Fehler, Prüfung nicht bestanden): einmal im Chat des Auftraggebers sagen.
+  const base = next ?? prev
+  const halt = base.state === 'laeuft' ? kindHaelt(child) : null
+  if ((halt ?? undefined) !== base.hinweis) {
+    const { hinweis: _alt, ...rest } = base
+    next = halt ? { ...rest, hinweis: halt } : rest
+    if (halt) {
+      const was = { fehler: 'Fehler. Im Master: erneut versuchen oder verwerfen', eskaliert: 'Prüfung nicht bestanden. Im Master: nochmal, übernehmen oder verwerfen', freigabe: 'wartet auf deine Freigabe im Master' }[halt]
+      say(parent.team, 'note', 'Master', `Auftrag ${prev.nr} hängt beim ${teamDef(prev.team).name}-Team (Chat „${chats.get(prev.chatId)?.title ?? 'Auftrag'}“): ${was}. Ohne Entscheidung macht diese Aufgabe nach ${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne das Ergebnis weiter.`, parent.chatId)
+    }
+  }
+  if (!next) return
+  const c = next
+  pipeline.setOrders(parent.id, parent.auftraege.map((i) => (i.nr === von.nr ? c : i)))
+  // Nur beim Wechsel weg von „läuft“ melden (nicht erneut, wenn ein spät gestartetes Kind nachgetragen wird).
+  if (prev.state === 'laeuft' && c.state !== 'laeuft') {
+    const karten = c.ergebnisKarten?.length ? ` Karten: ${c.ergebnisKarten.join(', ')}.` : ''
+    say(parent.team, 'note', 'Master', `Auftrag ${c.nr} vom ${teamDef(c.team).name}-Team: ${{ fertig: 'fertig', abgelehnt: 'nicht erledigt', rueckfrage: 'Rückfrage', zeit: 'keine Antwort', laeuft: '' }[c.state]}.${karten}`, parent.chatId)
+    if (child.chatId && c.state === 'fertig') say(child.team, 'note', 'Master', `Ergebnis geht an das ${teamDef(parent.team).name}-Team zurück.`, child.chatId)
+  }
+  continueIfReady(parent.id)
+}
+
+/** Aufgaben, deren Fortsetzung schon eingereiht ist (der Minuten-Abgleich reiht sonst bei belegter Spur jede Minute nach). */
+const continuePending = new Set<string>()
+
+/** Wartet die Aufgabe nicht mehr auf laufende Aufträge, setzt sie in ihrer Spur fort. */
+function continueIfReady(taskId: string): void {
+  const t = pipeline.byId(taskId)
+  if (!t?.auftragWarten || naechsterSchritt(t.auftraege) === 'warten' || continuePending.has(t.id)) return
+  continuePending.add(t.id)
+  enqueueLaneJob(laneOf(t), () => {
+    continuePending.delete(t.id)
+    return pipeline.continueOrders(t.id)
+  })
+}
+
+/** Jede Minute und nach dem Start: Kinder abgleichen, zu lange Wartende ohne Ergebnis fortsetzen. */
+function checkWaiting(): void {
+  if (!pipeline) return
+  const queued = queue.all()
+  for (const t of pipeline.waitingForOrders()) {
+    for (const i of t.auftraege ?? []) {
+      if (i.state !== 'laeuft') continue
+      const child = i.taskId ? pipeline.byId(i.taskId) : null
+      if (child) syncAuftrag(child)
+      // Eingereiht zählt wie Arbeit: der Auftrag startet, sobald das andere Team frei ist (Obergrenze gilt trotzdem).
+      else if (queued.some((q) => q.options?.auftragVon?.taskId === t.id && q.options.auftragVon.nr === i.nr)) auftragAktiv.set(`${t.id}:${i.nr}`, Date.now())
+    }
+    const now = pipeline.byId(t.id)
+    const before = now?.auftraege ?? []
+    const late = now ? abgelaufen(before, Date.now(), (id) => (id ? (pipeline.byId(id)?.status ?? 'unbekannt') : 'noch nicht gestartet'), (i) => auftragAktiv.get(`${t.id}:${i.nr}`)) : null
+    if (late) {
+      pipeline.setOrders(t.id, late)
+      say(t.team, 'note', 'Master', 'Ein Auftrag an ein anderes Team kam nicht rechtzeitig zurück. Die Aufgabe macht ohne ihn weiter.', t.chatId)
+      // Auf das Ergebnis wartet niemand mehr: das andere Team hört auf (kein Render für niemanden).
+      for (const i of late) if (i.state === 'zeit' && before.find((b) => b.nr === i.nr)?.state === 'laeuft') kindBeenden(t.id, i, 'Das auftraggebende Team wartet nicht mehr auf das Ergebnis.')
+    }
+    continueIfReady(t.id)
   }
 }
 
@@ -1568,6 +1810,35 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     }
   })
   skripte = new VideoScripts(ROOT)
+  blenderJobs = new BlenderJobs({
+    root: join(ROOT, 'blender'),
+    resDir: join(app.getAppPath(), 'resources', 'blender'),
+    find: () => findBlender(),
+    card: (id) => board.cards().find((c) => c.id === id),
+    assetPath: (a) => join(board.assets, a),
+    probeDir: join(board.assets, 'probe'),
+    ffmpeg: () => videos.ffmpeg(),
+    jpeg: (png) => {
+      const im = nativeImage.createFromPath(png)
+      return im.isEmpty() ? null : im.resize({ width: 720 }).toJPEG(85)
+    },
+    addClip: async (file, name, o) => {
+      const r = await board.addFilePath(file, name, 'generiert', { title: o.title, note: o.note, category: 'Motion', tags: ['3d', 'blender', 'clip', 'generiert'], team: o.team, poster: o.poster, only: 'video' })
+      if (typeof r !== 'string') {
+        rememberTask(o.taskId, r.id)
+        boardChanged()
+      }
+      return r
+    },
+    addModel: async (file, name, o) => {
+      const r = await board.addFilePath(file, name, 'generiert', { title: o.title, note: o.note, category: 'Motion', tags: ['3d', 'blender', 'generiert'], team: o.team, only: 'model' })
+      if (typeof r !== 'string') {
+        rememberTask(o.taskId, r.id)
+        boardChanged()
+      }
+      return r
+    }
+  })
   skills = new Skills(VAULT_DIR)
   secrets = new Secrets(join(ROOT, 'secrets.json'), {
     available: () => safeStorage.isEncryptionAvailable(),
@@ -1624,6 +1895,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     create: (x) => void skills.create('content', x.name, x.description, x.body),
     folder: (slug) => skills.folder('content', slug)
   })
+  // 3D: mitgelieferter Skill „3D-Szene bauen“ fürs 3D-Team (resources/blender/SKILL.md).
+  seedBaxosSkills(
+    join(app.getAppPath(), 'resources', 'blender'),
+    (slug) => skills.list('3d').some((x) => x.slug === slug),
+    (x) => void skills.create('3d', x.name, x.description, x.body)
+  )
   // Mitgeliefertes Wissen des BaxOS-Teams (resources/baxos-team), vorhandene Skills bleiben unberührt.
   seedBaxosSkills(
     join(app.getAppPath(), 'resources', 'baxos-team'),
@@ -1793,8 +2070,38 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const dir = p ? workPath(task, p) : null
       return !p || !dir || !existsSync(dir) ? true : projects.hasChanges(dir, p.defaultBranch)
     },
+    // AUFTRAG: nach jedem Ausführungslauf warten, mit Ergebnissen fortsetzen oder weiter zur Prüfung.
+    delegation: (task) => {
+      const step = naechsterSchritt(task.auftraege)
+      if (step !== 'melden') return step
+      const items = task.auftraege!
+      const prompt = fortsetzungPrompt(items, (t) => teamDef(t).name, MAX_AUFTRAEGE - items.length)
+      // Als gemeldet gilt nur, was in diesem Prompt stand, und erst nach erfolgreichem Lauf (Pipeline ruft gemeldet).
+      const nrs = new Set(items.filter((i) => i.state !== 'laeuft' && !i.gemeldet).map((i) => i.nr))
+      return {
+        prompt,
+        gemeldet: () => {
+          const now = pipeline.byId(task.id)?.auftraege ?? []
+          pipeline.setOrders(task.id, now.map((i) => (nrs.has(i.nr) ? { ...i, gemeldet: true } : i)))
+        }
+      }
+    },
     onTask: (task) => {
       implementer?.onTask(task)
+      // AUFTRAG: Stand eines Auftrags an die auftraggebende Aufgabe weitergeben.
+      if (task.auftragVon) syncAuftrag(task)
+      // AUFTRAG: Auftraggeber verworfen oder fertig: laufende Aufträge anhalten. Nach diesem Durchlauf, damit hier
+      // kein älterer Stand nach dem neueren gespeichert wird.
+      if ((task.status === 'verworfen' || task.status === 'freigegeben') && task.auftraege?.some((i) => i.state === 'laeuft')) {
+        const grund = task.status === 'verworfen' ? 'Die auftraggebende Aufgabe wurde beendet.' : 'Die auftraggebende Aufgabe ist schon fertig.'
+        queueMicrotask(() => auftraegeBeenden(task.id, grund))
+      }
+      // AUFTRAG: Endet eine Aufgabe, die keine Spur belegte (wartend verworfen, im Master entschieden), startet ihr
+      // Chat Eingereihtes selbst; sonst übernimmt das release der Spur.
+      if ((task.status === 'verworfen' || task.status === 'freigegeben' || task.status === 'fehler') && task.chatId && !laneOfChat(task.team, task.chatId) && queue.all().some((q) => q.chatId === task.chatId)) {
+        const team = task.team
+        queueMicrotask(() => startQueued(team))
+      }
       // Mit dem Ende der Aufgabe verfallen ihre Freigaben.
       if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') grants.end(task.team, task.id)
       canvasHub.onTask(task)
@@ -1944,6 +2251,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // PARALLEL: die Spur, in der die Aufgabe dieses Chats läuft; ohne Chat die erste Spur des Teams.
     const targets = isChatId(chatId) ? [...busy].filter((l) => laneTeam(l) === team && pipeline.task(l)?.chatId === chatId) : lanesOf(team).filter((l) => busy.has(l))
     for (const lane of targets) workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    // AUFTRAG: Wartet der Chat auf andere Teams, ist Stopp das Ende der Aufgabe (die Aufträge enden mit ihr).
+    const waiting = isChatId(chatId) && !targets.length ? pipeline.byChat(chatId) : null
+    if (waiting && chatWaits(chatId as string)) {
+      pipeline.discard(waiting.id, 'Abgebrochen. Die Aufträge an andere Teams werden ebenfalls beendet.')
+      // Was im Chat eingereiht wartete, startet jetzt.
+      startQueued(team)
+    }
   })
   ipcMain.handle('chats:list', () => {
     const running = new Map<TeamId, (string | undefined)[]>()
@@ -1989,7 +2303,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('chat:busy', () => [...busy])
   ipcMain.handle('chat:unqueue', (_e, team: unknown, id: unknown) => {
     const entry = isTeam(team) && typeof id === 'string' ? queue.all().find((q) => q.team === team && q.id === id) : undefined
-    if (entry && queue.remove(entry.team, entry.id)) say(entry.team, 'note', 'Master', 'Aus der Warteschlange genommen.', entry.chatId)
+    if (entry && queue.remove(entry.team, entry.id)) {
+      say(entry.team, 'note', 'Master', 'Aus der Warteschlange genommen.', entry.chatId)
+      // AUFTRAG: ein herausgenommener Auftrag kommt nicht zurück: der Auftraggeber macht ohne weiter.
+      if (entry.options?.auftragVon) auftragOhneErgebnis(entry.options.auftragVon, 'Thomas hat ihn aus der Warteschlange genommen.')
+    }
   })
   ipcMain.handle('task:get', (_e, team: unknown) => (isTeam(team) ? pipeline.task(team) : null))
   ipcMain.handle('usage:today', () => {
@@ -2081,7 +2399,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const t0 = pipeline.byId(item.taskId)
       const own = t0 ? laneOf(t0) : item.team
       // Ein Chat, eine laufende Aufgabe: arbeitet sein Chat schon an etwas Neuem, bleibt der Eintrag offen.
-      const chatRuns = item.chatId ? laneOfChat(item.team, item.chatId) : undefined
+      const chatRuns = item.chatId ? laneOfChat(item.team, item.chatId) || (chatWaits(item.chatId) && pipeline.byChat(item.chatId)?.id !== item.taskId ? 'wartet' : undefined) : undefined
       const lane = chatRuns ? undefined : !busy.has(own) ? own : freeLane(item.team)
       if (!lane) {
         // Alle Spuren arbeiten: der Eintrag bleibt offen.
@@ -2964,6 +3282,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   createWindow()
   // Nachrichten, die vor dem Neustart in der Warteschlange standen, starten jetzt.
   for (const t of queue.teams()) startQueued(t)
+  // AUFTRAG: wartende Aufgaben nach dem Start abgleichen und jede Minute auf Ergebnisse oder Zeitablauf prüfen.
+  checkWaiting()
+  setInterval(checkWaiting, 60_000)
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })

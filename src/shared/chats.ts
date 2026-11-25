@@ -75,6 +75,8 @@ export interface LampInput {
 export function chatLamp(chat: ChatInfo, d: LampInput): ChatLamp {
   const task = d.taskOf(chat.id)
   if (!chat.team) return chat.routing ? 'arbeitet' : chat.pending ? 'wartet' : 'ruhig'
+  // AUFTRAG: wartet auf ein anderes Team, nicht auf Thomas: gilt als „arbeitet“ (mit Stopp-Knopf).
+  if (task?.status === 'wartet' && task.auftragWarten && !task.paused) return 'arbeitet'
   if (task?.paused || d.needs.has(chat.id) || (task && (task.status === 'wartet' || task.status === 'eskaliert'))) return 'wartet'
   if (chat.team && d.running.get(chat.team)?.includes(chat.id) && task && RUNNING.has(task.status)) return 'arbeitet'
   if (d.queue.some((q) => q.chatId === chat.id)) return 'eingereiht'

@@ -11,7 +11,7 @@ import { z } from 'zod'
 type Call = (method: string) => (params: Record<string, unknown>) => Promise<{ content: { type: 'text'; text: string }[] }>
 
 /** Namen aller Werkzeuge, z. B. für Tests und die Anzeige. */
-export const CHAT_TOOL_NAMES = ['chat_list', 'chat_read', 'chat_note', 'todo_add', 'todo_list', 'todo_done'] as const
+export const CHAT_TOOL_NAMES = ['chat_list', 'chat_read', 'chat_note', 'todo_add', 'todo_list', 'todo_done', 'auftrag_an_team'] as const
 
 export function chatTools(call: Call) {
   return [
@@ -25,6 +25,13 @@ export function chatTools(call: Call) {
       call('todo_add')
     ),
     tool('todo_list', 'Zeigt die Todos dieses Chats und die Übergaben an andere mit Zustand. Lesend.', {}, call('todo_list')),
-    tool('todo_done', 'Meldet ein Todo dieses Chats als erledigt, mit Ergebnis in einem Satz. Der Chat, von dem es kam, bekommt Bescheid.', { id: z.string().max(10).describe('Kennung, z. B. T3'), ergebnis: z.string().max(300), verweis: z.string().max(200).optional().describe('Karte, Notiz oder Commit') }, call('todo_done'))
+    tool('todo_done', 'Meldet ein Todo dieses Chats als erledigt, mit Ergebnis in einem Satz. Der Chat, von dem es kam, bekommt Bescheid.', { id: z.string().max(10).describe('Kennung, z. B. T3'), ergebnis: z.string().max(300), verweis: z.string().max(200).optional().describe('Karte, Notiz oder Commit') }, call('todo_done')),
+    // AUFTRAG: startet sofort im anderen Team, das Ergebnis kommt in diese Sitzung zurück (auftraege.ts).
+    tool(
+      'auftrag_an_team',
+      'Gibt einem anderen Team einen Auftrag, dessen Ergebnis du für deinen eigenen Auftrag brauchst (zum Beispiel einen 3D-Clip vom 3D-Team). Der Auftrag startet sofort. Danach beendest du deinen Lauf mit einem kurzen Zwischenstand; BaxOS setzt dich mit dem Ergebnis (Text und Karten-IDs) fort. Höchstens 3 je Aufgabe, nicht aus einem Auftrag heraus.',
+      { an: z.string().max(80).describe('Team, z. B. „3D“ oder „Design“'), aufgabe: z.string().max(1500).describe('Was das Team liefern soll, mit Länge, Format und Inhalt'), zusammenhang: z.string().max(2000).optional().describe('Was es dafür wissen muss: Ziel, Stil, wo Platz für Text bleibt'), karten: z.array(z.string()).max(8).optional().describe('IDs von Referenz-Karten aus dem Board') },
+      call('auftrag_an_team')
+    )
   ]
 }

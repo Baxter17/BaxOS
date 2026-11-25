@@ -93,6 +93,12 @@ export function Chat({ team, chat, busy, onSend, onOpenConnections }: Props): Re
   return <TeamChat team={team} chat={chat} busy={busy} onSend={onSend} onOpenConnections={onOpenConnections} />
 }
 
+/** AUFTRAG: Zeile, solange die Aufgabe auf Aufträge an andere Teams wartet. */
+function waitsFor(task: Task): string {
+  const names = [...new Set((task.auftraege ?? []).filter((i) => i.state === 'laeuft').map((i) => TEAMS.find((t) => t.id === i.team)?.name ?? i.team))]
+  return names.length ? `Wartet auf das ${names.join('- und das ')}-Team` : 'Wartet auf ein anderes Team'
+}
+
 function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { team: TeamDef }): React.JSX.Element | null {
   const chatId = chat?.id
   const hidden = false
@@ -382,7 +388,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                     <span className="tl-lamp" />
                   </span>
                   <span className="tl-body">
-                    <span className="tl-title">{task?.paused ? `Wartet auf dich: ${task.paused.reason}` : task ? STATUS_LABEL[task.status].replace(/^./, (c) => c.toUpperCase()) : 'Arbeitet'}</span>
+                    <span className="tl-title">{task?.paused ? `Wartet auf dich: ${task.paused.reason}` : task?.auftragWarten ? waitsFor(task) : task ? STATUS_LABEL[task.status].replace(/^./, (c) => c.toUpperCase()) : 'Arbeitet'}</span>
                     <span className="tl-meta">{team.name} · jetzt</span>
                   </span>
                 </div>
@@ -420,7 +426,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
             inputRef={input}
             draft={draft}
             setDraft={setDraft}
-            busy={busy}
+            busy={busy || running}
             canCancel={running}
             commands={commands}
             skills={skills}
@@ -591,7 +597,8 @@ const EXAMPLES: Record<TeamId, string[]> = {
   marketing: ['Drei Hooks für Instagram-Reels zu Nebenkosten', 'Landingpage-Text für private Vermieter', 'Anzeigentext für das Mahnwesen'],
   content: ['Newsletter für Bestandskunden im Januar', 'Blogartikel: Nebenkostenabrechnung in fünf Schritten', 'Redaktionsplan Dezember für Instagram'],
   assistenz: ['Plane meine Woche mit drei Besichtigungen', 'Fasse die offenen Mieteranfragen zusammen', 'Recherchiere den Mietspiegel meiner Stadt'],
-  baxos: ['Ein Kürzel für die Befehlspalette ergänzen', 'Leeren Zustand im Board verbessern', 'Tests für die Übersicht ergänzen']
+  baxos: ['Ein Kürzel für die Befehlspalette ergänzen', 'Leeren Zustand im Board verbessern', 'Tests für die Übersicht ergänzen'],
+  '3d': ['Kamerafahrt über einen Schreibtisch mit Handy, 6 Sekunden', 'Das ImmoMVP-Logo als 3D-Objekt, langsam drehend', 'Pastellraum mit schwebenden Rechnungen als Clip']
 }
 
 /** Leerer Chat: Teamkachel, was das Team kann, Beispiele als Chips und echte Einstiege (Workflows, Skills, Fehler untersuchen). */

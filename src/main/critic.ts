@@ -20,7 +20,8 @@ export const DEFAULT_ANGLES: Record<TeamId, string[]> = {
   marketing: ['Wirkung auf die Zielgruppe', 'Belegbarkeit der Aussagen', 'Rechtliche Risiken in der Werbung'],
   content: ['Nutzen für den Leser', 'Fachliche Richtigkeit', 'Ton und Verständlichkeit'],
   assistenz: ['Vollständigkeit und Termintreue', 'Fehlannahmen und Risiken', 'Nächste Schritte für Thomas'],
-  baxos: [BREAKS_EXISTING, 'Sicherheit und Rechte', 'Bedienbarkeit für Thomas']
+  baxos: [BREAKS_EXISTING, 'Sicherheit und Rechte', 'Bedienbarkeit für Thomas'],
+  '3d': ['Passt die Szene zu Auftrag und Referenzen', 'Licht, Material und Bewegung hochwertig', 'Brauchbar für das auftraggebende Team']
 }
 
 const clean = (s: unknown, max: number): string => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, max) : '')

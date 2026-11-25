@@ -59,6 +59,9 @@ export interface TaskOutcome {
   webContent: boolean
 }
 
+/** AUFTRAG: Antwort von delegation (auftraege.ts, index.ts). */
+export type Delegation = 'warten' | { prompt: string; gemeldet?(): void } | null
+
 export interface PipelineDeps {
   run(team: Lane, req: StepRequest): Promise<StepResult>
   models(): { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string; critic?: string }
@@ -113,6 +116,13 @@ export interface PipelineDeps {
   hasChanges?(task: Task): Promise<boolean>
   /** Oberflächen-Aufgaben: Design-System, Handänderungen und feste Schritte für den Ausführer. */
   uiBrief?(task: Task): string
+  // ── AUFTRAG: Aufträge an andere Teams mit Rückweg (auftraege.ts) ──
+  /**
+   * Nach einem Ausführungslauf: 'warten' = ein Auftrag läuft noch (die Aufgabe pausiert ohne Spur), { prompt } =
+   * Ergebnisse sind da und gehen an dieselbe Sitzung, null = keine offenen Aufträge, weiter zur Prüfung.
+   */
+  /** AUFTRAG: warten, mit Ergebnissen fortsetzen (gemeldet() nach erfolgreichem Lauf) oder weiter wie gewohnt. */
+  delegation?(task: Task): Delegation
   // ── REMOTE: Cloud-Coding auf dem eigenen Server (remote.ts) ──
   /** true = der Cloud-Server ist eingerichtet. Ohne läuft eine Cloud-Wahl lokal. */
   remoteReady?(): boolean
@@ -138,6 +148,8 @@ export const PAUSE_SHARE = 0.8
 export const MAX_ATTEMPTS = 3
 /** So oft setzt die Ausführung automatisch fort, wenn ein Lauf die Höchstzahl an Schritten erreicht. */
 export const MAX_TURN_CONTINUES = 4
+/** AUFTRAG: Fortsetzungen mit Ergebnissen je Ausführung (höchstens 3 Aufträge, also 3 Ergebnis-Runden plus Reserve). */
+const MAX_ORDER_ROUNDS = 4
 export const CONTINUE_PROMPT = 'Du hast die Höchstzahl an Arbeitsschritten für einen Lauf erreicht. Mach genau dort weiter, wo du aufgehört hast, ohne Erledigtes zu wiederholen. Liefere am Ende das vollständige Ergebnis des Auftrags.'
 
 /** Holt das erste JSON-Objekt aus einer Modellantwort, auch wenn Text oder ein Codeblock darum steht. */
@@ -224,7 +236,8 @@ export class Pipeline {
   /** Status vor einer Pause, um danach dort weiterzumachen. */
   private beforePause = new Map<string, Task['status']>()
   /** Abgebrochene Aufgaben: kein weiterer Schritt. */
-  private aborted = new Set<string>()
+  /** Abgebrochene Aufgaben mit Grund (ohne Grund: der Chat zog in ein anderes Team um). */
+  private aborted = new Map<string, string>()
   /** Rückfrage des Plans je Chat, für den nächsten Plan neben der Stand-Datei. */
   private askedBack = new Map<string, string>()
 
@@ -253,6 +266,9 @@ export class Pipeline {
   }
 
   private update(task: Task, patch: Partial<Task>): void {
+    // AUFTRAG: Das Warten auf andere Teams endet mit jedem Wechsel weg von „wartet“ (verworfen, Fehler, Freigabe,
+    // Fortsetzung). Sonst bliebe der Chat für immer gesperrt.
+    if (patch.status && patch.status !== 'wartet' && task.auftragWarten && !('auftragWarten' in patch)) patch = { ...patch, auftragWarten: undefined }
     Object.assign(task, patch)
     this.d.onTask({ ...task })
   }
@@ -283,8 +299,8 @@ export class Pipeline {
    * Bricht eine Aufgabe nach dem laufenden Schritt ab (Chat in ein anderes Team verschoben). Der laufende
    * Schritt selbst wird über den Agent-Prozess abgebrochen; kommt seine Antwort trotzdem, geht es nicht weiter.
    */
-  abort(taskId: string): void {
-    if (this.tasks.has(taskId)) this.aborted.add(taskId)
+  abort(taskId: string, reason = 'Abgebrochen, der Chat ist in ein anderes Team umgezogen.'): void {
+    if (this.tasks.has(taskId)) this.aborted.set(taskId, reason)
   }
 
   private async step(task: Task, req: StepRequest): Promise<StepResult> {
@@ -370,10 +386,10 @@ export class Pipeline {
    * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean } = {}, chatId?: string, lane: Lane = team): Promise<void> {
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean; auftragVon?: Task['auftragVon'] } = {}, chatId?: string, lane: Lane = team): Promise<void> {
     // REMOTE: „Cloud“ im Eingabefeld. Nur mit eingerichtetem Server, sonst läuft die Aufgabe lokal (Hinweis unten).
     const cloud = !!choice.cloud && !!this.d.remoteReady?.()
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}) }
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}), ...(choice.auftragVon ? { auftragVon: choice.auftragVon } : {}) }
     const previous = this.task(lane)
     this.tasks.set(task.id, task)
     this.current.set(lane, task.id)
@@ -454,10 +470,108 @@ export class Pipeline {
       }
     }
     for (;;) {
-      const exec = await this.runExecutor(task)
+      // AUFTRAG: Läuft noch ein Auftrag (neuer Versuch nach einem Fehler), wartet die Aufgabe weiter. Sind Ergebnisse
+      // noch nicht angekommen (die Fortsetzung scheiterte), geht es mit ihnen in derselben Sitzung weiter.
+      const pending = this.delegationOf(task)
+      if (pending === 'warten') {
+        this.waitForOrders(task, task.result, task.sessionId)
+        return
+      }
+      const ran = pending ? await this.continueWith(task, { text: task.result ?? '', sessionId: task.sessionId, tokens: 0 }, pending) : await this.runExecutor(task)
       // REMOTE: der Job läuft auf dem Server weiter, resumeRemote setzt fort.
+      if (!ran) return
+      // AUFTRAG: wartet die Aufgabe auf ein anderes Team, endet der Ablauf hier; continueOrders setzt fort.
+      const exec = await this.orders(task, ran)
       if (!exec) return
       if (!(await this.afterExecute(task, exec))) return
+    }
+  }
+
+  // ── AUFTRAG: Warten auf Aufträge an andere Teams ─────────────────────────────
+
+  private delegationOf(task: Task): Delegation {
+    try {
+      return this.d.delegation?.(task) ?? null
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Nach einem Lauf: laufen noch Aufträge, wartet die Aufgabe (Ergebnis und Sitzung gemerkt) und gibt null
+   * zurück. Sind Ergebnisse da, geht es in derselben Sitzung mit ihnen weiter, so oft wie nötig.
+   */
+  private async orders(task: Task, exec: StepResult): Promise<StepResult | null> {
+    // Jede Runde ist ein Modell-Lauf: höchstens so viele, wie es Aufträge geben kann, plus eine.
+    for (let runde = 0; runde <= MAX_ORDER_ROUNDS; runde++) {
+      const d = this.delegationOf(task)
+      if (!d) return exec
+      if (d === 'warten') return this.waitForOrders(task, exec.text, exec.sessionId)
+      exec = await this.continueWith(task, exec, d)
+    }
+    return exec
+  }
+
+  /** Aufgabe wartet auf Aufträge: Ergebnis und Sitzung gemerkt, keine Spur belegt. */
+  private waitForOrders(task: Task, text: string | undefined, sessionId: string | undefined): null {
+    this.update(task, { result: text || task.result, sessionId: sessionId ?? task.sessionId, status: 'wartet', auftragWarten: { seit: new Date().toISOString() } })
+    this.note(task, 'note', 'Master', 'Wartet auf das Ergebnis des anderen Teams. Danach geht es hier von selbst weiter.')
+    return null
+  }
+
+  /** Lauf mit den Ergebnissen; erst wenn er durchlief, gelten sie als gemeldet (sonst bekommt der nächste Versuch sie erneut). */
+  private async continueWith(task: Task, prev: StepResult, d: Exclude<Delegation, 'warten' | null>): Promise<StepResult> {
+    const exec = await this.continueRun(task, prev, d.prompt)
+    try {
+      d.gemeldet?.()
+    } catch {
+      // Merker sind ein Zusatz.
+    }
+    return exec
+  }
+
+  /** Ausführung in derselben Sitzung mit einer neuen Nachricht (Ergebnisse der Aufträge). Zählt nicht als Nachbesserung. */
+  private async continueRun(task: Task, prev: StepResult, prompt: string): Promise<StepResult> {
+    const sessionId = prev.sessionId ?? task.sessionId
+    this.update(task, { status: 'ausfuehrung', ...(sessionId ? { sessionId } : {}) })
+    // Ohne Sitzung (neuer Versuch in einer anderen Spur) kennt der Ausführer den Auftrag nicht: ganzer Auftrag vorweg.
+    const full = sessionId ? prompt : [executorPrompt(task.plan!, undefined, task.workspace, undefined, task.text), this.safe(() => this.d.executorContext?.(task)), prompt].filter(Boolean).join('\n\n')
+    return this.stepContinued(task, { role: 'executor', model: task.model!, system: this.d.executorSystem(task.team), prompt: full, tools: true, resume: sessionId, stream: true })
+  }
+
+  /** Aufgaben, die gerade auf Aufträge an andere Teams warten. */
+  waitingForOrders(): Task[] {
+    return [...this.tasks.values()].filter((t) => t.status === 'wartet' && !!t.auftragWarten)
+  }
+
+  /** Aufträge einer Aufgabe setzen (Stand der Kinder, „gemeldet“). */
+  setOrders(taskId: string, auftraege: Task['auftraege']): void {
+    const task = this.tasks.get(taskId)
+    if (task) this.update(task, { auftraege })
+  }
+
+  /**
+   * Die Ergebnisse sind da: die wartende Aufgabe läuft in ihrer Spur weiter (der Aufrufer reiht das ein, wenn
+   * die Spur frei ist), danach wie gewohnt Prüfung und Freigabe.
+   */
+  async continueOrders(taskId: string): Promise<void> {
+    const task = this.tasks.get(taskId)
+    if (!task?.auftragWarten) return
+    // Inzwischen verworfen oder anders beendet: nur den Merker aufräumen.
+    if (task.status !== 'wartet' || !task.plan) return this.update(task, { auftragWarten: undefined })
+    const d = this.delegationOf(task)
+    if (d === 'warten') return
+    this.current.set(laneOf(task), task.id)
+    this.update(task, { auftragWarten: undefined })
+    try {
+      const prev: StepResult = { text: task.result ?? '', sessionId: task.sessionId, tokens: 0 }
+      let exec = await this.continueWith(task, prev, d ?? { prompt: 'Die Aufträge an andere Teams sind abgeschlossen. Mach deinen Auftrag jetzt fertig und liefere das vollständige Ergebnis.' })
+      const done = await this.orders(task, exec)
+      if (!done) return
+      exec = done
+      if (await this.afterExecute(task, exec)) await this.loop(task)
+    } catch (err) {
+      this.fail(task, err)
     }
   }
 
@@ -806,7 +920,7 @@ export class Pipeline {
 
   private fail(task: Task, err: unknown): void {
     const moved = this.aborted.has(task.id)
-    const message = moved ? 'Abgebrochen, der Chat ist in ein anderes Team umgezogen.' : err instanceof Error ? err.message : String(err)
+    const message = moved ? this.aborted.get(task.id)! : err instanceof Error ? err.message : String(err)
     const cancelled = moved || message === 'Abgebrochen.'
     this.beforePause.delete(task.id)
     this.update(task, { status: cancelled ? 'verworfen' : 'fehler', failedStep: cancelled ? undefined : (this.stage.get(task.id) ?? 'planung'), paused: undefined })

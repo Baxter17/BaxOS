@@ -302,6 +302,40 @@
           rings(r, l);
           if (sc.bg) sc.bg.style.transform = `scale(${lerp(1.04, 1.14, l / d).toFixed(4)})`;
         };
+      } else if (s.typ === 'clip' && s.vollbild) {
+        // 3D-Clip (z. B. aus Blender) füllt das ganze Bild: kein Rahmen, keine Neigung, keine Ringe.
+        // Titel oben über einem weichen Verlauf, damit Text auch auf hellen Clips lesbar bleibt.
+        const cv = el('canvas'); cv.width = 1080; cv.height = H;
+        Object.assign(cv.style, { position: 'absolute', left: '0', top: '0', width: '1080px', height: H + 'px' });
+        node.appendChild(cv);
+        const ctx = cv.getContext('2d');
+        const head = headEl(s.titel, s.zeile2);
+        if (head) {
+          const shade = el('div');
+          Object.assign(shade.style, { position: 'absolute', left: '0', right: '0', top: '0', height: Math.round(H * 0.34) + 'px', background: 'linear-gradient(180deg, rgba(0,0,0,.42), rgba(0,0,0,0))', pointerEvents: 'none' });
+          node.appendChild(shade);
+          node.appendChild(head);
+        }
+        const list = asset?.frames || [];
+        const cache = new Map();
+        const idx = (l) => Math.max(0, Math.min(list.length - 1, Math.floor(l * (asset.fps || 30))));
+        const get = (k) => { if (!cache.has(k)) { const im = new Image(); im.src = list[k]; cache.set(k, { im, ready: im.decode().catch(() => undefined) }); } return cache.get(k); };
+        sc.need = (l) => {
+          if (!list.length) return null;
+          const k0 = idx(l);
+          for (const k of [...cache.keys()]) if (k < k0 - 2 || k > k0 + 20) cache.delete(k);
+          for (let k = k0; k < Math.min(list.length, k0 + 12); k++) get(k);
+          return get(k0).ready;
+        };
+        sc.draw = (t, l) => {
+          if (head) build(head, l, 0.04, 0.1);
+          if (!list.length) return;
+          const im = get(idx(l)).im;
+          if (!im.naturalWidth) return;
+          // Füllend (cover), mittig: ein 9:16-Clip passt genau, andere Formate werden beschnitten statt verzerrt.
+          const q = Math.max(cv.width / im.naturalWidth, cv.height / im.naturalHeight);
+          ctx.drawImage(im, (cv.width - im.naturalWidth * q) / 2, (cv.height - im.naturalHeight * q) / 2, im.naturalWidth * q, im.naturalHeight * q);
+        };
       } else if (s.typ === 'bild' || s.typ === 'clip') {
         const head = headEl(s.titel, s.zeile2); if (head) node.appendChild(head);
         const ratio = asset?.ratio || 9 / 16;

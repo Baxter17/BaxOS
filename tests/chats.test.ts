@@ -185,6 +185,11 @@ describe('Zustand je Chat', () => {
     expect(chatLamp(info({ unread: true }), lamp())).toBe('neu')
     expect(chatLamp(info({}), lamp())).toBe('ruhig')
   })
+  it('wartet die Aufgabe auf ein anderes Team, arbeitet der Chat (mit Stopp), nicht „wartet auf dich“', () => {
+    expect(chatLamp(info({}), lamp({ taskOf: () => task({ status: 'wartet', auftragWarten: { seit: '' } }) }))).toBe('arbeitet')
+    // Braucht derselbe Chat eine Freigabe von dir, geht das vor.
+    expect(chatLamp(info({}), lamp({ taskOf: () => task({ status: 'wartet', auftragWarten: { seit: '' }, paused: { reason: 'x', since: '' } }) }))).toBe('wartet')
+  })
   it('ein Chat ohne Team: arbeitet, solange der Master wählt, danach wartet er auf dich', () => {
     expect(chatLamp(info({ team: undefined, routing: true, pending: 'x' }), lamp())).toBe('arbeitet')
     expect(chatLamp(info({ team: undefined, pending: 'x' }), lamp())).toBe('wartet')

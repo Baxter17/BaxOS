@@ -70,10 +70,10 @@ export function saveSettings(s: GraphSettings): void {
   }
 }
 
-const TEAM_ORDER = ['coding', 'design', 'marketing', 'content', 'assistenz', 'shared', 'core']
+const TEAM_ORDER = ['coding', 'design', 'marketing', 'content', 'assistenz', '3d', 'shared', 'core']
 const TYPE_ORDER = ['entity', 'fact', 'decision', 'learning', 'session', 'skill', 'workflow', 'source']
 
-export const TEAM_LABEL: Record<string, string> = { coding: 'Coding', design: 'Design', marketing: 'Marketing', content: 'Content', assistenz: 'Assistenz', shared: 'Gemeinsam', core: 'Kern' }
+export const TEAM_LABEL: Record<string, string> = { coding: 'Coding', design: 'Design', marketing: 'Marketing', content: 'Content', assistenz: 'Assistenz', '3d': '3D', shared: 'Gemeinsam', core: 'Kern' }
 export const TYPE_LABEL: Record<string, string> = {
   entity: 'Begriff',
   fact: 'Fakt',

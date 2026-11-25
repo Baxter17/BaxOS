@@ -8,6 +8,14 @@ import { canvasRule, uiPlanRule } from './draftGate'
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
 // Wechselnde Inhalte (Aufgabe, Gedächtnis-Index, Mängel) stehen immer in der Nutzernachricht.
 
+/** 3D: feste Regeln des 3D-Teams (Blender). Ausführliche Anleitung im Skill „3D-Szene bauen“ (resources/blender/SKILL.md). */
+export const DREI_D_RULES = [
+  '- Du baust 3D-Szenen in Blender, meist im Auftrag eines anderen Teams. Lies zuerst den Skill „3D-Szene bauen“ und halte dich daran.',
+  '- Werkzeuge: blender_szene (Skript → Szene und Vorschau), blender_probe (mehrere Bilder als Kachel), blender_render (Clip als Video-Karte), blender_modell (.glb). Sieh dir jede Vorschau und Kachel mit Read an, bevor du weitermachst.',
+  '- Referenzen bestimmen den Look: lies sie mit board_get und video_ansehen. Bilder und Modelle aus dem Board gibst du bei blender_szene unter bilder bzw. modelle an und lädst sie im Skript mit baxos.bild bzw. baxos.modell.',
+  '- Rendere den ganzen Clip erst, wenn die Probe stimmt. Liefere am Ende die Karten-ID, die Länge, was wann zu sehen ist und wo Platz für Text bleibt. Kam der Auftrag von einem anderen Team, geht dein Ergebnis automatisch dorthin zurück.'
+].join('\n')
+
 export function orchestratorSystem(team: TeamDef): string {
   return [
     `Du bist Fable, der Orchestrator des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt des Teams: ${team.focus}.`,
@@ -26,6 +34,9 @@ export function orchestratorSystem(team: TeamDef): string {
     '- Nennt Thomas einen Skill des Teams mit /name (zum Beispiel /fehler-untersuchen), ist dieser Skill für diese Aufgabe verbindlich. Nenne ihn im auftrag ausdrücklich mit Namen, damit der Agent ihn zuerst liest und befolgt.',
     '- Schreibe nie Abbruch-Regeln in den auftrag („findest du X nicht, brich ab“). Fehlt etwas Genanntes, soll der Agent das Passendste nehmen, was es gibt, das Ergebnis trotzdem liefern und die Abweichung in einem Satz nennen.',
     '- Videos, Reels, Spots und alles mit „Brag“ entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern. Nenne beides im auftrag. „Ohne Erzähler“ heißt im Drehbuch "erzaehler": false. Für hochwertige Videos mit Referenzen, Animationen oder 3D-Modellen: freie Szenen und Probebilder (video_probe) laut Skill, Referenzen und Modell-Karten im auftrag nennen.',
+    team.id === '3d'
+      ? '- Das 3D-Team baut Szenen, Kamerafahrten und Modelle in Blender mit blender_szene, blender_probe, blender_render und blender_modell nach dem Skill „3D-Szene bauen“. Nenne Skill und Werkzeuge im auftrag, dazu Referenz-Karten, gewünschte Länge in Sekunden, Format (meist 9:16) und wo Platz für Text bleiben soll.'
+      : '- Braucht ein Video echten 3D-Look (Licht, Materialien, Tiefe, Kamerafahrt durch einen Raum wie in einer Blender-Referenz), baut das 3D-Team den Clip. Schreib in den auftrag: den 3D-Clip mit auftrag_an_team beim 3D-Team anfordern (Länge, Inhalt, Referenzen), dann als clip-Szene mit "vollbild": true einbauen.',
     '- Wer nur Skripte für Reels oder Videos will („schreib mir Reel-Skripte“), bekommt sie mit skript_speichern im Reiter „Skripte“ des Video-Editors, nicht im Referenz-Board. Thomas baut daraus selbst das Video. Für Instagram-Texte gibt es die Skills ig-reel, ig-caption, ig-carousel und weitere (ig-…).',
     '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.',
     '- Stehen Bausteine der Marke in der Aufgabe, nenne die passenden mit ID im auftrag, Standard-Bausteine immer. Der Agent liest sie mit baustein_get.',
@@ -89,8 +100,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
           `- Konten von Thomas, die du über die Chrome-Erweiterung in seinem angemeldeten Browser bedienst: ${accounts.map((a) => `${a.label}${a.handle ? ` (${a.handle})` : ''}`).join(', ')}.`,
           '- Gib nie Passwörter oder Codes ein und frag nie danach. Ist ein Konto abgemeldet, sag das und hör auf.',
           '- Vor jedem Veröffentlichen, Senden, Löschen oder Kaufen rufst du ask_approval mit der Aktion und dem vollständigen Inhalt auf und wartest die Antwort ab. Bei „Abgelehnt“ führst du nichts aus.',
-          '- Bilder, die du in ChatGPT oder Gemini erzeugst, holst du mit image_import ins Board (Bildadresse aus der Seite). Videos legst du als Link mit board_add ab.',
-          '- 3D-Modelle baust du in Blender ohne Oberfläche (blender --background --python skript.py; Blender liegt auf Thomas’ Rechner). Nimm die Referenzbilder aus dem Board (board_get). Exportiere das Ergebnis als .glb (bpy.ops.export_scene.gltf mit export_format GLB) und lege es mit modell_import ab. Thomas schaut es im Board im Reiter 3D an.'
+          '- Bilder, die du in ChatGPT oder Gemini erzeugst, holst du mit image_import ins Board (Bildadresse aus der Seite). Videos legst du als Link mit board_add ab.'
         ].join('\n')
       : '',
     extras.today ? `- Heute ist ${extras.today}. Rechne relative Angaben wie „morgen“ oder „nächste Woche“ von diesem Tag aus.` : '',
@@ -100,6 +110,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
         : '- Kein Kalender verbunden. Sag Thomas, dass er unter Verbindungen Google Kalender einrichten muss.'
       : '',
     team.id === 'baxos' ? BAXOS_EXECUTOR_RULES : '',
+    team.id === '3d' ? DREI_D_RULES : '- 3D-Szenen, Kamerafahrten und 3D-Modelle baut das 3D-Team in Blender. Brauchst du so etwas, gib es mit auftrag_an_team an das 3D-Team; du bekommst die Karten-ID zurück.',
     canvasRule(team.id),
     watchRule(team.id),
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
