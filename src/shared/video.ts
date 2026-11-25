@@ -1,3 +1,4 @@
+import { MOTIVE } from './videoMotive.gen'
 /*
  * VIDEO: festes Schema für Videos des Content-Teams. Die KI schreibt nur ein Drehbuch (Szenen mit Typ, Text,
  * Board-Karte und Erzählersatz). Wie eine Szene aussieht, legen die Vorlagen in resources/video fest.
@@ -37,14 +38,16 @@ type SzeneBasis =
    * und gibt eine Funktion (l, d) zurück, die das Bild zur Szenenzeit l (Sekunden) malt. Bilder über data-karte,
    * 3D-Modelle über api.modell(id). Läuft im abgeschotteten Render-Fenster ohne Netz.
    */
-  | { typ: 'frei'; html?: string; css?: string; js: string; karten?: string[]; modelle?: string[]; text?: string; kamera?: 'aus'; sprecher?: string }
+  | { typ: 'frei'; html?: string; css?: string; js: string; karten?: string[]; modelle?: string[]; text?: string; kamera?: 'aus'; sprecher?: string; /** Aus einem Motiv erzeugt: Name, geprüfte Werte und die ursprüngliche Szene (für video_drehbuch). */ motiv?: string; p?: Record<string, unknown>; quelle?: Record<string, unknown> }
   /** 3D-MODELL: ein .glb aus dem Board in Bewegung (Kamera), optional mit Satz darüber. */
   | { typ: 'modell'; karte: string; text?: string; kamera?: ModellKamera; sprecher?: string }
 
 export const MODELL_KAMERAS = ['drehen', 'heran', 'schwenk', 'ruhig', 'flug'] as const
 export type ModellKamera = (typeof MODELL_KAMERAS)[number]
 /** Größen für freie Szenen (Zeichen) und 3D-Modelle im Video (Bytes). */
-export const FREI_MAX = { html: 20000, css: 20000, js: 40000, gesamt: 150000, karten: 8, modelle: 2 } as const
+export const FREI_MAX = { html: 60000, css: 40000, js: 40000, gesamt: 250000, karten: 8, modelle: 2 } as const
+/** Höchstlänge eines Drehbuchs (JSON) in Zeichen, wie im Werkzeug. */
+export const MAX_DREHBUCH = 300000
 export const MODELL_MAX_BYTES = 40 * 1024 * 1024
 
 /** Stil aus dem Video-Editor. Alles optional: Drehbücher der Teams kommen ohne aus und sehen aus wie bisher. */
@@ -77,7 +80,7 @@ export interface Drehbuch {
 /** Verweis auf ein Stück bei Openverse. */
 export const OPENVERSE_REF = /^openverse:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 
-export const SZENEN_TYPEN = ['hook', 'screen', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro', 'frei', 'modell'] as const
+export const SZENEN_TYPEN = ['hook', 'screen', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro', 'frei', 'modell', 'motiv'] as const
 export const MAX_SZENEN = 12
 export const MAX_SPRECHER = 240
 export const MAX_SPRECHER_GESAMT = 1100
@@ -96,6 +99,118 @@ const words = (s: string): number => (s ? s.split(' ').length : 0)
  * Prüft ein Drehbuch vom Agenten. Gibt das bereinigte Drehbuch oder eine Liste klarer Fehler zurück,
  * mit denen der Agent es selbst richten kann.
  */
+/** Motiv-Bibliothek: { typ: "motiv", motiv: "<name>", …Werte } wird zu einer freien Szene mit geprüften Werten (api.p). */
+export function motivSzene(s: Record<string, unknown>, n: string, f: string[], index = 0): Record<string, unknown> | undefined {
+  const name = str(s.motiv)
+  const def = Object.prototype.hasOwnProperty.call(MOTIVE, name) ? MOTIVE[name] : undefined
+  if (!def) {
+    f.push(`${n}: motiv muss eines von ${Object.keys(MOTIVE).join(', ')} sein.`)
+    return undefined
+  }
+  const p: Record<string, unknown> = {}
+  const vorher = f.length
+  let karte: string | undefined
+  for (const [k, d] of Object.entries(def.params)) {
+    const v = s[k]
+    const da = v !== undefined && v !== null && v !== ''
+    switch (d.art) {
+      case 'text': {
+        // Ein leerer Text ist eine Angabe (Zeile weglassen), nur ein fehlender nimmt den Standard.
+        const t = v === undefined || v === null ? d.standard ?? '' : str(v)
+        if (v !== undefined && v !== null && typeof v !== 'string') f.push(`${n}: ${k} ist Text.`)
+        if (d.pflicht && !t) f.push(`${n}: ${k} fehlt.`)
+        if (t.length > d.max) f.push(`${n}: ${k} hat höchstens ${d.max} Zeichen.`)
+        p[k] = t
+        break
+      }
+      case 'farbe': {
+        const t = da ? str(v) : d.standard
+        if (!/^#[0-9a-fA-F]{6}$/.test(t)) f.push(`${n}: ${k} ist eine Farbe wie "#0A84FF".`)
+        p[k] = t
+        break
+      }
+      case 'zahl': {
+        const z = da ? v : d.standard
+        if (typeof z !== 'number' || !Number.isFinite(z) || z < d.min || z > d.max) f.push(`${n}: ${k} ist eine Zahl von ${d.min} bis ${d.max}.`)
+        p[k] = typeof z === 'number' && Number.isFinite(z) ? Math.round(z * 100) / 100 : d.standard
+        break
+      }
+      case 'wahl': {
+        const t = da ? str(v) : d.standard
+        if (!d.werte.includes(t)) f.push(`${n}: ${k} ist einer von ${d.werte.join(', ')}.`)
+        p[k] = t
+        break
+      }
+      case 'liste': {
+        const a = da ? v : d.standard
+        const l = Array.isArray(a) ? a.map((x) => str(x)) : []
+        if (!Array.isArray(a)) f.push(`${n}: ${k} ist eine Liste von Texten.`)
+        else if (l.length < d.min || l.length > d.max) f.push(`${n}: ${k} hat ${d.min} bis ${d.max} Einträge.`)
+        if (l.some((x) => !x || x.length > d.eintrag)) f.push(`${n}: jeder Eintrag in ${k} hat 1 bis ${d.eintrag} Zeichen.`)
+        p[k] = l
+        break
+      }
+      case 'eintraege': {
+        const a = da ? v : d.standard
+        if (!Array.isArray(a) || a.length < d.min || a.length > d.max) {
+          f.push(`${n}: ${k} ist eine Liste mit ${d.min} bis ${d.max} Einträgen (${Object.keys(d.felder).join(', ')}).`)
+          p[k] = []
+          break
+        }
+        p[k] = a.map((e, i) => {
+          const o = e && typeof e === 'object' ? (e as Record<string, unknown>) : {}
+          const out: Record<string, string | number> = {}
+          for (const [fk, fd] of Object.entries(d.felder)) {
+            if (fd === 'zahl') {
+              const z = o[fk]
+              if (typeof z !== 'number' || !Number.isFinite(z) || z < 0 || z > 99999999) f.push(`${n}: ${k}[${i + 1}].${fk} ist eine Zahl ab 0.`)
+              out[fk] = typeof z === 'number' && Number.isFinite(z) ? Math.round(z * 100) / 100 : 0
+            } else {
+              const t = str(o[fk])
+              if (!t || t.length > fd) f.push(`${n}: ${k}[${i + 1}].${fk} hat 1 bis ${fd} Zeichen.`)
+              out[fk] = t
+            }
+          }
+          return out
+        })
+        break
+      }
+      case 'karte': {
+        const t = str(v)
+        if (t && !/^[A-Za-z0-9_-]{1,64}$/.test(t)) f.push(`${n}: ${k} ist die ID einer Karte aus dem Board.`)
+        if (t) karte = t
+        p[k] = t
+        break
+      }
+    }
+  }
+  if (def.params.logo && p.logo === 'karte' && !karte) f.push(`${n}: logo "karte" braucht karte (ID einer Bildkarte mit dem Logo).`)
+  for (const k of Object.keys(s)) if (!['typ', 'motiv', 'dauer', 'sprecher', 'uebergang', 'geraeusch'].includes(k) && !def.params[k]) f.push(`${n}: ${k} gibt es beim Motiv ${name} nicht (erlaubt: ${Object.keys(def.params).join(', ')}).`)
+  const dauer = Math.round((typeof def.dauer === 'number' ? def.dauer : Object.entries(def.dauer.je).reduce((t, [k, je]) => t + je * (Array.isArray(p[k]) ? (p[k] as unknown[]).length : 0), def.dauer.basis)) * 100) / 100
+  // Kürzer als der Ablauf des Motivs schneidet es ab (Schlusswort, Abgang); länger ist erlaubt.
+  if (typeof s.dauer === 'number' && s.dauer < dauer - 1e-6) f.push(`${n}: dauer beim Motiv ${name} mindestens ${String(dauer).replace('.', ',')} s (so lange dauert sein Ablauf mit diesen Werten).`)
+  if (f.length > vorher) return undefined
+  const escH = (t: string): string => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string)
+  // {{id}}: Kennung der Szene, damit SVG-IDs (Verläufe, Clips) bei zwei gleichen Motiven nicht kollidieren.
+  const html = def.html.replace(/\{\{([a-z0-9]+)\}\}/g, (_, k: string) => (k === 'id' ? `s${index}` : typeof p[k] === 'string' ? escH(p[k] as string) : ''))
+  const quelle: Record<string, unknown> = { typ: 'motiv', motiv: name, ...p }
+  if (!p.karte) delete quelle.karte
+  for (const k of ['dauer', 'uebergang', 'sprecher', 'geraeusch']) if (s[k] !== undefined) quelle[k] = s[k]
+  return {
+    typ: 'frei', motiv: name, p, quelle, html, css: def.css, js: def.js, kamera: 'aus',
+    ...(karte ? { karten: [karte] } : {}),
+    dauer: s.dauer ?? dauer,
+    uebergang: s.uebergang ?? 'schnitt',
+    ...(s.sprecher !== undefined ? { sprecher: s.sprecher } : {}),
+    ...(s.geraeusch !== undefined ? { geraeusch: s.geraeusch } : {})
+  }
+}
+
+/** Drehbuch zum Speichern und Überarbeiten: Motiv-Szenen wieder in ihrer kurzen Form ({ typ: "motiv", … }). */
+export function drehbuchKompakt(d: Drehbuch): Record<string, unknown> {
+  return { ...d, szenen: d.szenen.map((s) => (s.typ === 'frei' && s.quelle ? s.quelle : s)) }
+}
+
 export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | { ok: false; fehler: string[] } {
   const f: string[] = []
   let v = raw
@@ -107,6 +222,16 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
     }
   }
   if (!v || typeof v !== 'object') return { ok: false, fehler: ['Das Drehbuch fehlt.'] }
+  // Als Objekt übergeben gilt dieselbe Grenze wie als Text (sonst ließe sich der Code beliebig aufblähen).
+  if (typeof raw !== 'string') {
+    let laenge = 0
+    try {
+      laenge = JSON.stringify(v).length
+    } catch {
+      return { ok: false, fehler: ['Das Drehbuch lässt sich nicht lesen.'] }
+    }
+    if (laenge > MAX_DREHBUCH) return { ok: false, fehler: [`Das Drehbuch ist länger als ${MAX_DREHBUCH} Zeichen.`] }
+  } else if (raw.length > MAX_DREHBUCH) return { ok: false, fehler: [`Das Drehbuch ist länger als ${MAX_DREHBUCH} Zeichen.`] }
   const o = v as Record<string, unknown>
   const titel = str(o.titel).slice(0, 120)
   if (!titel) f.push('titel fehlt.')
@@ -122,7 +247,14 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   roh.slice(0, MAX_SZENEN).forEach((x, i) => {
     const n = `Szene ${i + 1}`
     if (!x || typeof x !== 'object') return void f.push(`${n}: ist kein Objekt.`)
-    const s = x as Record<string, unknown>
+    let s = x as Record<string, unknown>
+    // Nur echte Motive dürfen motiv, p und quelle tragen und sind vom Code-Budget und HTML-Filter ausgenommen.
+    const ausMotiv = s.typ === 'motiv'
+    if (ausMotiv) {
+      const m = motivSzene(s, n, f, i)
+      if (!m) return
+      s = m
+    }
     const typ = s.typ
     if (!SZENEN_TYPEN.includes(typ as (typeof SZENEN_TYPEN)[number])) return void f.push(`${n}: typ muss einer von ${SZENEN_TYPEN.join(', ')} sein.`)
     const sprecher = str(s.sprecher)
@@ -219,12 +351,13 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
         if (html.length > FREI_MAX.html) f.push(`${n}: html hat höchstens ${FREI_MAX.html} Zeichen.`)
         if (css.length > FREI_MAX.css) f.push(`${n}: css hat höchstens ${FREI_MAX.css} Zeichen.`)
         if (js.length > FREI_MAX.js) f.push(`${n}: js hat höchstens ${FREI_MAX.js} Zeichen.`)
-        if (/<(script|iframe|object|embed|style|link|meta|base)\b|\bon[a-z]+\s*=/i.test(html)) f.push(`${n}: html ohne <script>, <style>, <link>, <iframe> und on…-Attribute. Stil gehört ins css, Logik ins js.`)
+        if (!ausMotiv && /<(script|iframe|object|embed|style|link|meta|base)\b|\bon[a-z]+\s*=/i.test(html)) f.push(`${n}: html ohne <script>, <style>, <link>, <iframe> und on…-Attribute. Stil gehört ins css, Logik ins js.`)
         const karten = ids(s.karten, FREI_MAX.karten)
         const modelle = ids(s.modelle, FREI_MAX.modelle)
         const text = str(s.text).slice(0, 120) || undefined
         if (s.kamera !== undefined && s.kamera !== 'aus') f.push(`${n}: kamera bei frei nur "aus" (sonst schiebt BaxOS die Szene leicht heran).`)
-        szenen.push({ typ, js, ...(s.kamera === 'aus' ? { kamera: 'aus' as const } : {}), ...(html ? { html } : {}), ...(css ? { css } : {}), ...(karten.length ? { karten } : {}), ...(modelle.length ? { modelle } : {}), ...(text ? { text } : {}), ...(sprecher ? { sprecher } : {}) })
+        const motiv = ausMotiv ? { motiv: s.motiv as string, p: s.p as Record<string, unknown>, quelle: s.quelle as Record<string, unknown> } : {}
+        szenen.push({ typ, js, ...(s.kamera === 'aus' ? { kamera: 'aus' as const } : {}), ...(html ? { html } : {}), ...(css ? { css } : {}), ...(karten.length ? { karten } : {}), ...(modelle.length ? { modelle } : {}), ...(text ? { text } : {}), ...(sprecher ? { sprecher } : {}), ...motiv })
         break
       }
       case 'modell': {
@@ -268,7 +401,7 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (szenen.some((s, i) => s.typ === 'outro' && i !== szenen.length - 1)) f.push('Das outro steht am Ende.')
   if (szenen.filter((s) => s.typ === 'hook').length > 1) f.push('Nur ein hook pro Video.')
   if (szenen.filter((s) => s.typ === 'outro').length > 1) f.push('Nur ein outro pro Video.')
-  const codeGesamt = szenen.reduce((n, s) => n + (s.typ === 'frei' ? s.js.length + (s.html?.length ?? 0) + (s.css?.length ?? 0) : 0), 0)
+  const codeGesamt = szenen.reduce((n, s) => n + (s.typ === 'frei' && !s.motiv ? s.js.length + (s.html?.length ?? 0) + (s.css?.length ?? 0) : 0), 0)
   if (codeGesamt > FREI_MAX.gesamt) f.push(`Der Code der freien Szenen ist zusammen länger als ${FREI_MAX.gesamt} Zeichen.`)
   const gesamt = szenen.reduce((n, s) => n + (s.sprecher?.length ?? 0), 0)
   if (gesamt > MAX_SPRECHER_GESAMT) f.push(`Der Erzählertext ist zusammen länger als ${MAX_SPRECHER_GESAMT} Zeichen (etwa 60 s). Kürze ihn.`)
@@ -450,7 +583,8 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
   // Ohne Erzähler muss der Text im Bild lesbar sein: Szenen stehen etwas länger.
   const MIN0 = d.stil?.tempo ?? (d.erzaehler === false ? 2.2 : MIN_SZENE)
   // Eine Szene mit eigener dauer steht mindestens so lange.
-  const minOf = (i: number): number => Math.max(MIN0, d.szenen[i]?.dauer ?? 0)
+  // Eine ausdrückliche dauer gilt (schnelle Schnitte), sonst die Grundlänge aus tempo bzw. Erzähler.
+  const minOf = (i: number): number => d.szenen[i]?.dauer ?? MIN0
   const starts: number[] = []
   const shifts: number[] = []
   let shift = 0

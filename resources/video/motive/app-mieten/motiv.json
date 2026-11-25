@@ -1,0 +1,12 @@
+{ "beschreibung": "ImmoMVP-App (Design B, Handy): Splash mit Logo, Karten treten auf, „Offene Mieten“ löst sich in 3D heraus, je Mieter landet eine Push-Meldung und die Zeile wird abgehakt, der Betrag zählt auf 0 €. Danach scrollt das Handy zum Cashflow. Startet mit einer Flut in der Akzentfarbe (passt nach durchzoom).",
+  "dauer": { "basis": 3.95, "je": { "mieter": 0.55 } },
+  "params": {
+    "frage": { "art": "text", "max": 24, "standard": "Deine Mieten?" },
+    "antwort": { "art": "text", "max": 14, "pflicht": true, "standard": "Kommen an." },
+    "datum": { "art": "text", "max": 28, "standard": "Samstag, 28. November" },
+    "meldung": { "art": "text", "max": 24, "standard": "Miete eingegangen" },
+    "bezahlt": { "art": "text", "max": 40, "standard": "Alle Mieten für November sind da." },
+    "mieter": { "art": "eintraege", "min": 1, "max": 3, "felder": { "name": 22, "objekt": 26, "betrag": "zahl" },
+      "standard": [ { "name": "Jana Weber", "objekt": "Lindenstraße 12 · EG", "betrag": 850 }, { "name": "Tim Albers", "objekt": "Kastanienallee 7", "betrag": 1120 }, { "name": "Karl Meyer", "objekt": "Lindenstraße 12 · OG", "betrag": 790 } ] },
+    "start": { "art": "wahl", "werte": ["flut", "dunkel"], "standard": "flut" },
+    "farbe": { "art": "farbe", "standard": "#0A84FF" } } }

@@ -1,0 +1,8 @@
+{ "beschreibung": "Schnelle Montage: Wörter wechseln alle 0,38 s mit wechselndem Grund (schwarz, rot, hell), oben läuft eine Uhr oder Zeile mit. Am Ende ein Schlusswort mit Glitch, Wackeln und Funken.",
+  "dauer": { "basis": 1.5, "je": { "woerter": 0.38 } },
+  "params": {
+    "woerter": { "art": "liste", "min": 2, "max": 7, "eintrag": 14, "pflicht": true, "standard": ["KONTOAUSZÜGE", "EXCEL", "ZETTEL", "MAHNUNG?", "NEBENKOSTEN"] },
+    "uhr": { "art": "liste", "min": 0, "max": 8, "eintrag": 12, "standard": [] },
+    "zeile": { "art": "text", "max": 16, "standard": "" },
+    "schluss": { "art": "text", "max": 10, "pflicht": true, "standard": "STRESS." },
+    "farbe": { "art": "farbe", "standard": "#FF2A1F" } } }

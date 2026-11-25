@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { MODELL_MAX_BYTES, parseDrehbuch, type Drehbuch } from '../shared/video'
+import { MODELL_MAX_BYTES, drehbuchKompakt, parseDrehbuch, type Drehbuch } from '../shared/video'
 import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
 import { DEFAULT_VOICE, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, type FrameSource, type RenderPlan } from './video'
+import { aenderung, bewegungJeSzene, kachel, stillstaende, verkleinern, verkleinernBild, type Probe } from '../shared/videoPruefung'
 
 /*
  * VIDEO: Werkzeug video_rendern für die Teams und die Einstellungen (Stimme, ffmpeg-Pfad).
@@ -47,6 +48,8 @@ export interface VideoDeps {
   progress?: (team: TeamId, text: string) => void
   /** Ablage der Probebilder, die die Agents mit Read ansehen dürfen (im Board-Asset-Ordner). */
   probeDir?: string
+  /** BGRA-Bild als JPEG (für Bewegungsstreifen). */
+  jpeg?: (bgra: Uint8Array, w: number, h: number) => Buffer
 }
 
 /** Höchstens so viele Probebilder je Aufruf; Breite der Probebilder in Pixeln. */
@@ -107,6 +110,7 @@ export class VideoRenderer {
     if (!this.d.probeDir) return 'Probebilder sind hier nicht verfügbar.'
     if (this.busy) return `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.`
     const db = parsed.drehbuch
+    if (p.art === 'pruefen' || p.art === 'streifen') return this.bewegung(db, p)
     // ffmpeg nur für Clip-Szenen (Bilder aus dem Video lesen).
     const ff = this.ffmpeg() ?? ''
     if (!ff && db.szenen.some((x) => x.typ === 'clip')) return 'Für Probebilder von Clip-Szenen fehlt ffmpeg (Thomas: Verbindungen, Video).'
@@ -128,7 +132,7 @@ export class VideoRenderer {
       const gekuerzt = zeiten.length > PROBE_MAX
       zeiten = zeiten.slice(0, PROBE_MAX)
       if (!zeiten.length) return 'Keine gültigen Zeiten.'
-      src = await this.d.open(this.d.resDir, plan)
+      src = await this.oeffnen(plan)
       mkdirSync(this.d.probeDir, { recursive: true })
       this.cleanProbes()
       const out: string[] = []
@@ -150,6 +154,89 @@ export class VideoRenderer {
         rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
       } catch {
         /* egal */
+      }
+    }
+  }
+
+  /**
+   * Bewegungsprüfung (video_probe mit art): „pruefen“ misst das ganze Video mit 4 Proben je Sekunde und meldet
+   * Stellen ohne Bewegung, „streifen“ legt 12 Bilder zwischen von und bis als ein Bild nebeneinander.
+   */
+  private async bewegung(db: Drehbuch, p: Record<string, unknown>): Promise<string> {
+    const ff = this.ffmpeg() ?? ''
+    if (!ff && db.szenen.some((x) => x.typ === 'clip')) return 'Für Clip-Szenen fehlt ffmpeg (Thomas: Verbindungen, Video).'
+    if (p.art === 'streifen' && !this.d.jpeg) return 'Bewegungsstreifen sind hier nicht verfügbar.'
+    const id = `probe-${Date.now().toString(36)}`
+    const dir = join(this.d.root, 'video', id)
+    this.busy = `Bewegungsprüfung: ${db.titel}`
+    let src: Awaited<ReturnType<VideoDeps['open']>> | null = null
+    try {
+      const { plan } = await prepareRender({ ffmpeg: ff, dir, drehbuch: db, cardFile: (cid, kind) => this.cardFile(cid, kind), tts: null, toUrl: (f) => pathToFileURL(f).href, ohneTon: true })
+      const { w, h, dauer } = plan
+      src = await this.oeffnen(plan)
+      if (p.art === 'streifen') {
+        const von = Math.max(0, Math.min(dauer - 0.1, Number(p.von) || 0))
+        const bisRoh = p.bis === undefined ? von + 1.2 : Number(p.bis)
+        if (!Number.isFinite(bisRoh) || bisRoh <= von) return `bis muss nach von liegen (von ${von.toFixed(2)} s, Video ${dauer.toFixed(2)} s).`
+        const bis = Math.min(dauer, bisRoh, von + 3)
+        const bilder: Uint8Array[] = []
+        for (let k = 0; k < 12; k++) bilder.push(verkleinernBild(await src.frame(von + ((bis - von) * k) / 11), w, h, 4))
+        const k = kachel(bilder, Math.floor(w / 4), Math.floor(h / 4), 6)
+        mkdirSync(this.d.probeDir!, { recursive: true })
+        this.cleanProbes()
+        const f = join(this.d.probeDir!, `${id}-streifen.jpg`)
+        writeFileSync(f, this.d.jpeg!(k.data, k.w, k.h))
+        return `Bewegungsstreifen ${von.toFixed(2)} bis ${bis.toFixed(2)} s (12 Bilder, Zeilen von links nach rechts, je ${((bis - von) / 11).toFixed(3)} s). Sieh ihn mit Read an: ${f}\nPrüfe: Kommt jedes Element mit eigener Bewegung? Steht ein gelandeter Titel still, während etwas anderes läuft? Gibt es einen Sprung zwischen zwei Bildern?`
+      }
+      const abstand = 0.25
+      const proben: Probe[] = []
+      let vor = verkleinern(await src.frame(0), w, h, 12)
+      for (let t = abstand; t <= dauer - 0.02; t += abstand) {
+        const jetzt = verkleinern(await src.frame(t), w, h, 12)
+        proben.push({ t: Math.round(t * 100) / 100, d: aenderung(vor, jetzt) })
+        vor = jetzt
+      }
+      const still = stillstaende(proben, abstand, plan.zeit.szenen, dauer)
+      const je = bewegungJeSzene(proben, plan.zeit.szenen, abstand)
+      const zeilen = je.map((x) => `- Szene ${x.szene} (${db.szenen[x.szene - 1]?.typ === 'frei' && (db.szenen[x.szene - 1] as { motiv?: string }).motiv ? 'motiv ' + (db.szenen[x.szene - 1] as { motiv?: string }).motiv : db.szenen[x.szene - 1]?.typ}): Bewegung ${x.wort} (${(x.wert * 100).toFixed(1)})`)
+      const st = still.map((x) => `- Szene ${x.szene}: ${x.von.toFixed(2)} bis ${x.bis.toFixed(2)} s kaum Bewegung${x.schluss ? ' (ruhiger Schluss, beim Outro in Ordnung, wenn er 2 s nicht übersteigt)' : ''}`)
+      const echt = still.filter((x) => !x.schluss || x.bis - x.von > 2.6)
+      return [
+        `Bewegungsprüfung (${dauer.toFixed(1)} s, 4 Proben je Sekunde, ohne Ton):`,
+        ...zeilen,
+        st.length ? 'Stellen ohne Bewegung:' : 'Keine Stelle steht länger als 0,75 s still.',
+        ...st,
+        echt.length ? 'Gib diesen Stellen Bewegung: das nächste Element kommt, die Kamera fährt, der Hintergrund lebt oder schneide früher. Ein gelandeter Titel darf stehen, aber nicht das ganze Bild. Danach prüfe mit art „streifen“ (von, bis) Bild für Bild.' : ''
+      ].filter(Boolean).join('\n')
+    } catch (e) {
+      return `Bewegungsprüfung fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`
+    } finally {
+      src?.close()
+      this.busy = null
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        /* egal */
+      }
+    }
+  }
+
+  /**
+   * Renderfenster öffnen und ein erstes Bild holen. Startet der GPU-Prozess nicht sauber (Ladefehler oder ein
+   * Fenster ohne Größe), einmal neu versuchen: das ist meist ein vorübergehender Fehler.
+   */
+  private async oeffnen(plan: RenderPlan): Promise<Awaited<ReturnType<VideoDeps['open']>>> {
+    for (let versuch = 0; ; versuch++) {
+      let src: Awaited<ReturnType<VideoDeps['open']>> | null = null
+      try {
+        src = await this.d.open(this.d.resDir, plan)
+        await src.frame(0)
+        return src
+      } catch (e) {
+        src?.close()
+        const m = e instanceof Error ? e.message : String(e)
+        if (versuch > 0 || /oom/i.test(m) || !/ERR_FAILED|0×0|abgestürzt|GPU/.test(m)) throw e
+        await new Promise((r) => setTimeout(r, 400))
       }
     }
   }
@@ -198,7 +285,7 @@ export class VideoRenderer {
         progress: say
       })
       say('Bilder werden gerendert')
-      src = await this.d.open(this.d.resDir, plan)
+      src = await this.oeffnen(plan)
       const poster = (await src.image(posterTime(plan))).toJPEG(88)
       const out = join(dir, 'video.mp4')
       await encodeVideo({ ffmpeg: ff, plan, audio, out, source: src, progress: (k) => say(`Rendern ${Math.round(k * 100)} %`) })
@@ -210,7 +297,7 @@ export class VideoRenderer {
       try {
         const store = join(this.d.root, 'video', 'drehbuecher')
         mkdirSync(store, { recursive: true })
-        writeFileSync(join(store, `${card.id}.json`), JSON.stringify(db, null, 2))
+        writeFileSync(join(store, `${card.id}.json`), JSON.stringify(drehbuchKompakt(db), null, 2))
       } catch {
         /* Das Video ist abgelegt, nur das Drehbuch fehlt dann. */
       }

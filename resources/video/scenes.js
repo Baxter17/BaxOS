@@ -114,6 +114,75 @@
     };
     // Zufall mit festem Startwert (gleiches Bild bei gleicher Zeit).
     const zufall = (seed = 1) => { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
+    // Bewegungsunschärfe für GSAP-Ziele: setzt tl auf l - 1/60 und l, misst x/y/scale und verwischt per SVG-Filter
+    // in Bewegungsrichtung (wie ein Kameraverschluss). Rückgabe (l) => {} setzt die Zeitleiste auf l.
+    const SVGNS = 'http://www.w3.org/2000/svg';
+    let mbN = 0;
+    const bewegt = (host, si, tl, ziele, staerke) => {
+      const G = window.gsap;
+      const list = (typeof ziele === 'string' ? $$(ziele, host) : Array.isArray(ziele) ? ziele : [ziele]).filter(Boolean);
+      const svg = document.createElementNS(SVGNS, 'svg');
+      svg.setAttribute('width', '0'); svg.setAttribute('height', '0'); svg.style.position = 'absolute';
+      host.appendChild(svg);
+      const fx = list.map((n) => {
+        const id = `mb-${si}-${mbN++}`;
+        const f = document.createElementNS(SVGNS, 'filter');
+        f.setAttribute('id', id); f.setAttribute('x', '-60%'); f.setAttribute('y', '-60%'); f.setAttribute('width', '220%'); f.setAttribute('height', '220%');
+        f.setAttribute('color-interpolation-filters', 'sRGB');
+        const g = document.createElementNS(SVGNS, 'feGaussianBlur');
+        g.setAttribute('stdDeviation', '0 0');
+        f.appendChild(g); svg.appendChild(f);
+        return { n, id, g, on: false };
+      });
+      const zahl = (v, d) => { const x = Number(v); return Number.isFinite(x) ? x : d; };
+      const read = () => list.map((n) => [zahl(G.getProperty(n, 'x'), 0), zahl(G.getProperty(n, 'y'), 0), zahl(G.getProperty(n, 'scale'), 1), zahl(G.getProperty(n, 'rotation'), 0)]);
+      // Nie genau 0: ein set() bei 0 greift erst, wenn die Zeitleiste über 0 hinaus gesetzt wird.
+      return (l) => {
+        tl.seek(Math.max(1e-4, l - 1 / 60), false);
+        const a = read();
+        tl.seek(Math.max(1e-4, l), false);
+        const b = read();
+        fx.forEach((m, k) => {
+          const w = m.n.offsetWidth || 200, h = m.n.offsetHeight || 200;
+          const ds = Math.abs(b[k][2] - a[k][2]), dr = Math.abs(b[k][3] - a[k][3]) * Math.PI / 180;
+          const sx = Math.min(70, (Math.abs(b[k][0] - a[k][0]) + ds * w * 0.5 + dr * w * 0.3) * staerke);
+          const sy = Math.min(70, (Math.abs(b[k][1] - a[k][1]) + ds * h * 0.5 + dr * h * 0.3) * staerke);
+          const on = sx + sy > 0.35;
+          if (on) m.g.setAttribute('stdDeviation', `${sx.toFixed(2)} ${sy.toFixed(2)}`);
+          if (on !== m.on) { m.n.style.filter = on ? `url(#${m.id})` : ''; m.on = on; }
+        });
+      };
+    };
+    const zerlegen = (n, art) => {
+      const t = n.textContent;
+      n.innerHTML = art === 'c' ? [...t].map((c) => (c === ' ' ? ' ' : '<span class="c">' + esc(c) + '</span>')).join('') : t.split(' ').map((w) => '<span class="w">' + esc(w) + '</span>').join(' ');
+      return [...n.querySelectorAll(art === 'c' ? '.c' : '.w')];
+    };
+    // Glühende Funken: feste Startwerte, Lage nur aus der Zeit (jedes Bild einzeln berechenbar).
+    const funken = (host, o) => {
+      const c = el('canvas'); c.width = 1080; c.height = H;
+      c.style.cssText = `position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;z-index:${o.z ?? 5}`;
+      host.appendChild(c);
+      const x = c.getContext('2d'), r = zufall(o.seed || 7), n = o.anzahl || 70, farbe = o.farbe || '#ff2a2a';
+      const ps = Array.from({ length: n }, () => ({ x: r() * 1080, y: r() * H, vx: (r() - 0.5) * 60, vy: -(30 + r() * 140) * (o.steigen ?? 1), s: 1.5 + r() * 5, ph: r() * 10, f: 0.5 + r() * 2.5 }));
+      return (l, staerke = 1) => {
+        x.clearRect(0, 0, 1080, H);
+        x.globalCompositeOperation = 'lighter';
+        for (const p of ps) {
+          const px = ((p.x + p.vx * l + Math.sin(l * p.f + p.ph) * 14) % 1080 + 1080) % 1080;
+          const py = ((p.y + p.vy * l) % H + H) % H;
+          const a = (0.35 + 0.65 * Math.abs(Math.sin(l * p.f * 1.7 + p.ph))) * staerke;
+          if (a <= 0.01) continue;
+          const g = x.createRadialGradient(px, py, 0, px, py, p.s * 5);
+          g.addColorStop(0, `rgba(255,255,255,${(a * 0.9).toFixed(3)})`);
+          g.addColorStop(0.25, farbe);
+          g.addColorStop(1, 'rgba(0,0,0,0)');
+          x.globalAlpha = a; x.fillStyle = g;
+          x.beginPath(); x.arc(px, py, p.s * 5, 0, Math.PI * 2); x.fill();
+        }
+        x.globalAlpha = 1;
+      };
+    };
     // Objekt mittig auf den Ursprung, größte Kante = groesse. Gibt eine Gruppe zurück.
     const einpassen = (obj, groesse = 2) => {
       const T = window.THREE;
@@ -392,6 +461,8 @@
         const fail = (e, wo) => new Error(`Szene ${i + 1} (frei)${wo}: ${(e && e.message) || e}`);
         const f = window.__FREI && window.__FREI[i];
         if (typeof f !== 'function') throw fail('Code fehlt', '');
+        const zaehler = { bewegt: 0, funken: 0 };
+        const massstab = () => { const w = host.getBoundingClientRect().width; return w > 0 && host.offsetWidth > 0 ? w / host.offsetWidth : 1; };
         const api = {
           W: 1080, H, TALL, TOP, dauer: sc.b - sc.a,
           bild: (id) => map[id] || '',
@@ -405,7 +476,25 @@
           symbol: (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">${window.SYMBOLS[name] || ''}</svg>`,
           finger: POINTER, haken: CHECK,
           drei: (opt) => drei(host, opt), modell: (id) => modell(asset, id), einpassen, abstand, animation, zufall,
-          THREE: window.THREE
+          THREE: window.THREE,
+          // GSAP (pausiert, wird pro Bild gesetzt): const tl = api.zeitleiste(); … return (l) => tl.seek(l, false)
+          gsap: window.gsap,
+          zeitleiste: (opt) => window.gsap.timeline(Object.assign({ defaults: { ease: 'power3.out' } }, opt || {}, { paused: true })),
+          // Echte Bewegungsunschärfe: misst die Bewegung der Ziele zwischen zwei Bildern und verwischt in Bewegungsrichtung.
+          bewegt: (tl, ziele, staerke = 0.5) => { if (++zaehler.bewegt > 12) throw new Error('api.bewegt höchstens 12-mal je Szene, und nur beim Aufbau (nicht in der Bild-Funktion).'); return bewegt(host, i, tl, ziele, staerke); },
+          // Leuchtende Funken (rot, blau …) als eigene Ebene: const f = api.funken({ farbe: '#ff2a2a' }); im Bild f(l).
+          funken: (opt) => { if (++zaehler.funken > 3) throw new Error('api.funken höchstens 3-mal je Szene, und nur beim Aufbau (nicht in der Bild-Funktion).'); return funken(host, opt || {}); },
+          // Text in Buchstaben ('c') oder Wörter ('w') zerlegen, gibt die Spans zurück (Klasse .c bzw. .w).
+          zerlegen: (n, art) => zerlegen(n, art),
+          // Schriftgröße so setzen, dass der Text breite px breit ist (höchstens max px Schrift). Erst im Bild aufrufen.
+          fuellen: (n, breite, max) => { n.style.fontSize = '100px'; const r = document.createRange(); r.selectNodeContents(n); const k = breite * massstab() / Math.max(1, r.getBoundingClientRect().width); n.style.fontSize = Math.min(max || 400, 100 * k).toFixed(1) + 'px'; },
+          // Aktuelle Skalierung der Szene durch Übergang und Kamera: Werte aus getBoundingClientRect durch massstab() teilen.
+          massstab: () => massstab(),
+          // Wörter scharf einblenden bzw. unscharf ausblenden (Werte aus dem Motion-Kanon).
+          blurEin: (tl, els, at, step) => tl.fromTo(els, { opacity: 0, filter: 'blur(10px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.14, ease: 'power2.out', stagger: step ?? 0.067 }, at),
+          blurAus: (tl, els, at) => tl.to(els, { opacity: 0, filter: 'blur(10px)', duration: 0.16, ease: 'power2.in', stagger: 0.025 }, at),
+          // Werte eines Motivs (typ "motiv"), sonst {}.
+          p: s.p || {}
         };
         let fn = null;
         const set = (v) => {
@@ -499,6 +588,8 @@
     const AUTO = ['zoom', 'schieben', 'zoom', 'kreis'];
     const enterOf = (i) => (i === 0 ? 'schnitt' : P.szenen[i].uebergang || AUTO[(i - 1) % AUTO.length]);
     const outroAt = scenes[scenes.length - 1].s.typ === 'outro' ? scenes[scenes.length - 1].a : Infinity;
+    // GSAP läuft nie nach der Uhr: Zeitleisten setzt nur die Bild-Funktion (seek). Direkte gsap.to(...) stehen still.
+    if (window.gsap) window.gsap.globalTimeline.pause();
     window.render = (t) => {
       const waits = scenes.filter((sc) => sc.need && t >= sc.a - 0.1 && t < sc.b + 0.1).map((sc) => sc.need(Math.max(0, t - sc.a))).filter(Boolean);
       return waits.length ? Promise.all(waits).then(() => draw(t)) : draw(t);
@@ -517,7 +608,8 @@
       subs.style.transform = `scale(${lerp(0.94, 1, k).toFixed(3)})`;
     };
     // Schriften ausdrücklich laden: Szenen sind anfangs versteckt und lösen das Laden sonst nicht aus.
-    const fonts = ['500', '600', '700', '800', '900'].map((w) => document.fonts.load(`${w} 100px Inter`, 'Aä€0'));
+    const fonts = ['500', '600', '700', '800', '900'].map((w) => document.fonts.load(`${w} 100px Inter`, 'Aä€0'))
+      .concat(['normal', 'italic'].map((st) => document.fonts.load(`${st} 400 100px "Instrument Serif"`, 'Aä€0').catch(() => undefined)));
     window.__ready = Promise.all([...fonts, ...loads]).then(() => { aufbauFertig = true; }).then(() => document.fonts.ready).then(() => Promise.resolve(window.render(0))).then(() => true);
     return true;
   };

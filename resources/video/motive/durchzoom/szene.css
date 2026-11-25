@@ -1,0 +1,4 @@
+.wrap{position:absolute;inset:0}.box{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.hero{position:relative;font:900 200px/1 Inter;letter-spacing:-.05em;color:#0b0b0b;white-space:nowrap;display:inline-block;z-index:2}
+.disc{position:absolute;border-radius:50%;z-index:1}
+.sub{position:absolute;left:0;right:0;top:1230px;text-align:center;font:italic 400 76px/1 'Instrument Serif';color:#0b0b0b}

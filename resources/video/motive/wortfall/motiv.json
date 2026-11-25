@@ -1,0 +1,8 @@
+{ "beschreibung": "Hook: ein großes Wort fällt Buchstabe für Buchstabe ins Bild und füllt die Breite, kleine Zeile darüber, Punch-in, Whip nach links.",
+  "dauer": 2.0,
+  "params": {
+    "wort": { "art": "text", "max": 14, "pflicht": true, "standard": "SAMSTAG." },
+    "zeile": { "art": "text", "max": 28, "standard": "" },
+    "farbe": { "art": "farbe", "standard": "#FF2A1F" },
+    "grund": { "art": "farbe", "standard": "#000000" },
+    "schrift": { "art": "farbe", "standard": "#FFFFFF" } } }

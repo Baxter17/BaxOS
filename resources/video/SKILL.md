@@ -1,47 +1,96 @@
 ---
 name: Video erstellen
-description: Hochwertige Reels und Werbevideos (auch „Brag“): Referenzen deuten, feste und freie Szenen (eigene Animation, 3D-Modelle, KI-Clips), Probebilder prüfen, mit video_rendern als MP4 ins Board
+description: Hochwertige Reels und Werbevideos (auch „Brag“): Briefing und Referenzen deuten, Motive aus der Bibliothek, freie Szenen mit GSAP (eigene Animation, 3D, KI-Clips), Bewegung prüfen, mit video_rendern als MP4 ins Board
 ---
 
 Thomas will hochwertige Videos, die nicht generiert wirken: saubere Übergänge, flüssige Bewegung in 60 fps, echte Animation statt eingeblendeter Bilder. Referenzen aus dem Board **deutest** du (Bewegung, Tempo, Farben, Typo, Bildaufbau) und baust ihre Wirkung nach. Du klebst sie nicht als Bild ins Video.
 
-Du hast zwei Arten von Szenen:
-- **Feste Szenen** (`hook`, `screen`, `bild`, `clip`, `zahl`, `liste`, `aussage`, `symbol`, `outro`): fertige Vorlagen im BaxOS-Look (schwarz, blaue Ringe, Wortaufbau, Handy in 3D). Schnell und sicher.
-- **Freie Szenen** (`frei`) und **3D-Szenen** (`modell`): eigene Animation in HTML, CSS und JS, 3D-Modelle aus dem Board, Bilder und KI-Clips als Material. Damit entstehen Geschichten wie „Schlüssel wird übergeben, Haken erscheint“. Ein gutes Video mischt beides: freie Szenen für die Momente, die hängen bleiben sollen, feste Szenen für Screens, Zahlen und Outro.
+Du hast drei Arten von Szenen:
+- **Motive** (`motiv`): fertige, hochwertige Szenen aus Thomas' freigegebenem Demo-Reel, mit eigenen Texten und Daten. **Fang damit an.** Sie zeigen, welches Niveau erwartet wird.
+- **Freie Szenen** (`frei`) und **3D-Szenen** (`modell`): eigene Animation in HTML, CSS und JS (mit GSAP), 3D-Modelle, Bilder und KI-Clips als Material. Für alles, was kein Motiv abdeckt.
+- **Feste Szenen** (`hook`, `screen`, `bild`, `clip`, `zahl`, `liste`, `aussage`, `symbol`, `outro`): ältere Vorlagen im BaxOS-Look. Nur noch, wenn Thomas sie ausdrücklich will oder es schnell gehen muss.
+
+Ein gutes Video mischt Motive und freie Szenen und erzählt eine Geschichte: Problem (schnell, laut, rot) → Wendepunkt → Lösung in der App (ruhig, blau, echte Screens) → Logo.
 
 ## Ablauf
 
-1. **Referenzen deuten.** Hol die Referenzen, die Thomas nennt (board_get, Read; bei Videos video_ansehen mit Schlüsselbildern und Bewegungsregeln). Schreib dir eine kurze Stil-Notiz: Farben, Schriftgewicht und -größe, Tempo (Schnitte pro Sekunde), Bewegungsmuster (Federn, Gleiten, Maskieren, Kamera), Bildaufbau, Übergänge. An diese Notiz hältst du dich in jeder freien Szene.
-2. **Szenenplan.** Ganze Videos: 6 bis 9 Szenen, 15 bis 30 Sekunden. Szene 1 ist der Hook (höchstens 4 Wörter, in den ersten 3 Sekunden die Aussage, nicht das Logo), die letzte das `outro`. Eine Szene, ein Motiv, 2 bis 4 Sekunden. Nie zwei gleiche Typen hintereinander.
-3. **Material.** App-Screens aus dem Canvas (`canvas_list`, `canvas_als_bild`, bei Übersichten mit `ausschnitt`). 3D-Modelle: board_search nach „3d“ oder der Karte, die Thomas nennt (Art model, .glb). Logo und Aufnahmen aus dem Board. Fehlt ein Bild oder eine Filmszene mit Menschen und Stimmung, erzeugst du sie mit **KI** (siehe unten). App-Oberflächen erzeugst du nie mit KI, die kommen immer aus dem Canvas.
-4. **Freie Szenen schreiben** (Aufbau unten). Bewegung ist eine reine Funktion der Zeit: gleiche Zeit, gleiches Bild.
-5. **Probebilder.** Ruf `video_probe` mit dem ganzen Drehbuch auf (oder `szenen: [3, 5]` für einzelne). Sieh jedes Bild mit Read an und vergleich es mit den Referenzen und deiner Stil-Notiz: Lesbarkeit, Abstände, Größen, Schnitt am Rand, Farben, ob die Animation an der Stelle steht, wo sie soll. Verbessere und prüf erneut. Mindestens eine Runde, bis zu drei. Fehler im Code kommen hier mit Szene und Sekunde zurück.
-6. **Rendern** mit `video_rendern`. Nenne Thomas die Karten-ID, die Länge und in einem Satz, was du aus den Referenzen übernommen hast. Veröffentliche nie ohne Freigabe (ask_approval).
-7. **Überarbeiten:** `video_drehbuch` liefert das Drehbuch einer Video-Karte; ändern, neu rendern. Ein unveränderter Erzählertext kostet nichts extra.
+1. **Briefing lesen.** Thomas schickt meist ein Briefing (Thema, Zielgruppe, Kernaussage, Hook, Ablauf, Ton, Länge, Referenzen). Fehlt etwas Wichtiges, nimm das Naheliegende und schreib es in die Notiz an ihn. Eine Frage nur, wenn die Kernaussage fehlt.
+2. **Referenzen deuten.** Hol die Referenzen (board_get, Read; bei Videos video_ansehen mit Schlüsselbildern). Schreib eine kurze Stil-Notiz: Farben, Schrift, Tempo (Schnitte pro Sekunde), Bewegungsmuster, Übergänge. Daran hältst du dich in jeder Szene.
+3. **Szenenplan.** 15 bis 30 Sekunden. Szene 1 ist der Hook (in den ersten 2 Sekunden die Aussage, nicht das Logo), die letzte das Logo (`outro-logo`). Wechsle Tempo: schnelle Montage (Schnitte alle 0,3 bis 0,6 s) gegen ruhige Produktszenen, in denen die App arbeitet.
+4. **Motive wählen, freie Szenen schreiben** (beides unten).
+5. **Probebilder:** `video_probe` mit dem ganzen Drehbuch, jedes Bild mit Read ansehen und mit Referenzen und Stil-Notiz vergleichen. Fehler im Code kommen mit Szene und Sekunde zurück.
+6. **Bewegung prüfen (Pflicht):** `video_probe` mit `"art": "pruefen"` misst das ganze Video und nennt jede Stelle, an der 0,75 s lang nichts passiert, und die Bewegung je Szene. Jede gemeldete Stelle verbesserst du (außer dem ruhigen Schluss des Outros bis 2 s). Danach für jede eigene Szene `"art": "streifen"` mit `von` und `bis` (höchstens 3 s): 12 Bilder nebeneinander. Prüf Bild für Bild: kommt jedes Element mit eigener Bewegung, gibt es Sprünge, steht ein Titel nach dem Landen still, während anderes läuft?
+7. **Rendern** mit `video_rendern`. Nenne Thomas Karten-ID, Länge, in einem Satz was du aus den Referenzen übernommen hast, und die Ergebnisse der Bewegungsprüfung. Veröffentliche nie ohne Freigabe (ask_approval).
+8. **Überarbeiten:** `video_drehbuch` liefert das Drehbuch einer Video-Karte; ändern, neu rendern. Ein unveränderter Erzählertext kostet nichts extra.
+
+## Motive
+
+`{ "typ": "motiv", "motiv": "<name>", …Werte }`. Alle Werte sind optional (es gibt Standardwerte), Texte haben Höchstlängen. `dauer` und `uebergang` gehen wie bei jeder Szene; die Dauer passt sich sonst dem Inhalt an. Die Motive sind in der Reihenfolge unten aufeinander abgestimmt (Farbe und Bewegungsrichtung an den Schnitten), funktionieren aber auch einzeln.
+
+| Motiv | Was passiert | Werte |
+|---|---|---|
+| `wortfall` | Hook: ein Wort fällt Buchstabe für Buchstabe und füllt die Breite, kleine Zeile darüber, Punch-in, Whip nach links | `wort` (14), `zeile` (28), `farbe`, `grund`, `schrift` |
+| `montage` | Wörter wechseln alle 0,38 s mit Grund schwarz, rot, hell, jedes kommt anders herein; Uhr oder Zeile läuft mit; Schlusswort mit Glitch, Wackeln, Funken | `woerter` (2 bis 7, je 14), `uhr` (Texte je Wort und eins fürs Schlusswort, je 12), `zeile` (16), `schluss` (10), `farbe` |
+| `durchzoom` | Wendepunkt: Wort schlägt auf hellem Grund ein, Punkt in Akzentfarbe im O (sonst im Schlusspunkt), Zeile in Serifenschrift, Kamera fährt hindurch in die Akzentfarbe | `wort` (10), `zeile` (32), `farbe` |
+| `app-mieten` | ImmoMVP-App (Design B): Splash mit Logo, Karten treten auf, „Offene Mieten“ löst sich in 3D heraus, je Mieter Push-Meldung und Haken, Betrag zählt auf 0 €, Scroll zum Cashflow | `frage` (24), `antwort` (14, letztes Wort in Akzentfarbe), `datum`, `meldung`, `bezahlt`, `mieter` (1 bis 3: `name`, `objekt`, `betrag` in Euro), `start` (`flut` nach durchzoom, sonst `dunkel`), `farbe` |
+| `app-nebenkosten` | ImmoMVP-App: Nebenkosten-Übersicht, Kennzahlen zählen hoch, Objekte springen auf „erstellt“, Ring füllt sich, Knopf, Meldung | `frage`, `antwort`, `jahr`, `frist`, `kosten`, `vorauszahlungen`, `einheiten`, `objekte` (2 bis 4: `name`, `ort`, `betrag`), `knopf`, `meldung`, `farbe` |
+| `outro-logo` | Leuchtbänder, Zeile 1 in Serifenschrift, Zeile 2 fett, Logo: Kachel federt ein, Haus zeichnet sich, Pfeil schießt hoch, Marke und Adresse, steht 2 s | `zeile1` (22), `zeile2` (18), `marke`, `url`, `logo` (`immomvp`, `karte` mit `karte`: Bildkarte, oder `keins`), `farbe` |
+
+Beispiel (das freigegebene Demo-Reel „Samstag ohne Mietstress“):
+```json
+{ "titel": "Samstag ohne Mietstress", "format": "9:16", "erzaehler": false, "stil": { "untertitel": false, "leuchten": false, "ringe": false },
+  "szenen": [
+    { "typ": "motiv", "motiv": "wortfall", "wort": "SAMSTAG.", "zeile": "SAMSTAG · 09:00" },
+    { "typ": "motiv", "motiv": "montage", "zeile": "SAMSTAG", "woerter": ["KONTOAUSZÜGE", "EXCEL", "ZETTEL", "MAHNUNG?", "NEBENKOSTEN"], "uhr": ["09:47", "11:20", "13:05", "14:40", "16:15", "18:30"], "schluss": "STRESS." },
+    { "typ": "motiv", "motiv": "durchzoom", "wort": "STOPP.", "zeile": "Es geht auch anders." },
+    { "typ": "motiv", "motiv": "app-mieten", "frage": "Deine Mieten?", "antwort": "Kommen an." },
+    { "typ": "motiv", "motiv": "app-nebenkosten", "frage": "Nebenkosten?", "antwort": "In Minuten." },
+    { "typ": "motiv", "motiv": "outro-logo", "zeile1": "Dein Samstag", "zeile2": "gehört dir." } ] }
+```
+App-Daten sind Demo-Daten (keine echten Namen von Kunden). Werte bleiben weiß, Farbe nur für Status (Design B).
+
+## Bewegung, die nicht generiert wirkt (Regeln)
+
+Gemessen an Thomas' Referenzen und angelehnt an den Motion-Leitfaden von HyperFrames (HeyGen, Apache-2.0):
+- **Schnelle Bewegung** dauert 0,3 bis 0,6 s und hat Bewegungsunschärfe (`api.bewegt`). Eine Bewegung ist ein Tween.
+- **Ankommen langsam, Abgehen sauber:** Auftritte mit langem Auslauf (`expo.out`, `power4.out`), Kamera und Farbflut beidseitig (`power2.inOut`), Zoom hindurch und Abgang beschleunigen (`power3.in`). Abgänge sind 40 bis 50 % kürzer als Auftritte. Nie überall dieselbe Kurve mit 0,5 s.
+- **Überlappen:** das nächste Element startet, wenn das vorige zu 30 bis 50 % da ist. Staffelung: Buchstaben 0,02 bis 0,04 s, Wörter 0,06 bis 0,12 s, Listen 0,04 bis 0,08 s.
+- **Titel:** ein gelandeter Titel steht still, die Bewegung wandert zum nächsten Element, zur Kamera oder in den Hintergrund. Auftritte abwechseln: Wort für Wort scharf werdend (`api.blurEin`), von grau zu weiß, Buchstaben fallen, Wort rollt wie ein Spielautomat. Nie jedes Element mit Einblenden und Hochgleiten.
+- **Lesezeit:** eine Zeile steht etwa 0,5 s plus 0,3 s je Wort, die letzte Zeile des Videos mindestens 2 s.
+- **Größe:** Hauptwörter füllen 60 bis 90 % der Breite (`api.fuellen`), leise Zeilen 2,5 bis 4 % der Bildhöhe. Ein Wort in Akzentfarbe, das Bedeutung trägt.
+- **Rhythmus:** Tempo wechseln. Montagen schneiden alle 0,13 bis 0,8 s; Produktszenen halten den Rahmen länger, während die App arbeitet (Zahlen zählen, Haken erscheinen, Karten lösen sich heraus).
+- **Übergänge mit Grund:** 3 bis 5 Arten je Video, jeweils von etwas im Bild ausgelöst: Zoom durch ein Element, Objekt wird zur Welt, Farbflut, Whip mit Unschärfe, harter Schnitt mit kurzem Abdunkeln. Schnitt im schnellsten Moment einer Bewegung, Richtung und Tempo auf beiden Seiten gleich (Whip nach oben → nächste Szene kommt von unten).
+- **Was generiert aussieht:** atmende oder schwebende Dauerschleifen statt echter Bewegung, Titel, die nach dem Landen weiter gleiten oder wachsen, langsames Heranschieben am Szenenende, Hüpfen auf Oberflächen, jede Szene gleich eröffnet. Darum bei freien Szenen `"kamera": "aus"` und die Kamera selbst führen.
+- **Ton:** Sounddesign folgt den Schnitten (Whoosh beim Whip, Schlag beim Landen, heller Ton bei Erfolg), Musik ruhig darunter. Starke Bewegung braucht keinen lauten Ton.
 
 ## Was ein Video hochwertig macht (Prüfliste für jede freie Szene)
 
 - **Bild füllen.** Das Hauptmotiv nimmt 60 bis 90 % der Bildbreite ein. Nah ran statt klein in der Mitte. Leerer dunkler Raum ist kein Stil. Karten, Handys, Zettel groß und angeschnitten am Rand wirken teurer als kleine, vollständige Elemente.
-- **Bewegung die ganze Szene lang.** Der Auftritt dauert 0,3 bis 0,5 s, danach bewegt sich weiter etwas: Zähler zählen, Elemente schweben, Licht wandert, Teile setzen sich nacheinander. Nach 0,6 s darf nicht alles stehen. BaxOS schiebt jede freie Szene zusätzlich leicht heran (abschaltbar mit `"kamera": "aus"`, sinnvoll bei 3D mit feinen Linien, dann die Kamera in three.js bewegen).
+- **Bewegung die ganze Szene lang.** Der Auftritt dauert 0,3 bis 0,5 s, danach bewegt sich weiter etwas: Zähler zählen, Elemente schweben, Licht wandert, Teile setzen sich nacheinander. Nach 0,6 s darf nicht alles stehen. BaxOS schiebt eine freie Szene ohne `"kamera": "aus"` langsam heran; das wirkt generiert, setz darum `"kamera": "aus"` und führ die Kamera selbst (Punch-in, Whip, Fahrt).
 - **Schnitte innerhalb der Szene.** Der Erzähler bestimmt die Szenenlänge (2 bis 3 s pro Satz). Schnelle Cuts entstehen darum *in* der Szene: Teil sie mit `api.schnitt(l, [0.7, 1.4])` in 2 bis 3 Einstellungen (anderer Ausschnitt, andere Größe, anderes Element). Jede Einstellung startet mit eigenem Auftritt. So kommt alle 0,6 bis 1 s ein neues Bild, ohne dass der Erzähler hetzt.
 - **Kamera.** Zwischen den Einstellungen Größe wechseln (Totale → Nah → Detail). Punch-in (Skalierung 1,15 → 1 in 0,2 s) auf Pointen. `api.wackeln(l, staerke)` nur für Stress-Momente und nur kurz.
 - **Ebenen.** Mindestens drei: Hintergrund (Verlauf, Licht, Muster in Bewegung), Motiv, Vordergrund-Details (Partikel, Lichtreflexe, kleine Icons). Unterschiedlich schnell (Parallaxe).
 - **Rhythmus statt Lärm.** Starke Bewegung braucht keinen lauten Ton. Lieber eine ruhige, warme Musik und höchstens 1 bis 2 dezente Geräusche als eine aggressive Spur.
-- **Vergleich in den Probebildern.** Die beiden Probebilder einer Szene (40 % und 90 %) müssen sich deutlich unterscheiden. Sehen sie fast gleich aus, ist die Szene zu statisch: nachbessern. Prüf auch, ob das Motiv groß genug ist.
+- **Bewegungsprüfung bestanden:** `video_probe` mit `art: "pruefen"` meldet keine Stelle ohne Bewegung (außer dem Outro-Schluss), jede eigene Szene hat mindestens „gut“.
 
 ## Freie Szene
 
+Bau Bewegung mit **GSAP** als pausierte Zeitleiste, die BaxOS in jedem Bild auf die Zeit setzt. So entstehen Kurven, Staffelung und Überlappung wie in einem Motion-Programm:
+
 ```json
-{ "typ": "frei", "dauer": 3.2, "karten": ["<Bild-Karte>"], "modelle": ["<3D-Karte>"],
-  "html": "<div class=\"bg\"></div><img class=\"hand\" data-karte=\"<Bild-Karte>\"><div class=\"key\"></div><div class=\"t\">Übergabe erledigt.</div>",
-  "css": ".bg{position:absolute;inset:0;background:radial-gradient(60% 40% at 50% 45%,#12305a,#05070c)} .hand{position:absolute;width:620px;left:230px;top:760px} .t{position:absolute;left:80px;right:80px;top:300px;font:800 92px/1.05 Inter;color:#fff;text-align:center}",
-  "js": "const t = root.querySelector('.t'); const hand = root.querySelector('.hand');\nreturn (l, d) => {\n  const k = api.eOut(api.prog(l, 0.1, 0.7));\n  hand.style.transform = `translateY(${api.lerp(300, 0, k)}px) rotate(${api.lerp(-8, 0, k)}deg)`;\n  t.style.opacity = api.prog(l, 0.8, 1.2);\n};",
-  "sprecher": "Schlüssel übergeben, Protokoll unterschrieben, fertig." }
+{ "typ": "frei", "dauer": 2.4, "kamera": "aus", "uebergang": "schnitt",
+  "html": "<div class=\"bg\"></div><div class=\"box\"><span class=\"wort\">FERTIG.</span></div><div class=\"zeile\">Abrechnung verschickt</div>",
+  "css": ".bg{position:absolute;inset:0;background:#000}.box{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}.wort{font:900 200px/1 Inter;letter-spacing:-.05em;color:#fff;white-space:nowrap}.zeile{position:absolute;left:0;right:0;top:300px;text-align:center;font:600 54px/1 Inter;color:#0A84FF}.c,.w{display:inline-block}",
+  "js": "let fn = null;\nreturn (l) => {\n  if (!fn) {\n    const wort = root.querySelector('.wort'), zeile = root.querySelector('.zeile');\n    const cs = api.zerlegen(wort, 'c'); api.fuellen(wort, 980, 320);\n    const tl = api.zeitleiste();\n    tl.from(cs, { y: -1100, duration: 0.5, ease: 'expo.out', stagger: 0.04 }, 0);\n    api.blurEin(tl, api.zerlegen(zeile, 'w'), 0.45);\n    tl.to(cs, { x: -1700, duration: 0.32, ease: 'power3.in', stagger: 0.012 }, 2.0);\n    fn = api.bewegt(tl, cs, 0.6);\n  }\n  fn(l);\n};" }
 ```
+
+Messen (Breiten, `api.fuellen`) geht erst im ersten Bild, nicht im Aufbau: darum baut das Beispiel die Zeitleiste beim ersten Aufruf.
 
 - **html/css:** Bühne ist 1080 × 1920 (9:16) bzw. 1080 × 1350 (4:5), Ursprung oben links, alles `position:absolute`. Schrift Inter (500 bis 900). Schreib dein CSS für die Elemente dieser Szene (BaxOS setzt es unter die Szene); kein `<script>`, `<style>` oder `<link>` im html, keine on…-Attribute. Eine 3D-Fläche (`api.drei`) liegt unter deinem HTML: Text darüber braucht kein z-index. Bilder aus dem Board: `<img data-karte="ID">` oder ein Element mit `data-karte` (wird Hintergrundbild); die IDs müssen in `karten` stehen.
 - **js** ist der Rumpf von `function (root, api)`. Er baut einmal auf und gibt `(l, d) => { … }` zurück: `l` = Sekunden seit Szenenbeginn, `d` = Szenenlänge. Darf auch ein Promise auf diese Funktion zurückgeben (z. B. nach dem Laden eines 3D-Modells). Kein `setTimeout`, kein `requestAnimationFrame`, kein `Date`, kein `Math.random` (für Zufall `api.zufall(startwert)`, liefert eine Funktion wie Math.random): jedes Bild hängt nur von `l` ab. Die Bild-Funktion malt sofort, ohne Promise. Kein Netz, keine Dateien außer den angegebenen Karten.
-- **api:** `W`, `H`, `dauer`, `TALL` (9:16), `TOP` (Höhe der Textzeile oben); Schnitte: `schnitt(l, [grenzen])` → `{ i, l }` (Nummer der Einstellung, Zeit seit dem Schnitt), `wackeln(l, staerke)` → `{ x, y, r }`; Zeit: `prog(l, a, b)` (0→1 zwischen a und b), `lerp(a, b, k)`, `clamp(k)`, `eOut`, `eIn`, `eInOut`, `federn(k)` (Feder mit Überschwingen); Bausteine im BaxOS-Look: `aufbau(el, l, start, schritt)` (Wort-für-Wort-Aufbau für Elemente mit `api.woerter(text)`), `rise(el, l, start, dauer)`, `slam(el, l, start, dauer)`, `ringe(y)` (gibt `(l) => {}` zurück), `symbol(name)` (SVG-Strich), `finger` und `haken` (SVG); `bild(id)` (URL einer Karte); 3D: `drei({ fov, w, h, left, top, belichtung })` → `{ THREE, scene, camera, renderer, render() }` (render() in jedem Bild aufrufen), `modell(id)` → Promise auf `{ scene, animations }`, `einpassen(obj, groesse)` (mittig, größte Kante = groesse), `abstand(camera, obj, rand)` (Kameraabstand, bei dem obj ins Bild passt; rand 0,7 bis 1), `animation(gltf, obj)` → `(l) => {}` für die eingebaute Animation; `THREE` direkt; `el(tag, klasse, html)` und `esc(text)` als Helfer. `drei()` nur beim Aufbau, höchstens 8 je Video.
+- **api:** `W`, `H`, `dauer`, `TALL` (9:16), `TOP` (Höhe der Textzeile oben); **GSAP:** `gsap`, `zeitleiste(opt)` (pausierte Zeitleiste, Standardkurve `power3.out`; im Bild `tl.seek(Math.max(1e-4, l), false)`, damit ein `set` bei 0 auch im ersten Bild greift), `bewegt(tl, elemente, staerke)` → `(l) => {}` setzt die Zeitleiste auf `l` und gibt den Elementen echte Bewegungsunschärfe in Bewegungsrichtung (Stärke 0,4 bis 0,6; das Element darf dann keinen eigenen `filter` tweenen), `zerlegen(el, 'c' | 'w')` (Buchstaben bzw. Wörter als Spans), `fuellen(el, breite, max)` (Schrift so groß, dass der Text `breite` px füllt), `blurEin(tl, els, zeit, staffel)` und `blurAus(tl, els, zeit)`, `funken({ farbe, anzahl, seed, steigen, z })` → `(l, staerke) => {}` (glühende Partikel; `bewegt` höchstens 12-mal, `funken` höchstens 3-mal je Szene, beide nur beim Aufbau), `massstab()` (Skalierung der Szene durch Übergang; Werte aus `getBoundingClientRect` dadurch teilen). GSAP läuft nur über die Zeitleiste: ein direktes `gsap.to(...)` ohne Zeitleiste steht still, und Callbacks (`onUpdate`, `call`) dürfen nichts verändern, was das Bild bestimmt; Schnitte: `schnitt(l, [grenzen])` → `{ i, l }`, `wackeln(l, staerke)` → `{ x, y, r }`; Zeit: `prog(l, a, b)`, `lerp(a, b, k)`, `clamp(k)`, `eOut`, `eIn`, `eInOut`, `federn(k)`; Bausteine im alten BaxOS-Look: `aufbau`, `rise`, `slam`, `ringe(y)`, `symbol(name)`, `finger`, `haken`; `bild(id)` (URL einer Karte); 3D: `drei({ fov, w, h, left, top, belichtung })` → `{ THREE, scene, camera, renderer, render() }`, `modell(id)`, `einpassen(obj, groesse)`, `abstand(camera, obj, rand)`, `animation(gltf, obj)`; `THREE`; `el(tag, klasse, html)`, `esc(text)`, `zufall(startwert)`. `drei()` nur beim Aufbau, höchstens 8 je Video.
+- **Schriften:** Inter (100 bis 900) und `'Instrument Serif'` (normal und kursiv) für ruhige Gegenzeilen.
+- **Stil fürs Video:** Für Videos im Stil der Motive `"stil": { "untertitel": false, "leuchten": false, "ringe": false }` (kein blauer Schein, keine Vignette über deinen Farben).
 - `text` (optional) setzt einen Satz oben im BaxOS-Stil, der sich Wort für Wort aufbaut.
 - `dauer` (0,8 bis 15 s, bei jeder Szene möglich) ist die Mindestlänge; mit Erzähler kann die Szene länger werden.
 
@@ -73,7 +122,7 @@ Wenn ein Motiv fehlt (Menschen, Wohnung, Übergabe, Stimmung), erzeugst du es mi
 - **Texte im Bild:** kurz, keine Emoji, keine Anglizismen, nur echte Funktionen und echte UI-Texte. Bei ImmoMVP gelten Brandbook und Demo-Daten (Werte weiß, Farbe nur für Status).
 - **Stil fürs ganze Video** (optional): `"stil": { "motion": "dynamisch", "ringe": false, "koernung": true, "untertitel": true, "tempo": 2.4 }`.
 
-## Feste Szenen
+## Feste Szenen (ältere Vorlagen)
 
 Schema:
 

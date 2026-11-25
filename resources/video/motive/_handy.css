@@ -1,0 +1,11 @@
+.stage3d{position:absolute;inset:0;perspective:1800px}
+.dev{position:absolute;left:247px;top:560px;width:585px;height:1266px;transform-origin:50% 40%}
+.sk{position:absolute;left:0;top:0;transform:scale(1.5);transform-origin:0 0}
+.handy{font-family:Inter;color:var(--label)}
+.splash{position:absolute;inset:0;z-index:50;background:var(--wall);display:flex;align-items:center;justify-content:center}
+.splash .logo-gross{background:none;box-shadow:0 14px 40px rgba(10,132,255,.35);width:84px;height:84px;border-radius:22px;overflow:hidden}
+.logo-svg{width:100%;height:100%;display:block}
+.wand{position:absolute;inset:0;background:radial-gradient(1400px 900px at 85% -10%,rgba(10,132,255,0.22),transparent 60%),radial-gradient(1100px 800px at 10% 110%,rgba(94,92,230,0.16),transparent 60%),#0B0B0D}
+.q{position:absolute;left:0;right:0;top:200px;text-align:center;font:600 54px/1.1 Inter;letter-spacing:-.01em;z-index:9}
+.hero{position:absolute;left:40px;right:40px;top:268px;text-align:center;font:900 150px/1 Inter;letter-spacing:-.045em;color:#fff;z-index:9;text-shadow:0 10px 50px rgba(0,0,0,.6);white-space:nowrap}
+.hero .w:last-child{color:var(--akzent,#0A84FF)}

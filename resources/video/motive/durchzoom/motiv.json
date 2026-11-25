@@ -1,0 +1,6 @@
+{ "beschreibung": "Wendepunkt: ein Wort schlägt auf hellem Grund ein, ein Punkt in Akzentfarbe sitzt im O, Zeile in Serifenschrift. Dann fährt die Kamera durch das O, das Bild wird zur Akzentfarbe (passt vor app-mieten).",
+  "dauer": 1.5,
+  "params": {
+    "wort": { "art": "text", "max": 10, "pflicht": true, "standard": "STOPP." },
+    "zeile": { "art": "text", "max": 32, "standard": "Es geht auch anders." },
+    "farbe": { "art": "farbe", "standard": "#0A84FF" } } }

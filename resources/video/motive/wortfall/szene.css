@@ -1,0 +1,3 @@
+.box{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
+.hero{font:900 200px/1 Inter;letter-spacing:-.05em;white-space:nowrap;display:inline-block}
+.clk{position:absolute;left:0;right:0;top:300px;text-align:center;font:700 50px/1 Inter;letter-spacing:.18em;font-variant-numeric:tabular-nums}

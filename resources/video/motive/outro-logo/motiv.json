@@ -1,0 +1,10 @@
+{ "beschreibung": "Outro: Leuchtbänder in der Akzentfarbe, Zeile 1 in Serifenschrift, Zeile 2 fett (letztes Wort in Akzentfarbe), dann das Logo: Kachel federt ein, beim ImmoMVP-Logo zeichnet sich das Haus und der Pfeil schießt hoch. Darunter Marke und Adresse. Steht mindestens 2 s ruhig.",
+  "dauer": 4.4,
+  "params": {
+    "zeile1": { "art": "text", "max": 22, "standard": "Dein Samstag" },
+    "zeile2": { "art": "text", "max": 18, "pflicht": true, "standard": "gehört dir." },
+    "marke": { "art": "text", "max": 20, "standard": "ImmoMVP" },
+    "url": { "art": "text", "max": 30, "standard": "immomvp.de" },
+    "logo": { "art": "wahl", "werte": ["immomvp", "karte", "keins"], "standard": "immomvp" },
+    "karte": { "art": "karte" },
+    "farbe": { "art": "farbe", "standard": "#0A84FF" } } }

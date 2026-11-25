@@ -3,76 +3,93 @@
 @font-face { font-family: 'Inter'; font-weight: 100 900; src: url('fonts/inter-latin-ext-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C0, U+2C60-2C7F, U+A720-A7FF; }
 :root { --font: 'Inter', -apple-system, 'Segoe UI', sans-serif; --blue: #0A84FF; --green: #30D158; --red: #FF453A; --orange: #FF9F0A; --card: #1C1C1E; --hair: rgba(255,255,255,.08); --dim: rgba(235,235,245,.6); }
 html, body { margin: 0; background: #000; overflow: hidden; }
+@font-face { font-family: 'Instrument Serif'; font-style: normal; font-weight: 400; src: url('fonts/instrument-serif-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Instrument Serif'; font-style: italic; font-weight: 400; src: url('fonts/instrument-serif-latin-400-italic.woff2') format('woff2'); }
 #stage { position: relative; width: 1080px; height: 1920px; overflow: hidden; background: #000; font-family: var(--font); color: #fff; -webkit-font-smoothing: antialiased; }
-.shot { position: absolute; inset: 0; overflow: hidden; display: none; }
-.glow { position: absolute; left: 50%; top: 52%; width: 1900px; height: 1900px; margin: -950px 0 0 -950px; pointer-events: none;
-        background: radial-gradient(closest-side, rgba(10,92,255,.34), rgba(10,60,200,.12) 45%, rgba(10,132,255,0) 72%); }
-.glow.gruen { background: radial-gradient(closest-side, rgba(48,209,88,.16), rgba(48,209,88,0) 70%); }
-.glow.rot { background: radial-gradient(closest-side, rgba(255,69,58,.15), rgba(255,69,58,0) 70%); }
-.glow.orange { background: radial-gradient(closest-side, rgba(255,159,10,.15), rgba(255,159,10,0) 70%); }
+/* Vorlagen-Stile gelten nicht in freien Szenen (eigene Klassen wie .bg, .url, .logo kollidieren sonst). */
+@scope (#stage) to (.frei) {
+  .shot { position: absolute; inset: 0; overflow: hidden; display: none; }
+  .glow { position: absolute; left: 50%; top: 52%; width: 1900px; height: 1900px; margin: -950px 0 0 -950px; pointer-events: none;
+          background: radial-gradient(closest-side, rgba(10,92,255,.34), rgba(10,60,200,.12) 45%, rgba(10,132,255,0) 72%); }
+  .glow.gruen { background: radial-gradient(closest-side, rgba(48,209,88,.16), rgba(48,209,88,0) 70%); }
+  .glow.rot { background: radial-gradient(closest-side, rgba(255,69,58,.15), rgba(255,69,58,0) 70%); }
+  .glow.orange { background: radial-gradient(closest-side, rgba(255,159,10,.15), rgba(255,159,10,0) 70%); }
 
-/* Caption oben: Micro-Eyebrow + zwei Zeilen, gestaffelte Pops */
-.cap { position: absolute; left: 80px; right: 80px; z-index: 30; text-wrap: balance; }
-.cap .eb { display: block; font: 600 38px/1 var(--font); color: var(--blue); letter-spacing: -.01em; margin-bottom: 18px; }
-.cap .ln { display: block; font: 800 84px/1.04 var(--font); letter-spacing: -.04em; color: #fff; }
-.cap .ln.dim { color: var(--dim); }
+  /* Caption oben: Micro-Eyebrow + zwei Zeilen, gestaffelte Pops */
+  .cap { position: absolute; left: 80px; right: 80px; z-index: 30; text-wrap: balance; }
+  .cap .eb { display: block; font: 600 38px/1 var(--font); color: var(--blue); letter-spacing: -.01em; margin-bottom: 18px; }
+  .cap .ln { display: block; font: 800 84px/1.04 var(--font); letter-spacing: -.04em; color: #fff; }
+  .cap .ln.dim { color: var(--dim); }
 
-/* Bild- und Clip-Rahmen */
-.bg { position: absolute; inset: -40px; background-size: cover; background-position: center; opacity: .22; filter: blur(2px); }
-.frame { position: absolute; overflow: hidden; background: var(--card); border: 1.5px solid var(--hair); border-radius: 40px; box-shadow: 0 40px 100px rgba(0,0,0,.65); }
-.frame.phone { border: 10px solid #1C1C1E; border-radius: 64px; box-shadow: 0 0 0 1.5px rgba(255,255,255,.12), 0 40px 100px rgba(0,0,0,.7); }
-.frame img, .frame canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; object-fit: cover; transform-origin: 50% 50%; }
+  /* Bild- und Clip-Rahmen */
+  .shot > .bg { position: absolute; inset: -40px; background-size: cover; background-position: center; opacity: .22; filter: blur(2px); }
+  .frame { position: absolute; overflow: hidden; background: var(--card); border: 1.5px solid var(--hair); border-radius: 40px; box-shadow: 0 40px 100px rgba(0,0,0,.65); }
+  .frame.phone { border: 10px solid #1C1C1E; border-radius: 64px; box-shadow: 0 0 0 1.5px rgba(255,255,255,.12), 0 40px 100px rgba(0,0,0,.7); }
+  .frame img, .frame canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; object-fit: cover; transform-origin: 50% 50%; }
 
-.botfade { position: absolute; left: 0; right: 0; bottom: 0; height: 520px; z-index: 25; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,0) 0, rgba(0,0,0,.85) 70%, #000 100%); }
+  .botfade { position: absolute; left: 0; right: 0; bottom: 0; height: 520px; z-index: 25; pointer-events: none; background: linear-gradient(180deg, rgba(0,0,0,0) 0, rgba(0,0,0,.85) 70%, #000 100%); }
 
-/* Text oben (Versalien, mittig, baut sich Wort für Wort auf) */
-.head { position: absolute; left: 70px; right: 70px; z-index: 30; text-align: center; text-wrap: balance; }
-.head .hl { font: 900 78px/1.06 var(--font); letter-spacing: -.035em; text-transform: uppercase; }
-.head .hs { font: 700 46px/1.15 var(--font); letter-spacing: -.02em; text-transform: uppercase; margin-top: 18px; }
+  /* Text oben (Versalien, mittig, baut sich Wort für Wort auf) */
+  .head { position: absolute; left: 70px; right: 70px; z-index: 30; text-align: center; text-wrap: balance; }
+  .head .hl { font: 900 78px/1.06 var(--font); letter-spacing: -.035em; text-transform: uppercase; }
+  .head .hs { font: 700 46px/1.15 var(--font); letter-spacing: -.02em; text-transform: uppercase; margin-top: 18px; }
+
+  /* Hook und Aussage: großer Satz in der Mitte */
+  .big { position: absolute; left: 60px; right: 60px; z-index: 30; text-align: center; transform-origin: 50% 50%; text-wrap: balance; }
+  .big .hl { font: 900 132px/1 var(--font); letter-spacing: -.05em; text-transform: uppercase; }
+  .big .hs { font: 700 54px/1.15 var(--font); letter-spacing: -.02em; text-transform: uppercase; margin-top: 34px; }
+  .big.aus .hl { font-size: 104px; line-height: 1.02; }
+
+  /* 3D-Rahmen für Handy und Screens */
+  .p3d { position: absolute; z-index: 20; transform-style: preserve-3d; }
+  .p3d .frame { position: absolute; inset: 0; }
+
+  /* Strichzeichnung */
+  .sym { position: absolute; left: 50%; width: 460px; height: 460px; margin-left: -230px; z-index: 20; filter: drop-shadow(0 0 28px rgba(255,255,255,.22)); }
+  .sym svg { width: 100%; height: 100%; display: block; }
+  .ground { position: absolute; left: 50%; width: 760px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.85); z-index: 20; transform-origin: 50% 50%; }
+
+  /* Zahl mit Micro-Label (Lupen-Karte) */
+  .zahl { position: absolute; left: 90px; right: 90px; z-index: 30; padding: 56px 60px; background: var(--card); border: 1.5px solid var(--hair); border-radius: 44px; box-shadow: 0 40px 100px rgba(0,0,0,.6); }
+  .zahl .lab { font: 600 30px var(--font); letter-spacing: 4px; text-transform: uppercase; color: #6B7394; }
+  .zahl .val { font: 800 190px/1 var(--font); letter-spacing: -.05em; margin-top: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .zahl .bar { height: 10px; border-radius: 10px; margin-top: 40px; background: rgba(255,255,255,.08); overflow: hidden; }
+  .zahl .bar i { display: block; height: 100%; width: 0; border-radius: 10px; background: var(--blue); }
+  .zahl.gruen .bar i { background: var(--green); } .zahl.rot .bar i { background: var(--red); } .zahl.orange .bar i { background: var(--orange); }
+
+  /* Liste */
+  .liste { position: absolute; left: 80px; right: 80px; z-index: 30; display: flex; flex-direction: column; gap: 26px; }
+  .item { display: flex; align-items: center; gap: 30px; padding: 34px 38px; background: var(--card); border: 1.5px solid var(--hair); border-radius: 32px; }
+  .item .ok { width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center; background: rgba(48,209,88,.15); border: 1.5px solid rgba(48,209,88,.32); }
+  .item .ok svg { width: 34px; height: 34px; }
+  .item span { font: 700 50px/1.1 var(--font); letter-spacing: -.02em; }
+
+  /* Outro */
+  .outro { position: absolute; left: 0; right: 0; z-index: 30; text-align: center; }
+  .outro .logo { width: 220px; height: 220px; margin: 0 auto 40px; border-radius: 52px; overflow: hidden; background: var(--card); }
+  .outro .logo img { width: 100%; height: 100%; object-fit: contain; }
+  .outro .name { font: 800 132px/1 var(--font); letter-spacing: -.05em; }
+  .outro .claim { text-wrap: balance; font: 600 54px/1.2 var(--font); color: var(--dim); letter-spacing: -.02em; margin: 30px 110px 0; }
+  .outro .cta { display: inline-flex; margin-top: 60px; padding: 30px 64px; border-radius: 980px; background: var(--blue); font: 700 46px var(--font); }
+  .url { position: absolute; left: 0; right: 0; text-align: center; z-index: 30; font: 600 40px var(--font); color: var(--dim); letter-spacing: .01em; }
+  /* Produkt-Szene: Satz oben seitlich, Handy daneben, Screens wechseln, Finger tippt */
+  .side-head { position: absolute; left: 70px; width: 760px; z-index: 30; text-align: left; }
+  .side-head.r { left: auto; right: 70px; text-align: right; }
+  .side-head .hl { font: 800 104px/1.02 var(--font); letter-spacing: -.045em; }
+  .frame .scr { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
+  .finger { position: absolute; width: 96px; height: 96px; z-index: 20; filter: drop-shadow(0 10px 18px rgba(0,0,0,.55)); transform-origin: 30% 10%; }
+  .finger svg { width: 100%; height: 100%; display: block; }
+  .ripple { position: absolute; width: 120px; height: 120px; border-radius: 50%; z-index: 15; border: 6px solid rgba(255,255,255,.9); background: rgba(10,132,255,.25); }
+
+  .frame.full { border: 0; border-radius: 0; box-shadow: none; background: #000; }
+  .fullfade { position: absolute; left: 0; right: 0; bottom: 0; z-index: 25; pointer-events: none; background: linear-gradient(0deg, rgba(0,0,0,.94) 0, rgba(0,0,0,.8) 45%, rgba(0,0,0,0) 100%); }
+  .side-head.full { left: 70px; right: 70px; width: auto; text-align: center; }
+}
 .w { display: inline-block; will-change: transform, opacity; }
-
-/* Hook und Aussage: großer Satz in der Mitte */
-.big { position: absolute; left: 60px; right: 60px; z-index: 30; text-align: center; transform-origin: 50% 50%; text-wrap: balance; }
-.big .hl { font: 900 132px/1 var(--font); letter-spacing: -.05em; text-transform: uppercase; }
-.big .hs { font: 700 54px/1.15 var(--font); letter-spacing: -.02em; text-transform: uppercase; margin-top: 34px; }
-.big.aus .hl { font-size: 104px; line-height: 1.02; }
-
 /* Blaue Ringe hinter dem Motiv */
 .rings { position: absolute; left: 50%; width: 0; height: 0; z-index: 5; pointer-events: none; }
 .rings i { position: absolute; left: 0; top: 0; width: 1100px; height: 1100px; border-radius: 50%; border: 26px solid rgba(10,132,255,.22); box-shadow: 0 0 80px rgba(10,132,255,.18) inset; }
 
-/* 3D-Rahmen für Handy und Screens */
-.p3d { position: absolute; z-index: 20; transform-style: preserve-3d; }
-.p3d .frame { position: absolute; inset: 0; }
-
-/* Strichzeichnung */
-.sym { position: absolute; left: 50%; width: 460px; height: 460px; margin-left: -230px; z-index: 20; filter: drop-shadow(0 0 28px rgba(255,255,255,.22)); }
-.sym svg { width: 100%; height: 100%; display: block; }
-.ground { position: absolute; left: 50%; width: 760px; height: 4px; border-radius: 4px; background: rgba(255,255,255,.85); z-index: 20; transform-origin: 50% 50%; }
-
-/* Zahl mit Micro-Label (Lupen-Karte) */
-.zahl { position: absolute; left: 90px; right: 90px; z-index: 30; padding: 56px 60px; background: var(--card); border: 1.5px solid var(--hair); border-radius: 44px; box-shadow: 0 40px 100px rgba(0,0,0,.6); }
-.zahl .lab { font: 600 30px var(--font); letter-spacing: 4px; text-transform: uppercase; color: #6B7394; }
-.zahl .val { font: 800 190px/1 var(--font); letter-spacing: -.05em; margin-top: 22px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.zahl .bar { height: 10px; border-radius: 10px; margin-top: 40px; background: rgba(255,255,255,.08); overflow: hidden; }
-.zahl .bar i { display: block; height: 100%; width: 0; border-radius: 10px; background: var(--blue); }
-.zahl.gruen .bar i { background: var(--green); } .zahl.rot .bar i { background: var(--red); } .zahl.orange .bar i { background: var(--orange); }
-
-/* Liste */
-.liste { position: absolute; left: 80px; right: 80px; z-index: 30; display: flex; flex-direction: column; gap: 26px; }
-.item { display: flex; align-items: center; gap: 30px; padding: 34px 38px; background: var(--card); border: 1.5px solid var(--hair); border-radius: 32px; }
-.item .ok { width: 64px; height: 64px; border-radius: 50%; flex: none; display: grid; place-items: center; background: rgba(48,209,88,.15); border: 1.5px solid rgba(48,209,88,.32); }
-.item .ok svg { width: 34px; height: 34px; }
-.item span { font: 700 50px/1.1 var(--font); letter-spacing: -.02em; }
-
-/* Outro */
-.outro { position: absolute; left: 0; right: 0; z-index: 30; text-align: center; }
-.outro .logo { width: 220px; height: 220px; margin: 0 auto 40px; border-radius: 52px; overflow: hidden; background: var(--card); }
-.outro .logo img { width: 100%; height: 100%; object-fit: contain; }
-.outro .name { font: 800 132px/1 var(--font); letter-spacing: -.05em; }
-.outro .claim { text-wrap: balance; font: 600 54px/1.2 var(--font); color: var(--dim); letter-spacing: -.02em; margin: 30px 110px 0; }
-.outro .cta { display: inline-flex; margin-top: 60px; padding: 30px 64px; border-radius: 980px; background: var(--blue); font: 700 46px var(--font); }
-.url { position: absolute; left: 0; right: 0; text-align: center; z-index: 30; font: 600 40px var(--font); color: var(--dim); letter-spacing: .01em; }
 
 /* Untertitel: eingebrannt, max. zwei Zeilen */
 #subs { position: absolute; left: 90px; right: 90px; z-index: 80; text-align: center; opacity: 0; }
@@ -84,20 +101,8 @@ html, body { margin: 0; background: #000; overflow: hidden; }
 #mark { position: absolute; left: 0; bottom: 0; height: 1px; z-index: 999; display: flex; }
 #mark i { display: block; width: 16px; height: 1px; background: #000; }
 
-/* Produkt-Szene: Satz oben seitlich, Handy daneben, Screens wechseln, Finger tippt */
-.side-head { position: absolute; left: 70px; width: 760px; z-index: 30; text-align: left; }
-.side-head.r { left: auto; right: 70px; text-align: right; }
-.side-head .hl { font: 800 104px/1.02 var(--font); letter-spacing: -.045em; }
-.frame .scr { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; object-position: top; }
-.finger { position: absolute; width: 96px; height: 96px; z-index: 20; filter: drop-shadow(0 10px 18px rgba(0,0,0,.55)); transform-origin: 30% 10%; }
-.finger svg { width: 100%; height: 100%; display: block; }
-.ripple { position: absolute; width: 120px; height: 120px; border-radius: 50%; z-index: 15; border: 6px solid rgba(255,255,255,.9); background: rgba(10,132,255,.25); }
-
 /* Stil aus dem Video-Editor */
-body.no-rings .rings, body.no-glow .glow, body.no-grain #grain { display: none; }
-.frame.full { border: 0; border-radius: 0; box-shadow: none; background: #000; }
-.fullfade { position: absolute; left: 0; right: 0; bottom: 0; z-index: 25; pointer-events: none; background: linear-gradient(0deg, rgba(0,0,0,.94) 0, rgba(0,0,0,.8) 45%, rgba(0,0,0,0) 100%); }
-.side-head.full { left: 70px; right: 70px; width: auto; text-align: center; }
+body.no-rings .rings, body.no-glow .glow, body.no-glow #vig, body.no-grain #grain { display: none; }
 
 /* Freie Szene und 3D */
 .frei { position: absolute; inset: 0; overflow: hidden; z-index: 20; }

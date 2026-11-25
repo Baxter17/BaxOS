@@ -1,0 +1,15 @@
+{ "beschreibung": "ImmoMVP-App (Design B, Handy): Nebenkosten-Übersicht kommt von unten, Kennzahlen zählen hoch, die Objekte springen nacheinander von „in Arbeit“ auf „erstellt“, der Ring füllt sich, der Knopf wird gedrückt und eine Meldung bestätigt den Versand.",
+  "dauer": { "basis": 3.0, "je": { "objekte": 0.32 } },
+  "params": {
+    "frage": { "art": "text", "max": 24, "standard": "Nebenkosten?" },
+    "antwort": { "art": "text", "max": 14, "pflicht": true, "standard": "In Minuten." },
+    "jahr": { "art": "text", "max": 6, "standard": "2025" },
+    "frist": { "art": "text", "max": 24, "standard": "Frist 31.12.2026" },
+    "kosten": { "art": "zahl", "min": 0, "max": 99999999, "standard": 28963.72 },
+    "vorauszahlungen": { "art": "zahl", "min": 0, "max": 99999999, "standard": 30300 },
+    "einheiten": { "art": "zahl", "min": 1, "max": 9999, "standard": 12 },
+    "objekte": { "art": "eintraege", "min": 2, "max": 4, "felder": { "name": 22, "ort": 26, "betrag": "zahl" },
+      "standard": [ { "name": "Lindenstraße 12", "ort": "Appenweier · 6 Einheiten", "betrag": 11207.40 }, { "name": "Kastanienallee 7", "ort": "Offenburg · 1 Einheit", "betrag": 2318.90 }, { "name": "Hauptstraße 38", "ort": "Offenburg · 3 Einheiten", "betrag": 9802.12 }, { "name": "Mühlenweg 4", "ort": "Achern · 2 Einheiten", "betrag": 5635.30 } ] },
+    "knopf": { "art": "text", "max": 26, "standard": "Abrechnungen versenden" },
+    "meldung": { "art": "text", "max": 26, "standard": "Abrechnungen versendet" },
+    "farbe": { "art": "farbe", "standard": "#0A84FF" } } }
