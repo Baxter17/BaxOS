@@ -5,8 +5,8 @@ import { MODELL_MAX_BYTES, drehbuchKompakt, parseDrehbuch, type Drehbuch } from 
 import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
-import { DEFAULT_VOICE, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, type FrameSource, type RenderPlan } from './video'
-import { aenderung, bewegungJeSzene, kachel, stillstaende, verkleinern, verkleinernBild, type Probe } from '../shared/videoPruefung'
+import { DEFAULT_VOICE, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type RenderPlan } from './video'
+import { aenderung, balken, bewegungJeSzene, bildwechsel, helligkeit, kachel, mittig, palette, stillstaende, verkleinern, verkleinernBild, videoGroesse, wechselAnteil, type Klein, type Probe } from '../shared/videoPruefung'
 
 /*
  * VIDEO: Werkzeug video_rendern für die Teams und die Einstellungen (Stimme, ffmpeg-Pfad).
@@ -110,7 +110,7 @@ export class VideoRenderer {
     if (!this.d.probeDir) return 'Probebilder sind hier nicht verfügbar.'
     if (this.busy) return `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.`
     const db = parsed.drehbuch
-    if (p.art === 'pruefen' || p.art === 'streifen') return this.bewegung(db, p)
+    if (p.art === 'pruefen' || p.art === 'streifen' || p.art === 'vergleich') return this.bewegung(db, p)
     // ffmpeg nur für Clip-Szenen (Bilder aus dem Video lesen).
     const ff = this.ffmpeg() ?? ''
     if (!ff && db.szenen.some((x) => x.typ === 'clip')) return 'Für Probebilder von Clip-Szenen fehlt ffmpeg (Thomas: Verbindungen, Video).'
@@ -165,7 +165,14 @@ export class VideoRenderer {
   private async bewegung(db: Drehbuch, p: Record<string, unknown>): Promise<string> {
     const ff = this.ffmpeg() ?? ''
     if (!ff && db.szenen.some((x) => x.typ === 'clip')) return 'Für Clip-Szenen fehlt ffmpeg (Thomas: Verbindungen, Video).'
-    if (p.art === 'streifen' && !this.d.jpeg) return 'Bewegungsstreifen sind hier nicht verfügbar.'
+    if ((p.art === 'streifen' || p.art === 'vergleich') && !this.d.jpeg) return 'Bewegungsstreifen sind hier nicht verfügbar.'
+    let refDatei = ''
+    if (p.art === 'vergleich') {
+      if (!ff) return 'Für den Vergleich fehlt ffmpeg (Thomas: Verbindungen, Video).'
+      const r = this.cardFile(String(p.referenz ?? ''), 'video')
+      if (typeof r !== 'string') return `referenz: ${r.error} Gib die ID einer Video-Karte aus dem Board an (board_search, Art video).`
+      refDatei = r
+    }
     const id = `probe-${Date.now().toString(36)}`
     const dir = join(this.d.root, 'video', id)
     this.busy = `Bewegungsprüfung: ${db.titel}`
@@ -188,6 +195,7 @@ export class VideoRenderer {
         writeFileSync(f, this.d.jpeg!(k.data, k.w, k.h))
         return `Bewegungsstreifen ${von.toFixed(2)} bis ${bis.toFixed(2)} s (12 Bilder, Zeilen von links nach rechts, je ${((bis - von) / 11).toFixed(3)} s). Sieh ihn mit Read an: ${f}\nPrüfe: Kommt jedes Element mit eigener Bewegung? Steht ein gelandeter Titel still, während etwas anderes läuft? Gibt es einen Sprung zwischen zwei Bildern?`
       }
+      if (p.art === 'vergleich') return await this.vergleich(src, plan, db, refDatei, ff, id, p)
       const abstand = 0.25
       const proben: Probe[] = []
       let vor = verkleinern(await src.frame(0), w, h, 12)
@@ -219,6 +227,92 @@ export class VideoRenderer {
         /* egal */
       }
     }
+  }
+
+  /**
+   * Vergleich mit einer Referenz (video_probe, art „vergleich“): derselbe Abschnitt aus Referenz und eigenem Video,
+   * je 8 Bilder je Sekunde, gemessen wie in der Bewegungsprüfung. Liefert ein Bild (oben Referenz, unten das eigene
+   * Video, gleiche Zeitpunkte) und Zahlen zu Bildwechseln, Bewegung, Farben und Helligkeit.
+   */
+  private async vergleich(src: Awaited<ReturnType<VideoDeps['open']>>, plan: RenderPlan, db: Drehbuch, refDatei: string, ff: string, id: string, p: Record<string, unknown>): Promise<string> {
+    const { w, h, dauer } = plan
+    const zahl = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d)
+    const von = Math.max(0, Math.min(dauer - 0.5, zahl(p.von, 0)))
+    const bis = Math.min(dauer, Math.max(von + 0.5, zahl(p.bis, von + 3)), von + 6)
+    const laenge = bis - von
+    const refVon = Math.max(0, Math.min(600, zahl(p.ref_von, 0)))
+    const refBis = Math.max(refVon + 0.5, Math.min(refVon + 6, zahl(p.ref_bis, refVon + laenge)))
+    const refLaenge = refBis - refVon
+    const fps = 8, kw = Math.floor(w / 4), kh = Math.floor(h / 4)
+    // Ausschnitt der Referenz (Anteile 0 bis 1), z. B. der Videobereich einer Bildschirmaufnahme
+    const a = p.ausschnitt && typeof p.ausschnitt === 'object' ? (p.ausschnitt as Record<string, unknown>) : {}
+    const ax = Math.max(0, Math.min(0.95, zahl(a.x, 0))), ay = Math.max(0, Math.min(0.95, zahl(a.y, 0)))
+    const ab = Math.max(0.05, Math.min(1 - ax, zahl(a.b, 1 - ax))), ah = Math.max(0.05, Math.min(1 - ay, zahl(a.h, 1 - ay)))
+    const roh = join(this.d.root, 'video', id, 'referenz.raw')
+    mkdirSync(join(this.d.root, 'video', id), { recursive: true })
+    // Größe der Referenz und ihres Ausschnitts: gemessen wird nur der Bildinhalt, ohne schwarzen Rand.
+    const gr = videoGroesse(await ffmpegInfo(ff, refDatei))
+    if (!gr) return 'Die Referenz ließ sich nicht lesen (kein Videostrom gefunden).'
+    const cw = Math.max(2, Math.floor((gr.w * ab) / 2) * 2), ch = Math.max(2, Math.floor((gr.h * ah) / 2) * 2)
+    const k = Math.min(kw / cw, kh / ch)
+    const mw = Math.max(2, Math.floor((cw * k) / 2) * 2), mh = Math.max(2, Math.floor((ch * k) / 2) * 2)
+    const vf = `crop=${cw}:${ch}:${Math.floor(gr.w * ax)}:${Math.floor(gr.h * ay)},fps=${fps},scale=${mw}:${mh}:flags=area`
+    await runFfmpeg(ff, ['-ss', refVon.toFixed(3), '-t', refLaenge.toFixed(3), '-i', refDatei, '-an', '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'bgra', roh], 120_000)
+    const rohDaten = readFileSync(roh)
+    const gross = mw * mh * 4
+    const refBilder: Uint8Array[] = []
+    for (let o = 0; o + gross <= rohDaten.length && refBilder.length < fps * 6 + 1; o += gross) refBilder.push(rohDaten.subarray(o, o + gross))
+    if (refBilder.length < 4) return `Aus der Referenz kamen zu wenige Bilder (${refBilder.length}). Liegt ref_von (${refVon} s) hinter dem Ende des Videos?`
+    const eigen: Uint8Array[] = []
+    for (let k = 0; k < refBilder.length; k++) eigen.push(verkleinernBild(await src.frame(von + (laenge * k) / Math.max(1, refBilder.length - 1)), w, h, 4))
+    // Messen auf demselben groben Raster (Faktor 3 auf die Viertelbilder)
+    const kr = refBilder.map((b) => verkleinern(b, mw, mh, 3)), ke = eigen.map((b) => verkleinern(b, kw, kh, 3))
+    const mess = (k: Klein[], start: number, schritt: number) => {
+      const d: number[] = [], wa: { t: number; anteil: number }[] = []
+      for (let i = 1; i < k.length; i++) { d.push(aenderung(k[i - 1], k[i])); wa.push({ t: start + i * schritt, anteil: wechselAnteil(k[i - 1], k[i]) }) }
+      return { d, wechsel: bildwechsel(wa) }
+    }
+    const mr = mess(kr, refVon, refLaenge / Math.max(1, kr.length - 1)), me = mess(ke, von, laenge / Math.max(1, ke.length - 1))
+    const mittel = (x: number[]) => (x.length ? x.reduce((s, v) => s + Math.min(0.3, v), 0) / x.length : 0)
+    const max = Math.max(...mr.d, ...me.d, 0.01)
+    const pr = palette(kr), pe = palette(ke)
+    const hr = helligkeit(kr), he = helligkeit(ke)
+    // Bild: 8 Spalten, oben Referenz, unten das eigene Video zu denselben Anteilen der Abschnitte
+    const wahl = (bs: Uint8Array[]) => Array.from({ length: 8 }, (_, i) => bs[Math.round((i * (bs.length - 1)) / 7)])
+    const kach = kachel([...wahl(refBilder).map((b) => mittig(b, mw, mh, kw, kh)), ...wahl(eigen)], kw, kh, 8)
+    mkdirSync(this.d.probeDir!, { recursive: true })
+    this.cleanProbes()
+    const bild = join(this.d.probeDir!, `${id}-vergleich.jpg`)
+    writeFileSync(bild, this.d.jpeg!(kach.data, kach.w, kach.h))
+    const proS = (n: number, l: number) => (n / l).toFixed(1).replace('.', ',')
+    const prozent = (x: number) => Math.round(x * 100) + ' %'
+    const farben = (pl: { hex: string; anteil: number }[]) => pl.map((x) => `${x.hex} ${prozent(x.anteil)}`).join(', ')
+    const hinweise: string[] = []
+    const wr = mr.wechsel.length / refLaenge, we = me.wechsel.length / laenge
+    if (wr > 0.4 && we < wr * 0.6) hinweise.push('Die Referenz wechselt das Bild deutlich öfter: mehr Schnitte oder schnelle Schwenks.')
+    if (we > 0.4 && wr < we * 0.5) hinweise.push('Dein Video wechselt das Bild viel öfter als die Referenz: ruhiger schneiden, Einstellungen länger halten.')
+    if (mittel(me.d) < mittel(mr.d) * 0.6) hinweise.push('In der Referenz bewegt sich deutlich mehr.')
+    if (mittel(me.d) > mittel(mr.d) * 1.8 && mittel(mr.d) > 0) hinweise.push('Dein Video ist viel unruhiger als die Referenz.')
+    if (Math.abs(hr - he) > 0.15) hinweise.push(hr > he ? 'Die Referenz ist deutlich heller.' : 'Die Referenz ist deutlich dunkler.')
+    // Farben: wie viele der drei Hauptfarben der Referenz kommen im eigenen Video (fünf häufigste) ungefähr vor?
+    const rgb = (x: string) => [1, 3, 5].map((i) => parseInt(x.slice(i, i + 2), 16))
+    const nah = (a: string, b: string) => { const p1 = rgb(a), p2 = rgb(b); return Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]) < 70 }
+    const treffer = pr.slice(0, 3).filter((x) => pe.some((y) => nah(x.hex, y.hex))).length
+    if (treffer < 2) hinweise.push(`Die Farben weichen ab: die Hauptfarben der Referenz (${pr.slice(0, 3).map((x) => x.hex).join(', ')}) fehlen in deinem Video fast ganz.`)
+    const refName = String(p.referenz)
+    return [
+      `Vergleich: Referenz ${refName} (${gr.w}×${gr.h}, Ausschnitt ${cw}×${ch}) ${refVon.toFixed(2)} bis ${refBis.toFixed(2)} s mit deinem Video ${von.toFixed(2)} bis ${bis.toFixed(2)} s (je ${fps} Bilder je Sekunde, ohne Ton).`,
+      `Bild (obere Reihe Referenz, untere Reihe dein Video, gleiche Anteile der Abschnitte), mit Read ansehen: ${bild}`,
+      `Bildwechsel (Schnitte, schnelle Schwenks): Referenz ${mr.wechsel.length} (${proS(mr.wechsel.length, refLaenge)} je s${mr.wechsel.length ? ', bei ' + mr.wechsel.map((t) => t.toFixed(2)).join(', ') + ' s' : ''}), dein Video ${me.wechsel.length} (${proS(me.wechsel.length, laenge)} je s${me.wechsel.length ? ', bei ' + me.wechsel.map((t) => t.toFixed(2)).join(', ') + ' s' : ''}).`,
+      `Bewegung im Mittel: Referenz ${(mittel(mr.d) * 100).toFixed(1)}, dein Video ${(mittel(me.d) * 100).toFixed(1)}.`,
+      `Verlauf (je Bild, gleich skaliert):`,
+      `  Referenz  ${balken(mr.d, max)}`,
+      `  dein Video ${balken(me.d, max)}`,
+      `Farben (häufigste): Referenz ${farben(pr)}; dein Video ${farben(pe)}.`,
+      `Helligkeit: Referenz ${prozent(hr)}, dein Video ${prozent(he)}.`,
+      hinweise.length ? 'Auffällig: ' + hinweise.join(' ') : 'Rhythmus, Bewegung und Helligkeit liegen nah beieinander. Prüf im Bild Farben, Schrift und Aufbau.',
+      'Die Zahlen zeigen, dass etwas abweicht, das Bild zeigt was. Zeigt die Referenz eine Bildschirmaufnahme mit Rand oder App-Oberfläche, schneide den Videobereich mit ausschnitt { x, y, b, h } (Anteile von 0 bis 1) aus.'
+    ].join('\n')
   }
 
   /**

@@ -138,6 +138,18 @@ export function ffmpegEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessE
   return Object.fromEntries(keep.filter((k) => env[k] !== undefined).map((k) => [k, env[k]]))
 }
 
+/** Ausgabe von „ffmpeg -i datei“ (Formatangaben); ffmpeg endet dabei mit Fehler, weil keine Ausgabe genannt ist. */
+export function ffmpegInfo(ffmpeg: string, datei: string, timeoutMs = 20_000): Promise<string> {
+  return new Promise((resolve) => {
+    const p = spawn(ffmpeg, ['-hide_banner', '-nostdin', '-i', datei], { windowsHide: true, env: ffmpegEnv(), stdio: ['ignore', 'ignore', 'pipe'] })
+    let out = ''
+    const timer = setTimeout(() => p.kill(), timeoutMs)
+    p.stderr!.on('data', (d: Buffer) => (out = (out + d.toString()).slice(0, 20000)))
+    p.on('error', () => { clearTimeout(timer); resolve('') })
+    p.on('close', () => { clearTimeout(timer); resolve(out) })
+  })
+}
+
 /** ffmpeg ohne Shell und ohne stdin ausführen, mit Zeitlimit. Fehlertext kommt gekürzt zurück. */
 export function runFfmpeg(ffmpeg: string, args: string[], timeoutMs = 10 * 60_000): Promise<void> {
   return new Promise((resolve, reject) => {

@@ -16,13 +16,20 @@ Wiederhole nicht den Aufbau des Demo-Reels (Wort fällt → Wortmontage → Wend
 ## Ablauf
 
 1. **Briefing lesen.** Thomas schickt meist ein Briefing (Thema, Zielgruppe, Kernaussage, Hook, Ablauf, Ton, Länge, Referenzen). Fehlt etwas Wichtiges, nimm das Naheliegende und schreib es in die Notiz an ihn. Eine Frage nur, wenn die Kernaussage fehlt.
-2. **Referenzen zerlegen.** Hol jede Referenz (board_get, Read; bei Videos video_ansehen mit Schlüsselbildern, dichter an schnellen Stellen). Schreib eine Stil-Notiz mit konkreten Werten: Farben (Hex), Schriften (Grotesk, Serif, Pixel, Schreibschrift, Gewicht, Größe), Aufbau (welche Szene folgt auf welche), Tempo (Schnitte pro Sekunde), Bewegungsmuster (was bewegt sich wie), Übergänge, Kamera, Licht, Hintergrund, Ton. Zu jeder Szene deines Plans notierst du, aus welcher Stelle welcher Referenz sie kommt.
+2. **Referenzen zerlegen.** Hol jede Referenz (board_get, Read; bei Videos video_ansehen mit Schlüsselbildern und Bewegungsstreifen, Bild für Bild lesen, nicht nur das erste und letzte). Schreib eine Stil-Notiz mit konkreten Werten: Farben (Hex), Schriften (Grotesk, Serif, Pixel, Schreibschrift, Gewicht, Größe), Aufbau (welche Szene folgt auf welche), Tempo (Schnitte pro Sekunde), Kamera, Licht, Hintergrund, Ton. Dann die **Bewegungs-Tabelle** (je Szene, je Element und Eigenschaft eine Zeile):
+
+   | Szene | Element | Eigenschaft | von → nach | Start s | Dauer s | Kurve | Staffel | Quelle |
+   |---|---|---|---|---|---|---|---|---|
+   | 1 | Titel | Wörter, Deckkraft + Unschärfe | 0 → 1, 10px → 0 | 0,20 | 0,14 je Wort | ease-out | 0,08 je Wort | Referenz A 0:02,1 |
+   | 1 | Handy | y, Neigung | 900 → 0, −14° → −9° | 0,00 | 0,80 | expo.out | – | Referenz A 0:01,4 |
+
+   So liest du sie aus den Bildern: das erste Bild, in dem sich ein Element ändert, und das letzte (Start = erstes ÷ fps, Dauer = Differenz). Hat es nach einem Drittel der Zeit schon mehr als die Hälfte des Wegs geschafft: ease-out; weniger als ein Viertel: ease-in; gleichmäßig: linear; schießt es über und kommt zurück: back oder Feder. Notier auch, was sich nicht bewegt. Ein „?“ in der Tabelle heißt: Bilder noch nicht gelesen.
 3. **Szenenplan.** 15 bis 30 Sekunden. Szene 1 ist der Hook (in den ersten 2 Sekunden die Aussage, nicht das Logo), die letzte zeigt das Logo (im Stil der Referenz, mit `api.immoLogo`; `outro-logo` nur im Samstag-Look). Aufbau und Tempo wie in den Referenzen.
 4. **Szenen bauen:** freie Szenen im Stil der Referenz, die App über `api.immoHandy`, das Logo über `api.immoLogo` (unten). Motive nur im Samstag-Look.
 5. **Probebilder:** `video_probe` mit dem ganzen Drehbuch, jedes Bild mit Read ansehen und mit Referenzen und Stil-Notiz vergleichen. Fehler im Code kommen mit Szene und Sekunde zurück.
-6. **Stil-Abgleich (Pflicht, wenn es Referenzen gibt):** Leg für jede Szene ein Probebild neben das passende Schlüsselbild der Referenz (beide mit Read ansehen) und schreib je Szene drei Übereinstimmungen und die größte Abweichung auf. Sieht eine Szene nach dem Demo-Reel aus statt nach der Referenz, oder würde jemand die beiden Bilder nicht als gleichen Stil erkennen: neu bauen. Die Notiz gehört in deine Nachricht an Thomas.
+6. **Mit der Referenz vergleichen (Pflicht, wenn es Referenzen gibt):** Für jede Szene `video_probe` mit `"art": "vergleich"`, `referenz` (Karten-ID), `ref_von`/`ref_bis` (die Stelle in der Referenz) und `von`/`bis` (deine Szene, höchstens 6 s). Du bekommst ein Bild (oben Referenz, unten dein Video, gleiche Zeitpunkte) und Zahlen: Bildwechsel je Sekunde, Bewegung, Verlauf als Balken, Hauptfarben, Helligkeit. Ist die Referenz eine Bildschirmaufnahme (App-Oberfläche, Rand, quer im Hochformat), schneid den Videobereich mit `ausschnitt` `{ "x", "y", "b", "h" }` (Anteile von 0 bis 1) aus. Lies das Bild jedes Mal selbst: die Zahlen sagen, dass etwas abweicht, das Bild sagt was. Bestanden ist eine Szene, wenn die Bewegungs-Tabelle stimmt (Start und Ende je Zeile auf etwa 0,1 s, gleiche Kurvenart, gleiche Richtung, Weg auf etwa 10 % gleich, Staffel in gleicher Reihenfolge), die Hauptfarben passen und der Verlauf dieselbe Form hat. Sonst: die größte Abweichung beheben, neu vergleichen. Höchstens 3 Runden je Szene; was danach noch abweicht, nennst du Thomas mit Zahl und Grund (z. B. 3D-Szene der Referenz nicht nachbaubar). Nie still nachgeben.
 7. **Bewegung prüfen (Pflicht):** `video_probe` mit `"art": "pruefen"` misst das ganze Video und nennt jede Stelle, an der 0,75 s lang nichts passiert, und die Bewegung je Szene. Jede gemeldete Stelle verbesserst du (außer dem ruhigen Schluss des Outros bis 2 s). Danach für jede eigene Szene `"art": "streifen"` mit `von` und `bis` (höchstens 3 s): 12 Bilder nebeneinander. Prüf Bild für Bild: kommt jedes Element mit eigener Bewegung, gibt es Sprünge, steht ein Titel nach dem Landen still, während anderes läuft?
-8. **Rendern** mit `video_rendern`. Nenne Thomas Karten-ID, Länge, den Stil-Abgleich je Szene und die Ergebnisse der Bewegungsprüfung. Veröffentliche nie ohne Freigabe (ask_approval).
+8. **Rendern** mit `video_rendern`. Nenne Thomas Karten-ID, Länge, je Szene das Ergebnis des letzten Vergleichs (Bildwechsel, Bewegung, Farben, bestanden oder Rest mit Grund) und die Ergebnisse der Bewegungsprüfung. Veröffentliche nie ohne Freigabe (ask_approval).
 9. **Überarbeiten:** `video_drehbuch` liefert das Drehbuch einer Video-Karte; ändern, neu rendern. Ein unveränderter Erzählertext kostet nichts extra.
 
 ## Motive (Samstag-Look)
@@ -71,7 +78,7 @@ Die echte App und das Logo, ohne eigenen Stil. Du setzt sie in den Stil der Refe
 
 ## Bewegung, die nicht generiert wirkt (Regeln)
 
-Gemessen an Thomas' Referenzen und angelehnt an den Motion-Leitfaden von HyperFrames (HeyGen, Apache-2.0):
+Gemessen an Thomas' Referenzen, angelehnt an den Motion-Leitfaden von HyperFrames (HeyGen, Apache-2.0); der Ablauf aus Messen, Bauen und Vergleichen folgt „reanimate“ (Niaz Morshed, MIT):
 - **Schnelle Bewegung** dauert 0,3 bis 0,6 s und hat Bewegungsunschärfe (`api.bewegt`). Eine Bewegung ist ein Tween.
 - **Ankommen langsam, Abgehen sauber:** Auftritte mit langem Auslauf (`expo.out`, `power4.out`), Kamera und Farbflut beidseitig (`power2.inOut`), Zoom hindurch und Abgang beschleunigen (`power3.in`). Abgänge sind 40 bis 50 % kürzer als Auftritte. Nie überall dieselbe Kurve mit 0,5 s.
 - **Überlappen:** das nächste Element startet, wenn das vorige zu 30 bis 50 % da ist. Staffelung: Buchstaben 0,02 bis 0,04 s, Wörter 0,06 bis 0,12 s, Listen 0,04 bis 0,08 s.

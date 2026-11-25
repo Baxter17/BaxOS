@@ -114,3 +114,83 @@ export function kachel(bilder: Uint8Array[], kw: number, kh: number, spalten: nu
   })
   return { data: out, w: W, h: H }
 }
+
+// ── Vergleich mit einer Referenz (Methode nach „reanimate“ von Niaz Morshed, MIT: gleich aufnehmen, messen, vergleichen) ──
+
+/** Anteil der Zellen (zx × zy), die sich zwischen zwei Bildern deutlich ändern (0 bis 1). Hoch = Schnitt oder Schwenk. */
+export function wechselAnteil(a: Klein, b: Klein, zx = 6, zy = 8, schwelle = 0.06): number {
+  if (a.w !== b.w || a.h !== b.h) return 1
+  const cw = Math.max(1, Math.floor(a.w / zx)), ch = Math.max(1, Math.floor(a.h / zy))
+  let n = 0
+  for (let cy = 0; cy < zy; cy++) {
+    for (let cx = 0; cx < zx; cx++) {
+      let s = 0, k = 0
+      for (let y = cy * ch; y < Math.min(a.h, (cy + 1) * ch); y++) {
+        for (let x = cx * cw; x < Math.min(a.w, (cx + 1) * cw); x++) {
+          const i = (y * a.w + x) * 3
+          s += Math.abs(a.data[i] - b.data[i]) + Math.abs(a.data[i + 1] - b.data[i + 1]) + Math.abs(a.data[i + 2] - b.data[i + 2]); k += 3
+        }
+      }
+      if (k && s / k / 255 > schwelle) n++
+    }
+  }
+  return n / (zx * zy)
+}
+
+/** Bildwechsel (Schnitte und schnelle Schwenks): Proben mit Anteil ≥ grenze, direkt aufeinanderfolgende zusammengefasst. */
+export function bildwechsel(proben: { t: number; anteil: number }[], grenze = 0.6): number[] {
+  const out: number[] = []
+  let vorher = false
+  for (const p of proben) {
+    const ja = p.anteil >= grenze
+    if (ja && !vorher) out.push(p.t)
+    vorher = ja
+  }
+  return out
+}
+
+/** Häufigste Farben (Kanäle in Puffer-Reihenfolge B, G, R) mit Anteil, ähnliche zusammengefasst. */
+export function palette(bilder: Klein[], n = 5): { hex: string; anteil: number }[] {
+  const zaehl = new Map<number, { r: number; g: number; b: number; k: number }>()
+  let gesamt = 0
+  for (const b of bilder) {
+    for (let i = 0; i < b.data.length; i += 3) {
+      const B = b.data[i], G = b.data[i + 1], R = b.data[i + 2]
+      const key = ((R >> 5) << 6) | ((G >> 5) << 3) | (B >> 5)
+      const e = zaehl.get(key) ?? { r: 0, g: 0, b: 0, k: 0 }
+      e.r += R; e.g += G; e.b += B; e.k++
+      zaehl.set(key, e)
+      gesamt++
+    }
+  }
+  const hex = (e: { r: number; g: number; b: number; k: number }) => '#' + [e.r, e.g, e.b].map((v) => Math.round(v / e.k).toString(16).padStart(2, '0')).join('').toUpperCase()
+  return [...zaehl.values()].sort((a, b) => b.k - a.k).slice(0, n).map((e) => ({ hex: hex(e), anteil: gesamt ? e.k / gesamt : 0 }))
+}
+
+/** Mittlere Helligkeit 0 bis 1. */
+export function helligkeit(bilder: Klein[]): number {
+  let s = 0, n = 0
+  for (const b of bilder) for (let i = 0; i < b.data.length; i += 3) { s += 0.114 * b.data[i] + 0.587 * b.data[i + 1] + 0.299 * b.data[i + 2]; n++ }
+  return n ? s / n / 255 : 0
+}
+
+/** Verlauf als Balken (▁ bis █), Werte gemeinsam skaliert über max. */
+export function balken(werte: number[], max: number): string {
+  const z = '▁▂▃▄▅▆▇█'
+  return werte.map((v) => z[Math.max(0, Math.min(7, Math.round((v / (max || 1)) * 7)))]).join('')
+}
+
+/** Bild (BGRA, w × h) mittig auf eine schwarze Fläche kw × kh setzen (für die Kachel). */
+export function mittig(buf: Uint8Array, w: number, h: number, kw: number, kh: number): Uint8Array {
+  const out = new Uint8Array(kw * kh * 4)
+  for (let i = 3; i < out.length; i += 4) out[i] = 255
+  const ox = Math.max(0, Math.floor((kw - w) / 2)), oy = Math.max(0, Math.floor((kh - h) / 2))
+  for (let y = 0; y < Math.min(h, kh); y++) out.set(buf.subarray(y * w * 4, y * w * 4 + Math.min(w, kw) * 4), ((oy + y) * kw + ox) * 4)
+  return out
+}
+
+/** Größe eines Videos aus der Ausgabe von „ffmpeg -i“ (erster Videostrom). */
+export function videoGroesse(ausgabe: string): { w: number; h: number } | null {
+  const m = /Stream #[^\n]*Video:[^\n]*?\b(\d{2,5})x(\d{2,5})\b/.exec(ausgabe)
+  return m ? { w: Number(m[1]), h: Number(m[2]) } : null
+}

@@ -38,3 +38,17 @@ describe('Bewegungsprüfung', () => {
     expect(k.data.length).toBe(k.w * k.h * 4)
   })
 })
+
+describe('Vergleich mit Referenz', () => {
+  it('Bildwechsel, Palette, Helligkeit, Balken', async () => {
+    const { wechselAnteil, bildwechsel, palette, helligkeit, balken } = await import('../src/shared/videoPruefung')
+    const schwarz = verkleinern(bild(60, 80, () => 0), 60, 80, 2)
+    const weiss = verkleinern(bild(60, 80, () => 255), 60, 80, 2)
+    expect(wechselAnteil(schwarz, weiss)).toBe(1)
+    expect(wechselAnteil(schwarz, schwarz)).toBe(0)
+    expect(bildwechsel([{ t: 0.1, anteil: 0.1 }, { t: 0.2, anteil: 0.9 }, { t: 0.3, anteil: 0.8 }, { t: 0.4, anteil: 0.1 }, { t: 0.5, anteil: 0.7 }])).toEqual([0.2, 0.5])
+    expect(palette([schwarz, weiss], 2).map((p) => [p.hex, p.anteil])).toEqual([['#000000', 0.5], ['#FFFFFF', 0.5]])
+    expect(helligkeit([weiss])).toBeCloseTo(1, 5)
+    expect(balken([0, 5, 10], 10)).toBe('▁▅█')
+  })
+})
