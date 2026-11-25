@@ -5,7 +5,8 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dir = join(root, 'resources/video/motive')
-const lies = (...p) => readFileSync(join(dir, ...p), 'utf8')
+// Zeilenenden vereinheitlichen (Windows-Checkout mit CRLF ergibt sonst eine andere Datei).
+const lies = (...p) => readFileSync(join(dir, ...p), 'utf8').replace(/\r\n/g, '\n')
 const kit = (s) => s.replace(/\{\{kit:([a-z0-9.-]+)\}\}/g, (_, f) => kit(lies('_kit', f)))
 const motive = {}
 for (const name of readdirSync(dir).filter((n) => !n.startsWith('_')).sort()) {
@@ -21,7 +22,7 @@ for (const name of readdirSync(dir).filter((n) => !n.startsWith('_')).sort()) {
 const out = `// Erzeugt von scripts/build-motive.mjs aus resources/video/motive. Nicht von Hand ändern.\n/* eslint-disable */\nexport const MOTIVE: Record<string, MotivDef> = ${JSON.stringify(motive)}\n\nexport type MotivParam =\n  | { art: 'text'; max: number; pflicht?: boolean; standard?: string }\n  | { art: 'farbe'; standard: string }\n  | { art: 'zahl'; min: number; max: number; standard: number }\n  | { art: 'wahl'; werte: string[]; standard: string }\n  | { art: 'liste'; min: number; max: number; eintrag: number; pflicht?: boolean; standard: string[] }\n  | { art: 'eintraege'; min: number; max: number; felder: Record<string, number | 'zahl'>; standard: Record<string, string | number>[] }\n  | { art: 'karte' }\nexport type MotivDef = { beschreibung: string; dauer: number | { basis: number; je: Record<string, number> }; params: Record<string, MotivParam>; html: string; css: string; js: string }\n`
 const ziel = join(root, 'src/shared/videoMotive.gen.ts')
 if (process.argv.includes('--pruefen')) {
-  if (!existsSync(ziel) || readFileSync(ziel, 'utf8') !== out) { console.error('videoMotive.gen.ts ist veraltet: npm run vendor:motive'); process.exit(1) }
+  if (!existsSync(ziel) || readFileSync(ziel, 'utf8').replace(/\r\n/g, '\n') !== out) { console.error('videoMotive.gen.ts ist veraltet: npm run vendor:motive'); process.exit(1) }
   process.exit(0)
 }
 writeFileSync(ziel, out)

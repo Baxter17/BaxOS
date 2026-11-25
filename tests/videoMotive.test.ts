@@ -72,7 +72,7 @@ describe('Motiv-Bibliothek', () => {
 describe('Beispiele im Video-Skill', () => {
   it('die JSON-Beispiele im Skill sind gültige Drehbücher bzw. Szenen', async () => {
     const { readFileSync } = await import('node:fs')
-    const md = readFileSync(join(__dirname, '../resources/video/SKILL.md'), 'utf8')
+    const md = readFileSync(join(__dirname, '../resources/video/SKILL.md'), 'utf8').replace(/\r\n/g, '\n')
     const bloecke = [...md.matchAll(/```json\n([\s\S]*?)\n```/g)].map((m) => JSON.parse(m[1]) as Record<string, unknown>)
     expect(bloecke.length).toBeGreaterThanOrEqual(3)
     for (const b of bloecke) {
