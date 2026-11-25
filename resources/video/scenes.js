@@ -158,6 +158,75 @@
       n.innerHTML = art === 'c' ? [...t].map((c) => (c === ' ' ? ' ' : '<span class="c">' + esc(c) + '</span>')).join('') : t.split(' ').map((w) => '<span class="w">' + esc(w) + '</span>').join(' ');
       return [...n.querySelectorAll(art === 'c' ? '.c' : '.w')];
     };
+    // ImmoMVP-Bausteine (resources/video/immo-kit.js, erzeugt aus resources/video/motive/_kit).
+    let immoN = 0;
+    const immoKit = () => {
+      const K = window.IMMO_KIT;
+      if (!K) throw new Error('Die ImmoMVP-Bausteine fehlen (immo-kit.js).');
+      if (!document.getElementById('immo-kit-css')) { const st = document.createElement('style'); st.id = 'immo-kit-css'; st.textContent = `.immo-kit{${K.css}}`; document.head.appendChild(st); }
+      return K;
+    };
+    const eur0 = (v) => Math.round(v).toLocaleString('de-DE') + ' €';
+    const eur2 = (v) => Number(v).toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €';
+    const kuerzel = (name) => String(name).split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase();
+    const txt = (v, max, d) => (v === undefined || v === null ? d : String(v).slice(0, max));
+    const betrag = (v, d) => { const x = Number(v); return Number.isFinite(x) && x >= 0 && x < 1e8 ? x : d; };
+    const immoHandy = (o) => {
+      const K = immoKit(), n = ++immoN;
+      const wrap = el('div', 'immo-kit');
+      const dark = el('div', 'dark');
+      dark.innerHTML = (o.ansicht === 'nebenkosten' ? K.nebenkosten : K.dashboard).replace(/\{\{id\}\}/g, 'k' + n);
+      wrap.appendChild(dark);
+      const q = (sel) => dark.querySelector(sel), qa = (sel) => [...dark.querySelectorAll(sel)];
+      const handy = q('.handy'), spalte = q('.spalte');
+      if (o.ansicht === 'nebenkosten') {
+        const D = [['Lindenstraße 12', 'Appenweier · 6 Einheiten', 11207.4], ['Kastanienallee 7', 'Offenburg · 1 Einheit', 2318.9], ['Hauptstraße 38', 'Offenburg · 3 Einheiten', 9802.12], ['Mühlenweg 4', 'Achern · 2 Einheiten', 5635.3]];
+        const O = (Array.isArray(o.objekte) && o.objekte.length ? o.objekte.slice(0, 4) : D.map(([name, ort, b]) => ({ name, ort, betrag: b }))).map((x) => ({ name: txt(x.name, 22, ''), ort: txt(x.ort, 26, ''), betrag: betrag(x.betrag, 0) }));
+        const jahr = txt(o.jahr, 6, '2025');
+        const ks = q('.spalte > .kopf span span'); if (ks) ks.textContent = 'Abrechnung ' + jahr;
+        const jk = q('.leiste .taste'); if (jk && jk.firstChild) jk.firstChild.textContent = jahr;
+        const fr = q('.leiste > span'); if (fr && fr.lastChild) fr.lastChild.textContent = txt(o.frist, 24, 'Frist 31.12.2026');
+        qa('.nkz').forEach((r, i) => { if (i >= O.length) return void r.remove(); const t = r.querySelectorAll(':scope > span')[1].children; t[0].textContent = O[i].name; t[1].textContent = O[i].ort; r.querySelector('.num').textContent = eur2(O[i].betrag); if (i === O.length - 1) r.style.borderBottom = 'none'; });
+        const kosten = betrag(o.kosten, 28963.72), vz = betrag(o.vorauszahlungen, 30300), erg = vz - kosten;
+        q('.k1').textContent = eur2(kosten); q('.k2').textContent = eur2(vz);
+        q('.k2-s').textContent = Math.round(betrag(o.einheiten, 12)) + ' Einheiten · ' + O.length + ' Objekte';
+        q('.k3').textContent = eur2(Math.abs(erg)); q('.k3-s').textContent = erg >= 0 ? 'Guthaben Mieter' : 'Nachzahlung Mieter';
+        q('.k4').textContent = '1 von ' + O.length;
+        const lab = q('.ob > div'); if (lab) lab.textContent = O.length + ' OBJEKTE';
+        const pille = q('.pille'); if (pille && pille.lastChild) pille.lastChild.textContent = txt(o.knopf, 26, 'Abrechnungen versenden');
+        const toast = q('.toast'); if (toast && toast.lastChild) toast.lastChild.textContent = O.length + ' ' + txt(o.meldung, 26, 'Abrechnungen versendet');
+        const ring = q('.ring-f'); if (ring) ring.style.strokeDashoffset = String(157.08 * (1 - 1 / O.length));
+        return { el: wrap, handy, spalte, kopf: q('.spalte > .kopf'), leiste: q('.spalte > .leiste'), kennzahlen: q('.kz'), objekte: q('.ob'), zeilen: qa('.nkz'), inArbeit: qa('.c-o'), erstellt: qa('.c-g'), ring, ringUmfang: 157.08, knopf: pille, meldung: toast, tabbar: q('.tabbar'), werte: { kosten: q('.k1'), vorauszahlungen: q('.k2'), ergebnis: q('.k3'), stand: q('.k4'), standText: q('.k4-s') }, eur: eur2 };
+      }
+      const D = [['Jana Weber', 'Lindenstraße 12 · EG', 850], ['Tim Albers', 'Kastanienallee 7', 1120], ['Karl Meyer', 'Lindenstraße 12 · OG', 790]];
+      const M = (Array.isArray(o.mieter) && o.mieter.length ? o.mieter.slice(0, 3) : D.map(([name, objekt, b]) => ({ name, objekt, betrag: b }))).map((x) => ({ name: txt(x.name, 22, ''), objekt: txt(x.objekt, 26, ''), betrag: betrag(x.betrag, 0) }));
+      const kopf = q('.spalte > .kopf');
+      if (kopf && kopf.firstElementChild && kopf.firstElementChild.firstElementChild) kopf.firstElementChild.firstElementChild.textContent = txt(o.datum, 28, 'Samstag, 28. November');
+      const karten = [...spalte.querySelectorAll(':scope > section, :scope > div > section')];
+      const om = karten[0];
+      [...om.querySelectorAll('.graviert > div')].forEach((r, i) => {
+        if (i >= M.length) return void r.remove();
+        const z = r.children, a = z[1].children[0].children, b = z[1].children[1].children;
+        z[0].textContent = kuerzel(M[i].name); a[0].textContent = M[i].name; a[1].textContent = eur0(M[i].betrag); b[0].textContent = M[i].objekt;
+        if (i === M.length - 1) r.style.borderBottom = 'none';
+      });
+      const summe = M.reduce((t, m) => t + m.betrag, 0);
+      om.querySelector('.num').textContent = eur0(summe);
+      const splash = q('.splash');
+      if (splash && !o.splash) splash.remove();
+      const cash = karten.find((k) => k.textContent.includes('Cashflow'));
+      return { el: wrap, handy, spalte, kopf, karten, offeneMieten: om, zeilen: [...om.querySelectorAll('.graviert > div')], haken: [...om.querySelectorAll('a[aria-label="Zahlung buchen"]')], betrag: om.querySelector('.num'), summe, mieter: M, cashflow: cash, cashflowLinie: cash ? cash.querySelector('svg path') : null, splash: o.splash ? splash : null, splashLogo: o.splash && splash ? splash.querySelector('.logo-gross') : null, tabbar: q('.tabbar'), eur: eur0 };
+    };
+    const immoLogo = (o) => {
+      const K = immoKit(), n = ++immoN;
+      const wrap = el('div', 'immo-kit');
+      const g = Number(o.groesse) > 0 ? Number(o.groesse) : 220;
+      wrap.style.cssText = `width:${g}px;height:${g}px;border-radius:${(g * 0.227).toFixed(1)}px`;
+      wrap.innerHTML = K.logo.replace(/\{\{id\}\}/g, 'l' + n);
+      const strich = (c) => { const p = wrap.querySelector(c); const len = p.getTotalLength ? p.getTotalLength() : 400; p.style.strokeDasharray = String(len); return { el: p, laenge: len }; };
+      // Striche in Zeichenreihenfolge: Dach, Haus, Pfeilschaft, Pfeilspitze. Zum Zeichnen strokeDashoffset von laenge auf 0.
+      return { el: wrap, striche: [strich('.lg-h2'), strich('.lg-h1'), strich('.lg-a1'), strich('.lg-a2')], glanz: wrap.querySelector('.lg-glow') };
+    };
     // Glühende Funken: feste Startwerte, Lage nur aus der Zeit (jedes Bild einzeln berechenbar).
     const funken = (host, o) => {
       const c = el('canvas'); c.width = 1080; c.height = H;
@@ -493,6 +562,9 @@
           // Wörter scharf einblenden bzw. unscharf ausblenden (Werte aus dem Motion-Kanon).
           blurEin: (tl, els, at, step) => tl.fromTo(els, { opacity: 0, filter: 'blur(10px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.14, ease: 'power2.out', stagger: step ?? 0.067 }, at),
           blurAus: (tl, els, at) => tl.to(els, { opacity: 0, filter: 'blur(10px)', duration: 0.16, ease: 'power2.in', stagger: 0.025 }, at),
+          // ImmoMVP-App (Design B, Handy 390 × 844) und Logo als stilneutrale Bauteile: in jeden Stil setzen (Laptop, Hand, 3D).
+          immoHandy: (opt) => immoHandy(opt || {}),
+          immoLogo: (opt) => immoLogo(opt || {}),
           // Werte eines Motivs (typ "motiv"), sonst {}.
           p: s.p || {}
         };

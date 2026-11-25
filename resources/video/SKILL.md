@@ -5,27 +5,29 @@ description: Hochwertige Reels und Werbevideos (auch „Brag“): Briefing und R
 
 Thomas will hochwertige Videos, die nicht generiert wirken: saubere Übergänge, flüssige Bewegung in 60 fps, echte Animation statt eingeblendeter Bilder. Referenzen aus dem Board **deutest** du (Bewegung, Tempo, Farben, Typo, Bildaufbau) und baust ihre Wirkung nach. Du klebst sie nicht als Bild ins Video.
 
-Du hast drei Arten von Szenen:
-- **Motive** (`motiv`): fertige, hochwertige Szenen aus Thomas' freigegebenem Demo-Reel, mit eigenen Texten und Daten. **Fang damit an.** Sie zeigen, welches Niveau erwartet wird.
-- **Freie Szenen** (`frei`) und **3D-Szenen** (`modell`): eigene Animation in HTML, CSS und JS (mit GSAP), 3D-Modelle, Bilder und KI-Clips als Material. Für alles, was kein Motiv abdeckt.
-- **Feste Szenen** (`hook`, `screen`, `bild`, `clip`, `zahl`, `liste`, `aussage`, `symbol`, `outro`): ältere Vorlagen im BaxOS-Look. Nur noch, wenn Thomas sie ausdrücklich will oder es schnell gehen muss.
+**Die Referenzen bestimmen den Stil.** Jedes Video soll aussehen wie die Referenzen zu diesem Auftrag, nicht wie das vorige Video. Dafür hast du:
+- **Freie Szenen** (`frei`) und **3D-Szenen** (`modell`): eigene Animation in HTML, CSS und JS (mit GSAP), 3D-Modelle, Bilder und KI-Clips als Material. Damit baust du den Stil der Referenz nach.
+- **ImmoMVP-Bausteine** für freie Szenen: die echte App im Design B (`api.immoHandy`) und das Logo, das sich zeichnet (`api.immoLogo`). Sie haben keinen eigenen Stil: du setzt sie in die Welt der Referenz (Laptop, Hand, Tisch, 3D-Raum, Farben, Licht).
+- **Motive** (`motiv`): fertige Szenen aus dem Demo-Reel „Samstag ohne Mietstress“. Sie tragen dessen Look (schwarz-rote Wortmontage, „STOPP.“ auf hellem Grund, blaues Handy, Leuchtbänder). Nimm sie nur, wenn das Briefing diesen Look will („wie das Samstag-Reel“) oder es keine Referenz gibt. Mit Referenzen in anderem Stil: keine Motive, sondern eigene Szenen mit den Bausteinen.
+- **Feste Szenen** (`hook`, `screen`, `bild`, `clip`, `zahl`, `liste`, `aussage`, `symbol`, `outro`): ältere Vorlagen im BaxOS-Look. Nur, wenn Thomas sie ausdrücklich will.
 
-Ein gutes Video mischt Motive und freie Szenen und erzählt eine Geschichte: Problem (schnell, laut, rot) → Wendepunkt → Lösung in der App (ruhig, blau, echte Screens) → Logo.
+Wiederhole nicht den Aufbau des Demo-Reels (Wort fällt → Wortmontage → Wendepunkt → Handy → Outro mit Leuchtbändern), außer das Briefing verlangt ihn. Aufbau, Übergänge und Tempo kommen aus den Referenzen.
 
 ## Ablauf
 
 1. **Briefing lesen.** Thomas schickt meist ein Briefing (Thema, Zielgruppe, Kernaussage, Hook, Ablauf, Ton, Länge, Referenzen). Fehlt etwas Wichtiges, nimm das Naheliegende und schreib es in die Notiz an ihn. Eine Frage nur, wenn die Kernaussage fehlt.
-2. **Referenzen deuten.** Hol die Referenzen (board_get, Read; bei Videos video_ansehen mit Schlüsselbildern). Schreib eine kurze Stil-Notiz: Farben, Schrift, Tempo (Schnitte pro Sekunde), Bewegungsmuster, Übergänge. Daran hältst du dich in jeder Szene.
-3. **Szenenplan.** 15 bis 30 Sekunden. Szene 1 ist der Hook (in den ersten 2 Sekunden die Aussage, nicht das Logo), die letzte das Logo (`outro-logo`). Wechsle Tempo: schnelle Montage (Schnitte alle 0,3 bis 0,6 s) gegen ruhige Produktszenen, in denen die App arbeitet.
-4. **Motive wählen, freie Szenen schreiben** (beides unten).
+2. **Referenzen zerlegen.** Hol jede Referenz (board_get, Read; bei Videos video_ansehen mit Schlüsselbildern, dichter an schnellen Stellen). Schreib eine Stil-Notiz mit konkreten Werten: Farben (Hex), Schriften (Grotesk, Serif, Pixel, Schreibschrift, Gewicht, Größe), Aufbau (welche Szene folgt auf welche), Tempo (Schnitte pro Sekunde), Bewegungsmuster (was bewegt sich wie), Übergänge, Kamera, Licht, Hintergrund, Ton. Zu jeder Szene deines Plans notierst du, aus welcher Stelle welcher Referenz sie kommt.
+3. **Szenenplan.** 15 bis 30 Sekunden. Szene 1 ist der Hook (in den ersten 2 Sekunden die Aussage, nicht das Logo), die letzte zeigt das Logo (im Stil der Referenz, mit `api.immoLogo`; `outro-logo` nur im Samstag-Look). Aufbau und Tempo wie in den Referenzen.
+4. **Szenen bauen:** freie Szenen im Stil der Referenz, die App über `api.immoHandy`, das Logo über `api.immoLogo` (unten). Motive nur im Samstag-Look.
 5. **Probebilder:** `video_probe` mit dem ganzen Drehbuch, jedes Bild mit Read ansehen und mit Referenzen und Stil-Notiz vergleichen. Fehler im Code kommen mit Szene und Sekunde zurück.
-6. **Bewegung prüfen (Pflicht):** `video_probe` mit `"art": "pruefen"` misst das ganze Video und nennt jede Stelle, an der 0,75 s lang nichts passiert, und die Bewegung je Szene. Jede gemeldete Stelle verbesserst du (außer dem ruhigen Schluss des Outros bis 2 s). Danach für jede eigene Szene `"art": "streifen"` mit `von` und `bis` (höchstens 3 s): 12 Bilder nebeneinander. Prüf Bild für Bild: kommt jedes Element mit eigener Bewegung, gibt es Sprünge, steht ein Titel nach dem Landen still, während anderes läuft?
-7. **Rendern** mit `video_rendern`. Nenne Thomas Karten-ID, Länge, in einem Satz was du aus den Referenzen übernommen hast, und die Ergebnisse der Bewegungsprüfung. Veröffentliche nie ohne Freigabe (ask_approval).
-8. **Überarbeiten:** `video_drehbuch` liefert das Drehbuch einer Video-Karte; ändern, neu rendern. Ein unveränderter Erzählertext kostet nichts extra.
+6. **Stil-Abgleich (Pflicht, wenn es Referenzen gibt):** Leg für jede Szene ein Probebild neben das passende Schlüsselbild der Referenz (beide mit Read ansehen) und schreib je Szene drei Übereinstimmungen und die größte Abweichung auf. Sieht eine Szene nach dem Demo-Reel aus statt nach der Referenz, oder würde jemand die beiden Bilder nicht als gleichen Stil erkennen: neu bauen. Die Notiz gehört in deine Nachricht an Thomas.
+7. **Bewegung prüfen (Pflicht):** `video_probe` mit `"art": "pruefen"` misst das ganze Video und nennt jede Stelle, an der 0,75 s lang nichts passiert, und die Bewegung je Szene. Jede gemeldete Stelle verbesserst du (außer dem ruhigen Schluss des Outros bis 2 s). Danach für jede eigene Szene `"art": "streifen"` mit `von` und `bis` (höchstens 3 s): 12 Bilder nebeneinander. Prüf Bild für Bild: kommt jedes Element mit eigener Bewegung, gibt es Sprünge, steht ein Titel nach dem Landen still, während anderes läuft?
+8. **Rendern** mit `video_rendern`. Nenne Thomas Karten-ID, Länge, den Stil-Abgleich je Szene und die Ergebnisse der Bewegungsprüfung. Veröffentliche nie ohne Freigabe (ask_approval).
+9. **Überarbeiten:** `video_drehbuch` liefert das Drehbuch einer Video-Karte; ändern, neu rendern. Ein unveränderter Erzählertext kostet nichts extra.
 
-## Motive
+## Motive (Samstag-Look)
 
-`{ "typ": "motiv", "motiv": "<name>", …Werte }`. Alle Werte sind optional (es gibt Standardwerte), Texte haben Höchstlängen. `dauer` und `uebergang` gehen wie bei jeder Szene; die Dauer passt sich sonst dem Inhalt an. Die Motive sind in der Reihenfolge unten aufeinander abgestimmt (Farbe und Bewegungsrichtung an den Schnitten), funktionieren aber auch einzeln.
+Nur wenn das Briefing den Look des Demo-Reels will oder es keine Referenz gibt (siehe oben). `{ "typ": "motiv", "motiv": "<name>", …Werte }`. Alle Werte sind optional (es gibt Standardwerte), Texte haben Höchstlängen. `dauer` und `uebergang` gehen wie bei jeder Szene; die Dauer passt sich sonst dem Inhalt an. Die Motive sind in der Reihenfolge unten aufeinander abgestimmt (Farbe und Bewegungsrichtung an den Schnitten), funktionieren aber auch einzeln.
 
 | Motiv | Was passiert | Werte |
 |---|---|---|
@@ -48,6 +50,24 @@ Beispiel (das freigegebene Demo-Reel „Samstag ohne Mietstress“):
     { "typ": "motiv", "motiv": "outro-logo", "zeile1": "Dein Samstag", "zeile2": "gehört dir." } ] }
 ```
 App-Daten sind Demo-Daten (keine echten Namen von Kunden). Werte bleiben weiß, Farbe nur für Status (Design B).
+
+## ImmoMVP-Bausteine (für freie Szenen)
+
+Die echte App und das Logo, ohne eigenen Stil. Du setzt sie in den Stil der Referenz: Hintergrund, Licht, Farben, Schrift, Kamera und Übergänge baust du selbst.
+
+- `api.immoHandy({ ansicht, … })` → Handy im Design B (390 × 844 px, dunkel) als Element `el`. Du platzierst und skalierst `el` selbst (z. B. `transform-origin: 0 0`, Skalierung 1,2 bis 2,2, Neigung, in einen Laptop- oder Hand-Rahmen, als Textur auf einer Fläche) und animierst die Teile mit GSAP.
+  - `ansicht: "dashboard"` (Standard): Werte `mieter` (1 bis 3: `name`, `objekt`, `betrag`), `datum`, `splash` (true: Splash mit Logo davor). Teile: `kopf`, `karten` (in Leserichtung), `offeneMieten`, `zeilen`, `haken` (Knöpfe „Zahlung buchen“), `betrag` (Element der Summe), `summe`, `mieter`, `cashflow`, `cashflowLinie` (SVG-Pfad zum Zeichnen), `splash`, `splashLogo`, `tabbar`, `spalte` (zum Scrollen: `y` tweenen), `eur(zahl)`.
+  - `ansicht: "nebenkosten"`: Werte `jahr`, `frist`, `kosten`, `vorauszahlungen`, `einheiten`, `objekte` (1 bis 4: `name`, `ort`, `betrag`), `knopf`, `meldung`. Teile: `kopf`, `leiste`, `kennzahlen`, `objekte`, `zeilen`, `inArbeit` und `erstellt` (Status je Zeile, zum Überblenden), `ring` (`strokeDashoffset` von `ringUmfang` bis 0), `knopf`, `meldung`, `tabbar`, `werte` (`kosten`, `vorauszahlungen`, `ergebnis`, `stand`, `standText`), `eur(zahl)`.
+  - Zahlen, die hochzählen, setzt du in der Bild-Funktion aus `l` (z. B. `h.betrag.textContent = h.eur(wert)`), nicht in Callbacks.
+- `api.immoLogo({ groesse })` → App-Symbol als Element `el` (Quadrat, Standard 220 px) und `striche` (Dach, Haus, Pfeilschaft, Pfeilspitze, je `{ el, laenge }`): zum Zeichnen `strokeDashoffset` von `laenge` auf 0, nacheinander. `glanz` ist der Lichtschein.
+- Messen (`getBoundingClientRect`) erst im ersten Bild; Werte durch `api.massstab()` teilen.
+
+```json
+{ "typ": "frei", "dauer": 3.2, "kamera": "aus",
+  "html": "<div class=\"raum\"></div><div class=\"titel\">Miete? Läuft.</div>",
+  "css": ".raum{position:absolute;inset:0;background:radial-gradient(60% 40% at 50% 62%,#3a1d08,#0a0705)}.titel{position:absolute;left:0;right:0;top:230px;text-align:center;font:italic 400 130px/1 'Instrument Serif';color:#FFB27A}.w{display:inline-block}",
+  "js": "let fn = null;\nreturn (l) => {\n  if (!fn) {\n    const h = api.immoHandy({ mieter: [{ name: 'S. Berger', objekt: 'Wohnung 3', betrag: 780 }] });\n    h.el.style.cssText = 'position:absolute;left:300px;top:560px;transform-origin:0 0';\n    root.appendChild(h.el);\n    const tl = api.zeitleiste();\n    tl.fromTo(h.el, { scale: 1.2, rotation: -14, y: 1000 }, { scale: 1.2, rotation: -9, y: 0, duration: 0.8, ease: 'expo.out' }, 0)\n      .fromTo(h.karten, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.45, stagger: 0.07 }, 0.35)\n      .to(h.zeilen[0], { opacity: 0, height: 0, minHeight: 0, duration: 0.3, ease: 'power3.inOut' }, 1.6);\n    api.blurEin(tl, api.zerlegen(root.querySelector('.titel'), 'w'), 0.2, 0.1);\n    fn = api.bewegt(tl, [h.el], 0.5);\n    fn.h = h;\n  }\n  fn(l);\n  fn.h.betrag.textContent = fn.h.eur(l < 1.6 ? fn.h.summe : 0);\n};" }
+```
 
 ## Bewegung, die nicht generiert wirkt (Regeln)
 

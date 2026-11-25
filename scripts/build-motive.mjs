@@ -20,10 +20,16 @@ for (const name of readdirSync(dir).filter((n) => !n.startsWith('_')).sort()) {
   motive[name] = { ...meta, html, css, js }
 }
 const out = `// Erzeugt von scripts/build-motive.mjs aus resources/video/motive. Nicht von Hand ändern.\n/* eslint-disable */\nexport const MOTIVE: Record<string, MotivDef> = ${JSON.stringify(motive)}\n\nexport type MotivParam =\n  | { art: 'text'; max: number; pflicht?: boolean; standard?: string }\n  | { art: 'farbe'; standard: string }\n  | { art: 'zahl'; min: number; max: number; standard: number }\n  | { art: 'wahl'; werte: string[]; standard: string }\n  | { art: 'liste'; min: number; max: number; eintrag: number; pflicht?: boolean; standard: string[] }\n  | { art: 'eintraege'; min: number; max: number; felder: Record<string, number | 'zahl'>; standard: Record<string, string | number>[] }\n  | { art: 'karte' }\nexport type MotivDef = { beschreibung: string; dauer: number | { basis: number; je: Record<string, number> }; params: Record<string, MotivParam>; html: string; css: string; js: string }\n`
+// Stilneutrale ImmoMVP-Bausteine für freie Szenen (api.immoHandy, api.immoLogo): eigenes Skript im Render-Fenster.
+const kitCss = lies('_kit', 'designb.css') + '\n.handy{font-family:Inter;color:var(--label)}.logo-svg{width:100%;height:100%;display:block}.splash .logo-gross{background:none;overflow:hidden}'
+const kitJs = `// Erzeugt von scripts/build-motive.mjs. Nicht von Hand ändern.\nwindow.IMMO_KIT = ${JSON.stringify({ css: kitCss, dashboard: kit(lies('_kit', 'handy-dash.html')), nebenkosten: kit(lies('_kit', 'handy-nk.html')), logo: lies('_kit', 'logo-outro.svg') })};\n`
+const kitZiel = join(root, 'resources/video/immo-kit.js')
 const ziel = join(root, 'src/shared/videoMotive.gen.ts')
 if (process.argv.includes('--pruefen')) {
-  if (!existsSync(ziel) || readFileSync(ziel, 'utf8').replace(/\r\n/g, '\n') !== out) { console.error('videoMotive.gen.ts ist veraltet: npm run vendor:motive'); process.exit(1) }
+  const alt = (f) => (existsSync(f) ? readFileSync(f, 'utf8').replace(/\r\n/g, '\n') : '')
+  if (alt(ziel) !== out || alt(kitZiel) !== kitJs) { console.error('videoMotive.gen.ts oder immo-kit.js ist veraltet: npm run vendor:motive'); process.exit(1) }
   process.exit(0)
 }
 writeFileSync(ziel, out)
+writeFileSync(kitZiel, kitJs)
 console.log('Motive:', Object.keys(motive).map((k) => `${k} (${motive[k].html.length + motive[k].css.length + motive[k].js.length} Zeichen)`).join(', '))
