@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { authEnv, authHeader, gitRunner, projectFor, Projects, pullRequest, repoFromUrl, scrub, validRepo, type Runner } from '../src/main/projects'
+import { authEnv, authHeader, gitRunner, projectFor, Projects, pullRequest, pushError, repoFromUrl, scrub, validRepo, type Runner } from '../src/main/projects'
 
 const TOKEN = 'ghp_TESTTOKEN1234567890abcdef'
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'baxos-proj-'))
@@ -230,6 +230,58 @@ describe('Arbeitskopien', () => {
     await expect(projects.removeWorktree(p.path, w.path, 'main')).rejects.toThrow('nicht committete Änderungen')
     await projects.removeWorktree(p.path, w.path, 'main', true)
     expect(existsSync(w.path)).toBe(false)
+  })
+})
+
+describe('Arbeitskopie vom aktuellen GitHub-Stand', () => {
+  it('startet vom frisch geholten origin/main, wenn der Projektordner alt ist, und vergleicht dagegen', async () => {
+    const { bare, base } = origin()
+    const projects = new Projects({ run: redirected(bare), root: join(base, 'projects') })
+    const p = await projects.connectRepo('baxter17/app', TOKEN)
+    // Auf GitHub kommt danach ein neuer Commit dazu, der Projektordner holt ihn nie.
+    const other = join(base, 'anderer')
+    git(base, 'clone', bare, other)
+    writeFileSync(join(other, 'neu.txt'), 'neu\n')
+    git(other, 'add', 'neu.txt')
+    git(other, 'commit', '-m', 'Neuer Stand')
+    git(other, 'push', 'origin', 'main')
+    const fresh = await projects.freshBase(p.path, 'main', TOKEN)
+    expect(fresh.base).toBe('refs/remotes/origin/main')
+    expect(fresh.note).toContain('1 Commit neuer')
+    const w = await projects.ensureWorktree(p.path, 'task-1700000000-fresh', join(base, 'wt'), fresh.base)
+    expect(existsSync(join(w.path, 'neu.txt'))).toBe(true)
+    // Nichts geändert: der neue GitHub-Stand zählt nicht als Änderung der Aufgabe.
+    expect(await projects.hasChanges(w.path, 'main')).toBe(false)
+    writeFileSync(join(w.path, 'feature.ts'), 'x\n')
+    git(w.path, 'add', 'feature.ts')
+    git(w.path, 'commit', '-m', 'Feature')
+    expect(await projects.hasChanges(w.path, 'main')).toBe(true)
+    expect((await projects.changes(w.path, 'main')).files.map((f) => f.path)).toEqual(['feature.ts'])
+    expect(await projects.unpushed(w.path, 'main')).toBe(1)
+  })
+  it('bleibt beim lokalen Stand, wenn der Projektordner eigene Commits hat', async () => {
+    const { bare, base } = origin()
+    const projects = new Projects({ run: redirected(bare), root: join(base, 'projects') })
+    const p = await projects.connectRepo('baxter17/app', TOKEN)
+    writeFileSync(join(p.path, 'lokal.txt'), 'x\n')
+    git(p.path, 'add', 'lokal.txt')
+    git(p.path, 'commit', '-m', 'Lokal')
+    const fresh = await projects.freshBase(p.path, 'main', TOKEN)
+    expect(fresh.base).toBeUndefined()
+    expect(fresh.note).toContain('eigene Commits')
+  })
+})
+
+describe('Abgelehnter Push', () => {
+  it('nennt den echten Grund statt zu raten', () => {
+    expect(pushError(' ! [rejected]        baxos/x -> baxos/x (fetch first)\nerror: failed to push some refs')).toContain('neuere Commits')
+    expect(pushError(' ! [rejected] baxos/x -> baxos/x (non-fast-forward)')).toContain('neuere Commits')
+    expect(pushError(' ! [remote rejected] baxos/x -> baxos/x (refusing to allow a Personal Access Token to create or update workflow `.github/workflows/release.yml` without `workflow` scope)\nerror: failed to push some refs')).toContain('Workflows')
+    expect(pushError('remote: error: GH013: Repository rule violations found for refs/heads/baxos/x.\nremote: - GITHUB PUSH PROTECTION\n ! [remote rejected] baxos/x -> baxos/x (push declined due to repository rule violations)')).toContain('Push-Schutz')
+    const other = pushError(' ! [remote rejected] baxos/x -> baxos/x (pre-receive hook declined)')
+    expect(other).toContain('pre-receive hook declined')
+    expect(other).not.toContain('neuere Commits')
+    expect(pushError('remote: Permission to baxter17/app.git denied to x.\nfatal: unable to access: The requested URL returned error: 403')).toContain('Schreibrechte')
   })
 })
 

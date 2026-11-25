@@ -1758,8 +1758,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
       // REMOTE: Cloud-Aufgaben immer mit eigener Arbeitskopie, auch im Modus „Im Projektordner“.
       if ((p.mode ?? 'worktree') === 'worktree' || task.implement || task.remote) {
-        const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR)
-        return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: w.note || undefined }
+        // Neue Arbeitskopie vom aktuellen Stand auf GitHub, nicht vom (womöglich alten) Projektordner.
+        const fresh = p.repo && !(await projects.listWorktrees(p.path)).some((x) => x.branch.endsWith(task.id.replace(/[^A-Za-z0-9]/g, '').slice(-8))) ? await projects.freshBase(p.path, p.defaultBranch, githubToken()) : { note: '' }
+        const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR, fresh.base)
+        const note = [fresh.note, w.note].filter(Boolean).join(' ')
+        return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: note || undefined }
       }
       const b = await projects.startBranch(p.path, task.id, p.defaultBranch)
       return { projectId: p.id, project: p.name, branch: b.branch, path: p.path, note: b.note || undefined }

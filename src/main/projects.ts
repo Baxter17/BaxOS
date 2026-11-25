@@ -179,13 +179,28 @@ export class Projects {
       const st = await this.status(path)
       if (!st.clean) return true
       if (!defaultBranch) return true
-      const base = await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${defaultBranch}`], path)
+      const ref = await this.baseRef(path, defaultBranch)
+      const base = await this.git(['rev-parse', '--verify', '--quiet', ref], path)
       if (base.code !== 0) return true
-      const n = await this.must(['rev-list', '--count', `${defaultBranch}..HEAD`], path)
+      const n = await this.must(['rev-list', '--count', `${ref}..HEAD`], path)
       return Number(n.trim()) > 0
     } catch {
       return true
     }
+  }
+
+  /**
+   * Vergleichsstand für den Standard-Branch: origin/<ziel>, wenn es ihn gibt und der lokale Branch darin enthalten
+   * ist (die Arbeitskopie startet dann vom frischen GitHub-Stand, siehe freshBase), sonst der lokale Branch.
+   */
+  async baseRef(path: string, defaultBranch: string): Promise<string> {
+    if (!TARGET_BRANCH.test(defaultBranch)) return defaultBranch
+    const remote = `refs/remotes/origin/${defaultBranch}`
+    const has = await this.git(['rev-parse', '--verify', '--quiet', remote], path)
+    if (has.code !== 0) return defaultBranch
+    const local = await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${defaultBranch}`], path)
+    if (local.code !== 0) return remote
+    return (await this.git(['merge-base', '--is-ancestor', `refs/heads/${defaultBranch}`, remote], path)).code === 0 ? remote : defaultBranch
   }
 
   async status(path: string): Promise<Status> {
@@ -218,10 +233,11 @@ export class Projects {
 
   /**
    * Getrennte Arbeitskopie für eine Aufgabe (git worktree). Der Ordner des Nutzers bleibt, wie er
-   * ist: kein Branch-Wechsel, keine Datei angefasst. Die Kopie startet vom letzten Commit des
-   * Hauptordners. Eine vorhandene Kopie derselben Aufgabe wird wiederverwendet.
+   * ist: kein Branch-Wechsel, keine Datei angefasst. Die Kopie startet von base (z. B. dem frisch geholten
+   * origin/main, siehe freshBase), sonst vom letzten Commit des Hauptordners. Eine vorhandene Kopie
+   * derselben Aufgabe wird wiederverwendet.
    */
-  async ensureWorktree(projectPath: string, taskId: string, root: string): Promise<{ path: string; branch: string; created: boolean; note: string }> {
+  async ensureWorktree(projectPath: string, taskId: string, root: string, base?: string): Promise<{ path: string; branch: string; created: boolean; note: string }> {
     const short = taskId.replace(/[^A-Za-z0-9]/g, '').slice(-8) || id()
     const branch = `baxos/${short}`
     const name = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? 'projekt'
@@ -232,7 +248,8 @@ export class Projects {
     mkdirSync(join(root, name), { recursive: true })
     const st = await this.status(projectPath)
     const exists = (await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], projectPath)).code === 0
-    await this.must(exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, 'HEAD'], projectPath)
+    const start = base && (await this.git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], projectPath)).code === 0 ? base : 'HEAD'
+    await this.must(exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, start], projectPath)
     const note = st.clean ? '' : st.dirty === 1 ? 'Deine nicht committete Änderung im Projektordner ist in der Arbeitskopie nicht enthalten.' : `Deine ${st.dirty} nicht committeten Änderungen im Projektordner sind in der Arbeitskopie nicht enthalten.`
     return { path, branch, created: true, note }
   }
@@ -249,11 +266,33 @@ export class Projects {
       .filter((w) => w.path)
   }
 
+  /**
+   * Startpunkt für eine neue Arbeitskopie: holt den Standard-Branch von GitHub und nimmt origin/<ziel>, wenn der
+   * Hauptordner nichts Eigenes hat (sein HEAD ist in origin/<ziel> enthalten). So baut das Team nie auf einem
+   * alten Stand. Hat der Hauptordner eigene, nicht gepushte Commits, bleibt es bei HEAD (mit Hinweis).
+   */
+  async freshBase(projectPath: string, target: string, token: string | undefined): Promise<{ base?: string; note: string }> {
+    if (!TARGET_BRANCH.test(target)) return { note: '' }
+    try {
+      await this.fetchTarget(projectPath, target, token)
+    } catch (err) {
+      return { note: `GitHub war nicht erreichbar (${err instanceof Error ? err.message : String(err)}). Die Arbeitskopie startet vom Stand auf diesem Rechner.` }
+    }
+    const remote = `refs/remotes/origin/${target}`
+    const contained = await this.git(['merge-base', '--is-ancestor', 'HEAD', remote], projectPath)
+    if (contained.code === 0) {
+      const behind = await this.git(['rev-list', '--count', `HEAD..${remote}`], projectPath)
+      const n = Number(behind.stdout.trim()) || 0
+      return { base: remote, note: n ? `Die Arbeitskopie startet vom aktuellen Stand auf GitHub (${target}, ${n} Commit${n === 1 ? '' : 's'} neuer als der Projektordner).` : '' }
+    }
+    return { note: `Der Projektordner hat eigene Commits, die nicht auf GitHub liegen. Die Arbeitskopie startet von deinem lokalen Stand.` }
+  }
+
   /** Commits der Arbeitskopie, die noch auf keinem Server liegen. */
   async unpushed(path: string, defaultBranch: string): Promise<number> {
     const up = await this.git(['rev-list', '--count', '@{upstream}..HEAD'], path)
     if (up.code === 0) return Number(up.stdout.trim()) || 0
-    const base = await this.git(['rev-list', '--count', `${defaultBranch}..HEAD`], path)
+    const base = await this.git(['rev-list', '--count', `${await this.baseRef(path, defaultBranch)}..HEAD`], path)
     return base.code === 0 ? Number(base.stdout.trim()) || 0 : 0
   }
 
@@ -276,8 +315,9 @@ export class Projects {
   /** Geänderte Dateien und Diff gegenüber dem Abzweig vom Standard-Branch. Schlüsseldateien bleiben draußen. */
   async changes(path: string, base: string, limit = DIFF_LIMIT): Promise<Changes> {
     const st = await this.status(path)
-    const mb = await this.git(['merge-base', base, 'HEAD'], path)
-    const from = mb.code === 0 ? mb.stdout.trim() : base
+    const ref = await this.baseRef(path, base)
+    const mb = await this.git(['merge-base', ref, 'HEAD'], path)
+    const from = mb.code === 0 ? mb.stdout.trim() : ref
     const files: FileChange[] = []
     const num = await this.git(['diff', '--numstat', '--no-renames', from, '--'], path)
     for (const line of num.stdout.split('\n').filter(Boolean)) {
@@ -346,19 +386,39 @@ export class Projects {
     if (!WORK_BRANCH.test(st.branch)) throw new Error(`Gepusht wird nur ein Arbeits-Branch von BaxOS (baxos/…). Aktuell ist ${st.branch || 'kein Branch'} ausgecheckt.`)
     if (st.branch === defaultBranch) throw new Error('Der Standard-Branch wird nie gepusht.')
     // Kein Push, wenn die Commits des Branchs eine Schlüssel- oder Zugangsdatei enthalten.
-    const mb = await this.git(['merge-base', defaultBranch, 'HEAD'], path)
-    const names = await this.git(['diff', '--name-only', '--no-renames', '--diff-filter=d', mb.code === 0 ? mb.stdout.trim() : defaultBranch, 'HEAD', '--'], path)
+    const ref = await this.baseRef(path, defaultBranch)
+    const mb = await this.git(['merge-base', ref, 'HEAD'], path)
+    const names = await this.git(['diff', '--name-only', '--no-renames', '--diff-filter=d', mb.code === 0 ? mb.stdout.trim() : ref, 'HEAD', '--'], path)
     const bad = names.stdout.split('\n').filter((f) => f && isSensitive(f))
     if (bad.length) throw new Error(`Der Branch enthält geschützte Dateien (${bad.slice(0, 3).join(', ')}). BaxOS pusht ihn nicht. Nimm sie aus den Commits, zum Beispiel mit git rm --cached und einem neuen Commit.`)
     const res = await this.git(['push', '--set-upstream', 'origin', `refs/heads/${st.branch}:refs/heads/${st.branch}`], path, token, 5 * 60_000)
-    if (res.code !== 0) {
-      const msg = scrub(res.stderr, token)
-      if (/rejected|non-fast-forward|fetch first/i.test(msg)) throw new Error('GitHub hat den Push abgelehnt, weil der Branch dort neuere Commits hat. BaxOS pusht nie erzwungen.')
-      if (/403|401|denied|authentication/i.test(msg)) throw new Error('GitHub verweigert den Push. Prüfe, ob dein Token Schreibrechte (Contents) für dieses Repo hat.')
-      throw new Error(`Push fehlgeschlagen: ${msg.slice(0, 300)}`)
-    }
+    if (res.code !== 0) throw new Error(pushError(scrub(res.stderr, token)))
     return st.branch
   }
+}
+
+/**
+ * Verständliche Meldung zu einem abgelehnten Push. Unterscheidet „Branch dort neuer“ ([rejected],
+ * non-fast-forward) von einer Ablehnung durch GitHub selbst ([remote rejected] mit Grund in Klammern) und nennt
+ * dann den echten Grund, statt ihn zu raten.
+ */
+export function pushError(stderr: string): string {
+  const msg = stderr.trim()
+  const remote = /\[remote rejected\][^\n]*?\(([^)\n]+)\)/i.exec(msg)?.[1]?.trim()
+  const lines = msg
+    .split('\n')
+    .map((l) => l.replace(/^remote:\s*/i, '').trim())
+    .filter((l) => l && !/^(to |error: failed to push|hint:|!\s*\[)/i.test(l))
+  const detail = lines.slice(0, 3).join(' ').slice(0, 300)
+  if (remote) {
+    if (/workflow/i.test(remote)) return `GitHub lehnt den Push ab: Der Branch ändert Dateien unter .github/workflows, dafür braucht das GitHub-Token das Recht „Workflows“. (${remote.slice(0, 200)})`
+    if (/GH013|secret|push protection/i.test(msg)) return `GitHub lehnt den Push ab: Im Branch steckt etwas, das wie ein Schlüssel aussieht (Push-Schutz von GitHub). ${detail}`
+    if (/shallow/i.test(remote)) return 'GitHub lehnt den Push ab: Die Kopie des Projekts ist unvollständig (shallow). Hol die ganze Historie mit git fetch --unshallow.'
+    return `GitHub lehnt den Push ab: ${remote.slice(0, 200)}${detail && !detail.includes(remote) ? ` (${detail})` : ''}`
+  }
+  if (/non-fast-forward|fetch first|\[rejected\]/i.test(msg)) return 'GitHub hat den Push abgelehnt, weil der Branch dort neuere Commits hat. BaxOS pusht nie erzwungen.'
+  if (/403|401|denied|authentication/i.test(msg)) return 'GitHub verweigert den Push. Prüfe, ob dein Token Schreibrechte (Contents) für dieses Repo hat.'
+  return `Push fehlgeschlagen: ${detail || msg.slice(0, 300)}`
 }
 
 function samePath(a: string, b: string): boolean {
