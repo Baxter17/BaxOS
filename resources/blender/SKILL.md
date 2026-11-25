@@ -20,12 +20,24 @@ BaxOS prüft jedes Skript vor dem Start. Erlaubt: `bpy`, `bmesh`, `mathutils` (a
 
 Die Szene startet leer: 30 fps, Bild 1 bis 90, EEVEE, dunkle Welt, keine Kamera. Du setzt selbst `scene.frame_end`, Kamera (`scene.camera` ist Pflicht), Licht, Welt.
 
+## Bausteine (Pflicht, wo sie passen)
+
+Für Handy-, App- und Produkt-Szenen baust du nichts selbst, was ein Baustein kann. Die Bausteine sind geprüft und sehen hochwertig aus; eigene Kästen und eigene Lichter sehen dagegen billig aus.
+
+| Baustein | Was er macht |
+|---|---|
+| `teile = baxos.handy(display='karten-id', farbe='titan', ort=(0, 0, 1.7), drehung=-14, hoehe=3.0, helligkeit=1.6, rand_oben=0.085)` | Smartphone wie ein aktuelles Pro-Modell: Titanrahmen, Glasfront mit Spiegelung, Dynamic Island, Kamera, Tasten. Der App-Screen wird ohne Verzerren eingepasst (oben bündig unter der Insel). `farbe`: titan, schwarz, silber, blau, lila oder Hex. Bewegen und drehen: `teile['handy']` (Leerobjekt, alle Teile hängen daran). Die Bild-ID muss unter `bilder` stehen. Screenshots mit Fensterrand, Scrollleiste oder weißen Fensterecken werden automatisch beschnitten (steht dann als Hinweis im Ergebnis); `saeubern=False` schaltet das ab. |
+| `baxos.produktlicht(hintergrund='#040508', akzent='#0A84FF', staerke=1.0, boden=True, schein=True)` | Licht wie bei Apple-Produktfotos: fast schwarze Hohlkehle, gebündelte Softbox, schmale Kantenlichter (links in der Akzentfarbe) nur aufs Motiv, weicher Schein in der Akzentfarbe hinter dem Motiv. Motiv bei x=0, y=0, Höhe 1 bis 2,5. Für helle Looks stattdessen `baxos.studio`. |
+| `cam = baxos.kamerafahrt(ziel=(0, 0, 1.7), art='orbit', von=1, bis=120, abstand=8.0, hoehe=0.6, winkel=(-28, 22), brennweite=55, unschaerfe=True)` | Fertige Kamerafahrt mit weichem Anfahren und Auslaufen, Schärfe aufs Ziel. `art`: orbit (Bogen um das Ziel), heran (fährt näher), auftauchen (kommt von unten hoch), schwenk (seitlich vorbei). `ziel` darf ein Objekt sein (z. B. `teile['handy']`), dann folgt die Schärfe ihm. Mehrere Fahrten: mehrmals aufrufen, zeitlich nacheinander (z. B. 1–60 auftauchen, 60–120 orbit; eine Lücke dazwischen heißt: die Kamera steht). Es bleibt eine Kamera, jede weitere Fahrt beginnt dort, wo die vorige endete, und bewegt von dort weiter: orbit dreht um (bis − von) Grad, heran fährt ein Drittel näher, schwenk weiter zur Seite. `abstand`, `hoehe`, `brennweite` und ein neuer Punkt als `ziel` gelten in weiteren Fahrten nur, wenn du sie angibst. auftauchen nur als erste Fahrt; ein Objekt als `ziel` nur in der ersten (danach `ziel` weglassen). |
+
+Das Handy bewegt sich zusätzlich selbst (leicht schweben und drehen), dann wirkt die Szene lebendig. Beispiel unten.
+
 ## Hilfen (Objekt `baxos`)
 
 | Hilfe | Wofür |
 |---|---|
 | `baxos.engine('EEVEE')` / `('CYCLES')` | Render-Engine, richtig für Blender 4.2 bis 5.x. Standard EEVEE (schnell). CYCLES nur für Glas, Kaustik oder wenn EEVEE sichtbar nicht reicht. |
-| `baxos.studio(farbe='#EFE6FA', boden=True, licht='weich', staerke=1.0)` | Fotostudio: Weltfarbe, Hohlkehle (Boden geht weich in die Wand über) und drei Flächenlichter. `licht`: weich, hell, kontrast. Gibt `{'boden', 'licht': [...]}` zurück. |
+| `baxos.studio(farbe='#EFE6FA', boden=True, licht='weich', staerke=1.0)` | Fotostudio: Weltfarbe, Hohlkehle (Boden geht weich in die Wand über) und drei Flächenlichter. `licht`: weich, hell, kontrast oder aus (nur Welt und Hohlkehle, eigenes Licht setzt du selbst). Gibt `{'boden', 'licht': [...]}` zurück. |
 | `baxos.kulisse(wand, boden)` | Eigene Wände, Böden und Hintergründe markieren: im Render sichtbar, in der 3D-Ansicht im Board nicht (sonst wirkt das Motiv dort winzig). Die Hohlkehle von `baxos.studio` ist schon markiert. |
 | `baxos.material(name, '#FF5FA8', art='softplastik', rauheit=None, leuchtkraft=0)` | Fertiges Material. Arten: plastik, softplastik, glanz, matt, papier, metall, chrom, glas, milchglas, leuchten. |
 | `baxos.farbe('#3B1E6B')` | Hex in lineare Farbe (für eigene Knoten und Lichtfarben). |
@@ -46,53 +58,43 @@ Die Szene startet leer: 30 fps, Bild 1 bis 90, EEVEE, dunkle Welt, keine Kamera.
 - **EEVEE:** `scene.eevee.taa_render_samples` 32 bis 64; Spiegelungen: `scene.eevee.use_raytracing = True` (Blender 4.2+).
 - **Hochformat:** Hauptmotiv in der Mitte, oben und unten je etwa ein Fünftel frei für Text vom Content-Team.
 - **Text im Bild** nur, wenn der Auftrag es will (sonst macht das Content-Team den Text): `bpy.data.curves.new(name, 'FONT')`, `body`, `font = baxos.schrift(...)`, `extrude` 0.02 bis 0.08, `bevel_depth` 0.005.
-- **App-Screens:** Ebene mit Bildtextur aus `baxos.bild(...)`, über einen Emission-Shader (Stärke 1 bis 1.3), damit der Screen wie ein echtes Display leuchtet.
+- **App-Screens:** immer über `baxos.handy(display=...)`. Nimm ein Hochformat-Bild der App (etwa 9 : 19,5). Fensterrand, Scrollleiste und runde Fensterecken schneidet `handy` selbst weg; einen Browserrand mit Adressleiste nicht. Am besten kommt das Bild über `canvas_als_bild` oder einen Screen aus dem Board. Ein Querformat-Bild wird mittig zugeschnitten, dabei fehlt viel. Hat der Screen schon eine Statusleiste, `rand_oben=0`.
 
-## Beispiel (Grundgerüst, an die Referenzen anpassen)
+## Beispiel (getestet, an die Referenzen anpassen)
 
 ```python
 import bpy, math
 
 sc = bpy.context.scene
+sc.frame_start, sc.frame_end = 1, 120           # 4 s bei 30 fps
 baxos.engine('EEVEE')
-sc.frame_start, sc.frame_end = 1, 150          # 5 s bei 30 fps
 sc.eevee.taa_render_samples = 48
 sc.render.use_motion_blur = True
-baxos.studio(farbe='#D9C6FF', licht='weich')
+baxos.produktlicht(hintergrund='#040508', akzent='#0A84FF')
 
-# Handy mit runden Kanten
-bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, 1.6))
-handy = bpy.context.object
-handy.scale = (0.75, 0.08, 1.55)
-bpy.ops.object.transform_apply(scale=True)
-rund = handy.modifiers.new('Rund', 'BEVEL'); rund.width = 0.12; rund.segments = 8
-bpy.ops.object.shade_smooth()
-handy.data.materials.append(baxos.material('Gehäuse', '#FF6FB0', 'glanz'))
+teile = baxos.handy(display='<Bild-Karte des App-Screens>', farbe='titan', ort=(0, 0, 1.7), drehung=-14)
+handy = teile['handy']
+# leicht schweben und eindrehen
+for bild, z, dreh in ((1, 1.62, -18), (60, 1.78, -8), (120, 1.68, 6)):
+    handy.location.z = z
+    handy.rotation_euler.z = math.radians(dreh)
+    handy.keyframe_insert('location', index=2, frame=bild)
+    handy.keyframe_insert('rotation_euler', index=2, frame=bild)
+baxos.kurve(handy, 'BEZIER', 'EASE_IN_OUT')
 
-# Schwebende Karte mit Schwung
-bpy.ops.mesh.primitive_cube_add(size=1, location=(0.9, -0.3, 2.4))
-karte = bpy.context.object
-karte.scale = (0.6, 0.03, 0.38)
-k = karte.modifiers.new('Rund', 'BEVEL'); k.width = 0.04; k.segments = 6
-karte.data.materials.append(baxos.material('Karte', '#FFFFFF', 'softplastik'))
-karte.location.z = 0.6; karte.rotation_euler = (0, math.radians(-30), 0)
-karte.keyframe_insert('location', frame=10); karte.keyframe_insert('rotation_euler', frame=10)
-karte.location.z = 2.4; karte.rotation_euler = (0, math.radians(8), math.radians(-6))
-karte.keyframe_insert('location', frame=40); karte.keyframe_insert('rotation_euler', frame=40)
-baxos.kurve(karte, 'BACK', 'EASE_OUT')
-
-# Kamera: ruhige Fahrt, Schärfe aufs Handy
-cam = bpy.data.objects.new('Kamera', bpy.data.cameras.new('Kamera'))
-sc.collection.objects.link(cam); sc.camera = cam
-cam.data.lens = 50
-cam.data.dof.use_dof = True; cam.data.dof.focus_object = handy; cam.data.dof.aperture_fstop = 2.8
-ziel = bpy.data.objects.new('Ziel', None); sc.collection.objects.link(ziel); ziel.location = (0.3, 0, 1.9)
-cam.constraints.new('TRACK_TO').target = ziel
-for bild, ort in ((1, (2.2, -5.6, 2.9)), (150, (-1.2, -4.4, 2.2))):
-    cam.location = ort
-    cam.keyframe_insert('location', frame=bild)
-baxos.kurve(cam, 'BEZIER', 'EASE_IN_OUT')
+baxos.kamerafahrt(ziel=(0, 0, 1.7), art='orbit', abstand=8.0, hoehe=0.5, winkel=(-24, 18), brennweite=55)
 ```
+
+## Qualitätsliste (bei jeder Probe abarbeiten, mit Read auf die Bilder)
+
+1. **Motiv:** Steht das Handy (oder Produkt) klar im Bild, groß genug (etwa 40 bis 60 % der Bildhöhe), oben und unten Platz für Text?
+2. **Screen:** Ist der App-Screen scharf, unverzerrt, hell genug und nicht von der Insel verdeckt? Keine Browserreste, keine Scrollleiste?
+3. **Licht:** Lösen sich die Kanten vom Hintergrund (Kantenlicht sichtbar)? Keine hellen Flecken oder Lichtkegel auf dem Boden, kein graues Einerlei?
+4. **Tiefe:** Schärfentiefe sichtbar, Hintergrund weich, Schein oder Verlauf hinter dem Motiv?
+5. **Bewegung:** Kamera und Motiv bewegen sich gleichmäßig, mit weichem Anfang und Ende, nichts ruckt, nichts steht ganz still?
+6. **Referenz:** Passen Stimmung, Farben und Kamerawinkel zur Referenz? Die größte Abweichung zuerst beheben.
+
+Erst wenn alle sechs Punkte passen, `blender_render`. Was nach drei Runden noch nicht passt, nennst du im Ergebnis.
 
 ## Stolperfallen
 
@@ -103,5 +105,5 @@ baxos.kurve(cam, 'BEZIER', 'EASE_IN_OUT')
 - Blender 5: `action.fcurves` gibt es nicht mehr, nimm `baxos.fcurves(obj)`. Engine nicht von Hand setzen (`BLENDER_EEVEE_NEXT` gibt es nur in 4.2 bis 4.5), sondern `baxos.engine()`.
 - Principled BSDF hat in Blender 4+ andere Eingangsnamen (`Coat Weight`, `Transmission Weight`, `Emission Color`). `baxos.material` nimmt dir das ab.
 - Fehlt Licht, wird das Bild schwarz. Fehlt die Kamera, kommt ein Fehler.
-- Texte und Kurven sind im .glb nicht enthalten. Vor `blender_modell` mit `bpy.ops.object.convert(target='MESH')` umwandeln.
+- Hilfsflächen wie ein eigener Schattenfleck oder eine Wand: mit `baxos.kulisse(...)` markieren, sonst stehen sie in der 3D-Ansicht im Board als helle Fläche da.
 - Lange Renderzeit: zuerst Samples senken (32), dann Bewegungsunschärfe aus, dann Szene vereinfachen (weniger Bevel-Segmente, kleinere Subdivision).

@@ -228,6 +228,16 @@ function python(): string | null {
   return null
 }
 const py = python()
+// Ohne numpy (z. B. nur mit -I nicht auffindbar) wird der Säubern-Test sichtbar übersprungen, nicht still grün.
+const numpyDa = ((): boolean => {
+  if (!py) return false
+  try {
+    execFileSync(py, ['-I', '-c', 'import numpy'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+})()
 describe.skipIf(!py)('Blender: Schutzprüfung der Skripte (schutz.py)', () => {
   const pruefe = (codes: string[]): string[][] => {
     const script = `import json,sys\nsys.path.insert(0, ${JSON.stringify(join(process.cwd(), 'resources', 'blender'))})\nsys.dont_write_bytecode=True\nimport schutz\nprint(json.dumps([schutz.pruefe(c) for c in json.loads(sys.stdin.read())]))`
@@ -236,6 +246,63 @@ describe.skipIf(!py)('Blender: Schutzprüfung der Skripte (schutz.py)', () => {
   it('lässt normale Szenen-Skripte durch', () => {
     const ok = ["import bpy, math\nfrom mathutils import Vector\nbpy.ops.mesh.primitive_cube_add(size=2)\no = bpy.context.object\no.modifiers.new(name='R', type='BEVEL')\nm = baxos.material('A', '#FF00AA', art='glanz')\nc = bpy.data.curves.new('T', type='FONT'); c.body = 'Hallo'; c.font = baxos.schrift('inter', 800)\nk = bpy.context.scene.camera\nk.constraints.new('FOLLOW_PATH').use_curve_follow = True\nprint(f'{len([1,2])}')"]
     expect(pruefe(ok)).toEqual([[]])
+  })
+  it.skipIf(!numpyDa)('säubert Screenshots: Fensterrand, Scrollleiste und runde Ecken weg, echte Apps bleiben', () => {
+    const script = `import sys, json
+sys.path.insert(0, ${JSON.stringify(join(process.cwd(), 'resources', 'blender'))})
+sys.dont_write_bytecode = True
+import numpy as np
+from bildrand import display_abbildung, rahmen_finden
+def fenster():
+    a = np.ones((400, 200, 3))
+    a[:, :180] = (0.04, 0.1, 0.16)
+    a[:, 184:192] = 0.55
+    for y in range(12):
+        for x in range(12):
+            if (12 - x) ** 2 + (12 - y) ** 2 > 144:
+                a[y, x] = 1.0; a[y, 179 - x] = 1.0; a[399 - y, x] = 1.0; a[399 - y, 179 - x] = 1.0
+    return a
+app = np.zeros((400, 200, 3)); app[:] = (0.04, 0.1, 0.16); app[:40] = (0.2, 0.3, 0.8); app[100:110, 20:180] = 1.0
+hell = np.ones((400, 200, 3)); hell[50:60, 20:180] = 0.1
+linie = fenster(); linie[398:400, :30] = 0.0; linie[398:400, 46] = 1.0
+# Saubere dunkle App mit Titel und einer großen Karte mit runden Ecken: kein Fenster, nichts schneiden.
+karte = np.zeros((400, 200, 3)); karte[15:18, 20:120] = 1.0; karte[40:380, 8:192] = 0.12
+for y in range(10):
+    for x in range(10):
+        if (10 - x) ** 2 + (10 - y) ** 2 > 100:
+            karte[40 + y, 8 + x] = 0; karte[379 - y, 191 - x] = 0
+# Freigestelltes Bild mit durchsichtigen Ecken (App-Icon): nichts schneiden.
+icon = np.ones((400, 200, 4)); icon[:, :, :3] = 0.9; icon[40:360, 20:180, :3] = 0.2; icon[0, 0, 3] = icon[0, -1, 3] = icon[-1, 0, 3] = icon[-1, -1, 3] = 0
+abb = [display_abbildung(0.5, 0.46, 0.0), display_abbildung(1.6, 0.46, 0.0), display_abbildung(0.46, 0.46, 0.1)]
+print(json.dumps([rahmen_finden(fenster()), rahmen_finden(app), rahmen_finden(hell), rahmen_finden(linie), rahmen_finden(karte), rahmen_finden(icon), abb]))`
+    const out = JSON.parse(execFileSync(py!, ['-I', '-c', script], { encoding: 'utf8' }))
+    const [fenster, app, hell, linie, karte, icon, abb] = out as [number[], null, null, number[], null, null, number[][]]
+    expect(fenster[0]).toBeGreaterThanOrEqual(12)
+    expect(fenster[1]).toBeGreaterThanOrEqual(12)
+    expect(fenster[0]).toBeLessThan(40)
+    expect(fenster[2]).toBe(0)
+    expect(fenster[3]).toBe(20)
+    expect(app).toBeNull()
+    expect(hell).toBeNull()
+    // Dunkle Linie mit hellem Punkt ganz unten (echter Screenshot): die runde Ecke darüber wird trotzdem erkannt.
+    expect(linie[1]).toBeGreaterThanOrEqual(12)
+    expect(linie[3]).toBe(20)
+    expect(karte).toBeNull()
+    expect(icon).toBeNull()
+    // Display-Abbildung ohne Verzerren: zu breit mittig zugeschnitten, zu hoch oben bündig, Rand oben frei.
+    const [breit, quer, mitRand] = abb
+    expect(breit[0]).toBeCloseTo(0.92, 2)
+    expect(breit[1]).toBe(1)
+    expect(breit[2]).toBeCloseTo(0.04, 2)
+    expect(quer[0]).toBeCloseTo(0.2875, 3)
+    expect(mitRand[1]).toBeCloseTo(1, 3)
+    expect(mitRand[3]).toBeCloseTo(0.1, 3)
+  })
+  it('das Beispiel im 3D-Skill besteht die Prüfung', () => {
+    const skill = readFileSync(join(process.cwd(), 'resources', 'blender', 'SKILL.md'), 'utf8')
+    const beispiel = /```python\n([\s\S]*?)```/.exec(skill)![1]
+    expect(beispiel).toContain('baxos.handy(')
+    expect(pruefe([beispiel])).toEqual([[]])
   })
   it('sperrt Dateien, System, Interna und Code in der Szene', () => {
     const bad = ['import os', "__import__('os')", "open('x')", "getattr(bpy, 'utils')", 'x = (1).__class__', "'{0.__class__}'.format(1)", "bpy.data.images.load('C:/x.png')", "bpy.context.scene.render.filepath = 'x'", "bpy.ops.wm.save_as_mainfile(filepath='x')", "bpy.ops.export_scene.gltf()", "bpy.data.texts.new('x')", "o.driver_add('location')", "m.node_tree.nodes.new('ShaderNodeScript')", "bpy.context.window_manager.clipboard", 'class A:\n  pass', "g = (x for x in []); g.gi_frame.f_globals", 'import bpy_extras', 'bpy.app.handlers.frame_change_pre.append(f)', "bpy.ops.text.run_script()"]

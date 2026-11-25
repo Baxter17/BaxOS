@@ -30,6 +30,7 @@ import bmesh  # noqa: E402
 import mathutils  # noqa: E402
 
 import schutz  # noqa: E402
+from bildrand import display_abbildung, linear_zu_srgb, rahmen_finden  # noqa: E402
 
 MIN_VERSION = (4, 2, 0)
 # Eigenschaft für Kulisse (Hohlkehle, Wand, Boden): nicht im .glb und nicht in der 3D-Ansicht im Board.
@@ -215,6 +216,116 @@ def fcurves_von(id_daten):
         return kurven
 
 
+def abgerundet(breite, hoehe, radius, n=14):
+    """Umriss eines Rechtecks mit runden Ecken (x, z), gegen den Uhrzeigersinn."""
+    r = max(0.0, min(radius, breite / 2 - 1e-4, hoehe / 2 - 1e-4))
+    punkte = []
+    for cx, cz, a0 in ((breite / 2 - r, hoehe / 2 - r, 0), (-breite / 2 + r, hoehe / 2 - r, 90), (-breite / 2 + r, -hoehe / 2 + r, 180), (breite / 2 - r, -hoehe / 2 + r, 270)):
+        for i in range(n + 1):
+            a = math.radians(a0 + 90 * i / n)
+            punkte.append((cx + r * math.cos(a), cz + r * math.sin(a)))
+    return punkte
+
+
+def bild_array(bild):
+    """Pixel eines Blender-Bildes als Array (Höhe, Breite, 4), Zeile 0 oben, Werte wie in der Datei (sRGB)."""
+    import numpy as np
+    w, h = bild.size[0], bild.size[1]
+    px = np.empty(w * h * 4, dtype=np.float32)
+    bild.pixels.foreach_get(px)
+    return px.reshape(h, w, 4)[::-1]
+
+
+def bildfarbe_oben(bild):
+    """Mittlere Farbe der oberen Bildzeilen (mittleres Drittel): Farbe der Statusleiste einer App, linear."""
+    try:
+        a = bild_array(bild)
+        h, w = a.shape[0], a.shape[1]
+        streifen = a[1:min(h, 7), w // 3:2 * w // 3, :3]
+        if streifen.size == 0:
+            return (0.0, 0.0, 0.0, 1.0)
+        mittel = [float(c) for c in streifen.reshape(-1, 3).mean(0)]
+        if any(c != c for c in mittel):
+            return (0.0, 0.0, 0.0, 1.0)
+        # 8-Bit-Bilder: pixels liefert die Werte der Datei (sRGB), der Knoten erwartet lineare Farbe.
+        # Float-Bilder (16-Bit-PNG, EXR) liefern schon lineare Werte.
+        if not bild.is_float and getattr(bild.colorspace_settings, 'name', 'sRGB') != 'Non-Color':
+            mittel = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in mittel]
+        return (mittel[0], mittel[1], mittel[2], 1.0)
+    except Exception:
+        return (0.0, 0.0, 0.0, 1.0)
+
+
+def platte(name, breite, hoehe, tiefe, radius, fase=0.0, segmente=4):
+    """Flache Platte mit runden Ecken (Vorderseite zeigt nach -Y), Kanten weich gefast, glatt schattiert."""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    umriss = abgerundet(breite, hoehe, radius)
+    vorn = [bm.verts.new((x, -tiefe / 2, z)) for x, z in umriss]
+    hinten = [bm.verts.new((x, tiefe / 2, z)) for x, z in umriss]
+    bm.faces.new(vorn)
+    bm.faces.new(list(reversed(hinten)))
+    n = len(umriss)
+    for i in range(n):
+        j = (i + 1) % n
+        bm.faces.new((vorn[i], vorn[j], hinten[j], hinten[i]))
+    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+    bm.to_mesh(me)
+    bm.free()
+    for poly in me.polygons:
+        poly.use_smooth = True
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    if fase > 0:
+        md = ob.modifiers.new('Fase', 'BEVEL')
+        md.width = fase
+        md.segments = segmente
+        md.limit_method = 'ANGLE'
+        md.angle_limit = math.radians(45)
+        md.harden_normals = False
+    wn = ob.modifiers.new('Normalen', 'WEIGHTED_NORMAL')
+    wn.keep_sharp = True
+    return ob
+
+
+def flaeche_uv(name, breite, hoehe, radius):
+    """Fläche mit runden Ecken (Blick nach -Y) und UV von 0 bis 1 über Breite und Höhe (fürs Display)."""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    umriss = abgerundet(breite, hoehe, radius)
+    flaeche = bm.faces.new([bm.verts.new((x, 0.0, z)) for x, z in umriss])
+    if flaeche.normal.y > 0:
+        flaeche.normal_flip()
+    uv = bm.loops.layers.uv.new('UVMap')
+    for lp in flaeche.loops:
+        x, _, z = lp.vert.co
+        lp[uv].uv = ((x + breite / 2) / breite, (z + hoehe / 2) / hoehe)
+    bm.to_mesh(me)
+    bm.free()
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    return ob
+
+
+def zylinder(name, radius, tiefe, n=48):
+    """Zylinder entlang Y (Linsen, Ringe), glatt schattiert, Kanten leicht gefast."""
+    me = bpy.data.meshes.new(name)
+    bm = bmesh.new()
+    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=n, radius1=radius, radius2=radius, depth=tiefe, matrix=mathutils.Matrix.Rotation(math.radians(90), 4, 'X'))
+    bm.to_mesh(me)
+    bm.free()
+    for poly in me.polygons:
+        poly.use_smooth = True
+    ob = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(ob)
+    md = ob.modifiers.new('Fase', 'BEVEL')
+    md.width = min(radius, tiefe) * 0.2
+    md.segments = 3
+    md.limit_method = 'ANGLE'
+    ob.modifiers.new('Normalen', 'WEIGHTED_NORMAL').keep_sharp = True
+    return ob
+
+
 class Helfer:
     """Was ein Skript über „baxos“ bekommt. Interna liegen in Attributen mit Unterstrich (für Skripte gesperrt)."""
 
@@ -223,6 +334,10 @@ class Helfer:
         self._bilder = {k: v for k, v in (job.get('bilder') or {}).items()}
         self._modelle = {k: v for k, v in (job.get('modelle') or {}).items()}
         self._schriften = {k: v for k, v in (job.get('schriften') or {}).items()}
+        # Bereinigte Screens (erzeugte Bilder): werden nach der Prüfung in die .blend eingepackt.
+        self._erzeugte_bilder = []
+        self._bereinigte = {}
+        self._hinweise = []
 
     @property
     def breite(self):
@@ -353,6 +468,8 @@ class Helfer:
             ob[KULISSE] = True
             teile['boden'] = ob
         stufen = {'weich': (750, 300, 450, 6.0), 'hell': (1000, 450, 550, 8.0), 'kontrast': (1100, 60, 700, 3.0)}
+        if not licht or str(licht).lower() == 'aus':
+            return teile
         haupt, fuell, kante, groesse = stufen.get(str(licht).lower(), stufen['weich'])
         # Hauptlicht leicht warm, Kante leicht kühl: wirkt wie ein echtes Studio statt grau.
         for name, energie, ort, ton in (('Hauptlicht', haupt, (-4, -5, 6), (1.0, 0.95, 0.9)), ('Fülllicht', fuell, (5, -4, 3), (1.0, 1.0, 1.0)), ('Kantenlicht', kante, (0, 5, 7), (0.9, 0.94, 1.0))):
@@ -367,6 +484,350 @@ class Helfer:
             lo.rotation_euler = richtung.to_track_quat('-Z', 'Y').to_euler()
             teile['licht'].append(lo)
         return teile
+
+    # ── Bausteine für Produkt-Szenen (Handy, Licht, Kamera) ─────────────────────
+
+    def handy(self, display=None, farbe='titan', ort=(0.0, 0.0, 1.6), hoehe=3.0, drehung=0.0, helligkeit=1.6, rand_oben=0.085, saeubern=True):
+        """
+        Hochwertiges Smartphone (Form wie ein aktuelles Pro-Modell): Titanrahmen, Glasfront, Dynamic Island,
+        Kamera auf der Rückseite, Seitentasten. display = Bild-Karte (App-Screen) fürs Display; das Bild wird
+        ohne Verzerren eingepasst (oben bündig, unter der Dynamic Island: rand_oben = freier Anteil oben, 0 wenn
+        der Screen schon eine Statusleiste hat). saeubern: Fensterrand, Scrollleiste und runde Fensterecken eines
+        Screenshots abschneiden. farbe: titan, schwarz, silber, blau, lila oder ein Hex-Wert.
+        Gibt {'handy': Leerobjekt zum Bewegen, 'display': Display-Objekt} zurück. Animieren: teile['handy'].
+        """
+        sc = bpy.context.scene
+        H = float(hoehe)
+        B = H * 0.4816
+        T = H * 0.0563
+        R = B * 0.19
+        rand = H * 0.016
+        farben = {'titan': '#8E8A84', 'schwarz': '#2B2C30', 'silber': '#D8D8DC', 'blau': '#3E4E66', 'lila': '#6E5A8E'}
+        ton = farben.get(farbe.lower(), farbe) if isinstance(farbe, str) else farbe
+        leer = bpy.data.objects.new('Handy', None)
+        sc.collection.objects.link(leer)
+        leer.location = ort
+        leer.rotation_euler = (0.0, 0.0, math.radians(float(drehung)))
+
+        def teil(name, ob):
+            ob.parent = leer
+            return ob
+
+        def mat_metall(name, hexwert, rau):
+            m = self.material(name, hexwert, 'metall', rauheit=rau)
+            setze_eingang(m.node_tree.nodes.get('Principled BSDF'), ('Coat Weight', 'Clearcoat'), 0.3)
+            return m
+
+        # Rahmen (Titan, leicht gebürstet) und Rückseite (mattes Farbglas)
+        rahmen = teil('Rahmen', platte('Rahmen', B, H, T, R, fase=T * 0.42, segmente=8))
+        rahmen.data.materials.append(mat_metall('Titan', ton, 0.32))
+        rueck = teil('Rueckseite', platte('Rueckseite', B - rand * 0.6, H - rand * 0.6, T * 0.08, R - rand * 0.3, fase=T * 0.03, segmente=3))
+        rueck.location = (0.0, T * 0.47, 0.0)
+        rueck.data.materials.append(self.material('Rueckglas', ton, 'glanz', rauheit=0.45))
+        # Front: schwarzes Glas über die ganze Fläche, darauf das Display
+        front = teil('Front', platte('Front', B - rand * 0.5, H - rand * 0.5, T * 0.06, R - rand * 0.25, fase=T * 0.03, segmente=3))
+        front.location = (0.0, -T * 0.48, 0.0)
+        fm = self.material('Frontglas', '#050506', 'glanz', rauheit=0.04)
+        front.data.materials.append(fm)
+        db, dh = B - 2 * rand, H - 2 * rand
+        disp = teil('Display', flaeche_uv('Display', db, dh, R - rand))
+        disp.location = (0.0, -T * 0.52, 0.0)
+        disp.data.materials.append(self._display_material(display, db / dh, helligkeit, rand_oben, saeubern))
+        # Dynamic Island
+        ib, ih = B * 0.29, B * 0.085
+        insel = teil('Insel', platte('Insel', ib, ih, T * 0.02, ih / 2, fase=0.0, segmente=1))
+        insel.location = (0.0, -T * 0.535, dh / 2 - ih * 1.45)
+        insel.data.materials.append(self.material('Insel', '#000000', 'glanz', rauheit=0.1))
+        # Kamera: Plateau mit drei Linsen oben links auf der Rückseite
+        kb = B * 0.44
+        plateau = teil('Kameraplateau', platte('Kameraplateau', kb, kb, T * 0.12, kb * 0.24, fase=T * 0.05, segmente=4))
+        plateau.location = (B / 2 - kb / 2 - rand * 1.6, T * 0.56, H / 2 - kb / 2 - rand * 1.6)
+        plateau.data.materials.append(self.material('Plateau', ton, 'glanz', rauheit=0.2))
+        linse_mat = self.material('Linse', '#0B0C10', 'glanz', rauheit=0.03)
+        ring_mat = mat_metall('Linsenring', ton, 0.22)
+        lr = kb * 0.2
+        for i, (dx, dz) in enumerate(((-0.22, 0.22), (-0.22, -0.22), (0.22, 0.0))):
+            px, pz = plateau.location.x + dx * kb, plateau.location.z + dz * kb
+            ring = teil('Linsenring%d' % i, zylinder('Linsenring%d' % i, lr, T * 0.2))
+            ring.location = (px, T * 0.66, pz)
+            ring.data.materials.append(ring_mat)
+            glas = teil('Linse%d' % i, zylinder('Linse%d' % i, lr * 0.78, T * 0.06))
+            glas.location = (px, T * 0.76, pz)
+            glas.data.materials.append(linse_mat)
+        # Seitentasten (links Lautstärke und Aktion, rechts Seitentaste)
+        tasten = mat_metall('Tasten', ton, 0.28)
+        for i, (sx, pz, lang) in enumerate(((-1, H * 0.27, H * 0.035), (-1, H * 0.17, H * 0.06), (-1, H * 0.07, H * 0.06), (1, H * 0.12, H * 0.1))):
+            t = teil('Taste%d' % i, platte('Taste%d' % i, T * 0.16, lang, T * 0.32, T * 0.06, fase=0.0, segmente=1))
+            t.location = (sx * (B / 2 + T * 0.03), 0.0, pz)
+            t.data.materials.append(tasten)
+        return {'handy': leer, 'display': disp}
+
+    def _bereinigt(self, bild):
+        """Screenshot ohne Fensterrand, Scrollleiste und runde Ecken (neues Bild), sonst das Bild selbst."""
+        if bild.name in self._bereinigte:
+            return self._bereinigte[bild.name]
+        self._bereinigte[bild.name] = bild
+        try:
+            a = bild_array(bild)
+            if bild.is_float:
+                # 16-Bit-PNG und EXR liefern lineare Werte: für Erkennung und neues Bild in sRGB umrechnen.
+                a = a.copy()
+                a[:, :, :3] = linear_zu_srgb(a[:, :, :3])
+            schnitt = rahmen_finden(a)
+        except Exception:
+            return bild
+        if not schnitt:
+            return bild
+        import numpy as np
+        oben, unten, links, rechts = schnitt
+        teil = a[oben:a.shape[0] - unten, links:a.shape[1] - rechts]
+        neu = bpy.data.images.new(bild.name + ' bereinigt', teil.shape[1], teil.shape[0], alpha=True)
+        if not bild.is_float:
+            neu.colorspace_settings.name = bild.colorspace_settings.name
+        neu.pixels.foreach_set(np.ascontiguousarray(teil[::-1]).reshape(-1))
+        self._erzeugte_bilder.append(neu)
+        self._bereinigte[bild.name] = neu
+        teile = []
+        if oben or unten:
+            teile.append('oben %d, unten %d px (Fensterrand, runde Ecken)' % (oben, unten))
+        if rechts:
+            teile.append('rechts %d px (Rand, Scrollleiste)' % rechts)
+        if links:
+            teile.append('links %d px' % links)
+        self._hinweise.append('Screen „%s“ bereinigt: %s abgeschnitten. Mit saeubern=False bleibt er, wie er ist.' % (bild.name, ', '.join(teile)))
+        return neu
+
+    def _display_material(self, karte, seitenverhaeltnis, helligkeit, rand_oben=0.0, saeubern=True):
+        """
+        Display: leuchtendes Bild unter Glas (spiegelt Licht). Das Bild füllt die Fläche unter dem freien Rand oben
+        ohne Verzerren (zu breit: mittig zugeschnitten, zu hoch: oben bündig); der Rand oben zeigt die oberste
+        Bildzeile (wie eine Statusleiste in der Farbe der App).
+        """
+        m = bpy.data.materials.new('Display')
+        m.use_nodes = True
+        nt = m.node_tree
+        p = nt.nodes.get('Principled BSDF')
+        p.inputs['Base Color'].default_value = (0.0, 0.0, 0.0, 1.0)
+        p.inputs['Roughness'].default_value = 0.05
+        setze_eingang(p, ('Coat Weight', 'Clearcoat'), 1.0)
+        setze_eingang(p, ('Coat Roughness', 'Clearcoat Roughness'), 0.02)
+        setze_eingang(p, ('Emission Strength',), float(helligkeit))
+        if karte is None:
+            setze_eingang(p, ('Emission Color', 'Emission'), hex_linear('#0E1424'))
+            return m
+        bild = self.bild(karte)
+        if 0 in tuple(bild.size):
+            raise ValueError('Das Bild „%s“ hat keine Pixel (Datei leer oder kaputt). Nimm einen anderen Screen.' % karte)
+        if saeubern:
+            bild = self._bereinigt(bild)
+        tex = nt.nodes.new('ShaderNodeTexImage')
+        tex.image = bild
+        tex.interpolation = 'Cubic'
+        # Außerhalb des Bildes (Rand oben) die Farbe der App statt gestreckter Randpixel (Ecken, Scrollleisten).
+        tex.extension = 'CLIP'
+        uv = nt.nodes.new('ShaderNodeUVMap')
+        abb = nt.nodes.new('ShaderNodeMapping')
+        sx, sy, lx, ly = display_abbildung(bild.size[0] / bild.size[1], seitenverhaeltnis, rand_oben)
+        abb.inputs['Scale'].default_value = (sx, sy, 1.0)
+        abb.inputs['Location'].default_value = (lx, ly, 0.0)
+        nt.links.new(uv.outputs['UV'], abb.inputs['Vector'])
+        nt.links.new(abb.outputs['Vector'], tex.inputs['Vector'])
+        misch = nt.nodes.new('ShaderNodeMixRGB')
+        misch.blend_type = 'MIX'
+        misch.inputs['Color1'].default_value = bildfarbe_oben(bild)
+        nt.links.new(tex.outputs['Alpha'], misch.inputs['Fac'])
+        nt.links.new(tex.outputs['Color'], misch.inputs['Color2'])
+        ausgang = p.inputs.get('Emission Color') or p.inputs.get('Emission')
+        nt.links.new(misch.outputs['Color'], ausgang)
+        return m
+
+    def produktlicht(self, hintergrund='#040508', akzent='#0A84FF', staerke=1.0, boden=True, schein=True):
+        """
+        Licht wie bei Produktfotos: fast schwarze Hohlkehle, gebündelte Softbox von oben vorn, zwei schmale
+        Kantenlichter (links in der Akzentfarbe) für Konturen und Glanz auf Glas und Metall, dazu ein weicher
+        Schein in der Akzentfarbe hinter dem Motiv. Das Motiv steht am besten bei x=0, y=0, Höhe 1 bis 2.5.
+        Gibt die Lichter als dict zurück. Spiegelungen in EEVEE sind eingeschaltet.
+        """
+        sc = bpy.context.scene
+        teile = self.studio(farbe=hintergrund, boden=boden, licht='aus', staerke=0.15 * float(staerke))
+        # Welt etwas heller als die Kulisse: Metall und Glas brauchen etwas, das sie spiegeln.
+        welt = sc.world.node_tree.nodes.get('Background') if sc.world and sc.world.node_tree else None
+        if welt:
+            welt.inputs[0].default_value = hex_linear('#2A2F3A')
+            welt.inputs[1].default_value = 0.5 * float(staerke)
+        if teile.get('boden') is not None:
+            # Boden dunkel und leicht glänzend: das Motiv spiegelt sich schwach, der Boden selbst bleibt im Dunkeln.
+            mat = teile['boden'].data.materials[0]
+            pb = mat.node_tree.nodes.get('Principled BSDF')
+            pb.inputs['Roughness'].default_value = 0.38
+        st = float(staerke)
+        mitte = mathutils.Vector((0.0, 0.0, 1.7))
+
+        def licht(name, energie, ort, groesse, farbe, ziel=mitte, form='RECTANGLE', laenge=None, buendel=None):
+            ld = bpy.data.lights.new(name, 'AREA')
+            ld.energy = energie * st
+            ld.shape = form
+            ld.size = groesse
+            if laenge is not None:
+                ld.size_y = laenge
+            if buendel is not None and hasattr(ld, 'spread'):
+                ld.spread = math.radians(buendel)
+            ld.color = hex_linear(farbe)[:3]
+            lo = bpy.data.objects.new(name, ld)
+            sc.collection.objects.link(lo)
+            lo.location = ort
+            richtung = mathutils.Vector(ziel) - mathutils.Vector(ort)
+            lo.rotation_euler = richtung.to_track_quat('-Z', 'Y').to_euler()
+            return lo
+
+        teile['softbox'] = licht('Softbox', 900, (0.6, -5.0, 6.2), 4.0, '#FFFFFF', buendel=55)
+        teile['kante_links'] = licht('Kante links', 2600, (-2.8, 0.9, 2.6), 0.3, akzent, laenge=5.0, buendel=35)
+        teile['kante_rechts'] = licht('Kante rechts', 1900, (2.8, 0.9, 2.4), 0.3, '#FFFFFF', laenge=5.0, buendel=35)
+        # Kantenlichter treffen nur das Motiv, nicht die Hohlkehle (sonst helle Flecken auf dem Boden).
+        if teile.get('boden') is not None:
+            try:
+                ohne = bpy.data.collections.new('Ohne Kantenlicht')
+                ohne.objects.link(teile['boden'])
+                for eintrag in ohne.collection_objects:
+                    eintrag.light_linking.link_state = 'EXCLUDE'
+                for k in ('kante_links', 'kante_rechts'):
+                    teile[k].light_linking.receiver_collection = ohne
+            except Exception:
+                pass
+        if schein:
+            teile['schein'] = licht('Schein', 2600, (0.0, 0.8, 1.6), 1.2, akzent, ziel=(0.0, 4.0, 2.4), form='DISK')
+        try:
+            sc.eevee.use_raytracing = True
+        except Exception:
+            pass
+        try:
+            sc.view_settings.look = 'AgX - Punchy'
+        except Exception:
+            pass
+        return teile
+
+    def kamerafahrt(self, ziel=None, art='orbit', von=None, bis=None, abstand=None, hoehe=None, winkel=(-28.0, 22.0), brennweite=None, unschaerfe=True):
+        """
+        Fertige Kamerafahrt mit weichem Anfahren und Auslaufen. ziel: Punkt oder Objekt, auf das die Kamera schaut
+        (Standard (0, 0, 1.6)). art: orbit (fährt im Bogen um das Ziel, winkel von/bis in Grad), heran (fährt näher,
+        leichter Bogen), auftauchen (kommt von unten hoch und dreht ein), schwenk (fährt seitlich vorbei).
+        von/bis: Bildnummern (Standard: ganze Szene). abstand 8, hoehe 0.6, brennweite 55, wenn nicht angegeben.
+        Mehrere Fahrten: mehrmals aufrufen, zeitlich nacheinander. Jede weitere beginnt dort, wo die vorige endete
+        (Pause dazwischen: die Kamera steht), und bewegt von dort weiter: orbit dreht um (bis - von) Grad, heran
+        fährt ein Drittel näher, schwenk fährt weiter zur Seite; abstand, hoehe, brennweite und ein neuer Punkt
+        als ziel gelten nur, wenn angegeben. auftauchen geht nur als erste Fahrt. Gibt die Kamera zurück.
+        """
+        sc = bpy.context.scene
+        a = int(von) if von is not None else sc.frame_start
+        b = int(bis) if bis is not None else sc.frame_end
+        if a > b:
+            raise ValueError('Kamerafahrt: von (%d) liegt nach bis (%d).' % (a, b))
+        art = str(art).lower()
+        if art not in ('orbit', 'heran', 'auftauchen', 'schwenk'):
+            raise ValueError('Unbekannte Kamerafahrt „%s“. Erlaubt: orbit, heran, auftauchen, schwenk.' % art)
+        ist_objekt = isinstance(ziel, bpy.types.Object)
+        if ist_objekt:
+            # Neu angelegte Objekte haben ihre Weltlage erst nach einem Update.
+            bpy.context.view_layer.update()
+            punkt = ziel.matrix_world.translation.copy()
+        elif ziel is not None:
+            punkt = mathutils.Vector(ziel)
+        else:
+            punkt = None
+        w0, w1 = (math.radians(float(winkel[0])), math.radians(float(winkel[1])))
+        rig = getattr(self, '_kamera_rig', None)
+        stand = getattr(self, '_kamera_stand', None)
+        if rig is None:
+            punkt = punkt if punkt is not None else mathutils.Vector((0.0, 0.0, 1.6))
+            dreh = bpy.data.objects.new('Kameradrehpunkt', None)
+            sc.collection.objects.link(dreh)
+            dreh.location = punkt
+            fokus = bpy.data.objects.new('Kamerafokus', None)
+            sc.collection.objects.link(fokus)
+            fokus.location = punkt
+            if ist_objekt:
+                fokus.parent = ziel
+                fokus.location = (0.0, 0.0, 0.0)
+            kd = bpy.data.cameras.new('Kamera')
+            kd.lens = float(brennweite if brennweite is not None else 55)
+            kd.sensor_width = 36
+            if unschaerfe:
+                kd.dof.use_dof = True
+                kd.dof.focus_object = fokus
+                kd.dof.aperture_fstop = 2.8
+            cam = bpy.data.objects.new('Kamera', kd)
+            sc.collection.objects.link(cam)
+            cam.parent = dreh
+            tt = cam.constraints.new('TRACK_TO')
+            tt.target = fokus
+            tt.track_axis = 'TRACK_NEGATIVE_Z'
+            tt.up_axis = 'UP_Y'
+            self._kamera_rig = (dreh, cam, fokus)
+            dist = float(abstand if abstand is not None else 8.0)
+            h = float(hoehe if hoehe is not None else 0.6)
+            if art == 'orbit':
+                start, ende = (w0, dist, h, 0.0), (w1, dist, h, 0.0)
+            elif art == 'heran':
+                start, ende = (w0 * 0.4, dist * 1.45, h * 1.4, 0.0), (w1 * 0.4, dist, h, 0.0)
+            elif art == 'auftauchen':
+                # Von unten, aber nicht unter den Boden (z = 0): die Kamera hängt am Drehpunkt in Zielhöhe.
+                start, ende = (w0, dist * 0.8, max(-1.2, 0.25 - punkt.z), 0.0), (w1 * 0.3, dist, h, 0.0)
+            else:
+                start, ende = (0.0, dist, h, -dist * 0.32), (0.0, dist, h, dist * 0.32)
+        else:
+            dreh, cam, fokus = rig
+            if a < stand['bis']:
+                raise ValueError('Kamerafahrten nacheinander angeben: diese beginnt bei Bild %d, die vorige endet erst bei Bild %d.' % (a, stand['bis']))
+            if art == 'auftauchen':
+                raise ValueError('auftauchen geht nur als erste Kamerafahrt; danach orbit, heran oder schwenk.')
+            if ist_objekt and fokus.parent is not ziel:
+                raise ValueError('Ein Objekt als ziel geht nur bei der ersten Kamerafahrt (oder dasselbe Objekt wie dort).')
+            if punkt is not None and not ist_objekt and fokus.parent is not None:
+                raise ValueError('Die erste Kamerafahrt folgt einem Objekt; weitere Fahrten behalten dieses Ziel (ziel weglassen).')
+            start = (stand['w'], stand['dist'], stand['h'], stand['x'])
+            w, dist, h, x = start
+            if art == 'orbit':
+                ende = (w + (w1 - w0), dist, h, x)
+            elif art == 'heran':
+                ende = (w + (w1 - w0) * 0.4, dist / 1.45, h / 1.4, x)
+            else:
+                ende = (w, dist, h, x + dist * 0.64)
+            ende = (ende[0], float(abstand) if abstand is not None else ende[1], float(hoehe) if hoehe is not None else ende[2], ende[3])
+            if art == 'heran' and dist > 0:
+                # Näher heran heißt auch: ein seitlicher Versatz (nach einem Schwenk) schrumpft mit.
+                ende = (ende[0], ende[1], ende[2], x * ende[1] / dist)
+            # Neuer Punkt als Ziel: Drehpunkt und Schärfe wandern in diesem Abschnitt mit.
+            if punkt is not None and not ist_objekt and (punkt - stand['punkt']).length > 1e-6:
+                for f, wo in ((a, stand['punkt']), (b, punkt)):
+                    for ob in (dreh, fokus):
+                        ob.location = wo
+                        ob.keyframe_insert('location', frame=f)
+            # Neue Brennweite: von der bisherigen zur neuen in diesem Abschnitt.
+            if brennweite is not None and abs(float(brennweite) - stand['lens']) > 1e-6:
+                for f, wert in ((a, stand['lens']), (b, float(brennweite))):
+                    cam.data.lens = wert
+                    cam.data.keyframe_insert('lens', frame=f)
+        sc.camera = cam
+
+        def setze(frame, werte):
+            w, dist, h, x = werte
+            dreh.rotation_euler = (0.0, 0.0, w)
+            dreh.keyframe_insert('rotation_euler', index=2, frame=frame)
+            cam.location = (x, -dist, h)
+            cam.keyframe_insert('location', frame=frame)
+
+        # Erste Fahrt: Start und Ende; weitere: Start mit dem bisherigen Stand (die Kamera steht bis dahin).
+        setze(a, start)
+        setze(b, ende)
+        alt = stand['punkt'] if stand else None
+        self._kamera_stand = {
+            'bis': b, 'w': ende[0], 'dist': ende[1], 'h': ende[2], 'x': ende[3], 'lens': float(cam.data.lens),
+            'punkt': (punkt if punkt is not None and not ist_objekt else (alt if alt is not None else punkt)).copy(),
+        }
+        self.kurve(dreh, 'BEZIER', 'EASE_IN_OUT')
+        self.kurve(cam, 'BEZIER', 'EASE_IN_OUT')
+        self.kurve(fokus, 'BEZIER', 'EASE_IN_OUT')
+        return cam
 
     def kulisse(self, *objekte):
         """Hintergrund, Wand oder Boden markieren: im Render sichtbar, in der 3D-Ansicht im Board und im .glb nicht."""
@@ -574,10 +1035,14 @@ def art_szene():
         gpu = cycles_gpu(sc)
         ergebnis['info']['gpu'] = gpu or 'keine (CPU)'
     ausgabe_setzen(sc)
+    # Bereinigte Screens sind erzeugte Bilder: einpacken, sonst fehlen sie beim Öffnen für Probe und Render.
+    for im in helfer._erzeugte_bilder:
+        if im.users:
+            im.pack()
     bpy.ops.file.pack_all()
     bpy.ops.wm.save_as_mainfile(filepath=auftrag['blend'], compress=True)
     ergebnis['info'].update(szene_info(sc))
-    ergebnis['warnungen'] = warnungen_fuer(sc)
+    ergebnis['warnungen'] = warnungen_fuer(sc) + list(helfer._hinweise)
     bild = auftrag.get('vorschau')
     if not isinstance(bild, int) or bild < sc.frame_start or bild > sc.frame_end:
         bild = (sc.frame_start + sc.frame_end) // 2
