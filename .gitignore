@@ -3,3 +3,7 @@ dist
 node_modules
 out
 resources/cloud/
+
+# Python-Cache (Blender-Tests)
+__pycache__/
+*.pyc
