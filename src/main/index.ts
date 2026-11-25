@@ -21,7 +21,7 @@ import { ArtifactLinks, frameKeys, isArtifactFrameUrl, parseSnapshot, scopeOf, S
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage, fetchVideo } from './imports'
-import { agentEnv, autoApproves, isDeploy, persistableReason, projectAllows, TaskGrants } from './policy'
+import { agentEnv, autoApproves, commandRules, isDeploy, isLightRule, projectAllows, ruleEntry, TaskGrants } from './policy'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
@@ -184,7 +184,7 @@ const teamBusy = (team: TeamId): boolean => lanesOf(team).some((l) => busy.has(l
 /** Spur, in der gerade die Aufgabe dieses Chats läuft. Ein Chat arbeitet immer nur eine Aufgabe zur Zeit ab. */
 const laneOfChat = (team: TeamId, chatId: string): Lane | undefined => lanesOf(team).find((l) => busy.has(l) && pipeline.task(l)?.chatId === chatId)
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
-const permissions = new Map<string, { team: Lane; permId: string; key: string; taskId?: string; command?: string; projectId?: string }>()
+const permissions = new Map<string, { team: Lane; permId: string; key: string; taskId?: string; command?: string; projectId?: string; rules?: string[] }>()
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
@@ -380,22 +380,28 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     if (!isTeamKey(key)) return void workers.get(key)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow: false } satisfies WorkerRequest)
     const taskId = pipeline.task(lane)?.id
     const reply = (allow: boolean): void => void workers.get(key)?.postMessage({ type: 'permission-reply', permId: ev.permId, allow } satisfies WorkerRequest)
-    // Für diese Aufgabe schon erlaubt: gilt nur für genau denselben Befehl bzw. Chrome-Server.
+    // Für diese Aufgabe schon erlaubt: derselbe Befehl bzw. Chrome-Server, oder alle Regeln des Befehls („npx vitest“).
     if (ev.kind !== 'mcp' && grants.has(team, taskId, ev.key)) return reply(true)
     const name = teamDef(team).name
     const bash = ev.kind === 'bash'
     const chrome = ev.kind === 'chrome'
-    // „Für dieses Projekt immer erlauben“: nur exakter Befehlstext, nur Test, Analyse, Installation.
-    const command = bash && ev.key.startsWith('bash:') ? ev.key.slice(5) : ''
+    const command = bash && ev.key.startsWith('bash:') && !ev.key.endsWith(' &') ? ev.key.slice(5) : ''
     const proj = bash ? projectOf(pipeline.task(lane)) : null
     const roots = proj ? taskRoots(pipeline.task(lane), proj) : null
+    // „Immer erlauben“: Regeln aus Programm und Unterbefehl (policy.ts commandRules), je Projekt gespeichert.
+    const rules = command && roots ? commandRules(command, roots) : null
+    if (rules && !rules.reason && rules.rules.every((r) => grants.has(team, taskId, `regel:${r}`))) return reply(true)
     if (command && proj && roots && projectAllows(command, proj.allowedCommands, roots)) return reply(true)
-    // Automatik-Modus: Test-, Analyse- und Installationsbefehle gibt BaxOS selbst frei und schreibt es in den Chat.
+    // Automatik-Modus: leichte Werkzeuge (Test, Typprüfung, Analyse, Bauen) gibt BaxOS selbst frei und schreibt es in den Chat.
     if (command && roots && loadSettings(SETTINGS_FILE).autoApprove === true && autoApproves(command, roots)) {
       say(team, 'note', 'Master', `Automatisch freigegeben: ${command}`, pipeline.task(lane)?.chatId)
       return reply(true)
     }
-    const persist = !!(command && proj && roots && !persistableReason(command, roots))
+    const ruleList = rules && !rules.reason && !isDeploy(command) ? rules.rules : []
+    // Immer erlauben nur noch als Regel („npx vitest run …“). Ältere Einträge mit exaktem Text gelten weiter (projectAllows).
+    const persist = !!(command && proj && roots && ruleList.length)
+    // Hauptknopf „Immer erlauben“ nur für leichte Werkzeuge (Test, Typprüfung, Bauen), sonst „Einmal erlauben“.
+    const light = persist && ruleList.length > 0 && ruleList.every(isLightRule)
     const item = attention.add({
       team,
       taskId,
@@ -403,7 +409,7 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       kind: 'freigabe',
       title: bash && isDeploy(ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input) ? 'Freigabe für einen Deploy (live)' : bash ? 'Freigabe für einen Befehl' : chrome ? 'Freigabe im Browser' : 'Freigabe für eine Aktion',
       detail: bash
-        ? `Das ${name}-Team möchte im Projekt ausführen:\n${ev.input}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}`
+        ? `Das ${name}-Team möchte im Projekt ausführen:\n${ev.input}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}${persist && ruleList.length ? `\n\n„Immer erlauben“ gilt in diesem Projekt künftig für: ${ruleList.map(ruleEntry).join(', ')}` : ''}`
         : `Das ${name}-Team möchte ${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`,
       actions:
         bash && isDeploy(ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input)
@@ -413,9 +419,9 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
             ]
           : bash || chrome
           ? [
-              { id: 'allow', label: 'Einmal erlauben', primary: true },
+              { id: 'allow', label: 'Einmal erlauben', primary: !light },
+              ...(persist ? [{ id: 'allow-project', label: 'Immer erlauben', primary: light }] : []),
               { id: 'allow-task', label: bash ? 'Für diese Aufgabe erlauben' : 'Browser für diese Aufgabe erlauben' },
-              ...(persist ? [{ id: 'allow-project', label: 'Für dieses Projekt immer erlauben' }] : []),
               { id: 'deny', label: 'Ablehnen' }
             ]
           : [
@@ -423,7 +429,7 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
               { id: 'deny', label: 'Ablehnen' }
             ]
     })
-    permissions.set(item.id, { team: lane, permId: ev.permId, key: ev.kind === 'mcp' ? '' : ev.key, taskId, command: persist ? command : undefined, projectId: persist ? proj?.id : undefined })
+    permissions.set(item.id, { team: lane, permId: ev.permId, key: ev.kind === 'mcp' ? '' : ev.key, taskId, command: persist ? command : undefined, projectId: persist ? proj?.id : undefined, rules: ruleList.length ? ruleList : undefined })
     pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
   } else if (ev.type === 'done' || ev.type === 'error') {
     runs.delete(key)
@@ -443,6 +449,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser|video_ansehen/i.test(t)) || readsWatchingNote(ev.reads ?? [], VAULT_DIR)
       // Für „Benutzt“ in der Leiste: Werkzeugnamen als verständliche Verbindungen, gelesene Skills.
       const known = Object.entries(loadSettings(SETTINGS_FILE).connectors).map(([id, c]) => ({ id, label: c.label }))
+      // Höchstzahl an Schritten: nur der Ausführer einer Aufgabe macht in derselben Sitzung weiter, alle anderen Läufe enden wie bisher mit Fehler.
+      if (ev.stopped === 'turns' && !(isTeamKey(key) && run.role === 'executor')) return run.reject(new Error('Lauf abgebrochen (error_max_turns). Der Lauf brauchte mehr Schritte als erlaubt.'))
       run.resolve({ text: ev.text, sessionId: ev.sessionId, tokens, costUsd, webContent, stopped: ev.stopped, connections: connectionNames(ev.tools ?? [], known), skills: ev.skills ?? [] })
     } else run.reject(new Error(ev.message))
   }
@@ -2014,16 +2022,20 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const p = permissions.get(item.id)
       permissions.delete(item.id)
       if (p) {
-        // Die Aufgaben-Freigabe gilt nur, solange dieselbe Aufgabe läuft.
-        if (action === 'allow-task' && p.key && p.taskId && pipeline.task(p.team)?.id === p.taskId) grants.grant(laneTeam(p.team), p.taskId, p.key)
-        // Für dieses Projekt immer erlauben: exakter Befehlstext, in den Projekteinstellungen widerrufbar.
+        // Die Aufgaben-Freigabe gilt nur, solange dieselbe Aufgabe läuft: der Befehl und seine Regeln (gleiches Werkzeug, andere Argumente).
+        if (action === 'allow-task' && p.key && p.taskId && pipeline.task(p.team)?.id === p.taskId) {
+          grants.grant(laneTeam(p.team), p.taskId, p.key)
+          for (const r of p.rules ?? []) grants.grant(laneTeam(p.team), p.taskId, `regel:${r}`)
+        }
+        // Immer erlauben: Regeln („npx vitest …“), bei älteren Befehlen ohne Regel der exakte Text. In den Projekteinstellungen widerrufbar.
         if (action === 'allow-project' && p.command && p.projectId) {
           const st = loadSettings(SETTINGS_FILE)
           const proj = st.projects.find((x) => x.id === p.projectId)
           if (proj) {
-            proj.allowedCommands = [...new Set([...(proj.allowedCommands ?? []), p.command])].slice(-50)
+            const entries = p.rules?.length ? p.rules.map(ruleEntry) : [p.command]
+            proj.allowedCommands = [...new Set([...(proj.allowedCommands ?? []), ...entries])].slice(-80)
             saveSettings(SETTINGS_FILE, st)
-            say(laneTeam(p.team), 'note', 'Master', `Für das Projekt ${proj.name} immer erlaubt: ${p.command}`, pipeline.task(p.team)?.chatId)
+            say(laneTeam(p.team), 'note', 'Master', `Im Projekt ${proj.name} ab jetzt ohne Rückfrage: ${entries.join(', ')}`, pipeline.task(p.team)?.chatId)
           }
         }
         const allow = action === 'allow' || ((action === 'allow-task' || action === 'allow-project') && !!p.key)

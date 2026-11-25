@@ -233,6 +233,11 @@ async function run(req: RunRequest): Promise<void> {
           port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'budget', skills: [...skillReads], reads: [...reads] })
           return
         }
+        if (msg.subtype === 'error_max_turns') {
+          // Kein Fehler: die Pipeline setzt dieselbe Sitzung fort (Thomas will keine Abbrüche wegen vieler Schritte).
+          port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'turns', skills: [...skillReads], reads: [...reads] })
+          return
+        }
         if (msg.subtype !== 'success') {
           port.postMessage({ type: 'error', runId, message: `Lauf abgebrochen (${msg.subtype}). ${msg.errors.join(' ')}`.trim() })
           return

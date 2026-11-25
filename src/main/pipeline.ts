@@ -33,8 +33,8 @@ export interface StepResult {
   costUsd?: number
   /** true = der Lauf hat Webinhalte gelesen (WebFetch, WebSearch, Browser). */
   webContent?: boolean
-  /** budget = das SDK hat den Lauf an der Kostengrenze angehalten. */
-  stopped?: 'budget'
+  /** budget = das SDK hat den Lauf an der Kostengrenze angehalten. turns = an der Höchstzahl der Züge (wird fortgesetzt). */
+  stopped?: 'budget' | 'turns'
   /** Benutzte Verbindungen mit verständlichem Namen (Web, Browser, Kalender, Board …). */
   connections?: string[]
   /** Gelesene Skills als „team/slug“. */
@@ -136,6 +136,9 @@ export const EXEC_FLOOR = 0.5
 export const PAUSE_SHARE = 0.8
 /** Erster Versuch plus höchstens zwei Nachbesserungen. */
 export const MAX_ATTEMPTS = 3
+/** So oft setzt die Ausführung automatisch fort, wenn ein Lauf die Höchstzahl an Schritten erreicht. */
+export const MAX_TURN_CONTINUES = 4
+export const CONTINUE_PROMPT = 'Du hast die Höchstzahl an Arbeitsschritten für einen Lauf erreicht. Mach genau dort weiter, wo du aufgehört hast, ohne Erledigtes zu wiederholen. Liefere am Ende das vollständige Ergebnis des Auftrags.'
 
 /** Holt das erste JSON-Objekt aus einer Modellantwort, auch wenn Text oder ein Codeblock darum steht. */
 export function extractJson<T>(text: string): T | null {
@@ -500,7 +503,7 @@ export class Pipeline {
       ...(plan.art === 'frage' ? { maxTurns: 15 } : {})
       // Keine Kostengrenze mehr: Thomas will keine Budget-Unterbrechungen. Kosten werden weiter gezählt und angezeigt.
     }
-    if (!remote) return this.step(task, req)
+    if (!remote) return this.stepContinued(task, req)
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
     const role = this.begin(task, req)
     let job: { jobId: string; jobs?: number }
@@ -515,6 +518,24 @@ export class Pipeline {
     this.update(task, { status: 'cloud', remote: { ...task.remote, state: 'laeuft', jobId: job.jobId, jobs, since: new Date().toISOString(), lines: undefined, error: undefined, cleaned: undefined } })
     this.note(task, 'note', 'Master', jobs === 1 ? 'Läuft jetzt in der Cloud auf deinem Server. BaxOS darf geschlossen werden, das Ergebnis wird beim nächsten Abgleich abgeholt.' : 'Die Nachbesserung läuft in der Cloud.')
     return null
+  }
+
+  /**
+   * Ausführung mit automatischer Fortsetzung: erreicht ein Lauf die Höchstzahl an Schritten, geht dieselbe
+   * Sitzung mit „mach weiter“ weiter, höchstens MAX_TURN_CONTINUES Mal. Danach endet die Aufgabe mit Fehler
+   * (erneut versuchbar), statt ein halbes Ergebnis als fertig zu prüfen.
+   */
+  private async stepContinued(task: Task, req: StepRequest): Promise<StepResult> {
+    let r = await this.step(task, req)
+    // Fragen sind kurz gedacht: höchstens eine Fortsetzung.
+    const max = task.plan?.art === 'frage' ? 1 : MAX_TURN_CONTINUES
+    for (let n = 1; r.stopped === 'turns'; n++) {
+      if (n > max) throw new Error(`Die Aufgabe brauchte auch nach ${max} Fortsetzung${max === 1 ? '' : 'en'} noch mehr Schritte. Teile sie in kleinere Aufträge auf oder versuch es erneut.`)
+      if (r.sessionId) this.update(task, { sessionId: r.sessionId })
+      this.note(task, 'note', 'Master', `Viele Arbeitsschritte: die Ausführung macht automatisch weiter (${n} von ${max}).`)
+      r = await this.step(task, { ...req, resume: r.sessionId ?? req.resume, prompt: CONTINUE_PROMPT })
+    }
+    return r
   }
 
   /**

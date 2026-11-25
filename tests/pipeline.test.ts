@@ -376,3 +376,45 @@ describe('Sende-Optionen aus dem Eingabefeld', () => {
     expect(orchestratorSystem({ id: 'coding', name: 'Coding', colorVar: '', focus: '' })).toContain('mit /name')
   })
 })
+
+describe('Viele Arbeitsschritte', () => {
+  /** Ausführer meldet zweimal „Höchstzahl erreicht“, dann ein Ergebnis. */
+  function turns(stopsBeforeDone: number) {
+    const answers: Record<string, string[]> = { orchestrator: [PLAN], analyzer: [PASS], consolidator: [NOTE] }
+    let execRuns = 0
+    const calls: { role: string; resume?: string; prompt: string }[] = []
+    const s = setup({}, 1000, {
+      run: async (_t, req) => {
+        calls.push({ role: req.role, resume: req.resume, prompt: req.prompt })
+        if (req.role === 'executor') {
+          execRuns++
+          if (execRuns <= stopsBeforeDone) return { text: `Teil ${execRuns}`, sessionId: 'sess-a', tokens: 10, costUsd: 0.001, stopped: 'turns' as const }
+          return { text: 'Fertig.', sessionId: 'sess-a', tokens: 10, costUsd: 0.001 }
+        }
+        const next = answers[req.role]?.shift()
+        if (next === undefined) throw new Error(`Keine Antwort für ${req.role}`)
+        return { text: next, sessionId: 'x', tokens: 10, costUsd: 0.001 }
+      }
+    })
+    return { ...s, runs: calls }
+  }
+  it('macht nach der Höchstzahl automatisch in derselben Sitzung weiter', async () => {
+    const s = turns(2)
+    await s.p.start(team, 'Großer Umbau')
+    const ex = s.runs.filter((c) => c.role === 'executor')
+    expect(ex).toHaveLength(3)
+    expect(ex[0].resume).toBeUndefined()
+    expect(ex[1].resume).toBe('sess-a')
+    expect(ex[2].resume).toBe('sess-a')
+    expect(ex[1].prompt).toContain('Mach genau dort weiter')
+    expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', result: 'Fertig.', attempts: 1 })
+    expect(s.said.filter((x) => x.includes('macht automatisch weiter'))).toHaveLength(2)
+  })
+  it('endet nach zu vielen Fortsetzungen mit einem verständlichen Fehler', async () => {
+    const s = turns(99)
+    await s.p.start(team, 'Endlos')
+    expect(s.runs.filter((c) => c.role === 'executor')).toHaveLength(5)
+    expect(s.p.task(team)).toMatchObject({ status: 'fehler' })
+    expect(s.said.some((x) => x.includes('Fortsetzungen noch mehr Schritte'))).toBe(true)
+  })
+})

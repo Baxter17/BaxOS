@@ -198,46 +198,73 @@ export function pathVerdict(tool: string, input: Record<string, unknown>, roots:
 
 // ── Shell-Befehle ───────────────────────────────────────────────────────────
 
+interface Redirect {
+  /** Teil des Befehls (Index in segments), zu dem die Umleitung gehört. */
+  seg: number
+  /** > schreibt (auch >>, >|, <>, &>, >&datei), < liest. */
+  dir: '>' | '<'
+  /** Ziel. Kanäle (2>&1, >&-) stehen als „&1“ bzw. „&-“ da. */
+  target: string
+}
+
 interface Lexed {
   segments: string[][]
-  /** Gründe, die sofort eine Nachfrage auslösen (Ersetzung, Umleitung, Hintergrund). */
+  /** Verknüpfung vor jedem Teil („“ beim ersten, sonst ;, &&, ||, |). Gleich lang wie segments. */
+  joins: string[]
+  /** Gründe, die sofort eine Nachfrage auslösen (Ersetzung, Hintergrund, Here-Dokument, Klammer-Erweiterung). */
   asks: string[]
-  /** Umleitungsziele, die nach außerhalb führen könnten. */
-  redirects: string[]
+  /** Umleitungen je Teil. */
+  redirects: Redirect[]
 }
 
 /**
- * Zerlegt einen Befehl grob wie eine POSIX-Shell: Anführungszeichen, Escapes, Verknüpfungen.
- * Alles, was Code nachlädt oder Ausgaben umleitet, wird als Grund zur Nachfrage gesammelt.
+ * Zerlegt einen Befehl grob wie eine POSIX-Shell: Anführungszeichen, Escapes, Verknüpfungen, Umleitungen je
+ * Teil. Alles, was Code nachlädt, sich nicht sicher auflösen lässt oder die Shell anders sieht als BaxOS
+ * (Ersetzung, Klammer-Erweiterung, Here-Dokumente), wird als Grund zur Nachfrage gesammelt.
  */
 function lex(cmd: string): Lexed {
   const segments: string[][] = [[]]
+  const joins: string[] = ['']
   const asks: string[] = []
-  const redirects: string[] = []
+  const raw: Redirect[] = []
   let word = ''
   let hasWord = false
   let quote: '' | "'" | '"' = ''
-  let pendingRedirect = false
+  let pendingRedirect: '' | '>' | '<' = ''
+  let pendingAmp = false
+  /** Unzitierte { im aktuellen Wort: kommt danach eine unzitierte }, erweitert bash das Wort womöglich ({a,b}, {'a',b}, {1..3}). */
+  let braceOpen = false
   const push = (): void => {
+    braceOpen = false
     if (hasWord) {
       if (pendingRedirect) {
-        redirects.push(word)
-        pendingRedirect = false
+        const seg = segments.length - 1
+        if (pendingAmp && /^(\d+|-)$/.test(word)) raw.push({ seg, dir: pendingRedirect, target: `&${word}` })
+        else if (pendingAmp && pendingRedirect === '<') asks.push('Umleitung <& auf ein Wort.')
+        else raw.push({ seg, dir: pendingRedirect, target: word })
+        pendingRedirect = ''
+        pendingAmp = false
       } else segments[segments.length - 1].push(word)
     }
     word = ''
     hasWord = false
   }
-  const cut = (): void => {
+  const cut = (join: string): void => {
     push()
+    if (pendingRedirect) {
+      asks.push('Umleitung ohne Ziel.')
+      pendingRedirect = ''
+      pendingAmp = false
+    }
     segments.push([])
+    joins.push(join)
   }
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i]
     const n = cmd[i + 1]
     if (c === '\n' || c === '\r') {
       asks.push('Der Befehl enthält einen Zeilenumbruch.')
-      if (!quote) cut()
+      if (!quote) cut(';')
       else word += c
       continue
     }
@@ -275,37 +302,56 @@ function lex(cmd: string): Lexed {
       continue
     }
     if (c === '&' && n === '&') {
-      cut()
+      cut('&&')
       i++
       continue
     }
     if (c === '|' && n === '|') {
-      cut()
+      cut('||')
       i++
       continue
     }
     if (c === ';' || c === '|') {
-      cut()
+      cut(c)
       if (c === '|' && n === '&') i++
+      continue
+    }
+    // &> und &>> leiten Ausgabe und Fehler zugleich in eine Datei.
+    if (c === '&' && n === '>') {
+      push()
+      i++
+      while (cmd[i + 1] === '>' || cmd[i + 1] === '|') i++
+      pendingRedirect = '>'
       continue
     }
     if (c === '&') {
       asks.push('Hintergrundprozess mit &.')
-      cut()
+      cut(';')
       continue
     }
     if (c === '<' || c === '>') {
-      asks.push(n === '(' ? 'Prozessersetzung.' : 'Umleitung von Ein- oder Ausgabe.')
+      if (n === '(') asks.push('Prozessersetzung.')
+      else if (c === '<' && n === '<') asks.push('Here-Dokument.')
       // Ziffer davor (2>) gehört zur Umleitung, nicht zum Wort.
-      if (/^\d$/.test(word)) {
+      if (/^\d+$/.test(word) && hasWord) {
         word = ''
         hasWord = false
       }
       push()
-      while (cmd[i + 1] === '>' || cmd[i + 1] === '&' || cmd[i + 1] === '|') i++
-      if (c === '>') pendingRedirect = true
+      // <> öffnet die Datei auch zum Schreiben (und legt sie an).
+      let kind: '>' | '<' = c === '<' && n === '>' ? '>' : c
+      let amp = false
+      while (cmd[i + 1] === '>' || cmd[i + 1] === '&' || cmd[i + 1] === '|' || (c === '<' && cmd[i + 1] === '<')) {
+        if (cmd[i + 1] === '&') amp = true
+        if (cmd[i + 1] === '>') kind = '>'
+        i++
+      }
+      pendingRedirect = kind
+      pendingAmp = amp
       continue
     }
+    if (c === '{') braceOpen = true
+    else if (c === '}' && braceOpen) asks.push('Klammer-Erweiterung wie {a,b} wird nachgefragt.')
     if (c === '(' || c === ')' || c === '{' || c === '}') {
       // Subshells und Gruppen ohne Anführungszeichen: nicht weiter auswerten.
       if (c === '(' || c === ')') asks.push('Subshell oder Klammergruppe.')
@@ -318,25 +364,138 @@ function lex(cmd: string): Lexed {
   }
   if (quote) asks.push('Anführungszeichen sind nicht geschlossen.')
   push()
-  return { segments: segments.filter((s) => s.length), asks, redirects }
+  if (pendingRedirect) asks.push('Umleitung ohne Ziel.')
+  // Leere Teile fallen weg; Umleitungen eines leeren Teils (z. B. „> datei“ allein) hängen am vorigen.
+  const keep: number[] = []
+  const map = new Map<number, number>()
+  segments.forEach((x, i) => {
+    if (x.length) keep.push(i)
+    map.set(i, Math.max(0, keep.length - 1))
+  })
+  return {
+    segments: keep.map((i) => segments[i]),
+    joins: keep.map((i, k) => (k === 0 ? '' : joins[i])),
+    asks,
+    redirects: raw.map((r) => ({ ...r, seg: map.get(r.seg) ?? 0 }))
+  }
 }
+
+/** Ausgabe-Umleitung ohne Wirkung auf Dateien: /dev/null, ein Kanal (&1, &-), unter Windows NUL. */
+const harmlessRedirect = (t: string): boolean => t === '/dev/null' || /^&(\d+|-)$/.test(t) || (process.platform === 'win32' && /^nul$/i.test(t))
 
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
 const GLOB_CHARS = /[*?[\]{}]/
 const BRANCH_NAME = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/@^~-]+$/
 
-const READERS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'sort', 'uniq', 'diff', 'ls', 'find', 'dirname', 'basename', 'pwd', 'echo', 'which', 'mkdir', 'touch'])
-const CONTENT_READERS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'sort', 'uniq', 'diff'])
-const NO_PATH_ARGS = new Set(['echo', 'which', 'pwd', 'dirname', 'basename'])
+const READERS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'sort', 'uniq', 'diff', 'ls', 'find', 'dirname', 'basename', 'pwd', 'echo', 'which', 'mkdir', 'touch', 'tree', 'stat', 'du', 'file', 'realpath', 'readlink', 'cut', 'tr', 'nl', 'tac', 'rev', 'comm', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'column', 'printf', 'true', 'false', 'sed'])
+const CONTENT_READERS = new Set(['cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep', 'rg', 'sort', 'uniq', 'diff', 'cut', 'nl', 'tac', 'rev', 'comm', 'cmp', 'md5sum', 'sha1sum', 'sha256sum', 'column', 'file', 'stat', 'du', 'tree', 'sed'])
+const NO_PATH_ARGS = new Set(['echo', 'which', 'pwd', 'dirname', 'basename', 'tr', 'printf', 'true', 'false'])
+/** Höchstens so viele Treffer prüft BaxOS bei einem Platzhalter wie src/*.ts selbst, mehr wird nachgefragt. */
+export const GLOB_MAX = 2000
 const WRITERS = new Set(['mkdir', 'touch'])
 const NEVER = new Set(['sudo', 'su', 'doas', 'pkexec'])
 const RUNS_CODE = new Set(['eval', 'exec', 'source', '.', 'xargs', 'env', 'command', 'builtin', 'nohup', 'time', 'nice', 'timeout', 'watch', 'sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'csh', 'pwsh', 'powershell'])
 const FIND_BAD = /^-(exec|execdir|delete|ok|okdir|fprint|fprint0|fprintf|fls)$/
 const GIT_READ = new Set(['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame', 'grep', 'add', 'commit'])
 
+/**
+ * Ein Teil eines Platzhalter-Musters als regulärer Ausdruck. Nur *, ? und einfache Klassen wie [abc] oder [a-z];
+ * alles andere (POSIX-Klassen, Klammern, **) lehnt checkGlob vorher ab. null = ungültiges Muster.
+ */
+function globPart(part: string): RegExp | null {
+  let re = ''
+  for (let i = 0; i < part.length; i++) {
+    const c = part[i]
+    if (c === '*') re += '[^/\\\\]*'
+    else if (c === '?') re += '[^/\\\\]'
+    else if (c === '[') {
+      const end = part.indexOf(']', i + 2)
+      if (end < 0) re += '\\['
+      else {
+        const inner = part.slice(i + 1, end).replace(/^!/, '^').replace(/\\/g, '\\\\')
+        re += `[${inner}]`
+        i = end
+      }
+    } else re += c.replace(/[.+^$()|{}\\]/g, '\\$&')
+  }
+  try {
+    // Windows und macOS unterscheiden Groß/Klein im Dateisystem meist nicht: dort jeden möglichen Treffer prüfen.
+    return new RegExp(`^${re}$`, process.platform === 'win32' || process.platform === 'darwin' ? 'i' : '')
+  } catch {
+    return null
+  }
+}
+
+/** Netzwerkpfad (\\rechner\freigabe oder //rechner): schon das Prüfen würde eine Verbindung aufbauen. */
+const isNetworkPath = (p: string): boolean => /^[\\/]{2}/.test(p) || /^[a-z]+:\/\//i.test(p)
+
+/**
+ * Löst ein Platzhalter-Muster (src/*.ts, lib/*\/x.dart) gegen die Platte auf, so wie bash es täte, damit BaxOS
+ * jede Datei selbst prüfen kann. null = nicht sicher auflösbar (zu viele Einträge, ungültiges Muster).
+ */
+export function expandGlob(pattern: string, cwd: string, home = homedir()): string[] | null {
+  if (isNetworkPath(pattern)) return null
+  let raw = pattern
+  if (raw === '~' || raw.startsWith('~/') || raw.startsWith('~\\')) raw = join(home, raw.slice(2))
+  const abs = isAbsolute(raw)
+  const parts = raw.split(/[\\/]+/).filter((x, i) => x !== '' || i === 0)
+  let current = [abs ? (parts[0] === '' ? sep : parts[0] + sep) : cwd]
+  const rest = abs ? parts.slice(1) : parts
+  let seen = 0
+  for (const part of rest) {
+    if (part === '' || part === '.') continue
+    if (!GLOB_CHARS.test(part)) {
+      current = current.map((d) => join(d, part))
+      continue
+    }
+    const re = globPart(part)
+    if (!re) return null
+    const dots = part.startsWith('.')
+    const next: string[] = []
+    for (const d of current) {
+      let names: string[] = []
+      try {
+        names = readdirSync(d)
+      } catch {
+        continue
+      }
+      for (const name of names) {
+        if (++seen > GLOB_MAX) return null
+        if (!dots && name.startsWith('.')) continue
+        if (re.test(name)) next.push(join(d, name))
+      }
+    }
+    current = next
+    if (!current.length) return []
+  }
+  return current.filter((p) => existsSync(p))
+}
+
+/**
+ * Pfadargument mit Platzhaltern: jeden Treffer prüfen. Ohne Treffer gibt bash das Muster wörtlich weiter.
+ * Nachgefragt wird, was BaxOS nicht genau wie die Shell auflösen kann: POSIX-Klassen ([[:alpha:]]), ** (in zsh
+ * rekursiv), Muster mit „..“ und Punkt-Muster wie .? (ältere bash trifft damit auch ..).
+ */
+function checkGlob(arg: string, roots: Roots, write: boolean): Decision {
+  if (!GLOB_CHARS.test(arg)) return checkPath(arg, roots, write)
+  if (isNetworkPath(arg)) return deny('Netzwerkpfade sind gesperrt.')
+  if (/^~[^/\\]/.test(arg)) return ask(`${arg} verweist auf den Ordner eines Nutzers.`)
+  if (/[{}]/.test(arg) || /\[[:=.]/.test(arg) || arg.includes('**')) return ask('Platzhalter, die BaxOS nicht sicher auflösen kann.')
+  const parts = arg.split(/[\\/]/)
+  if (parts.includes('..')) return ask('Platzhalter mit „..“ werden nachgefragt.')
+  if (parts.some((x) => x.startsWith('.') && GLOB_CHARS.test(x))) return ask('Platzhalter für Punktdateien werden nachgefragt.')
+  const hits = expandGlob(arg, roots.cwd, roots.home)
+  if (hits === null) return ask('Der Platzhalter trifft zu viele Dateien oder ist ungültig.')
+  if (!hits.length) return checkPath(globBase(arg), roots, write)
+  return strictest(...hits.map((h) => checkPath(h, roots, write)))
+}
+
 /** Prüft ein einzelnes Pfadargument. */
 function checkPath(arg: string, roots: Roots, write: boolean): Decision {
   const home = roots.home ?? homedir()
+  if (isNetworkPath(arg)) return deny('Netzwerkpfade sind gesperrt.')
+  // ~name (~root, ~thomas, ~+, ~-) löst die Shell anders auf als BaxOS.
+  if (/^~[^/\\]/.test(arg)) return ask(`${arg} verweist auf den Ordner eines Nutzers.`)
   if (/^(\/|~|\$HOME)$/.test(arg) && write) return deny('Ziel ist das Wurzel- oder Heimatverzeichnis.')
   const p = canonical(arg, roots.cwd, home)
   if (isSensitive(p) || isSensitive(arg)) return deny(`${basename(p) || arg} ist eine geschützte Datei.`)
@@ -378,12 +537,17 @@ function readerVerdict(cmd: string, args: string[], roots: Roots): Decision {
       if (a.startsWith('-') || a === '(' || a === '!' || a === ')') break
       starts.push(a)
     }
-    for (const s of starts.length ? starts : ['.']) results.push(checkPath(s, roots, false))
+    for (const s of starts.length ? starts : ['.']) results.push(checkGlob(s, roots, false))
     for (const a of args) if (isSensitive(a)) results.push(deny(`${a} ist eine geschützte Datei.`))
     return strictest(...results)
   }
   if (cmd === 'sort' && args.some((a) => /^(-o|--output|--compress-program)/.test(a))) return ask('sort schreibt eine Datei oder startet ein Programm.')
-  if (cmd === 'rg' && args.some((a) => /^--pre(-glob)?\b/.test(a))) return ask('rg --pre startet ein Programm.')
+  // Dateilisten aus einer Datei (sort, wc, du): die Namen darin prüft BaxOS nicht.
+  if (args.some((a) => /^--files0-from/.test(a))) return ask(`${cmd} liest eine Liste weiterer Dateien.`)
+  if (cmd === 'tree' && args.some((a) => /^(--output|--fromfile)/.test(a) || /^-[a-zA-Z]*[oRH]/.test(a))) return ask('tree schreibt Dateien oder liest eine Liste.')
+  if (cmd === 'file' && args.some((a) => /^(-C|--compile|-m|--magic-file|-f|--files-from)/.test(a) || /^-[a-zA-Z]*[Cmf]/.test(a))) return ask('file mit -C, -m oder -f schreibt oder liest weitere Dateien.')
+  if (cmd === 'diff' && args.some((a) => /^(-[a-zA-Z]*r|--recursive|--from-file|--to-file)/.test(a))) return ask('diff über ganze Ordner wird nachgefragt.')
+  if (cmd === 'rg' && args.some((a) => /^--(pre(-glob)?|hostname-bin|hyperlink-format)\b/.test(a))) return ask('rg mit --pre oder --hostname-bin startet ein Programm.')
   const { positional, values } = pathArgs(args)
   let paths = positional
   const isGrep = cmd === 'grep' || cmd === 'egrep' || cmd === 'fgrep' || cmd === 'rg'
@@ -413,6 +577,8 @@ function readerVerdict(cmd: string, args: string[], roots: Roots): Decision {
       else if (!a.startsWith('-') || a === '-') pos.push(a)
     }
     paths = [...(explicit ? pos : pos.slice(1)), ...files]
+    // -R und rg -L folgen Verknüpfungen, auch solchen nach außen: nachfragen.
+    if (args.some((a) => /^(-[a-zA-Z]*R[a-zA-Z]*|--dereference-recursive|--follow)$/.test(a) || (cmd === 'rg' && /^-[a-zA-Z]*L/.test(a)))) return ask(`${cmd} folgt Verknüpfungen, auch nach außerhalb.`)
     const recursive = cmd === 'rg' || args.some((a) => /^(-[a-zA-Z]*[rR][a-zA-Z]*|--recursive|--dereference-recursive)$/.test(a))
     if (recursive) {
       for (const d of paths.length ? paths : ['.']) {
@@ -422,9 +588,17 @@ function readerVerdict(cmd: string, args: string[], roots: Roots): Decision {
     }
   }
   if (cmd === 'uniq' && positional.length > 1) return ask('uniq mit zweitem Dateinamen schreibt eine Datei.')
-  if (CONTENT_READERS.has(cmd) && paths.some((p) => GLOB_CHARS.test(p))) results.push(ask('Platzhalter in Dateinamen werden erst von der Shell aufgelöst.'))
+  if (cmd === 'sed') {
+    // Nur Lesen: sed -n '10,40p' datei. Alles andere (-i, w, e, s///) wird nachgefragt.
+    const opts = args.filter((a) => a.startsWith('-'))
+    if (!opts.length || opts.some((o) => !/^(-n|-E|-r|-s|--quiet|--silent|-nE|-En|-nr|-rn)$/.test(o)) || !opts.some((o) => /n|quiet|silent/.test(o))) return ask('sed wird nur mit -n und einem Druckbereich ohne Nachfrage ausgeführt.')
+    const [script, ...files] = positional
+    if (!script || !/^((\d+|\$)(,(\d+|\$|\+\d+))?p;?)+$/.test(script)) return ask('sed wird nur mit einem Druckbereich wie 10,40p ohne Nachfrage ausgeführt.')
+    paths = files
+  }
   const write = WRITERS.has(cmd)
-  for (const p of paths) results.push(checkPath(p, roots, write))
+  // Jeden Treffer eines Platzhalters und jedes Wort einer Klammer-Erweiterung prüfen, wie die Shell sie auflöst.
+  for (const p of paths) results.push(checkGlob(p, roots, write))
   for (const v of values) if (v && (isAbsolute(v) || v.startsWith('~') || v.includes('..') || isSensitive(v))) results.push(checkPath(v, roots, false))
   return strictest(...results)
 }
@@ -432,6 +606,16 @@ function readerVerdict(cmd: string, args: string[], roots: Roots): Decision {
 function gitVerdict(args: string[], roots: Roots): Decision {
   // Globale Optionen vor dem Unterbefehl (-c, -C, --exec-path …) können Programme starten.
   if (!args.length) return ok()
+  // git -C ordner …: wie cd. Ohne Nachfrage nur im Projekt selbst (Git schreibt auch bei add, commit, checkout).
+  if (args[0] === '-C' && args[1] !== undefined) {
+    const dir = checkPath(args[1], roots, true)
+    if (dir.verdict === 'deny' && checkPath(args[1], roots, false).verdict === 'allow') return ask('git -C außerhalb des Projektordners.')
+    if (dir.verdict !== 'allow') return dir
+    return gitVerdict(args.slice(2), { ...roots, cwd: canonical(args[1], roots.cwd, roots.home) })
+  }
+  // Nach cd in einen nur lesbaren Ordner (Vault): Git dort nur lesend.
+  const writable = within(canonical('.', roots.cwd, roots.home), roots.write)
+  if (!writable && !['status', 'diff', 'log', 'show', 'rev-parse', 'ls-files', 'blame', 'grep'].includes(args[0])) return ask(`git ${args[0]} außerhalb des Projektordners.`)
   if (args[0].startsWith('-')) {
     if (args.includes('push') && args.some((a) => /^(-f|--force|--force-with-lease.*|\+.*)$/.test(a))) return deny('Erzwungenes Pushen ist gesperrt.')
     return ask(`git mit globaler Option ${args[0]}.`)
@@ -445,24 +629,27 @@ function gitVerdict(args: string[], roots: Roots): Decision {
     if (rest.some((a) => a === '--global' || a === '--system')) return deny('Globale Git-Einstellungen sind gesperrt.')
     return ask('git config ändert Einstellungen.')
   }
-  // Optionen, die Programme starten oder Dateien schreiben, auch bei lesenden Unterbefehlen.
-  const risky = rest.find((a) => /^(--output|--ext-diff|--textconv|-O|--open-files-in-pager|--exec|--upload-pack|--receive-pack|--template)/.test(a))
+  // Optionen, die Programme starten, Dateien schreiben oder außerhalb des Repos lesen, auch bei lesenden Unterbefehlen.
+  const risky = rest.find((a) => /^(--output|--ext-diff|--textconv|-O|--open-files-in-pager|--exec|--upload-pack|--receive-pack|--template|--no-index)/.test(a))
   if (risky) return ask(`git ${sub} mit ${risky}.`)
+  // git add -f nimmt auch ignorierte Dateien auf (etwa .env), ein späterer Push würde sie veröffentlichen.
+  if (sub === 'add' && rest.some((a) => a === '-f' || a === '--force' || /^-[a-zA-Z]*f/.test(a))) return ask('git add -f nimmt auch ignorierte Dateien auf.')
+  // rev:pfad (HEAD:datei) liest aus der Historie, nur bei show und grep; sonst ist ein Wort mit : ein Pfad.
+  const revPath = sub === 'show' || sub === 'grep'
   const files = (words: string[]): Decision => {
     const { positional, values } = pathArgs(words)
     const ds: Decision[] = []
     for (const p of positional) {
       // Revisionsangaben wie HEAD~1 oder main..feature sind keine Pfade.
       if (/^[A-Za-z0-9._/@^~-]*\.\.\.?[A-Za-z0-9._/@^~-]*$/.test(p) && !p.includes('/..') && !p.startsWith('..')) continue
-      if (p.includes(':') && !isAbsolute(p)) {
-        // HEAD:datei liest eine Datei aus der Historie.
+      if (revPath && p.includes(':') && !isAbsolute(p)) {
         const file = p.slice(p.indexOf(':') + 1)
         if (isSensitive(file)) ds.push(deny(`${file} ist eine geschützte Datei.`))
         continue
       }
-      ds.push(checkPath(p, roots, false))
+      ds.push(checkGlob(p, roots, false))
     }
-    for (const v of values) if (isAbsolute(v) || v.startsWith('~') || v.includes('..') || isSensitive(v)) ds.push(checkPath(v, roots, false))
+    for (const v of values) if (isAbsolute(v) || v.startsWith('~') || v.includes('..') || isSensitive(v) || GLOB_CHARS.test(v)) ds.push(checkGlob(v, roots, false))
     return strictest(...ds)
   }
   if (GIT_READ.has(sub)) {
@@ -554,30 +741,89 @@ function segmentVerdict(words: string[], roots: Roots): Decision {
   return ask(`${cmd} wird nachgefragt.`)
 }
 
+interface Analysis {
+  decision: Decision
+  /** Regeln, die die Nachfragen aufheben würden („npx vitest run“). Leer, wenn ruleReason gesetzt ist. */
+  rules: string[]
+  /** Warum es für diesen Befehl kein „Immer erlauben“ gibt (Zerlegung, cd, Umleitung, Werkzeug ohne Regel). */
+  ruleReason: string
+}
+
+/**
+ * Ein Durchlauf für Urteil und Regeln: Nachfragen aus Zerlegung, cd und Umleitungen kann keine Regel aufheben,
+ * nur Nachfragen eines Werkzeugs (segmentVerdict) mit passender Regel (segmentRule).
+ */
+function analyze(command: string, roots: Roots): Analysis {
+  const text = command.trim()
+  if (!text) return { decision: deny('Leerer Befehl.'), rules: [], ruleReason: 'Leerer Befehl.' }
+  if (text.length > 4000) return { decision: ask('Der Befehl ist sehr lang.'), rules: [], ruleReason: 'Der Befehl ist sehr lang.' }
+  const results: Decision[] = []
+  const rules: string[] = []
+  let ruleReason = ''
+  /** Urteil, das keine Regel aufheben kann. */
+  const fixed = (d: Decision): void => {
+    results.push(d)
+    if (d.verdict !== 'allow' && !ruleReason) ruleReason = d.reason
+  }
+  // Muster, die unabhängig von der Zerlegung gesperrt sind.
+  if (/:\s*\(\s*\)\s*\{/.test(text)) fixed(deny('Forkbombe.'))
+  if (/\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b/.test(text) || /\b(curl|wget)\b[^|]*\|\s*(python3?|node|perl|ruby)\b/.test(text)) fixed(deny('Ein heruntergeladenes Skript direkt auszuführen ist gesperrt.'))
+  const lexed = lex(text)
+  for (const r of new Set(lexed.asks)) fixed(ask(r))
+  if (!lexed.segments.length) fixed(ask('Der Befehl ließ sich nicht zerlegen.'))
+  // cd wechselt den Ordner für die folgenden Teile. Sicher gilt der neue Ordner nur in einer reinen &&-Kette
+  // (scheitert cd, läuft dann nichts mehr). Sonst wird alles Folgende gegen jeden möglichen Ordner geprüft.
+  const allAnd = lexed.joins.every((j) => j === '' || j === '&&')
+  let cwds = [roots.cwd]
+  lexed.segments.forEach((seg, i) => {
+    const here = cwds
+    if (seg[0] === 'cd') {
+      const target = seg[1]
+      if (seg.length !== 2 || !target || target.startsWith('-') || GLOB_CHARS.test(target) || /^~[^/\\]/.test(target)) fixed(ask('cd ohne klares Ziel.'))
+      else {
+        const next: string[] = []
+        for (const cwd of cwds) {
+          fixed(checkPath(target, { ...roots, cwd }, false))
+          next.push(canonical(target, cwd, roots.home))
+        }
+        cwds = allAnd ? [...new Set(next)] : [...new Set([...cwds, ...next])]
+      }
+    } else {
+      for (const cwd of cwds) {
+        const r = { ...roots, cwd }
+        const d = segmentVerdict(seg, r)
+        results.push(d)
+        if (d.verdict === 'deny') {
+          if (!ruleReason) ruleReason = d.reason
+        } else if (d.verdict === 'ask') {
+          const x = segmentRule(seg, r)
+          if (x.rule) {
+            if (!rules.includes(x.rule)) rules.push(x.rule)
+          } else if (!ruleReason) ruleReason = x.reason ?? 'Für diesen Befehl gibt es kein „Immer erlauben“.'
+        }
+      }
+    }
+    // Umleitungen dieses Teils gelten in dem Ordner, in dem der Teil läuft.
+    for (const rd of lexed.redirects) {
+      if (rd.seg !== i) continue
+      for (const cwd of here) {
+        const r = { ...roots, cwd }
+        if (rd.dir === '<') fixed(checkGlob(rd.target, r, false))
+        else if (!harmlessRedirect(rd.target)) fixed(strictest(checkGlob(rd.target, r, true), ask('Ausgabe wird in eine Datei umgeleitet.')))
+      }
+    }
+  })
+  const d = strictest(...results)
+  return { decision: d.verdict === 'allow' ? ok('Lesender oder lokaler Befehl.') : d, rules: ruleReason ? [] : rules, ruleReason }
+}
+
 /**
  * Urteil für einen Shell-Befehl des Agenten. Nur eine enge Liste lesender oder lokaler Befehle
  * läuft ohne Rückfrage. Alles, was Projektcode ausführt, ins Netz geht oder sich nicht sicher
  * zerlegen lässt, wird nachgefragt. Zerstörerisches und sensible Dateien sind gesperrt.
  */
 export function bashVerdict(command: string, roots: Roots): Decision {
-  const text = command.trim()
-  if (!text) return deny('Leerer Befehl.')
-  if (text.length > 4000) return ask('Der Befehl ist sehr lang.')
-  const results: Decision[] = []
-  // Muster, die unabhängig von der Zerlegung gesperrt sind.
-  if (/:\s*\(\s*\)\s*\{/.test(text)) results.push(deny('Forkbombe.'))
-  if (/\b(curl|wget)\b[^|]*\|\s*(sudo\s+)?(ba|z|da|k)?sh\b/.test(text) || /\b(curl|wget)\b[^|]*\|\s*(python3?|node|perl|ruby)\b/.test(text)) results.push(deny('Ein heruntergeladenes Skript direkt auszuführen ist gesperrt.'))
-  const lexed = lex(text)
-  for (const r of new Set(lexed.asks)) results.push(ask(r))
-  for (const target of lexed.redirects) {
-    if (target === '/dev/null') continue
-    if (/^&?\d$/.test(target)) continue
-    results.push(strictest(checkPath(target, roots, true), ask('Ausgabe wird in eine Datei umgeleitet.')))
-  }
-  if (!lexed.segments.length) results.push(ask('Der Befehl ließ sich nicht zerlegen.'))
-  for (const seg of lexed.segments) results.push(segmentVerdict(seg, roots))
-  const d = strictest(...results)
-  return d.verdict === 'allow' ? ok('Lesender oder lokaler Befehl.') : d
+  return analyze(command, roots).decision
 }
 
 // ── Umgebung der Agent-Prozesse ─────────────────────────────────────────────
@@ -617,6 +863,11 @@ export function agentEnv(env: NodeJS.ProcessEnv): Record<string, string> {
     out[`GIT_CONFIG_VALUE_${i}`] = v
   })
   out.GIT_TERMINAL_PROMPT = '0'
+  // Jeder Shell-Aufruf beginnt wieder im Arbeitsordner: ein cd aus einem früheren Aufruf gilt nicht weiter,
+  // denn policy.ts prüft jeden Befehl gegen den Arbeitsordner der Aufgabe.
+  out.CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR = '1'
+  // CDPATH ließe „cd src“ in einen ganz anderen Ordner führen, als BaxOS prüft.
+  delete out.CDPATH
   return out
 }
 
@@ -688,7 +939,7 @@ const PERSISTABLE: Record<string, Set<string>> = {
 /** Installationsbefehle dürfen keine Pakete nennen, nur die Abhängigkeiten aus dem Projekt holen. */
 const INSTALL = new Set(['install', 'i', 'ci'])
 /** Optionen, die Ziel, Quelle oder Ausführung umlenken. */
-const BAD_OPTION = /^--?(registry|prefix|global|g|userconfig|globalconfig|script-shell|node-options|cache|workspace-root|location|config|dir|cwd|C|exec|upgrade|unsafe-perm|foreground-scripts|ignore-scripts=false|package|p)(=|$)/i
+const BAD_OPTION = /^--?(registry|prefix|global|g|userconfig|globalconfig|script-shell|node-options|cache|workspace-root|location|config|dir|cwd|C|exec|call|c|upgrade|unsafe-perm|foreground-scripts|ignore-scripts=false|package|p)(=|$)/i
 
 /**
  * Darf dieser Befehl im Master „Für dieses Projekt immer erlauben“ anbieten? Leerer Grund = ja.
@@ -698,7 +949,7 @@ export function persistableReason(command: string, roots: Roots): string {
   const text = command.trim()
   if (!text || text.length > 300) return 'Der Befehl ist leer oder zu lang.'
   const lexed = lex(text)
-  if (lexed.asks.length || lexed.redirects.length) return 'Umleitung, Ersetzung, Variablen oder Hintergrund.'
+  if (lexed.asks.length || lexed.redirects.some((r) => r.dir === '<' || !harmlessRedirect(r.target))) return 'Umleitung, Ersetzung, Variablen oder Hintergrund.'
   if (lexed.segments.length !== 1) return 'Mehrere Befehle sind verkettet.'
   const words = lexed.segments[0]
   if (ASSIGN.test(words[0])) return 'Umgebungsvariablen vor dem Befehl.'
@@ -708,6 +959,8 @@ export function persistableReason(command: string, roots: Roots): string {
   const positional = args.filter((a) => !a.startsWith('-'))
   const sub = positional[0] ?? ''
   if (!subs.has('*') && !subs.has(sub)) return `${cmd} ${sub} ist kein Test-, Analyse- oder Installationsbefehl.`
+  if (isDeploy(text) || args.some((a) => DANGER_WORD.test(a) || DANGER_OPTION.test(a))) return 'Deploys, Veröffentlichen und erzwungene Änderungen bleiben Einzelfragen.'
+  if ((sub === 'run' || sub === 'run-script') && (!positional[1] || DANGER_SCRIPT.test(positional[1]))) return 'Dieses Skript bleibt eine Einzelfrage.'
   if ((cmd === 'flutter' || cmd === 'dart') && sub === 'pub' && positional[1] !== 'get') return 'Bei pub nur „pub get“.'
   if (INSTALL.has(sub) && positional.length > 1) return 'Installieren nur ohne Paketnamen, also aus der Projektdatei.'
   for (const a of args) {
@@ -726,27 +979,165 @@ export function persistableReason(command: string, roots: Roots): string {
 
 /** true bei Befehlen, die etwas live schalten (firebase deploy, gcloud … deploy). Sie werden immer einzeln von Thomas freigegeben. */
 export function isDeploy(command: string): boolean {
-  return /(^|[\s;&|(])(firebase(\.cmd)?\s+(?:\S+\s+)*deploy|gcloud(\.cmd)?\s+(?:\S+\s+)*deploy)\b/i.test(command)
+  return (
+    /(^|[\s;&|(])(firebase(\.cmd)?\s+(?:\S+\s+)*deploy|gcloud(\.cmd)?\s+(?:\S+\s+)*deploy)\b/i.test(command) ||
+    // Auch über npx und andere Anbieter (firebase-tools, vercel, netlify, wrangler, fly, heroku, railway, surge).
+    /(^|[\s;&|(/])(firebase-tools|vercel|netlify|netlify-cli|wrangler|flyctl|fly|heroku|railway|surge)(\.cmd)?\b[^;&|]*\b(deploy|publish|--prod|up)\b/i.test(command) ||
+    /(^|[\s;&|(])(vercel|surge)(\.cmd)?(\s|$)/i.test(command)
+  )
+}
+
+// ── „Immer erlauben“: Regeln aus Programm und Unterbefehl ───────────────────
+
+/*
+ * Thomas gibt einen nachgefragten Befehl einmal frei, danach laufen gleichartige Befehle im Projekt ohne
+ * Rückfrage. Gespeichert wird eine Regel aus Programm und Unterbefehl („npx vitest …“, „npm run build …“,
+ * „node scripts/x.mjs …“), nicht der ganze Text, sonst fragt jede andere Testdatei erneut.
+ *
+ * Regeln gibt es nur für Entwickler-Werkzeuge, die im Projekt arbeiten (RULE_TOOLS). Nie für Löschen, Git,
+ * Netz, Shells, Deploy oder Veröffentlichen: die bleiben Einzelfragen. Jeder andere Teil des Befehls muss
+ * für sich ohnehin erlaubt sein (Lesen im Projekt), Gesperrtes bleibt gesperrt.
+ */
+
+/**
+ * Programme, für die es Regeln gibt. Wert: wie viele Befehlswörter nach dem Programm zur Regel gehören
+ * („npx vitest run“ = 2). Interpreter (INTERPRETERS) nehmen stattdessen das Skript in die Regel.
+ */
+const RULE_TOOLS: Record<string, number> = {
+  npm: 1, pnpm: 1, yarn: 1, bun: 1, npx: 2, pnpx: 2,
+  node: 1, deno: 1, tsx: 1, 'ts-node': 1, python: 1, python3: 1, py: 1, pytest: 0,
+  tsc: 0, vitest: 1, jest: 0, eslint: 0, prettier: 0, vite: 1, 'electron-vite': 1, 'vue-tsc': 0, playwright: 1,
+  flutter: 1, dart: 1, cargo: 1, go: 1, make: 1, gradle: 1, './gradlew': 1, mvn: 1, dotnet: 1
+}
+const INTERPRETERS = new Set(['node', 'deno', 'tsx', 'ts-node', 'python', 'python3', 'py'])
+/** Unterbefehle, die nie eine Regel bekommen (Veröffentlichen, Anmelden, Code aus dem Netz, globale Änderungen). */
+const RULE_NEVER_SUB = /^(publish|unpublish|deprecate|login|logout|adduser|owner|token|access|team|dist-tag|link|unlink|set|config|exec|x|dlx|create|init|upgrade|self-update|deploy|push|release|upload|add|remove|uninstall|update|get|install-test)$/i
+/** Wörter, bei denen ein Befehl nie dauerhaft erlaubt wird, egal an welcher Stelle. */
+const DANGER_WORD = /^(deploy|undeploy|publish|unpublish|release|migrate|reset|rollback|destroy|drop|delete|remove|rm|purge|wipe|prune|push|upload|apply|eject|uninstall|seed|nuke)$/i
+const DANGER_OPTION = /^--(prod|production|force|force-[\w-]+|yes|no-verify|delete|purge|allow-root|unsafe[\w-]*)(=|$)/i
+/** Skriptnamen bei „npm run X“, die nie eine Regel bekommen. */
+const DANGER_SCRIPT = /deploy|publish|release|upload|push|migrat|reset|prod|seed|drop|destroy|purge/i
+/** Optionen, mit denen ein Interpreter Code aus dem Befehl selbst ausführt (nur vor dem Skript). */
+const INLINE_CODE: Record<string, RegExp> = {
+  node: /^(-e|-p|--eval|--print|-r|--require|--import|--loader|--experimental-loader|-i|--interactive)(=|$)/,
+  deno: /^(-e|--eval)(=|$)/,
+  tsx: /^(-e|-p|--eval|--print|-r|--require|--import|-i)(=|$)/,
+  'ts-node': /^(-e|-p|--eval|--print|-r|--require|-i|--interactive)(=|$)/,
+  python: /^-[a-zA-Z]*c$/,
+  python3: /^-[a-zA-Z]*c$/,
+  py: /^-[a-zA-Z]*c$/
+}
+const PACKAGE_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun', 'npx', 'pnpx'])
+/** Ein Wort, das wie ein Unterbefehl aussieht (kein Pfad, keine Datei). */
+const COMMAND_WORD = /^[a-z][a-z0-9:_-]*$/i
+
+/** Regel für einen einzelnen nachgefragten Teil oder Grund, warum es keine gibt. */
+function segmentRule(words: string[], roots: Roots): { rule?: string; reason?: string } {
+  if (ASSIGN.test(words[0])) return { reason: 'Umgebungsvariablen vor dem Befehl.' }
+  const [cmd, ...args] = words
+  const n = RULE_TOOLS[cmd]
+  if (n === undefined) return { reason: `Für ${cmd} gibt es kein „Immer erlauben“, das bleibt eine Einzelfrage.` }
+  // Optionen des Programms selbst stehen vor dem ersten Positionsargument (Skript, Werkzeug, Unterbefehl).
+  const firstPos = args.findIndex((a) => !a.startsWith('-'))
+  const own = firstPos < 0 ? args : args.slice(0, firstPos)
+  const inline = INLINE_CODE[cmd]
+  for (const a of own) if (inline?.test(a)) return { reason: `${cmd} ${a} führt Code direkt aus dem Befehl aus.` }
+  if (PACKAGE_MANAGERS.has(cmd)) {
+    const end = cmd === 'npx' || cmd === 'pnpx' ? (firstPos < 0 ? args.length : firstPos) : args.includes('--') ? args.indexOf('--') : args.length
+    for (const a of args.slice(0, end)) if (BAD_OPTION.test(a)) return { reason: `Die Option ${a} lenkt Ziel oder Ausführung um.` }
+  }
+  if (cmd === 'make' && own.some((a) => !/^(-j\d*|-s|-k|-n|-B|--silent|--keep-going)$/.test(a))) return { reason: 'make mit dieser Option bleibt eine Einzelfrage.' }
+  for (const a of args) {
+    if (DANGER_WORD.test(a) || DANGER_OPTION.test(a)) return { reason: `„${a}“ bleibt eine Einzelfrage.` }
+    if (cmd === 'make' && a.includes('=')) return { reason: 'make mit Variablen bleibt eine Einzelfrage.' }
+    const v = a.includes('=') ? a.slice(a.indexOf('=') + 1) : a
+    if (isNetworkPath(v) || /:\/\/|^git\+|^file:|^github:|^git@|^npm:|^link:|^workspace:/i.test(v)) return { reason: 'Ziel im Netz oder außerhalb des Projekts.' }
+    if (/^~[^/\\]/.test(v)) return { reason: `${v} verweist auf den Ordner eines Nutzers.` }
+    if (isSensitive(v)) return { reason: `${v} ist eine geschützte Datei.` }
+    if (v.startsWith('/') || v.startsWith('~') || /^[a-z]:[\\/]/i.test(v) || v.split(/[\\/]/).includes('..')) {
+      const p = canonical(v, roots.cwd, roots.home)
+      if (!within(p, roots.write.length ? roots.write : [roots.cwd])) return { reason: `${v} liegt außerhalb des Projekts.` }
+    }
+  }
+  const positional = args.filter((a) => !a.startsWith('-'))
+  // python -m modul: -m steht vor dem ersten Positionsargument (dem Modul).
+  const mi = cmd.startsWith('py') && cmd !== 'pytest' ? args.indexOf('-m') : -1
+  const pyModule = mi >= 0 && (firstPos < 0 || mi < firstPos) && args[mi + 1] ? args[mi + 1] : ''
+  let subs: string[]
+  if (pyModule) subs = ['-m', pyModule]
+  else if (INTERPRETERS.has(cmd)) subs = positional.slice(0, 1)
+  else {
+    // Bei npx zählt das Werkzeug mit: „npx vitest run“, aber „npx eslint“ (src danach ist ein Ordner).
+    const limit = (cmd === 'npx' || cmd === 'pnpx') && positional[0] ? 1 + (RULE_TOOLS[positional[0]] ?? 1) : n
+    subs = []
+    for (const w of positional) {
+      if (subs.length >= limit || !COMMAND_WORD.test(w)) break
+      subs.push(w)
+    }
+  }
+  // Ohne Unterbefehl (npx @paket, node --version) gäbe die Regel „npx …“ bzw. „node …“ alles frei.
+  if (n > 0 && !subs.length) return { reason: `${cmd} ohne klaren Unterbefehl bleibt eine Einzelfrage.` }
+  if ((cmd === 'npx' || cmd === 'pnpx') && !COMMAND_WORD.test(positional[0] ?? '')) return { reason: `${cmd} mit diesem Paket bleibt eine Einzelfrage.` }
+  for (const w of subs) if (RULE_NEVER_SUB.test(w)) return { reason: `${cmd} ${w} bleibt eine Einzelfrage.` }
+  const sub = subs[0] ?? ''
+  if (cmd === 'go' && /^(run|install|generate|mod|work|env|tool)$/.test(sub)) return { reason: `go ${sub} bleibt eine Einzelfrage.` }
+  if (cmd === 'cargo' && /^(install|run|login|owner|yank)$/.test(sub)) return { reason: `cargo ${sub} bleibt eine Einzelfrage.` }
+  const pm = cmd === 'npm' || cmd === 'pnpm' || cmd === 'yarn' || cmd === 'bun'
+  if (pm && INSTALL.has(sub) && positional.length > 1) return { reason: 'Installieren nur ohne Paketnamen, also aus der Projektdatei.' }
+  if ((cmd === 'flutter' || cmd === 'dart') && sub === 'pub' && positional[1] !== 'get') return { reason: 'Bei pub nur „pub get“.' }
+  // npm run build: das Skript gehört zur Regel, sonst hieße „npm run“ jedes Skript.
+  const script = pm && (sub === 'run' || sub === 'run-script') ? positional[1] : undefined
+  if (pm && (sub === 'run' || sub === 'run-script') && !script) return { reason: 'npm run ohne Skriptnamen.' }
+  if (script && DANGER_SCRIPT.test(script)) return { reason: `Das Skript „${script}“ bleibt eine Einzelfrage.` }
+  return { rule: [cmd, ...subs, ...(script && !subs.includes(script) ? [script] : [])].join(' ') }
 }
 
 /**
- * true, wenn BaxOS einen nachgefragten Befehl im Automatik-Modus selbst freigeben darf: nur exakt die
- * Befehle, die auch „dauerhaft erlaubbar“ sind (Test, Analyse, Installation aus der Projektdatei), und nur,
- * wenn bashVerdict sie nicht sperrt. Alles andere bleibt eine Frage an Thomas.
+ * Regeln, die einen Befehl erlauben würden: eine je Teil, den bashVerdict nachfragt. reason gesetzt = für
+ * diesen Befehl gibt es kein „Immer erlauben“ (dann bleibt es bei „Einmal“ oder „Für diese Aufgabe“).
+ */
+export function commandRules(command: string, roots: Roots): { rules: string[]; reason: string } {
+  const text = command.trim()
+  if (!text || text.length > 2000) return { rules: [], reason: 'Der Befehl ist leer oder zu lang.' }
+  if (isDeploy(text)) return { rules: [], reason: 'Deploys gibst du immer einzeln frei.' }
+  const a = analyze(text, roots)
+  if (a.decision.verdict === 'deny') return { rules: [], reason: a.decision.reason }
+  if (a.ruleReason) return { rules: [], reason: a.ruleReason }
+  return a.rules.length ? { rules: a.rules, reason: '' } : { rules: [], reason: 'Der Befehl wird gar nicht nachgefragt.' }
+}
+
+/** So steht eine Regel in der Liste des Projekts (mit „…“, damit sichtbar ist: gilt für alle Varianten). */
+export const ruleEntry = (rule: string): string => `${rule} …`
+
+/** Regeln, die BaxOS im Automatik-Modus selbst freigibt: Test, Prüfung, Analyse, Bauen, Installieren aus der Projektdatei. */
+const LIGHT_RULE = /^((npm|pnpm|yarn|bun) (test|t|ci|install|i|audit|outdated|ls|lint|typecheck|run (test|test:[\w:-]+|build|build:[\w:-]+|lint|lint:[\w:-]+|typecheck|check|format:check|vendor:[\w:-]+))|(npx|pnpx) (vitest|jest|tsc|eslint|prettier|vue-tsc|electron-vite|vite|playwright)( (run|build|test|check|preview))?|tsc|vitest( run)?|jest|eslint|vue-tsc|flutter (test|analyze|pub)|dart (test|analyze|format|pub)|cargo (test|check|clippy|build|fmt)|go (test|vet|build)|pytest|(python|python3|py) -m pytest|mvn (test|verify)|gradle (test|check|build)|\.\/gradlew (test|check|build))$/
+
+/** true = eine Regel für leichte Werkzeuge (Test, Typprüfung, Analyse, Bauen). Nur dann ist „Immer erlauben“ der Hauptknopf. */
+export const isLightRule = (rule: string): boolean => LIGHT_RULE.test(rule)
+
+/**
+ * true, wenn BaxOS einen nachgefragten Befehl im Automatik-Modus selbst freigeben darf: jeder nachgefragte
+ * Teil ist ein leichtes Werkzeug (Test, Typprüfung, Analyse, Bauen, Installieren aus der Projektdatei), auch
+ * verkettet mit Lesebefehlen oder cd. Skripte nur mit bekannten Namen (npm run build, nicht npm run deploy).
+ * Alles andere bleibt eine Frage an Thomas.
  */
 export function autoApproves(command: string, roots: Roots): boolean {
-  return !isDeploy(command) && !persistableReason(command, roots) && bashVerdict(command, roots).verdict === 'ask'
+  if (isDeploy(command) || bashVerdict(command, roots).verdict !== 'ask') return false
+  const r = commandRules(command, roots)
+  return !r.reason && r.rules.every((x) => LIGHT_RULE.test(x))
 }
 
 /**
- * true, wenn ein nachgefragter Befehl dauerhaft erlaubt ist: exakt gleicher Text in der Liste des
- * Projekts, der Befehl ist weiterhin dauerhaft erlaubbar und bashVerdict sperrt ihn nicht.
+ * true, wenn ein nachgefragter Befehl dauerhaft erlaubt ist: exakt gleicher Text in der Liste des Projekts
+ * (ältere Einträge) oder jede nötige Regel steht dort („npx vitest …“). bashVerdict darf ihn nicht sperren.
  */
 export function projectAllows(command: string, allowed: string[] | undefined, roots: Roots): boolean {
   const text = command.trim()
-  if (!allowed?.includes(text)) return false
-  if (persistableReason(text, roots)) return false
-  return bashVerdict(text, roots).verdict === 'ask'
+  if (!allowed?.length) return false
+  if (bashVerdict(text, roots).verdict !== 'ask') return false
+  if (allowed.includes(text) && !persistableReason(text, roots)) return true
+  const r = commandRules(text, roots)
+  return !r.reason && r.rules.every((x) => allowed.includes(ruleEntry(x)))
 }
 
 // ── Erst Entwurf, dann Code ─────────────────────────────────────────────────

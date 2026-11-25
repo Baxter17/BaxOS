@@ -332,7 +332,7 @@ function AutoApproveRow(): React.JSX.Element {
     <ConnRow
       id="automatik"
       title="Unriskantes automatisch freigeben"
-      tip="BaxOS gibt Test-, Analyse- und Installationsbefehle (zum Beispiel flutter analyze oder npm test) selbst frei und schreibt es in den Chat. Alles andere fragt weiter bei dir nach: andere Befehle, Browser, Kalender, Push und Zusammenführen. Gesperrte Befehle bleiben gesperrt."
+      tip="BaxOS gibt leichte Werkzeuge selbst frei, auch verkettet: Tests, Typprüfung, Analyse, Bauen, Installieren aus der Projektdatei (zum Beispiel npx tsc, npx vitest, npm run build, flutter analyze). Lesebefehle im Projekt laufen ohne Rückfrage. Alles andere fragt weiter bei dir nach, mit „Immer erlauben“ für gleichartige Befehle. Push, Deploy und Löschen fragen immer. Gesperrte Befehle bleiben gesperrt."
       action={<Switch checked={auto} label="Unriskantes automatisch freigeben" onChange={(v) => void window.bax.setAutoApprove(v).then(setAuto)} />}
     />
   )
@@ -895,7 +895,7 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
         <div className="allowed">
           <span className="field-label with-tip">
             Immer erlaubt
-            <InfoTip label="Hinweis zu erlaubten Befehlen" text="Diese Befehle laufen in diesem Projekt ohne Rückfrage. Nach dem Entziehen fragt das Team wieder im Master." />
+            <InfoTip label="Hinweis zu erlaubten Befehlen" text="Diese Befehle laufen in diesem Projekt ohne Rückfrage. „…“ heißt: mit beliebigen weiteren Angaben, zum Beispiel jede Testdatei. Nach dem Entziehen fragt das Team wieder im Master." />
           </span>
           <ul className="allowed-list" aria-label={`Dauerhaft erlaubte Befehle in ${p.name}`}>
             {p.allowedCommands.map((c) => (
