@@ -12,6 +12,7 @@ import { flowFields, FlowForm } from './FlowForm'
 import { Facts } from './Facts'
 import { RenameField } from './Chats'
 import { TodoChip } from './Handover'
+import { BlenderShots } from './BlenderShots'
 import { TODO_WORK_TEXT } from '../../shared/todos'
 // REMOTE: Cloud-Coding (Umschalter, Stand im Verlauf)
 import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote'
@@ -348,6 +349,8 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
               {messages?.map((m) =>
                 m.id === chat?.routed?.messageId ? (
                   <RoutedLine key={m.id} chat={chat} team={team} text={m.text} onError={setError} />
+                ) : m.role === 'note' && m.images?.length ? (
+                  <BlenderShots key={m.id} m={m} />
                 ) : m.role === 'note' ? (
                   <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} at={m.at} />
                 ) : m.role === 'user' ? (

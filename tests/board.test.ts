@@ -85,3 +85,35 @@ describe('Board', () => {
     expect(b.tool('gibt_es_nicht', {}, 'design').text).toBe('Unbekanntes Werkzeug.')
   })
 })
+
+describe('Board: 3D-Szenen aus Blender', () => {
+  const glb = (n: number): Buffer => Buffer.concat([Buffer.from('glTF'), Buffer.from([2, 0, 0, 0, 20, 0, 0, 0]), Buffer.from(`inhalt-${n}`)])
+  it('eine eigene Karte je Szene, neue Fassung ersetzt die Datei, gleiche Datei wird nicht zusammengelegt', async () => {
+    const { b, dir } = fresh()
+    const f = join(dir, 'x.glb')
+    require('node:fs').writeFileSync(f, glb(1))
+    const a = await b.putSceneModel(undefined, f, { title: 'Szene A', note: 'Fassung 1', team: '3d' })
+    const other = await b.putSceneModel(undefined, f, { title: 'Szene B', note: 'Fassung 1', team: '3d' })
+    if (typeof a === 'string' || typeof other === 'string') throw new Error('keine Karte')
+    expect(other.id).not.toBe(a.id)
+    expect(other.asset).toBe(a.asset)
+    const alt = a.asset!
+    // Neue Fassung von A: dieselbe Karte, neue Datei; B behält die alte Datei, also bleibt sie liegen.
+    require('node:fs').writeFileSync(f, glb(2))
+    const a2 = await b.putSceneModel(a.id, f, { title: 'Szene A', note: 'Fassung 2', team: '3d' })
+    if (typeof a2 === 'string') throw new Error(a2)
+    expect(a2.id).toBe(a.id)
+    expect(a2.asset).not.toBe(alt)
+    expect(a2.note).toBe('Fassung 2')
+    expect(existsSync(join(dir, 'assets', alt))).toBe(true)
+    // Neue Fassung von B: die alte Datei nutzt niemand mehr und wird gelöscht.
+    require('node:fs').writeFileSync(f, glb(3))
+    const b2 = await b.putSceneModel(other.id, f, { title: 'Szene B', note: 'Fassung 2', team: '3d' })
+    if (typeof b2 === 'string') throw new Error(b2)
+    expect(existsSync(join(dir, 'assets', alt))).toBe(false)
+    expect(b.cards().filter((c) => c.kind === 'model')).toHaveLength(2)
+    // Keine glb-Datei: klare Meldung, keine Karte.
+    require('node:fs').writeFileSync(f, 'kein glb')
+    expect(await b.putSceneModel(undefined, f, { title: 'X', note: '' })).toContain('kein .glb')
+  })
+})

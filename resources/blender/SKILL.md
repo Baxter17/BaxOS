@@ -26,6 +26,7 @@ Die Szene startet leer: 30 fps, Bild 1 bis 90, EEVEE, dunkle Welt, keine Kamera.
 |---|---|
 | `baxos.engine('EEVEE')` / `('CYCLES')` | Render-Engine, richtig für Blender 4.2 bis 5.x. Standard EEVEE (schnell). CYCLES nur für Glas, Kaustik oder wenn EEVEE sichtbar nicht reicht. |
 | `baxos.studio(farbe='#EFE6FA', boden=True, licht='weich', staerke=1.0)` | Fotostudio: Weltfarbe, Hohlkehle (Boden geht weich in die Wand über) und drei Flächenlichter. `licht`: weich, hell, kontrast. Gibt `{'boden', 'licht': [...]}` zurück. |
+| `baxos.kulisse(wand, boden)` | Eigene Wände, Böden und Hintergründe markieren: im Render sichtbar, in der 3D-Ansicht im Board nicht (sonst wirkt das Motiv dort winzig). Die Hohlkehle von `baxos.studio` ist schon markiert. |
 | `baxos.material(name, '#FF5FA8', art='softplastik', rauheit=None, leuchtkraft=0)` | Fertiges Material. Arten: plastik, softplastik, glanz, matt, papier, metall, chrom, glas, milchglas, leuchten. |
 | `baxos.farbe('#3B1E6B')` | Hex in lineare Farbe (für eigene Knoten und Lichtfarben). |
 | `baxos.bild('karten-id')` | Bild-Karte als Blender-Bild für einen Bildtextur-Knoten (z. B. App-Screen auf einem Handy). Die ID muss bei `blender_szene` unter `bilder` stehen. |
@@ -94,6 +95,9 @@ baxos.kurve(cam, 'BEZIER', 'EASE_IN_OUT')
 ```
 
 ## Stolperfallen
+
+- Die Schutzprüfung sperrt auch harmlose kurze Namen, die nach Blender-Bereichen klingen: `wm`, `ui`, `app`, `text`, `path`, `file`, `screen`, `utils`, `format` und Namen mit `_` am Anfang. Nimm sprechende Namen (`handy`, `karte`, `licht`, `pfad_kamera`).
+- Thomas sieht Vorschau und Probebilder direkt im Chat und jede Szene im Board unter 3D. Nenne ihm keine Dateipfade, beschreib, was er sieht und was du ändern würdest.
 
 - `bpy.ops.*` braucht oft ein aktives Objekt: nach `primitive_*_add` ist das neue Objekt aktiv (`bpy.context.object`). Für alles andere lieber `bpy.data` (`objects.new`, `meshes.new`, `materials.new`).
 - Blender 5: `action.fcurves` gibt es nicht mehr, nimm `baxos.fcurves(obj)`. Engine nicht von Hand setzen (`BLENDER_EEVEE_NEXT` gibt es nur in 4.2 bis 4.5), sondern `baxos.engine()`.

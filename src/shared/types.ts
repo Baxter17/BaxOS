@@ -44,6 +44,23 @@ export interface ChatMessage {
   who?: string
   text: string
   at: string
+  /** 3D: Bilder einer Vorschau oder Probe aus Blender, als Asset-Pfad (probe/blender/<datei>) mit Beschriftung. */
+  images?: { asset: string; label: string }[]
+  /** 3D: Szene, zu der die Bilder gehören („In Blender öffnen“, „Im Board unter 3D“). */
+  scene?: string
+}
+
+/** 3D: Szene aus Blender im Board (Reiter 3D). karte = aktuelle .glb-Karte der Szene. */
+export interface BlenderScene {
+  id: string
+  titel: string
+  fassung: number
+  geaendert: string
+  team: TeamId
+  karte?: string
+  /** Fassung, die die 3D-Ansicht der Karte zeigt (kann hinter fassung liegen). */
+  karteFassung?: number
+  chatId?: string
 }
 
 export type Role = 'orchestrator' | 'executor' | 'analyzer' | 'critic' | 'consolidator' | 'categorizer'
@@ -765,6 +782,11 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   modelBytes(id: string): Promise<{ ext: string; bytes: Uint8Array } | null>
   /** Womit „Öffnen“ eine 3D-Datei öffnet. */
   modelOpener(): Promise<'blender' | 'standard'>
+  /** 3D: Szenen aus Blender, öffnen in Blender oder im Ordner zeigen (Fehlertext oder leer). */
+  blenderScenes(): Promise<BlenderScene[]>
+  blenderOpen(id: string, how: 'blender' | 'folder'): Promise<string>
+  /** 3D: Board öffnen, Reiter 3D, Szene gewählt (aus dem Chat). */
+  onBoardScene(cb: (sceneId: string) => void): () => void
   artifact(id: string, version?: number): Promise<ArtifactView | null>
   onBoardChanged(cb: (openedCardId?: string) => void): () => void
   skills(): Promise<SkillInfo[]>
@@ -779,7 +801,7 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   decideSuggestion(id: string, accept: boolean): Promise<void>
   onLibraryChanged(cb: () => void): () => void
   /** Aus der rechten Leiste: Karte im Board öffnen oder zu „Skills und Lernen“ springen. */
-  openInApp(target: { kind: 'card'; id: string } | { kind: 'skills' }): Promise<void>
+  openInApp(target: { kind: 'card'; id: string } | { kind: 'skills' } | { kind: 'scene'; id: string }): Promise<void>
   learnText(team: TeamId | 'shared', title: string, text: string): Promise<string>
   learnFile(team: TeamId | 'shared'): Promise<string>
   onLearnStatus(cb: (status: string) => void): () => void

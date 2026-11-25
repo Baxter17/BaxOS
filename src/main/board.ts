@@ -189,6 +189,36 @@ export class Board {
     return done(this.fileCard(name, asset, m.kind, null, size, source, opts))
   }
 
+  /**
+   * 3D: eigene Karte einer Blender-Szene. Gibt es die Karte (karteId), bekommt sie die neue Datei, das neue
+   * Vorschaubild und die neue Notiz (eine Karte je Szene, auch wenn eine andere Szene dieselbe Datei hat).
+   * Sonst entsteht eine neue Karte, ohne Zusammenlegung mit gleichen Dateien. Die vorige Datei wird gelöscht,
+   * wenn keine Karte sie mehr nutzt.
+   */
+  async putSceneModel(karteId: string | undefined, file: string, opts: { title: string; note: string; team?: TeamId; poster?: Buffer }): Promise<Card | string> {
+    let size: number
+    try {
+      size = (await stat(file)).size
+    } catch {
+      return 'Die 3D-Ansicht ließ sich nicht lesen.'
+    }
+    if (size > MEDIA_MAX.model) return `Die 3D-Ansicht ist größer als ${Math.round(MEDIA_MAX.model / 1024 / 1024)} MB und kommt nicht ins Board.`
+    const data = readFileSync(file)
+    const m = sniffMedia(data.subarray(0, 64 * 1024))
+    if (!m || m.kind !== 'model') return 'Die 3D-Ansicht ist kein .glb.'
+    const asset = this.putAsset(data, m.ext)
+    const poster = opts.poster ? this.posterAsset(opts.poster) : null
+    const existing = karteId ? this.card(karteId) : null
+    if (existing && existing.kind === 'model') {
+      const old = existing.asset
+      Object.assign(existing, { asset, size, title: opts.title.slice(0, 120), note: opts.note.slice(0, 2000) }, poster ? { poster: poster.asset, ...(poster.ratio ? { ratio: poster.ratio } : {}) } : {})
+      this.save()
+      if (old && old !== asset && ASSET_NAME.test(old) && !this.store.cards.some((c) => c.asset === old)) await rm(join(this.assets, old), { force: true }).catch(() => undefined)
+      return existing
+    }
+    return this.add({ kind: 'model', title: opts.title.slice(0, 120) || '3D-Szene', note: opts.note.slice(0, 2000), asset, category: 'Motion', tags: cleanTags(['3d', 'blender', 'szene']), source: 'generiert', team: opts.team, review: false, size, ...(poster ? { poster: poster.asset, ...(poster.ratio ? { ratio: poster.ratio } : {}) } : {}) })
+  }
+
   /** Karte zu einem abgelegten Asset. data nur für Bilder (Maße, Animation). Dieselbe Datei ergibt keine zweite Karte. */
   private fileCard(name: string, asset: string, kind: MediaKind, data: Buffer | null, size: number, source: Card['source'], opts: FileOpts): Card {
     const m = { kind }

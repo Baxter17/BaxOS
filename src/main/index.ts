@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { homedir } from 'node:os'
@@ -15,7 +15,7 @@ import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
 import { assetCors, assetResponse, ownOrigin } from './assetProtocol'
 import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
-import { BlenderJobs } from './blenderJobs'
+import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { exportFigma, parseFigmaUrl } from './figma'
@@ -91,6 +91,9 @@ const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch'
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
+/** 3D: Fassungen des mitgelieferten Skills „3D-Szene bauen“, die beim Start auf den neuen Stand gehoben werden. */
+const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df']
+
 const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48']
 
 const DEBUG_SKILL = [
@@ -244,8 +247,8 @@ function say(team: TeamId, role: ChatMessage['role'], who: string, text: string,
 }
 
 /** Zeile in einem bestimmten Chat, auch in einem ohne Team (Rückfrage des Masters). */
-function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string): ChatMessage {
-  const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString() }
+function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene'> = {}): ChatMessage {
+  const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString(), ...extra }
   chats.push(chatId, message)
   const team = chats.get(chatId)?.team
   if (team) emit({ team, chatId, type: 'message', message })
@@ -332,7 +335,18 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       const chatId = pipeline.task(lane)?.chatId
       if (!blenderJobs) return reply('Blender ist noch nicht bereit.')
       void blenderJobs
-        .tool(ev.method, ev.params as Record<string, unknown>, { team, lane, taskId: pipeline.task(lane)?.id, progress: (text) => say(team, 'note', 'Blender', text, chatId) })
+        .tool(ev.method, ev.params as Record<string, unknown>, {
+          team,
+          lane,
+          taskId: pipeline.task(lane)?.id,
+          ...(chatId ? { chatId } : {}),
+          progress: (text) => say(team, 'note', 'Blender', text, chatId),
+          // Vorschau und Probe als Bilder im Chat (Dateien im Probe-Ordner des Boards).
+          images: (o) => {
+            const list = o.bilder.map((b) => ({ asset: probeAssetOf(b.file), label: b.label })).filter((b): b is { asset: string; label: string } => !!b.asset)
+            if (list.length) sayTo(chatId && chats.get(chatId) ? chatId : chatOf(team), 'note', 'Blender', o.text, { images: list, scene: o.szene })
+          }
+        })
         .catch((e: unknown) => `Blender: ${e instanceof Error ? e.message : String(e)}`)
         .then(reply)
       return
@@ -527,6 +541,11 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
     runs.set(team, { runId, role: step.role, stream: step.stream, resume: step.resume, resolve, reject })
     worker(team).postMessage(req)
   })
+}
+
+/** 3D: Bilddatei im Probe-Ordner des Boards als Asset-Pfad (probe/blender/<name>), sonst null. */
+function probeAssetOf(file: string): string | null {
+  return probeAsset(board.assets, file)
 }
 
 /** Merkt eine Karte (Artifact oder Bild), die in der laufenden Aufgabe des Teams entstand. */
@@ -1830,6 +1849,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       }
       return r
     },
+    sceneCard: async (o) => {
+      // Eine eigene Karte je Szene: die neue Fassung ersetzt Datei, Vorschaubild und Notiz der Karte.
+      const r = await board.putSceneModel(o.karte, o.file, { title: o.titel, note: o.note, team: o.team, poster: o.poster })
+      if (typeof r === 'string') throw new Error(r)
+      boardChanged()
+      return r.id
+    },
     addModel: async (file, name, o) => {
       const r = await board.addFilePath(file, name, 'generiert', { title: o.title, note: o.note, category: 'Motion', tags: ['3d', 'blender', 'generiert'], team: o.team, only: 'model' })
       if (typeof r !== 'string') {
@@ -1901,6 +1927,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     (slug) => skills.list('3d').some((x) => x.slug === slug),
     (x) => void skills.create('3d', x.name, x.description, x.body)
   )
+  // Unveränderte ältere Fassung auf den neuen Stand heben. Vom Team geänderte bleiben.
+  for (const x of readSeedSkills(join(app.getAppPath(), 'resources', 'blender'))) {
+    const cur = skills.list('3d').find((k) => k.slug === x.slug)
+    if (cur && DREI_D_SKILL_OLD.includes(createHash('sha256').update(skills.body('3d', x.slug).replace(/\r\n/g, '\n').trim()).digest('hex'))) skills.improve('3d', x.slug, x.body, 'Neue Fassung aus BaxOS.')
+  }
   // Mitgeliefertes Wissen des BaxOS-Teams (resources/baxos-team), vorhandene Skills bleiben unberührt.
   seedBaxosSkills(
     join(app.getAppPath(), 'resources', 'baxos-team'),
@@ -1913,6 +1944,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // ZUSCHAUEN: Schlüsselbilder unter bax-asset://a/watch/<karte>/<datei>.
     const watchFile = watchAssetFile(board.assets, new URL(request.url).pathname)
     if (watchFile) return assetResponse(watchFile, request.headers.get('range'))
+    // 3D: Vorschau- und Probebilder aus Blender unter bax-asset://a/probe/blender/<datei>.
+    const probe = /^\/probe\/blender\/([^/]+)$/.exec(new URL(request.url).pathname)
+    if (probe) return PROBE_DATEI.test(probe[1]) ? assetResponse(join(board.assets, 'probe', 'blender', probe[1]), request.headers.get('range')) : new Response('Nicht gefunden', { status: 404 })
     const name = basename(new URL(request.url).pathname)
     if (!ASSET_NAME.test(name)) return new Response('Nicht gefunden', { status: 404 })
     return assetResponse(join(board.assets, name), request.headers.get('range'), assetCors(request.headers.get('origin'), appOrigin))
@@ -2619,6 +2653,33 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     }
   })
   ipcMain.handle('board:modelOpener', () => (findBlender() ? 'blender' : 'standard'))
+  // 3D: Szenen aus Blender für den Reiter 3D, Originalszene öffnen oder im Ordner zeigen.
+  ipcMain.handle('blender:scenes', () => blenderJobs?.scenes() ?? [])
+  ipcMain.handle('blender:open', async (_e, id: unknown, how: unknown) => {
+    // Eine Kopie der aktuellen Fassung: Änderungen von Thomas überschreibt die nächste Fassung des Teams nie.
+    let blend: string | null = null
+    try {
+      blend = blenderJobs?.blendFuerThomas(id) ?? null
+    } catch {
+      blend = null
+    }
+    if (!blend) return 'Die Szene wurde nicht gefunden.'
+    if (how === 'folder') {
+      shell.showItemInFolder(blend)
+      return ''
+    }
+    const blender = findBlender()
+    if (!blender) return 'Blender ist nicht installiert (blender.org, Standard-Ordner).'
+    return new Promise<string>((resolve) => {
+      // Losgelöst und ohne Ausgabe an BaxOS; ohne Autostart von Skripten aus der Datei; der Pfad ist ein eigenes Argument.
+      const child = spawn(blender, ['--disable-autoexec', blend], { detached: true, stdio: 'ignore', windowsHide: false })
+      child.once('error', (err) => resolve(`Blender ließ sich nicht starten: ${err.message.slice(0, 160)}`))
+      child.once('spawn', () => {
+        child.unref()
+        resolve('')
+      })
+    })
+  })
   ipcMain.handle('board:openModel', async (_e, id: unknown, how: unknown) => {
     const card = typeof id === 'string' ? board.card(id) : null
     if (!card || card.kind !== 'model' || !card.asset || !ASSET_NAME.test(card.asset)) return 'Die 3D-Datei wurde nicht gefunden.'
@@ -2631,7 +2692,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const blender = findBlender()
     if (!blender) return shell.openPath(file)
     return new Promise<string>((resolve) => {
-      const child = execFile(blender, blenderArgs(file), { windowsHide: false }, () => {})
+      const child = spawn(blender, blenderArgs(file), { detached: true, stdio: 'ignore', windowsHide: false })
       child.once('error', (err) => resolve(`Blender ließ sich nicht starten: ${err.message.slice(0, 160)}`))
       child.once('spawn', () => {
         child.unref()
@@ -2694,6 +2755,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('ui:open', (_e, target: unknown) => {
     const t = isObject(target) ? target : null
     if (t?.kind === 'skills') win?.webContents.send('menu:command', 'skills')
+    else if (t?.kind === 'scene' && blenderJobs?.blendOf(t.id)) {
+      // 3D: Board öffnen, Reiter 3D, diese Szene gewählt.
+      win?.webContents.send('menu:command', 'board')
+      const id = t.id as string
+      setTimeout(() => win?.webContents.send('board:scene', id), 150)
+    }
     else if (t?.kind === 'card' && typeof t.id === 'string' && board.card(t.id)) {
       win?.webContents.send('menu:command', 'board')
       const id = t.id

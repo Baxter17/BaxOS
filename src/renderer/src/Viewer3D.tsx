@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Box, Grid3x3, Maximize, RotateCw, Sun } from 'lucide-react'
+import { Box, ExternalLink, FolderOpen, Grid3x3, Maximize, RotateCw, Sun } from 'lucide-react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
-import type { Card } from '../../shared/types'
+import { TEAMS, type BlenderScene, type Card, type TeamId } from '../../shared/types'
 import { ModelActions } from './Board'
-import { fmtSize } from './boardMedia'
-import { IconButton } from './ui'
+import { asset, fmtSize } from './boardMedia'
+import { IconButton, listDate, Tip } from './ui'
 import './viewer3d.css'
 
 /*
@@ -31,6 +31,9 @@ function Stage({ card }: { card: Card }): React.JSX.Element {
   const [info, setInfo] = useState<Info | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(true)
+  // Ohne WebGL: kein Laden, ein fester Hinweis (das Laden-Effekt setzt Fehler sonst zurück).
+  const [noGl, setNoGl] = useState(false)
+  const glFehlt = useRef(false)
   const [spin, setSpin] = useState(false)
   const [wire, setWire] = useState(false)
   const [grid, setGrid] = useState(true)
@@ -40,7 +43,15 @@ function Stage({ card }: { card: Card }): React.JSX.Element {
   useEffect(() => {
     const el = host.current
     if (!el) return
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: false })
+    // Ohne WebGL (Grafiktreiber, Fernsitzung) wirft three.js: dann ein Hinweis statt einer leeren App.
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: false })
+    } catch {
+      glFehlt.current = true
+      setNoGl(true)
+      return
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.toneMapping = THREE.ACESFilmicToneMapping
     renderer.outputColorSpace = THREE.SRGBColorSpace
@@ -113,6 +124,8 @@ function Stage({ card }: { card: Card }): React.JSX.Element {
 
   // Modell laden.
   useEffect(() => {
+    // Ohne WebGL nichts laden (bis zu 300 MB über IPC für nichts).
+    if (glFehlt.current) return
     let dead = false
     setBusy(true)
     setError('')
@@ -210,8 +223,14 @@ function Stage({ card }: { card: Card }): React.JSX.Element {
         <IconButton icon={Grid3x3} label={grid ? 'Raster ausblenden' : 'Raster einblenden'} aria-pressed={grid} onClick={() => setGrid((v) => !v)} />
         <IconButton icon={Sun} label={`Hintergrund: ${bg}`} onClick={nextBg} />
       </div>
-      {busy && <p className="v3-note muted">Modell wird geladen</p>}
-      {error && <p className="v3-note v3-error">{error}</p>}
+      {noGl ? (
+        <p className="v3-note muted">Die 3D-Ansicht braucht WebGL, das auf diesem Rechner gerade nicht verfügbar ist. „In Blender öffnen“ geht trotzdem.</p>
+      ) : (
+        <>
+          {busy && <p className="v3-note muted">Modell wird geladen</p>}
+          {error && <p className="v3-note v3-error">{error}</p>}
+        </>
+      )}
       <div className="v3-info num">
         <span className="v3-title">{card.title}</span>
         {info && (
@@ -225,36 +244,140 @@ function Stage({ card }: { card: Card }): React.JSX.Element {
   )
 }
 
-export function Viewer3D({ cards, onOpenCard }: { cards: Card[]; onOpenCard: (id: string) => void }): React.JSX.Element {
-  const models = cards.filter((c) => c.kind === 'model' && !c.archived)
-  const [pick, setPick] = useState<string>('')
-  const current = models.find((m) => m.id === pick) ?? models[0]
-  if (!models.length)
+export function Viewer3D({ cards, onOpenCard, pick, onOpenChat }: { cards: Card[]; onOpenCard: (id: string) => void; /** Szene aus dem Chat („Im Board unter 3D“) */ pick?: { id: string; at: number }; onOpenChat?: (team: TeamId, chatId: string) => void }): React.JSX.Element {
+  const [scenes, setScenes] = useState<BlenderScene[]>([])
+  // Neu laden, wenn sich Karten ändern (eine neue Fassung legt eine neue Karte an).
+  useEffect(() => {
+    let off = false
+    void window.bax.blenderScenes().then((s) => !off && setScenes(s))
+    return () => {
+      off = true
+    }
+  }, [cards])
+  const byId = new Map(cards.map((c) => [c.id, c]))
+  // Alle Szenen (mit Karte, wenn es eine 3D-Ansicht gibt); Modelle, die zu keiner Szene gehören.
+  const sceneItems = scenes.map((s) => {
+    const c = s.karte ? byId.get(s.karte) : undefined
+    return { scene: s, card: c && c.kind === 'model' && !c.archived ? c : undefined }
+  })
+  const sceneCards = new Set(sceneItems.flatMap((x) => (x.card ? [x.card.id] : [])))
+  const models = cards.filter((c) => c.kind === 'model' && !c.archived && !sceneCards.has(c.id))
+  const [sel, setSel] = useState<string>('')
+  useEffect(() => {
+    if (pick) setSel(`s:${pick.id}`)
+  }, [pick])
+  // Gewählt ist eine Szene (s:) oder ein Modell (m:); sonst die neueste Szene, dann das erste Modell.
+  const selScene = sceneItems.find((x) => `s:${x.scene.id}` === sel)
+  const selModel = models.find((m) => `m:${m.id}` === sel)
+  const scene = selScene ?? (selModel ? undefined : sceneItems[0])
+  const model = scene ? undefined : (selModel ?? models[0])
+  const [msg, setMsg] = useState('')
+  useEffect(() => setMsg(''), [sel])
+  if (!sceneItems.length && !models.length)
     return (
       <div className="panel empty-card bo-blocks-empty">
-        <p>
-          Hier erscheinen 3D-Modelle aus dem Board. Du kannst ein .glb in die Sammlung ziehen, oder das Content- und das Marketing-Team legt dort ein Modell ab, das es in Blender ohne Oberfläche gebaut hat.
-        </p>
+        <p>Hier erscheinen 3D-Szenen des 3D-Teams und 3D-Modelle aus dem Board. Ein .glb kannst du auch in die Sammlung ziehen.</p>
       </div>
     )
+  const openScene = async (id: string, how: 'blender' | 'folder'): Promise<void> => {
+    setMsg('')
+    const r = await window.bax.blenderOpen(id, how)
+    if (r) setMsg(r)
+  }
   return (
     <div className="v3">
-      <ul className="v3-list" aria-label="Modelle">
-        {models.map((m) => (
-          <li key={m.id}>
-            <button type="button" className={m.id === current?.id ? 'v3-item active' : 'v3-item'} aria-pressed={m.id === current?.id} onClick={() => setPick(m.id)}>
-              <span className="v3-item-title ellipsis">{m.title}</span>
-              <span className="muted num">{fmtSize(m.size)}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      {current && (
+      <div className="v3-side">
+        {sceneItems.length > 0 && (
+          <>
+            <h3 className="v3-sec">Szenen aus Blender</h3>
+            <ul className="v3-list" aria-label="Szenen aus Blender">
+              {sceneItems.map(({ scene: s, card }) => (
+                <li key={s.id}>
+                  <button type="button" className={s.id === scene?.scene.id ? 'v3-item v3-scene active' : 'v3-item v3-scene'} aria-pressed={s.id === scene?.scene.id} onClick={() => setSel(`s:${s.id}`)}>
+                    {card?.poster ? <img className="v3-thumb" src={asset(card.poster)} alt="" /> : <span className="v3-thumb" aria-hidden="true" />}
+                    <span className="v3-scene-text">
+                      <span className="v3-item-title ellipsis">{s.titel}</span>
+                      <span className="muted num">
+                        Fassung {s.fassung} · {listDate(s.geaendert)}
+                      </span>
+                      <span className="muted">{TEAMS.find((t) => t.id === s.team)?.name ?? s.team}-Team</span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+        {models.length > 0 && (
+          <>
+            <h3 className="v3-sec">Modelle</h3>
+            <ul className="v3-list" aria-label="Modelle">
+              {models.map((m) => (
+                <li key={m.id}>
+                  <button type="button" className={m.id === model?.id ? 'v3-item active' : 'v3-item'} aria-pressed={m.id === model?.id} onClick={() => setSel(`m:${m.id}`)}>
+                    <span className="v3-item-title ellipsis">{m.title}</span>
+                    <span className="muted num">{fmtSize(m.size)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+      {scene && (
         <div className="v3-main">
-          <Stage key={current.id} card={current} />
+          <div className="v3-stage-wrap">
+            {scene.card ? (
+              <>
+                <Stage key={`${scene.card.id}-${scene.card.asset}`} card={scene.card} />
+                <span className="v3-badge num">Fassung {scene.scene.karteFassung ?? scene.scene.fassung}</span>
+              </>
+            ) : (
+              <div className="v3-stage">
+                <p className="v3-note muted">Für diese Szene gibt es keine 3D-Ansicht. „In Blender öffnen“ zeigt sie dir.</p>
+              </div>
+            )}
+          </div>
+          {scene.card && (scene.scene.karteFassung ?? scene.scene.fassung) < scene.scene.fassung && (
+            <p className="muted v3-hint">
+              Die Ansicht zeigt Fassung {scene.scene.karteFassung}. Fassung {scene.scene.fassung} öffnest du in Blender.
+            </p>
+          )}
           <div className="v3-actions">
-            <ModelActions card={current} />
-            <button type="button" className="btn" onClick={() => onOpenCard(current.id)}>
+            <Tip text={`Öffnet eine Kopie von Fassung ${scene.scene.fassung}. Deine Änderungen dort überschreibt das Team nicht.`}>
+              <button type="button" className="btn primary with-icon" onClick={() => void openScene(scene.scene.id, 'blender')}>
+                <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
+                In Blender öffnen
+              </button>
+            </Tip>
+            <button type="button" className="btn with-icon" onClick={() => void openScene(scene.scene.id, 'folder')}>
+              <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+              Ordner zeigen
+            </button>
+            {scene.scene.chatId && onOpenChat && (
+              <button type="button" className="btn" onClick={() => onOpenChat(scene.scene.team, scene.scene.chatId!)}>
+                Chat öffnen
+              </button>
+            )}
+            {scene.card && (
+              <button type="button" className="btn" onClick={() => onOpenCard(scene.card!.id)}>
+                Karte öffnen
+              </button>
+            )}
+            {msg && (
+              <span className="error-text" role="alert">
+                {msg}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+      {model && (
+        <div className="v3-main">
+          <Stage key={model.id} card={model} />
+          <div className="v3-actions">
+            <ModelActions card={model} />
+            <button type="button" className="btn" onClick={() => onOpenCard(model.id)}>
               Karte öffnen
             </button>
           </div>

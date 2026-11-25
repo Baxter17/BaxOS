@@ -117,6 +117,13 @@ const api: BaxApi = {
   openModel: (id, how) => ipcRenderer.invoke('board:openModel', id, how),
   modelBytes: (id) => ipcRenderer.invoke('board:modelBytes', id),
   modelOpener: () => ipcRenderer.invoke('board:modelOpener'),
+  blenderScenes: () => ipcRenderer.invoke('blender:scenes'),
+  blenderOpen: (id, how) => ipcRenderer.invoke('blender:open', id, how),
+  onBoardScene: (cb) => {
+    const fn = (_e: IpcRendererEvent, id: string): void => cb(id)
+    ipcRenderer.on('board:scene', fn)
+    return () => ipcRenderer.removeListener('board:scene', fn)
+  },
   artifact: (id, version) => ipcRenderer.invoke('artifact:get', id, version),
   onBoardChanged: (cb) => {
     const fn = (_e: IpcRendererEvent, opened?: string): void => cb(opened)

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BlenderJobs, blenderEnv, parseFortschritt, parseVersion } from '../src/main/blenderJobs'
+import { BlenderJobs, blenderEnv, parseFortschritt, parseVersion, PROBE_DATEI, probeAsset } from '../src/main/blenderJobs'
 
 describe('Blender: Hilfen', () => {
   it('liest Version und Fortschritt', () => {
@@ -30,6 +30,8 @@ function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, u
   mkdirSync(join(res, 'fonts'), { recursive: true })
   const calls: { args: string[]; env: NodeJS.ProcessEnv; signale: (string | undefined)[] }[] = []
   const models: { file: string; taskId?: string }[] = []
+  const sceneCards: { id: string; fassung: number; karte?: string; file: string }[] = []
+  let sceneCardFehler = ''
   const jobs = new BlenderJobs({
     root: join(base, 'daten'),
     resDir: res,
@@ -45,6 +47,11 @@ function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, u
       return { id: 'm1' } as never
     },
     killMs: { hart: 20, aufgeben: 60 },
+    sceneCard: async (o) => {
+      if (sceneCardFehler) throw new Error(sceneCardFehler)
+      sceneCards.push({ id: o.id, fassung: o.fassung, file: o.file, ...(o.karte ? { karte: o.karte } : {}) })
+      return o.karte ?? `karte${sceneCards.length}`
+    },
     spawnBlender: ((_cmd: string, args: string[], opts: { env: NodeJS.ProcessEnv }) => {
       const call = { args, env: opts.env, signale: [] as (string | undefined)[] }
       calls.push(call)
@@ -68,6 +75,10 @@ function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, u
         }
         const r = antwort(auftrag)
         if (auftrag.art === 'szene' && r.ok) writeFileSync(String(auftrag.blend), 'BLEND')
+        if (auftrag.art === 'szene' && r.ok && auftrag.glb) {
+          writeFileSync(String(auftrag.glb), 'GLB')
+          r.modell = auftrag.glb
+        }
         if (r.bilder) for (const b of r.bilder as string[]) writeFileSync(b, 'PNG')
         writeFileSync(String(auftrag.ergebnis), JSON.stringify({ fehler: [], warnungen: [], info: {}, bilder: [], ...r }))
         p.emit('exit', 0)
@@ -77,10 +88,54 @@ function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, u
     }) as never
   })
   writeFileSync(join(base, 'k1.png'), 'PNG')
-  return { jobs, calls, base, models }
+  return { jobs, calls, base, models, sceneCards, fehler: (t: string) => (sceneCardFehler = t) }
 }
 
 const SZENE_OK = (a: Record<string, unknown>) => ({ ok: true, info: { version: '4.2.1', engine: 'EEVEE', breite: a.breite, hoehe: a.hoehe, bilder: 90, sekunden: 3, fps: 30, kamera: 'Kamera', objekte: { MESH: 2 }, vorschau_bild: 45, vorschau_sekunden: 4 }, bilder: [join(String(a.ordner), 'vorschau.png')] })
+
+describe('Blender: Bilder im Chat und Szenen im Board', () => {
+  it('liefert nur Bilder direkt im Probe-Ordner mit gültigem Namen', () => {
+    expect(PROBE_DATEI.test('smwwc9pzbe387-0mwwccwni-0012-1-probe_01_0001.png')).toBe(true)
+    expect(PROBE_DATEI.test('smwwc9pzbe387-0mwwccwni-0012-0-vorschau.png')).toBe(true)
+    for (const bad of ['../x.png', 'smwwc9pzbe387-0mwwccwni-0012-0-..png', 'board.json', 'smwwc9pzbe387-0mwwccwni-0012-0-x.svg']) expect(PROBE_DATEI.test(bad), bad).toBe(false)
+    const a = join('/daten', 'assets')
+    expect(probeAsset(a, join(a, 'probe', 'blender', 'smwwc9pzbe387-0mwwccwni-0012-0-kachel.png'))).toBe('probe/blender/smwwc9pzbe387-0mwwccwni-0012-0-kachel.png')
+    expect(probeAsset(a, join(a, 'probe', 'smwwc9pzbe387-0mwwccwni-0012-0-kachel.png'))).toBeNull()
+    expect(probeAsset(a, join('/anders', 'probe', 'blender', 'smwwc9pzbe387-0mwwccwni-0012-0-kachel.png'))).toBeNull()
+  })
+  it('zeigt Vorschau und Probe im Chat, legt je Szene eine Karte an und ersetzt sie bei jeder Fassung', async () => {
+    const h = harness((a) => {
+      if (a.art === 'szene') return SZENE_OK(a)
+      const bilder = [0, 1, 2, 3].map((i) => join(String(a.ordner), i ? `probe_0${i}_00${i}0.png` : 'kachel.png'))
+      return { ok: true, bilder, info: { probe_bilder: [1, 60, 120], sekunden_je_bild: [1, 1, 1], schaetzung_sekunden_voll: 30 } }
+    })
+    const gezeigt: { art: string; szene: string; bilder: { file: string; label: string }[] }[] = []
+    const ctx = { team: '3d' as const, lane: '3d', chatId: 'c3', images: (o: { art: string; szene: string; bilder: { file: string; label: string }[] }) => gezeigt.push(o) }
+    const r1 = await h.jobs.tool('blender_szene', { skript: 'x', titel: 'Schwebendes Handy' }, ctx)
+    expect(r1).toContain('Fassung 1')
+    expect(r1).not.toContain('szene.blend')
+    const id = /Szene (s[a-z0-9]+)/.exec(r1)![1]
+    expect(gezeigt[0]).toMatchObject({ art: 'vorschau', szene: id, bilder: [{ label: 'Bild 45' }] })
+    expect(probeAsset(join(h.base, 'probe', '..'), gezeigt[0].bilder[0].file)).toBe(`probe/blender/${gezeigt[0].bilder[0].file.split(/[\\/]/).pop()}`)
+    expect(h.sceneCards).toEqual([{ id, fassung: 1, file: expect.stringMatching(/auftraege.+szene\.glb$/) }])
+    // Die temporäre Datei ist nach dem Anlegen weg.
+    expect(existsSync(h.sceneCards[0].file)).toBe(false)
+    await h.jobs.tool('blender_szene', { skript: 'y', szene: id }, ctx)
+    expect(h.sceneCards[1]).toMatchObject({ id, fassung: 2, karte: 'karte1' })
+    expect(await h.jobs.tool('blender_probe', { szene: id, bilder: [1, 60, 120] }, ctx)).toContain('Nenne ihm keine Dateipfade')
+    expect(gezeigt.at(-1)).toMatchObject({ art: 'probe', bilder: [{ label: 'Bild 1' }, { label: 'Bild 60' }, { label: 'Bild 120' }] })
+    expect(h.jobs.scenes()).toEqual([expect.objectContaining({ id, titel: 'Schwebendes Handy', fassung: 2, karte: 'karte1', karteFassung: 2, chatId: 'c3', team: '3d' })])
+    expect(h.jobs.blendOf(id)).toBe(join(h.base, 'daten', id, 'szene.blend'))
+    for (const bad of ['../daten', 'sgibtsnicht1', 42, 's/../x']) expect(h.jobs.blendOf(bad)).toBeNull()
+    // Thomas öffnet eine Kopie der Fassung, die nächste Fassung überschreibt sie nicht.
+    expect(h.jobs.blendFuerThomas(id)).toBe(join(h.base, 'daten', id, 'fuer-dich', 'szene-fassung-2.blend'))
+    expect(h.jobs.blendFuerThomas('../x')).toBeNull()
+    // Klappt die Ansicht im Board nicht, bleibt die Karte, die Fassung zählt weiter und der Agent erfährt den Grund.
+    h.fehler('Die 3D-Ansicht ist größer als 100 MB und kommt nicht ins Board.')
+    expect(await h.jobs.tool('blender_szene', { skript: 'z', szene: id }, ctx)).toContain('größer als 100 MB')
+    expect(h.jobs.scenes()[0]).toMatchObject({ fassung: 3, karte: 'karte1', karteFassung: 2 })
+  })
+})
 
 describe('Blender: Aufträge', () => {
   const ctx = { team: '3d' as const, lane: '3d' }
@@ -93,12 +148,12 @@ describe('Blender: Aufträge', () => {
     let n = 0
     const langsam = harness(SZENE_OK, () => (n++ === 0 ? '' : 'Blender 4.2.1'))
     expect(await langsam.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('meldet keine Version')
-    expect(await langsam.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('gebaut (neu)')
+    expect(await langsam.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('gebaut (neu,')
   })
   it('startet Blender abgeschottet und legt die Szene erst nach Erfolg ab', async () => {
     const h = harness(SZENE_OK)
     const r = await h.jobs.tool('blender_szene', { skript: 'import bpy', titel: 'Test', bilder: ['k1'], format: '16:9' }, ctx)
-    expect(r).toContain('gebaut (neu)')
+    expect(r).toContain('gebaut (neu,')
     expect(r).toContain('1920×1080')
     const id = /Szene (s[a-z0-9]+)/.exec(r)![1]
     expect(existsSync(join(h.base, 'daten', id, 'szene.blend'))).toBe(true)
@@ -130,7 +185,7 @@ describe('Blender: Aufträge', () => {
     h.jobs.cancel('3d')
     expect(await a).toContain('beendet')
     expect(await b).toMatch(/^Abgebrochen/)
-    expect(await c).toContain('gebaut (neu)')
+    expect(await c).toContain('gebaut (neu,')
     expect(h.calls).toHaveLength(2)
     expect(h.calls[0].signale).toEqual([undefined, 'SIGKILL'])
   })
@@ -138,7 +193,7 @@ describe('Blender: Aufträge', () => {
     let erst = true
     const h = harness(SZENE_OK, 'Blender 4.2.1', () => (erst ? ((erst = false), 'startfehler') : 'normal'))
     expect(await h.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('ließ sich nicht starten')
-    expect(await h.jobs.tool('blender_szene', { skript: 'y' }, ctx)).toContain('gebaut (neu)')
+    expect(await h.jobs.tool('blender_szene', { skript: 'y' }, ctx)).toContain('gebaut (neu,')
   })
   it('Render räumt Einzelbilder auch nach Fehlern weg; Modelle gehören zur Aufgabe des Aufrufs', async () => {
     const h = harness((a) => {

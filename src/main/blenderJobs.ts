@@ -1,7 +1,7 @@
 import { spawn, execFile } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
-import type { Card, TeamId } from '../shared/types'
+import { basename, dirname, join, resolve } from 'node:path'
+import type { BlenderScene, Card, TeamId } from '../shared/types'
 import { runFfmpeg } from './video'
 
 /*
@@ -29,7 +29,8 @@ const AUFTRAEGE_BEHALTEN = 8
 const KILL_HART_MS = 10_000
 const KILL_AUFGEBEN_MS = 30_000
 /** Probebilder im Board-Ordner (Ansicht für den Agenten) bleiben so lange liegen. */
-const PROBE_ALTER_MS = 3 * 24 * 60 * 60_000
+// Die Bilder stehen auch im Chat: so lange bleiben sie (danach zeigt der Chat einen Platzhalter).
+const PROBE_ALTER_MS = 60 * 24 * 60 * 60_000
 
 /** Abbruch eines Werkzeug-Aufrufs: gesetzt, wenn der Lauf des Agenten endet oder abgebrochen wird. */
 interface Token {
@@ -53,6 +54,11 @@ export interface BlenderDeps {
   addModel(file: string, name: string, opts: { title: string; note: string; team: TeamId; taskId?: string }): Promise<Card | string>
   /** PNG als JPEG (Vorschaubild der Clip-Karte). */
   jpeg?(png: string): Buffer | null
+  /**
+   * Ansicht einer Szene im Board (Reiter 3D): die eigene Karte der Szene (karte) bekommt das .glb der neuen
+   * Fassung, ohne Karte entsteht eine. Gibt die ID der Karte zurück oder null. Wirft mit einem Grund.
+   */
+  sceneCard?(o: { file: string; id: string; titel: string; fassung: number; team: TeamId; karte?: string; poster?: Buffer; note: string }): Promise<string | null>
   /** Für Tests: eigener Prozessstart und eigene Versionsabfrage. */
   spawnBlender?: typeof spawn
   versionText?: (path: string) => Promise<string>
@@ -65,9 +71,14 @@ export interface BlenderCtx {
   lane: string
   /** Aufgabe, zu der Clip und Modell gehören (zum Zeitpunkt des Aufrufs). */
   taskId?: string
+  /** Chat der Aufgabe (für „Chat öffnen“ im Board). */
+  chatId?: string
   /** Kurze Zeile im Chat der Aufgabe (Warten, Fortschritt beim Rendern). */
   progress?(text: string): void
+  /** Bilder einer Vorschau oder Probe für Thomas im Chat (Dateien im Probe-Ordner). */
+  images?(o: { art: 'vorschau' | 'probe'; szene: string; titel: string; text: string; bilder: { file: string; label: string }[] }): void
 }
+
 
 interface Meta {
   id: string
@@ -79,6 +90,12 @@ interface Meta {
   erstellt: string
   geaendert: string
   info?: Record<string, unknown>
+  /** Zähler der gebauten Fassungen, aktuelle Karte im Board, Chat der Aufgabe. */
+  fassung?: number
+  karte?: string
+  /** Fassung, die die Karte im Board zeigt (kann hinter fassung liegen, wenn die Ansicht nicht klappte). */
+  karteFassung?: number
+  chatId?: string
 }
 
 interface Ergebnis {
@@ -111,6 +128,15 @@ export function parseVersion(text: string): number[] | null {
 
 const versionOk = (v: number[]): boolean => v[0] > BLENDER_MIN[0] || (v[0] === BLENDER_MIN[0] && v[1] >= BLENDER_MIN[1])
 
+/** Bilddateien im Probe-Ordner (zeigen): Szene, Auftrag, Nummer, Name, PNG. Nur solche liefert bax-asset aus. */
+export const PROBE_DATEI = /^s[a-z0-9]{6,24}-[a-z0-9]{6,20}-\d{4,8}-\d{1,3}-[a-z0-9_]{1,40}\.png$/
+
+/** Asset-Pfad (probe/blender/<name>) einer Bilddatei direkt im Probe-Ordner, sonst null. */
+export function probeAsset(assets: string, file: string): string | null {
+  const name = basename(file)
+  return resolve(dirname(file)) === resolve(join(assets, 'probe', 'blender')) && PROBE_DATEI.test(name) ? `probe/blender/${name}` : null
+}
+
 /** Fortschritts-Zeile des Runners: „BAXOS_FORTSCHRITT 12 60 33.5“. */
 export function parseFortschritt(line: string): { k: number; n: number; sek: number } | null {
   const m = /^BAXOS_FORTSCHRITT (\d+) (\d+) ([\d.]+)/.exec(line.trim())
@@ -141,6 +167,43 @@ export class BlenderJobs {
 
   private dir(id: string): string {
     return join(this.d.root, id)
+  }
+
+  /** Szenen mit Board-Ansicht, neueste zuerst. */
+  scenes(): BlenderScene[] {
+    let ids: string[] = []
+    try {
+      ids = readdirSync(this.d.root).filter((x) => SZENE_ID.test(x))
+    } catch {
+      return []
+    }
+    return ids
+      .map((id) => this.meta(id))
+      .filter((m): m is Meta => !!m && existsSync(join(this.dir(m.id), 'szene.blend')))
+      .map((m) => ({ id: m.id, titel: m.titel, fassung: m.fassung ?? 1, geaendert: m.geaendert, team: m.team, ...(m.karte ? { karte: m.karte, karteFassung: m.karteFassung ?? m.fassung ?? 1 } : {}), ...(m.chatId ? { chatId: m.chatId } : {}) }))
+      .sort((a, b) => b.geaendert.localeCompare(a.geaendert))
+  }
+
+  /** Pfad der .blend einer Szene (nur gültige Kennung und vorhandene Datei), sonst null. */
+  blendOf(id: unknown): string | null {
+    if (typeof id !== 'string' || !SZENE_ID.test(id)) return null
+    const f = join(this.dir(id), 'szene.blend')
+    return existsSync(f) ? f : null
+  }
+
+  /**
+   * Kopie der aktuellen Fassung für Thomas (fuer-dich/szene-fassung-N.blend): „In Blender öffnen“ öffnet sie,
+   * damit seine Änderungen nie von der nächsten Fassung des Teams überschrieben werden. Gibt den Pfad oder null.
+   */
+  blendFuerThomas(id: unknown): string | null {
+    const quelle = this.blendOf(id)
+    const m = quelle ? this.meta(id as string) : null
+    if (!quelle || !m) return null
+    const ordner = join(this.dir(m.id), 'fuer-dich')
+    mkdirSync(ordner, { recursive: true })
+    const ziel = join(ordner, `szene-fassung-${m.fassung ?? 1}.blend`)
+    if (!existsSync(ziel)) copyFileSync(quelle, ziel)
+    return ziel
   }
 
   private meta(id: string): Meta | null {
@@ -387,7 +450,8 @@ export class BlenderJobs {
     const [breite, hoehe] = BLENDER_FORMATE[format]
     const blend = join(ordner, 'szene.blend')
     const vorschau = typeof p.vorschau === 'number' && Number.isInteger(p.vorschau) ? p.vorschau : undefined
-    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), skala: 0.4, ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
+    const glb = join(ordner, 'szene.glb')
+    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), skala: 0.4, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
     if (!r.ergebnis?.ok || !existsSync(blend)) {
       // Eine neue Szene, die nie gebaut wurde, hinterlässt keinen Ordner.
       if (!vorhanden) rmSync(dir, { recursive: true, force: true })
@@ -398,15 +462,34 @@ export class BlenderJobs {
     copyFileSync(skriptDatei, join(dir, 'szene.py'))
     rmSync(blend, { force: true })
     this.aufraeumen(meta.id)
-    Object.assign(meta, { titel: str(p.titel, 120) || meta.titel, format, bilder: Object.keys(bilder.map), modelle: Object.keys(modelle.map), geaendert: now, info: r.ergebnis.info })
+    // Frisch lesen: während dieser Lauf wartete, kann ein anderer Lauf die Szene geändert haben (Karte, Fassung).
+    meta = this.meta(meta.id) ?? meta
+    const fassung = (meta.fassung ?? 0) + 1
+    Object.assign(meta, { titel: str(p.titel, 120) || meta.titel, format, bilder: Object.keys(bilder.map), modelle: Object.keys(modelle.map), geaendert: now, info: r.ergebnis.info, fassung, ...(ctx.chatId ? { chatId: ctx.chatId } : {}) })
     this.saveMeta(meta)
     const [bild] = this.zeigen(meta.id, job, r.ergebnis.bilder)
-    const w = r.ergebnis.warnungen ?? []
+    if (bild) ctx.images?.({ art: 'vorschau', szene: meta.id, titel: meta.titel, text: `Vorschau · ${meta.titel} · Fassung ${fassung}`, bilder: [{ file: bild, label: `Bild ${r.ergebnis.info.vorschau_bild}` }] })
+    // Ansicht im Board (Reiter 3D): eine Karte je Szene, die neue Fassung ersetzt die alte.
+    const w = [...(r.ergebnis.warnungen ?? [])]
+    if (this.d.sceneCard && r.ergebnis.modell && existsSync(glb) && !token.cancelled) {
+      try {
+        const poster = r.ergebnis.bilder[0] ? (this.d.jpeg?.(r.ergebnis.bilder[0]) ?? undefined) : undefined
+        const karte = await this.d.sceneCard({ file: glb, id: meta.id, titel: meta.titel, fassung, team: ctx.team, ...(meta.karte ? { karte: meta.karte } : {}), ...(poster ? { poster } : {}), note: `3D-Szene aus Blender (Szene ${meta.id}, Fassung ${fassung}). „In Blender öffnen“ öffnet eine Kopie dieser Fassung.` })
+        if (karte) {
+          const jetzt = this.meta(meta.id) ?? meta
+          Object.assign(jetzt, { karte, karteFassung: fassung })
+          this.saveMeta(jetzt)
+        }
+      } catch (err) {
+        w.push(`Die Ansicht im Board ließ sich nicht anlegen: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    }
+    rmSync(glb, { force: true })
     return [
-      `Szene ${meta.id} gebaut (${vorhanden ? 'neue Fassung' : 'neu'}): ${this.infoText(r.ergebnis.info)}.`,
+      `Szene ${meta.id} gebaut (${vorhanden ? 'neue Fassung' : 'neu'}, Fassung ${fassung}): ${this.infoText(r.ergebnis.info)}.`,
       bild ? `Vorschau (Bild ${r.ergebnis.info.vorschau_bild}, 40 %): ${bild} — sieh sie mit Read an. Die Vorschau brauchte ${min(Number(r.ergebnis.info.vorschau_sekunden) || 0)} (mit Übersetzen der Shader).` : '',
       w.length ? `Hinweise:\n- ${w.join('\n- ')}` : '',
-      `Szene für Thomas in Blender: ${join(dir, 'szene.blend')}`,
+      'Thomas sieht Vorschau und Probebilder direkt im Chat und die Szene im Board unter 3D. Nenne ihm keine Dateipfade.',
       'Weiter: blender_probe für mehrere Bilder der Bewegung, dann blender_render für den Clip.'
     ]
       .filter(Boolean)
@@ -447,11 +530,13 @@ export class BlenderJobs {
     const info = r.ergebnis.info
     const nummern = (info.probe_bilder as number[] | undefined) ?? []
     const voll = Number(info.schaetzung_sekunden_voll) || 0
+    if (einzeln.length) ctx.images?.({ art: 'probe', szene: meta.id, titel: meta.titel, text: `Probe · ${meta.titel} · ${einzeln.length} Bilder`, bilder: einzeln.map((file, i) => ({ file, label: nummern[i] !== undefined ? `Bild ${nummern[i]}` : `Bild ${i + 1}` })) })
     return [
       `Probe der Szene ${meta.id}: ${nummern.length} Bilder (${Math.round(skala * 100)} %).`,
       kachel ? `Kachel (von links oben nach rechts unten Bild ${nummern.join(', ')}): ${kachel} — sieh sie mit Read an.` : '',
       einzeln.length ? `Einzelbilder: ${einzeln.join(', ')}` : '',
-      `Zeit je Bild: ${(info.sekunden_je_bild as number[] | undefined)?.map((s) => `${String(s).replace('.', ',')} s`).join(', ') ?? '?'}. Grob geschätzt für den ganzen Clip in voller Größe: ${min(voll)}`
+      `Zeit je Bild: ${(info.sekunden_je_bild as number[] | undefined)?.map((s) => `${String(s).replace('.', ',')} s`).join(', ') ?? '?'}. Grob geschätzt für den ganzen Clip in voller Größe: ${min(voll)}`,
+      'Thomas sieht die Probebilder direkt im Chat. Nenne ihm keine Dateipfade.'
     ]
       .filter(Boolean)
       .join('\n')
@@ -501,12 +586,16 @@ export class BlenderJobs {
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
     const card = await this.d.addClip(mp4, `${meta.id}.mp4`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster })
     if (typeof card === 'string') return `Der Clip ist gerendert, ließ sich aber nicht ins Board legen: ${card}`
-    meta.geaendert = new Date().toISOString()
-    this.saveMeta(meta)
+    // Frisch lesen: eine neue Fassung während des Renders darf nicht überschrieben werden.
+    const jetzt = this.meta(meta.id)
+    if (jetzt) {
+      jetzt.geaendert = new Date().toISOString()
+      this.saveMeta(jetzt)
+    }
     return [
       `Clip gerendert: Karte ${card.id} (${sek} s, ${breite}×${hoehe}, ${fps} fps, Renderzeit ${min(Number(r.ergebnis.info.renderzeit) || 0)}).`,
       `Im Drehbuch des Content-Teams: {"typ": "clip", "karte": "${card.id}", "vollbild": true, "sprecher": "…"}`,
-      `Szene für Thomas in Blender: ${join(this.dir(meta.id), 'szene.blend')}`
+      'Thomas öffnet die Szene im Board unter 3D („In Blender öffnen“). Nenne ihm keine Dateipfade.'
     ].join('\n')
   }
 

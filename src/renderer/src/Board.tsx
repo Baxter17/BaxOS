@@ -70,6 +70,8 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
   const [editing, setEditing] = useState<BlockDraft | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [reveal, setReveal] = useState<{ id: string; at: number } | undefined>(undefined)
+  // 3D: „Im Board unter 3D“ aus dem Chat wählt die Szene im Reiter 3D.
+  const [scenePick, setScenePick] = useState<{ id: string; at: number } | undefined>(undefined)
   const lastFocus = useRef<HTMLElement | null>(null)
   const addInput = useRef<HTMLInputElement>(null)
 
@@ -112,6 +114,15 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
         setActive(null)
         setView('canvas')
         setReveal({ id, at: Date.now() })
+      }),
+    []
+  )
+  useEffect(
+    () =>
+      window.bax.onBoardScene((id) => {
+        setActive(null)
+        setView('dreid')
+        setScenePick({ id, at: Date.now() })
       }),
     []
   )
@@ -357,7 +368,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
           onGive={(t) => void give(current, t)}
         />
       ) : view === 'dreid' ? (
-        <Viewer3D cards={cards} onOpenCard={open} />
+        <Viewer3D cards={cards} onOpenCard={open} pick={scenePick} onOpenChat={onOpenTeam ? (team, chatId) => onOpenTeam(team, chatId) : undefined} />
       ) : view === 'canvas' ? (
         <CanvasView reveal={reveal} cards={cards} onOpenCard={open} onOpenTeam={onOpenTeam} />
       ) : (

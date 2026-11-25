@@ -32,6 +32,8 @@ import mathutils  # noqa: E402
 import schutz  # noqa: E402
 
 MIN_VERSION = (4, 2, 0)
+# Eigenschaft für Kulisse (Hohlkehle, Wand, Boden): nicht im .glb und nicht in der 3D-Ansicht im Board.
+KULISSE = 'baxos_kulisse'
 FPS_ERLAUBT = (24, 25, 30, 50, 60)
 MAX_SEKUNDEN = 60
 MAX_PROBE = 8
@@ -348,6 +350,7 @@ class Helfer:
             ob = bpy.data.objects.new('Hohlkehle', me)
             sc.collection.objects.link(ob)
             ob.data.materials.append(self.material('Hohlkehle', farbe, 'matt'))
+            ob[KULISSE] = True
             teile['boden'] = ob
         stufen = {'weich': (750, 300, 450, 6.0), 'hell': (1000, 450, 550, 8.0), 'kontrast': (1100, 60, 700, 3.0)}
         haupt, fuell, kante, groesse = stufen.get(str(licht).lower(), stufen['weich'])
@@ -364,6 +367,13 @@ class Helfer:
             lo.rotation_euler = richtung.to_track_quat('-Z', 'Y').to_euler()
             teile['licht'].append(lo)
         return teile
+
+    def kulisse(self, *objekte):
+        """Hintergrund, Wand oder Boden markieren: im Render sichtbar, in der 3D-Ansicht im Board und im .glb nicht."""
+        for o in objekte:
+            if isinstance(o, bpy.types.Object):
+                o[KULISSE] = True
+        return len(objekte)
 
 
 # ── Prüfung der fertigen Szene ───────────────────────────────────────────────
@@ -577,6 +587,16 @@ def art_szene():
     ergebnis['info']['vorschau_bild'] = bild
     ergebnis['info']['vorschau_sekunden'] = round(dauer, 1)
     ergebnis['ok'] = True
+    # Schon jetzt festhalten: hängt der Export danach (Zeitlimit), gilt die gebaute Szene trotzdem.
+    schreibe_ergebnis()
+    # Ansicht fürs Board (Reiter 3D): nach dem Speichern, damit die Umwandlung die .blend nicht verändert.
+    ziel_glb = auftrag.get('glb')
+    if ziel_glb:
+        try:
+            ergebnis['warnungen'] += glb_schreiben(sc, ziel_glb)
+            ergebnis['modell'] = ziel_glb
+        except Exception as e:
+            ergebnis['warnungen'].append('Die 3D-Ansicht fürs Board ließ sich nicht erzeugen: %s' % str(e)[:200])
 
 
 def oeffnen():
@@ -677,13 +697,76 @@ def art_render():
     ergebnis['ok'] = True
 
 
+def texte_als_netz(sc):
+    """
+    Texte und Kurven als Netze (im Speicher, nach dem Speichern der .blend): glTF kennt nur Netze. Material,
+    Lage, Eltern und Animation bleiben. Gibt die Namen zurück, die sich nicht umwandeln ließen.
+    """
+    tiefe = bpy.context.evaluated_depsgraph_get()
+    offen = []
+    for o in [x for x in sc.objects if x.type in ('FONT', 'CURVE')]:
+        try:
+            netz = bpy.data.meshes.new_from_object(o.evaluated_get(tiefe), preserve_all_data_layers=True, depsgraph=tiefe)
+        except Exception:
+            offen.append(o.name)
+            continue
+        if not netz.polygons:
+            # Reine Linien ohne Fläche (Kamerapfade): im Board nicht sichtbar, also weglassen.
+            bpy.data.meshes.remove(netz)
+            continue
+        neu = bpy.data.objects.new(o.name + ' (Netz)', netz)
+        for c in o.users_collection:
+            c.objects.link(neu)
+        if o.get(KULISSE):
+            neu[KULISSE] = True
+        neu.parent = o.parent
+        neu.matrix_parent_inverse = o.matrix_parent_inverse.copy()
+        if o.constraints:
+            # Constraints (z. B. Track-To zur Kamera) nicht nachbauen: die ausgewertete Lage übernehmen.
+            neu.matrix_world = o.evaluated_get(tiefe).matrix_world.copy()
+        else:
+            neu.matrix_basis = o.matrix_basis.copy()
+        if o.animation_data and o.animation_data.action:
+            neu.animation_data_create()
+            neu.animation_data.action = o.animation_data.action
+            # Blender 4.4+: Actions haben Slots; ohne passenden Slot stünde die Animation still.
+            if hasattr(neu.animation_data, 'action_slot') and getattr(o.animation_data, 'action_slot', None) is not None:
+                try:
+                    neu.animation_data.action_slot = o.animation_data.action_slot
+                except Exception:
+                    pass
+        for kind in list(o.children):
+            kind.parent = neu
+        o.hide_render = True
+        o.hide_viewport = True
+        for c in list(o.users_collection):
+            c.objects.unlink(o)
+    return offen
+
+
+def glb_schreiben(sc, ziel):
+    """
+    Szene als .glb (ohne Kamera, Lichter und Kulisse, mit Animation). Die Kulisse (Hohlkehle, mit baxos.kulisse
+    markierte Wände und Böden) ist meist viel größer als das Motiv und würde es in der Ansicht winzig machen.
+    Gibt Hinweise zurück.
+    """
+    offen = texte_als_netz(sc)
+    motiv = [o for o in sc.objects if o.type not in ('CAMERA', 'LIGHT') and not o.get(KULISSE)]
+    nur_motiv = bool(motiv)
+    if nur_motiv:
+        for o in sc.objects:
+            try:
+                o.select_set(o in motiv)
+            except Exception:
+                pass
+    bpy.ops.export_scene.gltf(filepath=ziel, export_format='GLB', export_apply=True, export_animations=True, export_cameras=False, export_lights=False, use_selection=nur_motiv)
+    return ['Diese Objekte ließen sich nicht in Netze umwandeln und fehlen im .glb: %s.' % ', '.join(offen[:8])] if offen else []
+
+
 def art_modell():
     sc = oeffnen()
     ziel = os.path.join(auftrag['ordner'], 'modell.glb')
-    texte = [o.name for o in sc.objects if o.type in ('FONT', 'CURVE')]
-    bpy.ops.export_scene.gltf(filepath=ziel, export_format='GLB', export_apply=True, export_animations=True, export_cameras=False, export_lights=False)
-    if texte:
-        ergebnis['warnungen'].append('Text- und Kurven-Objekte fehlen im .glb, wenn sie nicht in Netze umgewandelt sind: %s.' % ', '.join(texte[:8]))
+    ergebnis['warnungen'] += glb_schreiben(sc, ziel)
     ergebnis['bilder'] = []
     ergebnis['modell'] = ziel
     ergebnis['ok'] = True
