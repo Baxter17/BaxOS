@@ -35,6 +35,9 @@ from bildrand import display_abbildung, linear_zu_srgb, rahmen_finden  # noqa: E
 MIN_VERSION = (4, 2, 0)
 # Eigenschaft für Kulisse (Hohlkehle, Wand, Boden): nicht im .glb und nicht in der 3D-Ansicht im Board.
 KULISSE = 'baxos_kulisse'
+# Screens fürs Handy-Display: Anteil der Display-Höhe im Video (etwa 70 % der Bildhöhe), den der Screen an Pixeln
+# mindestens liefern muss; darunter wird er sichtbar hochgerechnet (9:16: etwa 1140 Pixel).
+SCREEN_MIN_ANTEIL = 0.85
 FPS_ERLAUBT = (24, 25, 30, 50, 60)
 MAX_SEKUNDEN = 60
 MAX_PROBE = 8
@@ -337,6 +340,7 @@ class Helfer:
         # Bereinigte Screens (erzeugte Bilder): werden nach der Prüfung in die .blend eingepackt.
         self._erzeugte_bilder = []
         self._bereinigte = {}
+        self._handys = []
         self._hinweise = []
 
     @property
@@ -447,13 +451,14 @@ class Helfer:
         if boden:
             me = bpy.data.meshes.new('Hohlkehle')
             bm = bmesh.new()
-            # Profil: Boden nach vorn, Bogen, Wand nach oben; dann in X ausziehen.
-            punkte = [(0, -40, 0), (0, -2, 0)]
+            # Profil: Boden nach vorn, Bogen, Wand nach oben; dann in X ausziehen. Der Boden bleibt bis 1 hinter
+            # der Mitte flach: ein Motiv bei y=0 steht auf ebenem Boden und versinkt nicht im Bogen.
+            punkte = [(0, -40, 0), (0, 1, 0)]
             for i in range(1, 12):
                 w = (math.pi / 2) * i / 12
-                punkte.append((0, -2 + 6 * math.sin(w), 6 - 6 * math.cos(w)))
-            punkte.append((0, 4, 6))
-            punkte.append((0, 4, 40))
+                punkte.append((0, 1 + 4 * math.sin(w), 4 - 4 * math.cos(w)))
+            punkte.append((0, 5, 4))
+            punkte.append((0, 5, 40))
             links = [bm.verts.new((-40, y, z)) for (_, y, z) in punkte]
             rechts = [bm.verts.new((40, y, z)) for (_, y, z) in punkte]
             for i in range(len(punkte) - 1):
@@ -472,10 +477,11 @@ class Helfer:
             return teile
         haupt, fuell, kante, groesse = stufen.get(str(licht).lower(), stufen['weich'])
         # Hauptlicht leicht warm, Kante leicht kühl: wirkt wie ein echtes Studio statt grau.
-        for name, energie, ort, ton in (('Hauptlicht', haupt, (-4, -5, 6), (1.0, 0.95, 0.9)), ('Fülllicht', fuell, (5, -4, 3), (1.0, 1.0, 1.0)), ('Kantenlicht', kante, (0, 5, 7), (0.9, 0.94, 1.0))):
+        for name, energie, ort, ton in (('Hauptlicht', haupt, (-4, -5, 6), (1.0, 0.95, 0.9)), ('Fülllicht', fuell, (5, -4, 3), (1.0, 1.0, 1.0)), ('Kantenlicht', kante, (0, 3.2, 7), (0.9, 0.94, 1.0))):
             ld = bpy.data.lights.new(name, 'AREA')
             ld.energy = energie * float(staerke)
-            ld.size = groesse
+            # Kantenlicht schmaler: es steht vor der Wand (y=5) und darf sie nicht schneiden.
+            ld.size = min(groesse, 2.5) if name == 'Kantenlicht' else groesse
             ld.color = ton
             lo = bpy.data.objects.new(name, ld)
             sc.collection.objects.link(lo)
@@ -483,6 +489,16 @@ class Helfer:
             richtung = mathutils.Vector((0, 0, 0.8)) - mathutils.Vector(ort)
             lo.rotation_euler = richtung.to_track_quat('-Z', 'Y').to_euler()
             teile['licht'].append(lo)
+            if name == 'Kantenlicht' and teile.get('boden') is not None:
+                # Das Kantenlicht trifft nur das Motiv, nicht die Hohlkehle (sonst heller Fleck hinter dem Motiv).
+                try:
+                    ohne = bpy.data.collections.new('Ohne Kantenlicht')
+                    ohne.objects.link(teile['boden'])
+                    for eintrag in ohne.collection_objects:
+                        eintrag.light_linking.link_state = 'EXCLUDE'
+                    lo.light_linking.receiver_collection = ohne
+                except Exception:
+                    pass
         return teile
 
     # ── Bausteine für Produkt-Szenen (Handy, Licht, Kamera) ─────────────────────
@@ -508,6 +524,7 @@ class Helfer:
         sc.collection.objects.link(leer)
         leer.location = ort
         leer.rotation_euler = (0.0, 0.0, math.radians(float(drehung)))
+        self._handys.append(leer)
 
         def teil(name, ob):
             ob.parent = leer
@@ -597,6 +614,24 @@ class Helfer:
         self._hinweise.append('Screen „%s“ bereinigt: %s abgeschnitten. Mit saeubern=False bleibt er, wie er ist.' % (bild.name, ', '.join(teile)))
         return neu
 
+    def _screen_groesse_pruefen(self, karte, bild, seitenverhaeltnis, rand_oben):
+        """Hinweis, wenn der Screen im Video sichtbar hochgerechnet wird (zu wenige Pixel für das Display)."""
+        sx, sy, _, _ = display_abbildung(bild.size[0] / bild.size[1], seitenverhaeltnis, rand_oben)
+        # Bildpixel über die ganze Display-Höhe (sy = Anteil der Bildhöhe je Display-Höhe; schmale Bilder werden auf
+        # die Breite eingepasst und unten beschnitten, zu breite mittig zugeschnitten).
+        genutzt = bild.size[1] * sy
+        # Das Display ist im Video meist etwa 70 % der Bildhöhe hoch; ab 85 % davon reicht es.
+        ziel = 0.7 * bpy.context.scene.render.resolution_y
+        if genutzt >= SCREEN_MIN_ANTEIL * ziel:
+            return
+        hinweis = (
+            'Screen „%s“ ist nur %d × %d Pixel. Auf dem Handy im Video wird er etwa %s-fach vergrößert und wirkt '
+            'unscharf. Nimm einen größeren Screen (canvas_als_bild oder ein Handy-Screenshot, mindestens %d Pixel '
+            'hoch, gut sind etwa 1170 × 2532), sonst sag Thomas, dass ein größerer Screen fehlt.'
+            % (karte, bild.size[0], bild.size[1], ('%.1f' % (ziel / genutzt)).replace('.', ','), int(round(SCREEN_MIN_ANTEIL * ziel))))
+        if hinweis not in self._hinweise:
+            self._hinweise.append(hinweis)
+
     def _display_material(self, karte, seitenverhaeltnis, helligkeit, rand_oben=0.0, saeubern=True):
         """
         Display: leuchtendes Bild unter Glas (spiegelt Licht). Das Bild füllt die Fläche unter dem freien Rand oben
@@ -620,6 +655,7 @@ class Helfer:
             raise ValueError('Das Bild „%s“ hat keine Pixel (Datei leer oder kaputt). Nimm einen anderen Screen.' % karte)
         if saeubern:
             bild = self._bereinigt(bild)
+        self._screen_groesse_pruefen(karte, bild, seitenverhaeltnis, rand_oben)
         tex = nt.nodes.new('ShaderNodeTexImage')
         tex.image = bild
         tex.interpolation = 'Cubic'
@@ -683,14 +719,15 @@ class Helfer:
         teile['softbox'] = licht('Softbox', 900, (0.6, -5.0, 6.2), 4.0, '#FFFFFF', buendel=55)
         teile['kante_links'] = licht('Kante links', 2600, (-2.8, 0.9, 2.6), 0.3, akzent, laenge=5.0, buendel=35)
         teile['kante_rechts'] = licht('Kante rechts', 1900, (2.8, 0.9, 2.4), 0.3, '#FFFFFF', laenge=5.0, buendel=35)
-        # Kantenlichter treffen nur das Motiv, nicht die Hohlkehle (sonst helle Flecken auf dem Boden).
+        # Softbox und Kantenlichter treffen nur das Motiv, nicht die Hohlkehle: sonst helle Flecken auf dem Boden
+        # und ein grauer Schleier auf der Wand. Die Kulisse bleibt schwarz, nur der Schein färbt sie.
         if teile.get('boden') is not None:
             try:
                 ohne = bpy.data.collections.new('Ohne Kantenlicht')
                 ohne.objects.link(teile['boden'])
                 for eintrag in ohne.collection_objects:
                     eintrag.light_linking.link_state = 'EXCLUDE'
-                for k in ('kante_links', 'kante_rechts'):
+                for k in ('softbox', 'kante_links', 'kante_rechts'):
                     teile[k].light_linking.receiver_collection = ohne
             except Exception:
                 pass
@@ -706,12 +743,29 @@ class Helfer:
             pass
         return teile
 
-    def kamerafahrt(self, ziel=None, art='orbit', von=None, bis=None, abstand=None, hoehe=None, winkel=(-28.0, 22.0), brennweite=None, unschaerfe=True):
+    def _motiv_ecken(self, ziel):
+        """Eckpunkte (Welt) des Motivs: Objekt samt Kindern, sonst alle Handys aus baxos.handy. Leer, wenn unbekannt."""
+        wurzeln = [ziel] if isinstance(ziel, bpy.types.Object) else list(self._handys)
+        in_szene = bpy.context.scene.objects
+        punkte = []
+        for w in wurzeln:
+            try:
+                objekte = [w] + list(w.children_recursive)
+            except ReferenceError:
+                continue
+            for ob in objekte:
+                if ob.type in ('MESH', 'CURVE', 'FONT', 'SURFACE', 'META') and not ob.hide_render and ob.name in in_szene:
+                    punkte += [ob.matrix_world @ mathutils.Vector(e) for e in ob.bound_box]
+        return punkte
+
+    def kamerafahrt(self, ziel=None, art='orbit', von=None, bis=None, abstand=None, hoehe=None, winkel=(-28.0, 22.0), brennweite=None, unschaerfe=True, fuellen=0.75):
         """
         Fertige Kamerafahrt mit weichem Anfahren und Auslaufen. ziel: Punkt oder Objekt, auf das die Kamera schaut
         (Standard (0, 0, 1.6)). art: orbit (fährt im Bogen um das Ziel, winkel von/bis in Grad), heran (fährt näher,
         leichter Bogen), auftauchen (kommt von unten hoch und dreht ein), schwenk (fährt seitlich vorbei).
-        von/bis: Bildnummern (Standard: ganze Szene). abstand 8, hoehe 0.6, brennweite 55, wenn nicht angegeben.
+        von/bis: Bildnummern (Standard: ganze Szene). hoehe 0.6, brennweite 55, wenn nicht angegeben. Ohne abstand
+        rückt die Kamera so nah, dass das Motiv (Objekt als ziel, sonst die Handys aus baxos.handy) höchstens fuellen
+        der Bildhöhe (Standard 0.75, meist etwa 70 %) und 90 % der Breite füllt; ohne bekanntes Motiv ist der Abstand 8.
         Mehrere Fahrten: mehrmals aufrufen, zeitlich nacheinander. Jede weitere beginnt dort, wo die vorige endete
         (Pause dazwischen: die Kamera steht), und bewegt von dort weiter: orbit dreht um (bis - von) Grad, heran
         fährt ein Drittel näher, schwenk fährt weiter zur Seite; abstand, hoehe, brennweite und ein neuer Punkt
@@ -763,15 +817,20 @@ class Helfer:
             tt.track_axis = 'TRACK_NEGATIVE_Z'
             tt.up_axis = 'UP_Y'
             self._kamera_rig = (dreh, cam, fokus)
-            dist = float(abstand if abstand is not None else 8.0)
             h = float(hoehe if hoehe is not None else 0.6)
+            auto = None
+            if abstand is None:
+                auto = self._auto_abstand(sc, ziel, kd.lens, fuellen, punkt, (w0, (w0 + w1) / 2, w1) if art == 'orbit' else (w0, w1), h, a, b)
+                if auto is None:
+                    self._hinweise.append('Kamerafahrt: Motiv nicht gefunden, Abstand 8. Für den automatischen Abstand baxos.handy vor kamerafahrt aufrufen oder das Motiv als ziel (Objekt) übergeben.')
+            dist = float(abstand) if abstand is not None else (auto if auto is not None else 8.0)
             if art == 'orbit':
                 start, ende = (w0, dist, h, 0.0), (w1, dist, h, 0.0)
             elif art == 'heran':
                 start, ende = (w0 * 0.4, dist * 1.45, h * 1.4, 0.0), (w1 * 0.4, dist, h, 0.0)
             elif art == 'auftauchen':
                 # Von unten, aber nicht unter den Boden (z = 0): die Kamera hängt am Drehpunkt in Zielhöhe.
-                start, ende = (w0, dist * 0.8, max(-1.2, 0.25 - punkt.z), 0.0), (w1 * 0.3, dist, h, 0.0)
+                start, ende = (w0, dist * 0.95, max(-1.2, 0.25 - punkt.z), 0.0), (w1 * 0.3, dist, h, 0.0)
             else:
                 start, ende = (0.0, dist, h, -dist * 0.32), (0.0, dist, h, dist * 0.32)
         else:
@@ -789,7 +848,8 @@ class Helfer:
             if art == 'orbit':
                 ende = (w + (w1 - w0), dist, h, x)
             elif art == 'heran':
-                ende = (w + (w1 - w0) * 0.4, dist / 1.45, h / 1.4, x)
+                # Ohne abstand nicht näher als bis etwa 90 % Bildhöhe, sonst wird das Motiv abgeschnitten.
+                ende = (w + (w1 - w0) * 0.4, max(dist / 1.45, stand.get('nah_min') or 0.0), h / 1.4, x)
             else:
                 ende = (w, dist, h, x + dist * 0.64)
             ende = (ende[0], float(abstand) if abstand is not None else ende[1], float(hoehe) if hoehe is not None else ende[2], ende[3])
@@ -820,7 +880,12 @@ class Helfer:
         setze(a, start)
         setze(b, ende)
         alt = stand['punkt'] if stand else None
+        if stand:
+            nah_min = stand.get('nah_min')
+        else:
+            nah_min = auto * float(fuellen) / 0.9 if abstand is None and auto is not None else None
         self._kamera_stand = {
+            'nah_min': nah_min,
             'bis': b, 'w': ende[0], 'dist': ende[1], 'h': ende[2], 'x': ende[3], 'lens': float(cam.data.lens),
             'punkt': (punkt if punkt is not None and not ist_objekt else (alt if alt is not None else punkt)).copy(),
         }
@@ -828,6 +893,61 @@ class Helfer:
         self.kurve(cam, 'BEZIER', 'EASE_IN_OUT')
         self.kurve(fokus, 'BEZIER', 'EASE_IN_OUT')
         return cam
+
+    def _auto_abstand(self, sc, ziel, brennweite, fuellen, punkt, winkel, h, von, bis):
+        """
+        Abstand, bei dem das Motiv aus Sicht der Kamera fuellen der Bildhöhe und höchstens 90 % der Breite einnimmt.
+        Gemessen in drei Bildern im letzten Drittel der Fahrt: dann ist ein Motiv, das wächst, einfliegt oder
+        auftaucht, angekommen. Geprüft an Anfang, Mitte und Ende des Bogens (winkel), mit allen Eckpunkten (auch
+        Tiefe) in ihrer echten Lage. None, wenn kein Motiv bekannt ist.
+        """
+        f = min(0.95, max(0.2, float(fuellen)))
+        rx, ry = sc.render.resolution_x, sc.render.resolution_y
+        # Die Sensorbreite (36) gilt für die längere Bildseite.
+        halb_v = (18.0 if ry >= rx else 18.0 * ry / rx) / brennweite * f
+        halb_h = (18.0 if rx >= ry else 18.0 * rx / ry) / brennweite * min(0.9, f * 1.3)
+        oben = mathutils.Vector((0.0, 0.0, 1.0))
+
+        def passt(ecken, d):
+            for w in winkel:
+                rot = mathutils.Matrix.Rotation(w, 3, 'Z')
+                kam = punkt + rot @ mathutils.Vector((0.0, -d, h))
+                vor = (punkt - kam).normalized()
+                rechts = vor.cross(oben).normalized()
+                hoch = rechts.cross(vor)
+                for p in ecken:
+                    r = p - kam
+                    tief = r.dot(vor)
+                    if tief <= 0.05 or abs(r.dot(hoch)) / tief > halb_v or abs(r.dot(rechts)) / tief > halb_h:
+                        return False
+            return True
+
+        def noetig(ecken):
+            nah, fern = 0.3, 300.0
+            if not passt(ecken, fern):
+                return None
+            for _ in range(30):
+                mitte = (nah + fern) / 2
+                if passt(ecken, mitte):
+                    fern = mitte
+                else:
+                    nah = mitte
+            return fern
+
+        jetzt = sc.frame_current
+        bester = None
+        try:
+            for k in (4, 5, 6):
+                sc.frame_set(int(round(von + (bis - von) * k / 6.0)))
+                ecken = self._motiv_ecken(ziel)
+                if not ecken:
+                    continue
+                d = noetig(ecken)
+                if d is not None:
+                    bester = d if bester is None else max(bester, d)
+        finally:
+            sc.frame_set(jetzt)
+        return round(bester, 3) if bester is not None else None
 
     def kulisse(self, *objekte):
         """Hintergrund, Wand oder Boden markieren: im Render sichtbar, in der 3D-Ansicht im Board und im .glb nicht."""
@@ -1124,7 +1244,13 @@ def art_probe():
     skala = int(round(float(auftrag.get('skala', 0.5)) * 100))
     pfade = []
     zeiten = []
+    budget = float(auftrag.get('zeit_s') or 0)
+    start = time.time()
     for i, b in enumerate(bilder):
+        if budget and zeiten and (time.time() - start) + max(zeiten) * 1.2 > budget:
+            # Lieber weniger Bilder als gar keine: das nächste würde das Zeitlimit reißen.
+            ergebnis['warnungen'].append('Probe nach %d von %d Bildern beendet (Zeitlimit). Für mehr Bilder: weniger auf einmal oder skala 0.5.' % (len(pfade), len(bilder)))
+            break
         ziel = os.path.join(auftrag['ordner'], 'probe_%02d_%04d.png' % (i + 1, b))
         zeiten.append(rendere_bild(sc, ziel, b, skala))
         pfade.append(ziel)
@@ -1132,7 +1258,7 @@ def art_probe():
     kachel(pfade, k)
     ergebnis['bilder'] = [k] + pfade
     ergebnis['info'].update(szene_info(sc))
-    ergebnis['info']['probe_bilder'] = bilder
+    ergebnis['info']['probe_bilder'] = bilder[:len(pfade)]
     ergebnis['info']['sekunden_je_bild'] = [round(z, 2) for z in zeiten]
     # Erstes Bild enthält das Übersetzen der Shader: für die Schätzung nur die übrigen. Die Zeit wächst in der
     # Praxis eher mit der Kantenlänge als mit der Fläche (fester Anteil je Bild), darum linear hochgerechnet.

@@ -22,7 +22,7 @@ export const SKRIPT_MAX = 120_000
 const MAX_BILDER = 12
 const MAX_MODELLE = 4
 const MAX_PROBE = 8
-const ZEIT = { szene: 15 * 60_000, probe: 20 * 60_000, modell: 10 * 60_000, render: 180 * 60_000 }
+const ZEIT = { szene: 15 * 60_000, probe: 30 * 60_000, modell: 10 * 60_000, render: 180 * 60_000 }
 const SZENE_ID = /^s[a-z0-9]{6,24}$/
 const AUFTRAEGE_BEHALTEN = 8
 /** Nach dem Beenden: so lange auf das Prozessende warten, dann hart beenden, dann ohne Prozess weiter. */
@@ -451,7 +451,7 @@ export class BlenderJobs {
     const blend = join(ordner, 'szene.blend')
     const vorschau = typeof p.vorschau === 'number' && Number.isInteger(p.vorschau) ? p.vorschau : undefined
     const glb = join(ordner, 'szene.glb')
-    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), skala: 0.4, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
+    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), skala: 1, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
     if (!r.ergebnis?.ok || !existsSync(blend)) {
       // Eine neue Szene, die nie gebaut wurde, hinterlässt keinen Ordner.
       if (!vorhanden) rmSync(dir, { recursive: true, force: true })
@@ -520,11 +520,11 @@ export class BlenderJobs {
     const meta = this.szeneOderFehler(p)
     if (typeof meta === 'string') return meta
     const frames = Array.isArray(p.bilder) ? p.bilder.filter((x): x is number => typeof x === 'number' && Number.isInteger(x) && x >= 0 && x < 100_000).slice(0, MAX_PROBE) : []
-    const skala = typeof p.skala === 'number' && Number.isFinite(p.skala) ? Math.min(1, Math.max(0.2, p.skala)) : 0.5
+    const skala = typeof p.skala === 'number' && Number.isFinite(p.skala) ? Math.min(1, Math.max(0.2, p.skala)) : 1
     const job = this.nr()
     const ordner = join(this.dir(meta.id), 'auftraege', job)
     const [breite, hoehe] = BLENDER_FORMATE[meta.format]
-    const r = await this.run(blender, ctx, token, { art: 'probe', ordner, blend: join(this.dir(meta.id), 'szene.blend'), breite, hoehe, frames, skala }, ZEIT.probe)
+    const r = await this.run(blender, ctx, token, { art: 'probe', ordner, blend: join(this.dir(meta.id), 'szene.blend'), breite, hoehe, frames, skala, zeit_s: Math.round(ZEIT.probe / 1000) - 90 }, ZEIT.probe)
     if (!r.ergebnis?.ok) return this.fehlerText(r, 'Probe')
     const [kachel, ...einzeln] = this.zeigen(meta.id, job, r.ergebnis.bilder)
     const info = r.ergebnis.info
@@ -533,6 +533,7 @@ export class BlenderJobs {
     if (einzeln.length) ctx.images?.({ art: 'probe', szene: meta.id, titel: meta.titel, text: `Probe · ${meta.titel} · ${einzeln.length} Bilder`, bilder: einzeln.map((file, i) => ({ file, label: nummern[i] !== undefined ? `Bild ${nummern[i]}` : `Bild ${i + 1}` })) })
     return [
       `Probe der Szene ${meta.id}: ${nummern.length} Bilder (${Math.round(skala * 100)} %).`,
+      ...(r.ergebnis.warnungen ?? []).map((w) => `Hinweis: ${w}`),
       kachel ? `Kachel (von links oben nach rechts unten Bild ${nummern.join(', ')}): ${kachel} — sieh sie mit Read an.` : '',
       einzeln.length ? `Einzelbilder: ${einzeln.join(', ')}` : '',
       `Zeit je Bild: ${(info.sekunden_je_bild as number[] | undefined)?.map((s) => `${String(s).replace('.', ',')} s`).join(', ') ?? '?'}. Grob geschätzt für den ganzen Clip in voller Größe: ${min(voll)}`,
