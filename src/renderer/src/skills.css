@@ -24,3 +24,68 @@
 .diff-del { color: var(--text-muted); }
 .diff-del .diff-text { text-decoration: line-through; text-decoration-color: var(--text-muted); }
 .diff-del .diff-sign { color: var(--error); }
+
+/* Skills importieren: Quelle wählen, Vorschau mit Auswahl je Skill und Team, Ergebnis. */
+.si-source { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease); }
+.si-source.drag { border-color: var(--accent-line); background: var(--accent-soft); }
+.si-lead { flex: none; color: var(--text-muted); }
+.si-drop { font-size: var(--text-12); }
+
+.si-preview { padding: var(--space-4); display: flex; flex-direction: column; gap: var(--space-3); }
+.si-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.si-source-name { font-weight: 500; color: var(--text); overflow-wrap: anywhere; }
+.si-note { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--text-soft); font-size: var(--text-13); }
+.si-note > svg { flex: none; margin-top: 2px; color: var(--text-muted); }
+
+.si-tools { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding-top: var(--space-1); }
+.si-tools .grow { min-width: 200px; }
+.si-count { margin-left: auto; color: var(--text-soft); font-size: var(--text-12); }
+
+.si-list { display: flex; flex-direction: column; gap: var(--space-3); max-height: 640px; overflow-y: auto; margin: 0 calc(-1 * var(--space-2)); padding: 0 var(--space-2); }
+.si-group { display: flex; flex-direction: column; }
+.si-group-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2) 0; position: sticky; top: 0; z-index: 1; background: var(--surface); border-bottom: 1px solid var(--border); font-size: var(--text-12); }
+.si-dir { color: var(--text-soft); overflow-wrap: anywhere; }
+
+.si-row { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-2); border-top: 1px solid var(--border); border-radius: var(--radius-s); color: var(--text-soft); }
+.si-group-head + .si-row { border-top: 0; }
+.si-row:hover { background: var(--row-hover); }
+.si-row.invalid strong { color: var(--text-muted); }
+.si-main { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; }
+.si-title { display: flex; align-items: baseline; gap: var(--space-2); flex-wrap: wrap; }
+.si-title strong { font-weight: 500; color: var(--text); }
+.si-path { font-size: var(--text-12); color: var(--text-muted); overflow-wrap: anywhere; }
+.si-meta { font-size: var(--text-12); }
+.si-notes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.si-notes:empty { display: none; }
+.si-notes li { display: flex; gap: var(--space-2); align-items: flex-start; font-size: var(--text-12); color: var(--text-soft); }
+.si-notes li > svg { flex: none; margin-top: 1px; color: var(--text-muted); }
+.si-notes li.warn > svg { color: var(--warn); }
+.si-notes li.bad > svg { color: var(--error); }
+.si-notes li.bad { color: var(--text); }
+.si-more[open] { display: flex; flex-direction: column; gap: var(--space-2); }
+.si-more .skill-body { max-height: 360px; overflow-y: auto; }
+.si-files { list-style: none; margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); background: var(--bg); border: 1px solid var(--border); font-size: var(--text-12); line-height: 20px; max-height: 200px; overflow-y: auto; color: var(--text-soft); }
+.si-files li { overflow-wrap: anywhere; }
+
+/* Kästchen: an = Weinrot mit Haken, teilweise = Strich, aus = Haarlinie. */
+.si-check { position: relative; flex: none; width: 20px; height: 20px; margin-top: 1px; display: grid; place-items: center; cursor: pointer; }
+.si-check input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; min-height: 0; cursor: pointer; }
+.si-check span { width: 18px; height: 18px; display: grid; place-items: center; border-radius: 5px; border: 1.5px solid var(--border-hover); background: var(--surface-raised); color: var(--on-accent); pointer-events: none; transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease); }
+.si-check:hover span { border-color: var(--text-muted); }
+.si-check.on span, .si-check.mixed span { background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom)); border-color: transparent; }
+.si-check.off { cursor: not-allowed; opacity: 0.45; }
+.si-check.off input { cursor: not-allowed; }
+.si-check input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+.si-foot { align-items: center; padding-top: var(--space-1); }
+.si-warn-text { color: var(--text-soft); font-size: var(--text-12); }
+
+.si-result { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.si-result strong { font-weight: 500; color: var(--text); }
+.si-result ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
+.si-result li { display: flex; gap: var(--space-2); align-items: flex-start; color: var(--text-soft); font-size: var(--text-13); }
+.si-result li > svg { flex: none; margin-top: 2px; color: var(--ok); }
+
+@media (prefers-reduced-motion: reduce) {
+  .si-source, .si-check span { transition: none; }
+}

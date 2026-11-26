@@ -3,6 +3,7 @@ import type { AgentEvent, BaxApi } from '../shared/types'
 import { uiApi } from './ui'
 import { handoverApi } from './handover'
 import { implementApi } from './implement'
+import { skillImportApi } from './skillImport'
 import { canvasApi } from './canvas'
 // ZUSCHAUEN
 import { watchApi } from './watch'
@@ -22,6 +23,7 @@ const api: BaxApi = {
   ...uiApi,
   ...handoverApi,
   ...implementApi,
+  ...skillImportApi,
   ...canvasApi,
   ...remoteApi,
   ...updateApi,

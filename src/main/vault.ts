@@ -75,13 +75,20 @@ export function parseNote(text: string, relPath: string): ParsedNote {
   }
 }
 
-function walk(dir: string, out: string[] = []): string[] {
+/**
+ * Markdown-Dateien des Vaults. Unter skills/ zählt nur skills/<team>/<name>/SKILL.md: weitere Dateien eines Skills
+ * (Vorlagen, Referenzen aus einem Import) sind Material des Skills, keine Notizen im Gedächtnis.
+ */
+function walk(dir: string, out: string[] = [], depth = 0, inSkills = false): string[] {
+  // depth: Tiefe von dir unter dem Vault (0 = Vault, 3 = skills/<team>/<name>).
   for (const name of readdirSync(dir)) {
     if (name.startsWith('.')) continue
     const p = join(dir, name)
     if (statSync(p).isDirectory()) {
-      if (name !== 'versions') walk(p, out)
-    } else if (name.toLowerCase().endsWith('.md') && name !== 'CHANGELOG.md') out.push(p)
+      if (name === 'versions') continue
+      const skills = inSkills || (depth === 0 && name === 'skills')
+      if (!(skills && depth >= 3)) walk(p, out, depth + 1, skills)
+    } else if (name.toLowerCase().endsWith('.md') && name !== 'CHANGELOG.md' && (!inSkills || depth < 3 || name === 'SKILL.md')) out.push(p)
   }
   return out
 }

@@ -9,6 +9,7 @@ import type { CardWatch, WatchApi } from './watch'
 import type { CanvasApi } from './canvasTypes'
 // ── REMOTE: Cloud-Coding (remoteTypes.ts) ──
 import type { RemoteApi, RemoteTaskState } from './remoteTypes'
+import type { SkillImportApi } from './skillImportTypes'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos' | '3d'
 /**
@@ -710,7 +711,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag. */
 export const MAX_SEND_CARDS = 6
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi, SkillImportApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>

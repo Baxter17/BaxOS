@@ -180,6 +180,22 @@ export class Skills {
     return this.write({ team, name: one(name).slice(0, 60), slug, description: one(description).slice(0, 200), version: '1.0.0', updated: opts.today ?? new Date().toISOString().slice(0, 10), derivedFrom: opts.derivedFrom }, body, opts.derivedFrom ? `übernommen von ${opts.derivedFrom}` : 'erstellt')
   }
 
+  /**
+   * Skill von außen übernehmen (Import). Neu in Version 1.0.0; gibt es den Namen im Team schon, wird er eine neue
+   * Unterversion mit neuer Anleitung und Beschreibung. Name bleibt wie er ist. Gleicher Inhalt erzeugt keine Version.
+   */
+  install(team: TeamId, name: string, description: string, body: string, change: string, today?: string): { info: SkillInfo; updated: boolean; unchanged: boolean } | null {
+    if (!one(name) || !body.trim()) return null
+    const slug = slugify(name)
+    const date = today ?? new Date().toISOString().slice(0, 10)
+    const desc = one(description).slice(0, 200)
+    const cur = this.parse(team, slug)
+    if (!cur) return { info: this.write({ team, name: one(name).slice(0, 60), slug, description: desc, version: '1.0.0', updated: date }, body, change), updated: false, unchanged: false }
+    if (cur.body === body.trim() && (!desc || cur.info.description === desc)) return { info: cur.info, updated: true, unchanged: true }
+    const [maj, min] = cur.info.version.split('.').map(Number)
+    return { info: this.write({ ...cur.info, description: desc || cur.info.description, version: `${maj}.${min + 1}.0`, updated: date }, body, change), updated: true, unchanged: false }
+  }
+
   /** Neue Unterversion mit geändertem Inhalt. Unveränderter Inhalt erzeugt keine Version. */
   improve(team: TeamId, slug: string, body: string, reason: string, today?: string): SkillInfo | null {
     const cur = this.parse(team, slug)
