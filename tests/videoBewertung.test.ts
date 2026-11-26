@@ -15,6 +15,10 @@ import {
   FERTIG_AB,
   KRITERIEN,
   material,
+  messGrenzen,
+  messwerteAus,
+  bibliothekAbstand,
+  tonAus,
   raster,
   MAX_RUNDEN,
   MAX_VERGLEICH,
@@ -24,7 +28,9 @@ import {
 import { findFfmpeg } from '../src/main/video'
 import { VideoRenderer } from '../src/main/videoTool'
 import { Board, stueck, BOARD_STUECK } from '../src/main/board'
-import { readSeedSkills, seedSkillFolders } from '../src/main/baxosTeam'
+import { readSeedSkills, seedSkillFolders, upgradeSeedFolder } from '../src/main/baxosTeam'
+import { musikZiel } from '../src/main/openverse'
+import { createHash } from 'node:crypto'
 import { Skills } from '../src/main/skills'
 
 const antwort = (o: { noten?: number[]; urteil?: string; vergleich?: string } = {}): string =>
@@ -161,6 +167,44 @@ describe('Kritiker: Auftrag und Auswahl', () => {
   })
 })
 
+describe('Kritiker: Messwerte statt Eindruck', () => {
+  it('liest Schnitte, Stillstand und Lautstärke aus dem ffmpeg-Log', () => {
+    const log = '[Parsed_showinfo_3] n:0 pts:1 pts_time:1.5 x\n[Parsed_showinfo_3] n:1 pts:2 pts_time:3.0 x\n[freezedetect] lavfi.freezedetect.freeze_start: 4.2\n[freezedetect] lavfi.freezedetect.freeze_duration: 1.8\n[freezedetect] lavfi.freezedetect.freeze_end: 6\n[freezedetect] lavfi.freezedetect.freeze_start: 8.5'
+    expect(messwerteAus(log, 10, -18.4)).toEqual({ schnitte: 2, abstand: 3.33, stillstand: 3.3, laengsterStillstand: 1.8, ton: -18.4 })
+    expect(tonAus('[Parsed_volumedetect_0] mean_volume: -23.5 dB')).toBe(-23.5)
+    expect(tonAus('mean_volume: -inf dB')).toBe(-91)
+    expect(tonAus('nichts')).toBeNull()
+  })
+
+  it('harte Grenzen: kein Ton, viel langsamer als die Bibliothek, langer Stillstand', () => {
+    const gut = { schnitte: 20, abstand: 1.4, stillstand: 0, laengsterStillstand: 0, ton: -16 }
+    expect(messGrenzen(gut, 1.0)).toEqual([])
+    expect(messGrenzen({ ...gut, ton: null }, 1.0)[0]).toContain('keine Tonspur')
+    expect(messGrenzen({ ...gut, ton: -60 }, 1.0)[0]).toContain('praktisch stumm')
+    expect(messGrenzen({ ...gut, abstand: 3.75 }, 1.2)[0]).toContain('alle 3,8 s, die Vergleichsvideos alle 1,2 s')
+    expect(messGrenzen({ ...gut, laengsterStillstand: 2.6 }, null)[0]).toContain('2,6 s passiert im Bild nichts')
+    expect(bibliothekAbstand([{ schnitte: { anzahl: 9, mittlererAbstand: 1.2 } }, { schnitte: { anzahl: 5, mittlererAbstand: 0.8 } }])).toBeNull()
+    expect(bibliothekAbstand([1.2, 0.8, 2.0, 1.0].map((m) => ({ schnitte: { anzahl: 5, mittlererAbstand: m } })))).toBe(1.1)
+  })
+
+  it('der Auftrag nennt die Messwerte und den Bewegungsstreifen; das Raster misst Energie an der Bibliothek', () => {
+    const p = bewertungPrompt({ blaetter: [], dauer: 30, hochformat: true, runde: 1, vergleich: [1.2, 0.8, 1.0].map((m, i) => ({ id: `b${i}`, titel: `Reel ${i}`, notiz: '', bilder: [`/k/v${i}.jpg`, `/k/v${i}-bewegung.jpg`], schnitte: { anzahl: 10, mittlererAbstand: m } })), messwerte: { schnitte: 7, abstand: 3.75, stillstand: 4, laengsterStillstand: 1.5, ton: null } })
+    expect(p).toContain('- Dieses Video: 7 harte Schnitte, im Schnitt alle 3,8 s.')
+    expect(p).toContain('Ton: keine Tonspur')
+    expect(p).toContain('- Vergleichsvideos: Schnitt im Median alle 1 s.')
+    expect(p).toContain('Bewegungsstreifen (6 Bilder im Abstand 0,1 s, links beginnt): /k/v0-bewegung.jpg')
+    expect(KRITERIEN.map((k) => k.name)).toEqual(['Hook', 'Energie', 'Bildideen', 'Botschaft', 'Lesbarkeit', 'Bildqualität', 'Marke'])
+    expect(BEWERTUNG_SYSTEM).toContain('Ruhe ist kein Wert an sich')
+    expect(BEWERTUNG_SYSTEM).toContain('Ein App-Bildschirm ist kein Muss')
+  })
+
+  it('musik_holen schreibt nur in den Arbeitsordner', () => {
+    expect(musikZiel('/w/projekt', 'reel/public')).toBe(join('/w/projekt', 'reel', 'public'))
+    expect(musikZiel('/w/projekt', undefined)).toBe('/w/projekt')
+    for (const bad of ['../anderes', '/etc', 'reel/../../x', '.git/hooks', 'node_modules/x']) expect(musikZiel('/w/projekt', bad)).toHaveProperty('fehler')
+  })
+})
+
 describe('board_get liest lange Artifacts in Stücken', () => {
   it('Stück mit Hinweis auf die Fortsetzung, letztes Stück ohne', () => {
     const text = 'a'.repeat(BOARD_STUECK) + 'b'.repeat(3000)
@@ -196,10 +240,11 @@ describe('Skill „Video-Brief“ fürs Marketing-Team', () => {
   it('liegt mit Vorlage und Markenregeln bei und nennt Werkzeuge und Übergabe', () => {
     const [s] = readSeedSkills(join(dir, 'video-brief'), 'SKILL.md')
     expect(s).toMatchObject({ name: 'Video-Brief', slug: 'video-brief' })
-    for (const w of ['vorlage.md', 'marke-immomvp.md', 'design_get', 'video_ansehen', 'artifact_save', 'auftrag_an_team', 'video_bewerten', '/remotion-best-practices', '„benchmark“']) expect(s.body).toContain(w)
+    for (const w of ['Motion-Design-Reels', 'vorlage.md', 'marke-immomvp.md', 'design_get', 'video_ansehen', 'musik_suchen', 'musik_holen', 'Kein Bild steht länger als 1 s still', 'artifact_save', 'auftrag_an_team', 'video_bewerten', '/remotion-best-practices', '„benchmark“', 'gilt für Reels nicht']) expect(s.body).toContain(w)
     const marke = readFileSync(join(dir, 'video-brief', 'marke-immomvp.md'), 'utf8')
-    for (const w of ['Dein ganzes Portfolio. Ein ruhiges Cockpit.', '5 von 7 Mieten · 8.470 € von 11.870 €', '1.950.000 €', '#121212', '#0A84FF', 'Easing.bezier(0.33, 1, 0.68, 1)', 'Kein Überschwingen']) expect(marke).toContain(w)
-    expect(readFileSync(join(dir, 'video-brief', 'vorlage.md'), 'utf8')).toContain('PRÜFEN, BEVOR DU RENDERST')
+    for (const w of ['Stil vor Brandbook', 'Fest in jedem Video', 'Frei in Reels', 'Harte Schnitte auf dem Takt, Überschwingen', 'Dein ganzes Portfolio. Ein ruhiges Cockpit.', '5 von 7 Mieten · 8.470 € von 11.870 €', '1.950.000 €', '#0A84FF', '## Bewegung (ruhige Formate)', 'Easing.bezier(0.33, 1, 0.68, 1)']) expect(marke).toContain(w)
+    const vorlage = readFileSync(join(dir, 'video-brief', 'vorlage.md'), 'utf8')
+    for (const w of ['STIL AUS DER BIBLIOTHEK', 'TON', 'Bausteine, die gelten', 'PRÜFEN, BEVOR DU RENDERST', 'Namensnennung']) expect(vorlage).toContain(w)
   })
 
   it('wird beim Start ins Marketing-Team eingespielt, samt Daten neben der SKILL.md', () => {
@@ -212,7 +257,34 @@ describe('Skill „Video-Brief“ fürs Marketing-Team', () => {
     })
     expect(added).toEqual(['Video-Brief'])
     expect(readdirSync(join(vault, 'skills', 'marketing', 'video-brief')).sort()).toEqual(['CHANGELOG.md', 'SKILL.md', 'marke-immomvp.md', 'versions', 'vorlage.md'])
-    expect(skills.indexText('marketing')).toContain('Video-Brief: Drehbuch für ein Video')
+    expect(skills.indexText('marketing')).toContain('Video-Brief: Drehbuch für ein Motion-Design-Reel')
+  })
+
+  it('hebt die unveränderte Fassung aus 0.47.0 auf die neue, lässt Geändertes stehen', () => {
+    const vault = mkdtempSync(join(tmpdir(), 'upgrade-brief-'))
+    const skills = new Skills(vault)
+    const alt = { body: '# Alte Anleitung\n\n1. Schritt', vorlage: 'Alte Vorlage\n', marke: 'Von Thomas geändert\n' }
+    const h = (t: string) => createHash('sha256').update(t).digest('hex')
+    skills.create('marketing', 'Video-Brief', 'Alte Beschreibung', alt.body)
+    const folder = skills.folder('marketing', 'video-brief')
+    writeFileSync(join(folder, 'vorlage.md'), alt.vorlage)
+    writeFileSync(join(folder, 'marke-immomvp.md'), alt.marke)
+    const deps = {
+      body: () => skills.body('marketing', 'video-brief'),
+      install: (x: { name: string; description: string; body: string }) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung'),
+      folder
+    }
+    const bekannt = { skill: [h(alt.body)], dateien: { 'vorlage.md': [h(alt.vorlage)], 'marke-immomvp.md': [h('Original 0.47.0\n')] } }
+    expect(upgradeSeedFolder(join(dir, 'video-brief'), deps, bekannt)).toEqual(['SKILL.md', 'vorlage.md'])
+    expect(skills.list('marketing')[0]).toMatchObject({ version: '1.1.0', description: expect.stringContaining('Motion-Design-Reel') })
+    expect(readFileSync(join(folder, 'vorlage.md'), 'utf8')).toContain('STIL AUS DER BIBLIOTHEK')
+    // Von Thomas geänderte Markendatei bleibt, ein zweiter Lauf ändert nichts mehr.
+    expect(readFileSync(join(folder, 'marke-immomvp.md'), 'utf8')).toBe(alt.marke)
+    expect(upgradeSeedFolder(join(dir, 'video-brief'), deps, bekannt)).toEqual([])
+    // Vom Team geänderte Anleitung wird nie ersetzt.
+    skills.improve('marketing', 'video-brief', 'Eigene Fassung des Teams', 'Team')
+    expect(upgradeSeedFolder(join(dir, 'video-brief'), deps, { ...bekannt, skill: [h(alt.body), h('Eigene Fassung des Teams')].slice(0, 1) })).toEqual([])
+    expect(skills.body('marketing', 'video-brief')).toBe('Eigene Fassung des Teams')
   })
 })
 
@@ -252,7 +324,7 @@ describe.skipIf(!ffmpegDa)('Kritiker mit echtem ffmpeg', () => {
     const out = await r.bewerten({
       karte: 'v1',
       brief: { titel: 'Video-Brief: Test', text: 'S1 Hook: „Vermieten ist einfach.“' },
-      vergleich: [{ id: 'b1', titel: 'Reel A', notiz: 'ruhig, Kamerafahrt', bilder: [join(root, 'watch', 'f1.jpg'), join(root, 'gibts-nicht.jpg')] }],
+      vergleich: [{ id: 'b1', titel: 'Reel A', notiz: 'ruhig, Kamerafahrt', bilder: [join(root, 'watch', 'f1.jpg'), join(root, 'gibts-nicht.jpg')], streifen: join(root, 'watch', 'f1.jpg') }],
       runde: 1,
       hinweise: ['Bibliothek klein.']
     })
@@ -260,7 +332,8 @@ describe.skipIf(!ffmpegDa)('Kritiker mit echtem ffmpeg', () => {
     expect(lauf.system).toBe(BEWERTUNG_SYSTEM)
     expect(lauf.ordner.startsWith(join(root, 'probe', 'kritik', 'bewertung-'))).toBe(true)
     // 9 s: Hook-Bogen und drei Kontaktbögen (0–4, 4–8, 8–9), Vergleichsbild kopiert, fehlendes übersprungen.
-    expect(readdirSync(lauf.ordner).sort()).toEqual(['blatt-01.jpg', 'blatt-02.jpg', 'blatt-03.jpg', 'hook.jpg', 'vergleich-1.jpg'])
+    expect(readdirSync(lauf.ordner).sort()).toEqual(['blatt-01.jpg', 'blatt-02.jpg', 'blatt-03.jpg', 'hook.jpg', 'vergleich-1-bewegung.jpg', 'vergleich-1.jpg'])
+    expect(lauf.prompt).toContain(join(lauf.ordner, 'vergleich-1-bewegung.jpg'))
     expect(lauf.busy).toBeNull()
     expect(lauf.prompt).toContain('Video: 9 s, Hochformat.')
     expect(lauf.prompt).toContain('„Vermieten ist einfach.“')
@@ -284,6 +357,26 @@ describe.skipIf(!ffmpegDa)('Kritiker mit echtem ffmpeg', () => {
     expect(lauf.prompt).not.toContain('Titel größer')
     await r.bewerten({ karte: 'v1', vergleich: [], runde: 2, vorher: { ...vorher, dauer: 9 } })
     expect(lauf.prompt).toContain('- 1 s: Titel größer')
+  }, 60_000)
+
+  it('misst echte Videos: Schnitte, Stillstand, Ton; ohne Ton ist ein „fertig“ des Kritikers kein fertig', async () => {
+    const { root, r, lauf } = aufbau(antwort({ urteil: 'fertig' }))
+    // Drei Farbflächen je 1 s (zwei harte Schnitte), dann 3 s Stillstand, mit Ton.
+    execFileSync(ff, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=270x480:d=1:r=30', '-f', 'lavfi', '-i', 'color=c=blue:s=270x480:d=1:r=30', '-f', 'lavfi', '-i', 'color=c=green:s=270x480:d=4:r=30', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-filter_complex', '[0][1][2]concat=n=3:v=1:a=0[v]', '-map', '[v]', '-map', '3:a', '-pix_fmt', 'yuv420p', '-shortest', join(root, 'v1.mp4')])
+    const mit = await r.bewerten({ karte: 'v1', vergleich: [], runde: 1 })
+    expect(mit.messwerte).toMatchObject({ schnitte: 2, abstand: 2 })
+    expect(mit.messwerte!.laengsterStillstand).toBeGreaterThanOrEqual(2.5)
+    expect(mit.messwerte!.ton).toBeGreaterThan(-45)
+    expect(lauf.prompt).toContain('2 harte Schnitte')
+    // Langer Stillstand: trotz „fertig“ wird nachgebessert, mit Grund.
+    expect(mit.bewertung!.urteil).toBe('nachbessern')
+    expect(mit.text).toContain('Messwert: Bis zu')
+    // Ohne Ton (testsrc2 hat keine Tonspur).
+    execFileSync(ff, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=270x480:rate=30:duration=4', '-pix_fmt', 'yuv420p', join(root, 'v1.mp4')])
+    const ohne = await r.bewerten({ karte: 'v1', vergleich: [], runde: 1 })
+    expect(ohne.messwerte!.ton).toBeNull()
+    expect(ohne.text).toContain('keine Tonspur')
+    expect(ohne.bewertung!.urteil).toBe('nachbessern')
   }, 60_000)
 
   it('Fehlerfälle: keine Video-Karte, unbrauchbare Antwort', async () => {

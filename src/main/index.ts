@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { homedir } from 'node:os'
-import { basename, join, resolve, sep } from 'node:path'
+import { basename, extname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
 import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamAuftrag, type TeamDef, type TeamId, type Lane, laneOf, laneTeam, type WorkerEvent, type WorkerRequest } from '../shared/types'
@@ -33,7 +33,7 @@ import { gitRunner, projectFor, Projects, pullRequest } from './projects'
 import { Ledger, SessionTotals, usageCost } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
-import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders } from './baxosTeam'
+import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders, upgradeSeedFolder } from './baxosTeam'
 import { Secrets } from './secrets'
 import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
 import { autoApplySkill, Skills, slugify } from './skills'
@@ -75,7 +75,7 @@ import type { VideoVorlage } from '../shared/uiTypes'
 import { GLB_SCHEME, openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
-import { credit, fetchTrack, listText, searchAudio } from './openverse'
+import { credit, fetchTrack, listText, musikZiel, searchAudio } from './openverse'
 
 const ROOT = join(homedir(), 'BaxOS')
 const VAULT_DIR = join(ROOT, 'vault')
@@ -100,6 +100,11 @@ const KRITIK_MS = 10 * 60_000
 /** 3D: Fassungen des mitgelieferten Skills „3D-Szene bauen“, die beim Start auf den neuen Stand gehoben werden. */
 const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a', 'f97f1b87cf52e4f876e000c446186275add7598b06742d4a3ec7a45eb3d56c06', 'eb88fd66306600f7bfda546fc86de0348aa736c19d9f1e1fabaf63c2055cf745']
 
+/** VIDEO-BRIEF: unveränderte Fassungen aus 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
+const VIDEO_BRIEF_ALT = {
+  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089'],
+  dateien: { 'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41'], 'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28'] }
+}
 const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e']
 
 const DEBUG_SKILL = [
@@ -396,6 +401,11 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
         .then((r) => (typeof r === 'string' ? r : listText(r)))
         .catch((e: unknown) => `Openverse nicht erreichbar: ${e instanceof Error ? e.message : String(e)}`)
         .then(reply)
+      return
+    }
+    // MUSIK: Openverse-Stück in den Arbeitsordner (etwa public/ eines Remotion-Projekts).
+    if (ev.method === 'musik_holen') {
+      void musikHolen(lane, ev.params as Record<string, unknown>).then(reply)
       return
     }
     if (ev.method === 'canvas_als_bild') {
@@ -1494,6 +1504,36 @@ function auftraegeBeenden(parentId: string, grund: string): void {
   for (const i of offen) kindBeenden(parent.id, i, grund)
 }
 
+/**
+ * Werkzeug musik_holen: ein Openverse-Stück (ID aus musik_suchen) in den Arbeitsordner der Aufgabe, etwa in den
+ * public-Ordner eines Remotion-Projekts. Nur im Arbeitsordner, nie in .git oder node_modules.
+ */
+async function musikHolen(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const ws = pipeline.task(lane)?.workspace?.path
+  if (!ws || !existsSync(ws)) return 'Musik ins Projekt holen geht nur in einer Aufgabe mit Projekt (Arbeitsordner).'
+  const id = typeof p.id === 'string' ? p.id.trim() : ''
+  const name = typeof p.name === 'string' && /^[a-z0-9-]{1,40}$/i.test(p.name.trim()) ? p.name.trim() : 'musik'
+  const root = realpathSync(ws)
+  const ziel = musikZiel(root, p.ordner)
+  if (typeof ziel !== 'string') return ziel.fehler
+  try {
+    const r = await fetchTrack((u, init) => net.fetch(u, init), id, join(ROOT, 'video', 'openverse'))
+    mkdirSync(ziel, { recursive: true })
+    // Keine Verknüpfung nach außen: der echte Ordner muss im Arbeitsordner bleiben.
+    const echt = realpathSync(ziel)
+    if (echt !== root && !echt.startsWith(root + sep)) return 'ordner muss im Arbeitsordner liegen.'
+    const datei = join(echt, `${name}${extname(r.file)}`)
+    copyFileSync(r.file, datei)
+    return [
+      `Abgelegt: ${relative(root, datei)}${r.track.dauer ? ` (${r.track.dauer} s)` : ''}.`,
+      `In Remotion: <Audio src={staticFile('${name}${extname(r.file)}')} />, wenn die Datei im public-Ordner liegt.`,
+      `Namensnennung (gehört in dein Ergebnis und beim Posten in die Bildunterschrift): ${credit(r.track)}`
+    ].join('\n')
+  } catch (err) {
+    return `Nicht geladen: ${err instanceof Error ? err.message : String(err)}`
+  }
+}
+
 /** KRITIKER: Runden und letzte Bewertung je Aufgabe (höchstens MAX_RUNDEN). */
 const bewertungen = new Map<string, { runde: number; versuche: number; letzte?: Bewertung; briefId?: string; dauer?: number }>()
 
@@ -1519,7 +1559,7 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
     brief = { titel: c.title, text: text.slice(0, 24000) }
   }
   const { videos: ids, links } = benchmarkAuswahl(board.cards())
-  const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number } }[] = []
+  const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; streifen?: string; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number } }[] = []
   let wartet = 0
   for (const id of ids) {
     const c = board.card(id)
@@ -1536,6 +1576,8 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
       titel: c.title,
       notiz: notiz.slice(0, 1500),
       bilder: dreiBilder(f.frames).map((x) => join(watcher.dir(id), x.file)),
+      // Ein Bewegungsstreifen aus der Mitte zeigt Tempo und Bewegung des Reels.
+      ...(f.strips.length ? { streifen: join(watcher.dir(id), f.strips[Math.floor(f.strips.length / 2)].file) } : {}),
       ...(f.duration ? { dauer: f.duration } : {}),
       ...(w?.schnitte ? { schnitte: { anzahl: w.schnitte.anzahl, mittlererAbstand: w.schnitte.mittlererAbstand } } : {})
     })
@@ -1553,7 +1595,18 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
   if (!r.bewertung) return r.text
   bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer })
-  say(team, 'note', 'Kritiker', bewertungKurz(r.bewertung, runde, hinweise.slice(0, 1)), task?.chatId)
+  const kurz = bewertungKurz(r.bewertung, runde, [...(r.grenzen ?? []).map((g) => `Messwert: ${g}`), ...hinweise].slice(0, 2))
+  say(team, 'note', 'Kritiker', kurz, task?.chatId)
+  // Auch im Chat des Auftraggebers (etwa Marketing): das Ergebnis eines Auftrags ist auf 1500 Zeichen gekürzt.
+  if (task?.auftragVon?.chatId) say(task.auftragVon.team, 'note', 'Kritiker', kurz, task.auftragVon.chatId)
+  // Die volle Bewertung bleibt an der Video-Karte, dort liest sie jedes Team mit board_get.
+  const c = board.card(karte)
+  if (c) {
+    // Eigene Notiz der Karte (Quelle, Lizenz) bleibt vorn, eine frühere Bewertung derselben Karte wird ersetzt.
+    const eigen = (c.note ?? '').split(/\n*Kritiker, Runde /)[0].slice(0, 600).trim()
+    const neu = `${eigen ? `${eigen}\n\n` : ''}${r.text}`.slice(0, 2000)
+    if (board.update(karte, { note: neu })) boardChanged()
+  }
   return r.text
 }
 
@@ -2026,6 +2079,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     create: (x) => void skills.create('marketing', x.name, x.description, x.body),
     folder: (slug) => skills.folder('marketing', slug)
   })
+  // Unveränderte Fassung aus 0.47.0 auf Motion-Design-Reels heben. Vom Team oder Thomas Geändertes bleibt.
+  upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'video-brief'), {
+    body: () => skills.body('marketing', 'video-brief'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Motion-Design-Reels, Stil vor Brandbook.'),
+    folder: skills.folder('marketing', 'video-brief')
+  }, VIDEO_BRIEF_ALT)
   // 3D: mitgelieferter Skill „3D-Szene bauen“ fürs 3D-Team (resources/blender/SKILL.md).
   seedBaxosSkills(
     join(app.getAppPath(), 'resources', 'blender'),

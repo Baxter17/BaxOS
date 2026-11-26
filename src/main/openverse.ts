@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, resolve, sep } from 'node:path'
 
 /*
  * OPENVERSE: freie Musik und Geräusche (Creative Commons) für Videos, über die offene Schnittstelle von
@@ -102,4 +102,12 @@ export const credit = (t: Track): string => `„${t.title}“ von ${t.creator} (
 export function listText(ts: Track[]): string {
   if (!ts.length) return 'Nichts gefunden. Versuch andere, allgemeinere Begriffe auf Englisch (z. B. "calm corporate", "upbeat electronic", "whoosh").'
   return ts.map((t) => `- ${t.id} | ${t.title} | ${t.creator} | ${t.dauer ? `${t.dauer} s` : '? s'} | ${t.license} | ${t.tags.join(', ')}`).join('\n') + '\n\nIm Drehbuch einsetzen: "musik": "openverse:<id>" (ganzes Video) oder in einer Szene "geraeusch": "openverse:<id>".'
+}
+
+/** Zielordner für musik_holen im Arbeitsordner root, oder ein Fehlersatz. Nie außerhalb, nie in .git oder node_modules. */
+export function musikZiel(root: string, ordner: unknown): string | { fehler: string } {
+  const ziel = resolve(root, typeof ordner === 'string' ? ordner.trim() : '.')
+  const teile = relative(root, ziel).split(sep)
+  if ((ziel !== root && !ziel.startsWith(root + sep)) || teile.some((t) => t === '..' || t === '.git' || t === 'node_modules')) return { fehler: 'ordner muss im Arbeitsordner liegen, etwa "immomvp-launch/public".' }
+  return ziel
 }
