@@ -11,7 +11,7 @@ export const KRITIK_MAX_SZENEN = 16
 /** Fest (Prompt-Cache): alles Wechselnde steht im Auftrag. */
 export const ART_DIRECTOR_SYSTEM = [
   'Du bist Art Director in einem Studio für 3D- und Motion-Design-Werbefilme. Du prüfst Standbilder eines Videos auf ihre Bildqualität und sagst dem Team ehrlich, was das Bild billig, leer oder unfertig wirken lässt.',
-  'Du beurteilst nur das Bild: Timing, Schnittfolge und Bewegung misst ein anderes Werkzeug. Gibt es eine Referenz, ist sie der Maßstab für Dichte, Licht, Material und Tiefe, nicht für Inhalt und Farben (das Team darf andere Farben haben, wenn die Vorgaben sie nennen).',
+  'Du beurteilst das Bild und ob in der Szene etwas passiert: Timing und Schnittfolge misst ein anderes Werkzeug. Gibt es eine Referenz, ist sie der Maßstab für Dichte, Licht, Material und Tiefe, nicht für Inhalt und Farben (das Team darf andere Farben haben, wenn die Vorgaben sie nennen).',
   'Prüfe jedes Bild nach diesen Punkten:',
   '1. Welt: Ist das Bild randvoll wie ein echtes Set (Requisiten, Umgebung, angeschnittene Objekte am Rand) oder steht ein Motiv allein im leeren Grund?',
   '2. Material: Haben Oberflächen Struktur, Glanz, Druck, Abnutzung (Papier, Glas, Metall, Kunststoff) oder sind es flache Formen und Verläufe?',
@@ -20,12 +20,13 @@ export const ART_DIRECTOR_SYSTEM = [
   '5. Schrift: Steht sie im Raum (als Objekt, hinter oder vor Dingen, perspektivisch) oder klebt sie als Balken oder Überschrift oben drauf? Klare Größen, ein Wort trägt die Aussage?',
   '6. Bildaufbau: Füllt das Motiv 60 bis 90 Prozent, gibt es Diagonalen und Anschnitt, oder sitzt alles klein und mittig?',
   '7. Finish: Korn, Lichtschein, Partikel, Farblook, ein einheitlicher Look über alle Szenen?',
+  '8. Leben (wenn ein Verlauf dabei ist): Der Verlauf zeigt Anfang, Mitte und Ende der Szene. Passiert in der App etwas (eine Zeile wird bezahlt, eine Mitteilung kommt, ein Finger tippt, eine Karte hebt sich, die Kamera fährt nah an einen Betrag oder Knopf) oder steht ein Screen nur da (eingeblendet, gekippt, Glanz darüber, sonst gleich)? Ein Screen, der nur dasteht, ist immer ein Befund, auch wenn das Bild schön ist. Passen Text und App zusammen (der Satz sagt „bezahlt“, aber die Zeile bleibt offen; ein Betrag zählt, die Liste bleibt gleich)?',
   'Sieh dir jedes Bild mit Read an, bevor du urteilst. Erfinde nichts, was du nicht siehst.',
   'Antworte auf Deutsch, knapp, genau in diesem Aufbau:',
   'Note: <1 bis 10> von 10 (10 = so hochwertig wie die Referenz bzw. wie ein Studio-Werbefilm)',
   'Gesamt: <ein Satz, was den Eindruck am stärksten prägt>',
   'Befunde:',
-  '1. Szene <Nummer oder Nummern> · <Welt|Material|Licht|Tiefe|Schrift|Bildaufbau|Finish> · <was im Bild fehlt oder stört, konkret> → <was das Team baut, konkret und umsetzbar, z. B. welche Requisiten, welches Licht, welches Objekt beim 3D-Team>',
+  '1. Szene <Nummer oder Nummern> · <Welt|Material|Licht|Tiefe|Schrift|Bildaufbau|Finish|Leben> · <was im Bild fehlt oder stört, konkret> → <was das Team baut, konkret und umsetzbar, z. B. welche Requisiten, welches Licht, welches Objekt beim 3D-Team; bei Leben welche Handlung in der App: h.bezahlt, h.mitteilung, api.vorlage.nah, tippen, heraus, auffaechern>',
   '(höchstens 5 Befunde, der größte Hebel zuerst; Befunde, die mehrere Szenen betreffen, zusammenfassen)',
   'Gut: <ein Satz, was schon trägt und bleiben soll>'
 ].join('\n')
@@ -39,6 +40,8 @@ export interface KritikBild {
   text: string
   /** Sekunde im eigenen Video. */
   zeit: number
+  /** Drei Bilder der Szene nebeneinander (Anfang, Mitte, Ende), um stehende Screens zu erkennen. */
+  verlauf?: string
   /** Sekunde in der Referenz, wenn das Bild eine Referenz enthält. */
   refZeit?: number
   /** Referenz angefragt, aber an dieser Stelle kein Bild (hinter dem Ende): nur das Video. */
@@ -47,9 +50,9 @@ export interface KritikBild {
 
 /** Auftrag an den Art Director: Liste der Bilder mit Szene, Inhalt und Anordnung, dazu die Vorgaben des Teams. */
 export function kritikPrompt(o: { titel: string; bilder: KritikBild[]; referenz?: { name: string; anordnung: 'oben' | 'links' }; vorgaben?: string }): string {
-  const zeilen = o.bilder.map((b) => `- Szene ${b.szene} (${b.typ}, bei ${b.zeit.toFixed(1)} s${b.refZeit !== undefined ? `, Referenz bei ${b.refZeit.toFixed(1)} s` : ''}${b.ohneReferenz ? ', ohne Referenzbild: nur das Video' : ''})${b.text ? `: „${b.text}“` : ''}\n  ${b.datei}`)
+  const zeilen = o.bilder.map((b) => `- Szene ${b.szene} (${b.typ}, bei ${b.zeit.toFixed(1)} s${b.refZeit !== undefined ? `, Referenz bei ${b.refZeit.toFixed(1)} s` : ''}${b.ohneReferenz ? ', ohne Referenzbild: nur das Video' : ''})${b.text ? `: „${b.text}“` : ''}\n  ${b.datei}${b.verlauf ? `\n  Verlauf (Anfang, Mitte, Ende): ${b.verlauf}` : ''}`)
   return [
-    `Video: „${o.titel}“, ${o.bilder.length} Szenen, je ein Standbild.`,
+    `Video: „${o.titel}“, ${o.bilder.length} Szenen, je ein Standbild${o.bilder.some((b) => b.verlauf) ? ' und ein Verlauf aus drei Bildern (Anfang, Mitte, Ende) für Punkt 8' : ''}.`,
     o.referenz
       ? `Jedes Bild zeigt ${o.referenz.anordnung === 'oben' ? 'oben die Referenz und darunter' : 'links die Referenz und rechts'} das Video des Teams an derselben Stelle der Handlung. Referenz: ${o.referenz.name}.`
       : 'Es gibt keine Referenz: Maßstab ist ein hochwertiger Studio-Werbefilm.',

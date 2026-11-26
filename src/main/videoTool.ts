@@ -418,6 +418,8 @@ export class VideoRenderer {
         const eigen = 'resize' in im && typeof im.resize === 'function' ? im.resize({ width: bw }) : im
         const nr = String(z.i + 1).padStart(2, '0')
         const datei = join(ordner, `szene-${nr}.jpg`)
+        // Verlauf: Anfang, Mitte und Ende der Szene nebeneinander (stehen Screens nur da?).
+        const verlauf = await this.verlaufBild(src, ff, z, ordner, nr)
         if (ref) {
           // Referenz und Video in ein Bild: quer oben drüber (gleiche Breite), hoch daneben (gleiche Höhe).
           const roh = join(ordner, `video-${nr}.jpg`)
@@ -436,10 +438,10 @@ export class VideoRenderer {
           }
           if (refZeit === undefined) writeFileSync(datei, eigen.toJPEG(88))
           rmSync(roh, { force: true })
-          bilder.push({ szene: z.i + 1, datei, typ: db.szenen[z.i]?.typ ?? '?', text: szenenText(db.szenen[z.i] as unknown as Record<string, unknown>), zeit: t, ...(refZeit !== undefined ? { refZeit } : { ohneReferenz: true }) })
+          bilder.push({ szene: z.i + 1, datei, typ: db.szenen[z.i]?.typ ?? '?', text: szenenText(db.szenen[z.i] as unknown as Record<string, unknown>), zeit: t, ...(verlauf ? { verlauf } : {}), ...(refZeit !== undefined ? { refZeit } : { ohneReferenz: true }) })
         } else {
           writeFileSync(datei, eigen.toJPEG(88))
-          bilder.push({ szene: z.i + 1, datei, typ: db.szenen[z.i]?.typ ?? '?', text: szenenText(db.szenen[z.i] as unknown as Record<string, unknown>), zeit: t })
+          bilder.push({ szene: z.i + 1, datei, typ: db.szenen[z.i]?.typ ?? '?', text: szenenText(db.szenen[z.i] as unknown as Record<string, unknown>), zeit: t, ...(verlauf ? { verlauf } : {}) })
         }
       }
     } catch (e) {
@@ -466,9 +468,32 @@ export class VideoRenderer {
       `Art Director (${bilder.length} Szenen${refDatei ? `, Referenz ${String(p.referenz)} ${anordnung === 'oben' ? 'oben' : 'links'} im Bild` : ''}):`,
       urteil.slice(0, 6000) || '(keine Antwort)',
       '',
-      `Standbilder zum Nachsehen (Read): ${bilder.map((b) => `Szene ${b.szene}: ${b.datei}`).join(' · ')}`,
+      `Standbilder zum Nachsehen (Read): ${bilder.map((b) => `Szene ${b.szene}: ${b.datei}${b.verlauf ? ` (Verlauf ${b.verlauf})` : ''}`).join(' · ')}`,
       'Behebe die Befunde (größter Hebel zuerst), dann erneut video_kritik. Höchstens 2 Runden; was danach offen ist, nennst du Thomas mit der Note.'
     ].join('\n')
+  }
+
+  /** Drei Bilder einer Szene (15, 50 und 85 Prozent) nebeneinander; null, wenn ffmpeg kein Bild schreibt. */
+  private async verlaufBild(src: Awaited<ReturnType<VideoDeps['open']>>, ff: string, z: { a: number; b: number }, ordner: string, nr: string): Promise<string | null> {
+    if (!ff) return null
+    const teile: string[] = []
+    const ziel = join(ordner, `verlauf-${nr}.jpg`)
+    try {
+      for (const [k, anteil] of [0.15, 0.5, 0.85].entries()) {
+        const im = await src.image(z.a + (z.b - z.a) * anteil)
+        const klein = 'resize' in im && typeof im.resize === 'function' ? im.resize({ width: 300 }) : im
+        const f = join(ordner, `verlauf-${nr}-${k}.jpg`)
+        writeFileSync(f, klein.toJPEG(85))
+        teile.push(f)
+      }
+      await runFfmpeg(ff, ['-i', teile[0], '-i', teile[1], '-i', teile[2], '-filter_complex', '[0:v][1:v][2:v]hstack=inputs=3', '-frames:v', '1', '-q:v', '3', ziel], 60_000)
+      return existsSync(ziel) ? ziel : null
+    } catch {
+      rmSync(ziel, { force: true })
+      return null
+    } finally {
+      for (const f of teile) rmSync(f, { force: true })
+    }
   }
 
   /** Probebilder älter als ein Tag weg. */

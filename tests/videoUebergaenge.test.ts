@@ -178,11 +178,92 @@ describe('Vorlagen (api.vorlage)', () => {
     const tl = api.zeitleiste()
     const s = v.durchflug(tl, '.knopf', 0, { dauer: 0.5 })
     tl.seek(0.5)
-    expect(root.style.transformOrigin).toBe('540.0px 1055.0px')
-    expect(root.x).toBeCloseTo(0, 3)
-    expect(root.y).toBeCloseTo(960 - 1055, 3)
+    // Ursprung oben links: die Mitte des Knopfs (540, 1055) landet in der Bildmitte.
+    expect(root.style.transformOrigin).toBe('0px 0px')
+    expect(root.x + 540 * root.scale).toBeCloseTo(540, 3)
+    expect(root.y + 1055 * root.scale).toBeCloseTo(960, 3)
     expect(root.scale).toBeCloseTo(s, 3)
     expect(110 * s).toBeGreaterThanOrEqual(1920)
+  })
+  const kameraTest = () => {
+    const ctx = createContext({ window: {} as Record<string, any>, console, setTimeout, clearTimeout })
+    for (const f of ['zufall.js', 'gsap.min.js', 'gsap/EasePack.min.js', 'vorlagen.js']) runInNewContext(readFileSync(join(res, f), 'utf8'), ctx, { filename: f })
+    const w = ctx.window
+    // Fake-Elemente: die Lage folgt der Kamera wie im Browser (Rechteck der Szene skaliert mit).
+    // Wie ein DOM-Element ohne Transformation (GSAP setzt beim Zurückspulen den Ausgangswert zurück).
+    const root: Record<string, any> = { style: {}, scale: 1, x: 0, y: 0 }
+    const kam = () => ({ z: Number(root.scale ?? 1), x: Number(root.x ?? 0), y: Number(root.y ?? 0) })
+    root.getBoundingClientRect = () => { const k = kam(); return { left: k.x, top: k.y, width: 1080 * k.z, height: 1920 * k.z } }
+    const element = (x: number, y: number, b: number, h: number) => ({ getBoundingClientRect: () => { const k = kam(); return { left: k.x + x * k.z, top: k.y + y * k.z, width: b * k.z, height: h * k.z } } })
+    const api = { zeitleiste: () => w.gsap.timeline({ paused: true }), massstab: () => kam().z, W: 1080, H: 1920, esc: (x: string) => x, finger: '' }
+    root.querySelectorAll = () => []
+    return { w, root, element, v: w.BAX_VORLAGEN(root, api), api }
+  }
+  it('nah: Element in die Bildmitte, Zoom gekappt, Bild bleibt voll, Folgefahrt beginnt am Stand der letzten', () => {
+    const { root, element, v, api } = kameraTest()
+    const betrag = element(400, 900, 200, 80), zeile = element(100, 900, 700, 120)
+    const tl = api.zeitleiste()
+    expect(v.nah(tl, betrag, 0.2, { zoom: 2.5, dauer: 0.8 })).toBeCloseTo(2.5, 3)
+    expect(v.nah(tl, zeile, 1.5, { zoom: 3, dauer: 0.6 })).toBeCloseTo((0.94 * 1080) / 700, 3)
+    v.nah(tl, null, 2.5, { dauer: 0.5 })
+    tl.seek(0.1)
+    expect(root.scale).toBeCloseTo(1, 3)
+    tl.seek(1.2)
+    expect(root.style.transformOrigin).toBe('0px 0px')
+    expect(root.x + 500 * root.scale).toBeCloseTo(540, 2)
+    expect(root.y + 940 * root.scale).toBeCloseTo(960, 2)
+    // Zweite Fahrt: beginnt genau dort, wo die erste stand (kein Sprung).
+    tl.seek(1.5001)
+    expect(root.scale).toBeCloseTo(2.5, 2)
+    tl.seek(2.2)
+    expect(root.x + 450 * root.scale).toBeCloseTo(540, 2)
+    expect(root.y + 960 * root.scale).toBeCloseTo(960, 2)
+    expect(root.x).toBeLessThanOrEqual(0)
+    expect(root.x + 1080 * root.scale).toBeGreaterThanOrEqual(1080 - 1e-6)
+    tl.seek(3.5)
+    expect(root.scale).toBeCloseTo(1, 3)
+    expect(root.x).toBeCloseTo(0, 3)
+    // Zurückspulen: wieder der Stand der ersten Fahrt.
+    tl.seek(1.2)
+    expect(root.scale).toBeCloseTo(2.5, 3)
+  })
+  it('nah: am Rand bleibt das Bild voll statt die Mitte zu erzwingen', () => {
+    const { root, element, v, api } = kameraTest()
+    const ecke = element(20, 30, 100, 60)
+    const tl = api.zeitleiste()
+    v.nah(tl, ecke, 0, { zoom: 2, dauer: 0.5, unschaerfe: 0 })
+    tl.seek(0.5)
+    expect(root.x).toBeCloseTo(0, 3)
+    expect(root.y).toBeCloseTo(0, 3)
+  })
+  it('nah: eigene Kamera-Ebene bewegt sich, die Szene (Titel) bleibt stehen', () => {
+    const { root, v, api } = kameraTest()
+    const welt: Record<string, any> = { style: {}, offsetWidth: 1080, offsetHeight: 1920, scale: 1, x: 0, y: 0 }
+    welt.getBoundingClientRect = () => ({ left: Number(welt.x ?? 0), top: Number(welt.y ?? 0), width: 1080 * Number(welt.scale ?? 1), height: 1920 * Number(welt.scale ?? 1) })
+    const knopf = { getBoundingClientRect: () => ({ left: Number(welt.x ?? 0) + 600 * Number(welt.scale ?? 1), top: Number(welt.y ?? 0) + 1000 * Number(welt.scale ?? 1), width: 120 * Number(welt.scale ?? 1), height: 60 * Number(welt.scale ?? 1) }) }
+    const tl2 = api.zeitleiste()
+    v.nah(tl2, knopf, 0, { zoom: 2, dauer: 0.5, kamera: welt })
+    tl2.seek(0.5)
+    expect(welt.style.transformOrigin).toBe('0px 0px')
+    expect(welt.x + 660 * welt.scale).toBeCloseTo(540, 2)
+    expect(welt.y + 1030 * welt.scale).toBeCloseTo(960, 2)
+    expect(root.scale).toBe(1)
+  })
+  it('nah: überlappende Fahrten derselben Ebene und unsichtbare Elemente geben einen klaren Fehler', () => {
+    const { element, v, api } = kameraTest()
+    const tl = api.zeitleiste()
+    v.nah(tl, element(400, 900, 200, 80), 2.2, { dauer: 0.9 })
+    expect(() => v.durchflug(tl, element(400, 900, 200, 80), 2.8)).toThrow(/bevor die letzte Kamerafahrt/)
+    expect(() => v.nah(tl, null, 1.0)).toThrow(/zeitlicher Reihenfolge/)
+    const neu = kameraTest()
+    expect(() => neu.v.nah(neu.api.zeitleiste(), neu.element(0, 0, 0, 0), 0)).toThrow(/keine Größe/)
+  })
+  it('klare Fehler bei heraus und auffaechern außerhalb von api.immoHandy', () => {
+    const { v } = kameraTest()
+    const fremd = { closest: () => null, style: {} }
+    expect(() => v.heraus(fremd)).toThrow(/api.immoHandy/)
+    expect(() => v.auffaechern([fremd])).toThrow(/api.immoHandy/)
+    expect(() => v.auffaechern([])).toThrow(/keine Elemente/)
   })
   it('klare Fehler: Zeitleiste fehlt, Element fehlt, unbekannte Titel-Art', () => {
     const { v, w } = lade()
@@ -195,11 +276,20 @@ describe('Vorlagen (api.vorlage)', () => {
   })
 })
 
+describe('Skill: die App lebt', () => {
+  it('nennt die harten Regeln für App-Szenen', () => {
+    const s = readFileSync(join(res, 'SKILL.md'), 'utf8')
+    for (const w of ['## Die App lebt', 'Kein Screen steht länger als 1 s', 'mindestens eine Handlung', 'Kamera nah', 'Text und App passen', 'Zahlen stimmen', 'schwarzem oder leerem Display']) expect(s, w).toContain(w)
+    const b = readFileSync(join(process.cwd(), 'resources', 'blender', 'SKILL.md'), 'utf8')
+    for (const w of ['Display nie schwarz', 'baxos.aufleuchten(teile']) expect(b, w).toContain(w)
+  })
+})
+
 describe('Skill erklärt Übergänge und Vorlagen', () => {
   it('nennt jeden neuen Übergang und jeden Baustein', () => {
     const s = readFileSync(join(res, 'SKILL.md'), 'utf8')
     for (const u of NEU) expect(s, u).toContain(`\`${u}\``)
-    for (const b of ['titel(tl, el, at', 'rolle(el', 'zaehler(el', 'klick(tl', 'glanz(tl', 'fokus(tl', 'tiefe({', 'durchflug(tl', 'raster(tl', 'strich(tl', 'Szenen-Vorlagen']) expect(s, b).toContain(b)
+    for (const b of ['titel(tl, el, at', 'rolle(el', 'zaehler(el', 'klick(tl', 'glanz(tl', 'fokus(tl', 'tiefe({', 'durchflug(tl', 'raster(tl', 'strich(tl', 'nah(tl, el, at', 'tippen(tl, ziel, at', 'heraus(karte', 'auffaechern(els', 'h.bezahlt(tl, i, at', 'h.mitteilung(tl, at', 'jedesBild(f)', 'Szenen-Vorlagen']) expect(s, b).toContain(b)
     const html = readFileSync(join(res, 'index.html'), 'utf8')
     for (const id of ['ue-blitz', 'ue-leck', 'vorlagen.js']) expect(html).toContain(id)
   })

@@ -244,7 +244,24 @@
     const kuerzel = (name) => String(name).split(/\s+/).map((w) => w[0] || '').join('').slice(0, 2).toUpperCase();
     const txt = (v, max, d) => (v === undefined || v === null ? d : String(v).slice(0, max));
     const betrag = (v, d) => { const x = Number(v); return Number.isFinite(x) && x >= 0 && x < 1e8 ? x : d; };
-    const immoHandy = (o) => {
+    // Mitteilung wie auf dem iPhone (Glas, App-Symbol, Titel, Zeit, Text) fällt von oben ins Bild und geht wieder.
+    let mitteilungN = 0;
+    const immoMitteilung = (K, handy, n, vorgabe) => (tl, at = 0, o = {}) => {
+      if (!tl || typeof tl.seek !== 'function') throw new Error('h.mitteilung: erstes Argument ist die Zeitleiste (api.zeitleiste()).');
+      const m = el('div');
+      m.style.cssText = 'position:absolute;left:10px;right:10px;top:54px;z-index:45;display:flex;gap:11px;align-items:center;padding:12px 14px 12px 12px;border-radius:24px;background:linear-gradient(180deg,rgba(58,58,66,0.96),rgba(40,40,46,0.96));-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);box-shadow:inset 0 1px 0 rgba(255,255,255,0.12),0 14px 34px rgba(0,0,0,0.5);font-family:Inter;color:#fff;visibility:hidden';
+      const logo = K.logo.replace(/\{\{id\}\}/g, 'm' + n + '_' + (++mitteilungN));
+      m.innerHTML = `<span style="width:40px;height:40px;flex:none;border-radius:10px;overflow:hidden;display:block">${logo}</span><span style="flex:1;min-width:0;display:flex;flex-direction:column;gap:1px"><span style="display:flex;align-items:baseline;gap:8px"><b style="flex:1;font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(txt(o.titel, 30, 'ImmoMVP'))}</b><span style="font-size:12px;color:rgba(235,235,245,0.6)">${esc(txt(o.zeit, 12, 'jetzt'))}</span></span><span style="font-size:14px;line-height:18px;color:rgba(235,235,245,0.92)">${esc(txt(o.text, 90, vorgabe))}</span></span>`;
+      handy.appendChild(m);
+      // Startzustand ab 0 fest (beim Zurückspulen stellt GSAP sonst den Zustand vor dem ersten Abspielen her).
+      tl.set(m, { yPercent: -170, autoAlpha: 0, scale: 0.94 }, 0)
+        .fromTo(m, { yPercent: -170, autoAlpha: 0, scale: 0.94 }, { yPercent: 0, autoAlpha: 1, scale: 1, duration: 0.55, ease: 'expo.out', immediateRender: false }, at);
+      const bleibt = Number(o.dauer ?? 2.4);
+      // Abgang frühestens nach dem Auftritt (überlappende Tweens hingen sonst von der Suchrichtung ab).
+      if (bleibt > 0) tl.fromTo(m, { yPercent: 0, autoAlpha: 1 }, { yPercent: -170, autoAlpha: 0, duration: 0.35, ease: 'power3.in', immediateRender: false }, at + Math.max(0.6, bleibt));
+      return m;
+    };
+    const immoHandy = (o, api) => {
       const K = immoKit(), n = ++immoN;
       const wrap = el('div', 'immo-kit');
       const dark = el('div', 'dark');
@@ -269,7 +286,8 @@
         const pille = q('.pille'); if (pille && pille.lastChild) pille.lastChild.textContent = txt(o.knopf, 26, 'Abrechnungen versenden');
         const toast = q('.toast'); if (toast && toast.lastChild) toast.lastChild.textContent = O.length + ' ' + txt(o.meldung, 26, 'Abrechnungen versendet');
         const ring = q('.ring-f'); if (ring) ring.style.strokeDashoffset = String(157.08 * (1 - 1 / O.length));
-        return { el: wrap, handy, spalte, kopf: q('.spalte > .kopf'), leiste: q('.spalte > .leiste'), kennzahlen: q('.kz'), objekte: q('.ob'), zeilen: qa('.nkz'), inArbeit: qa('.c-o'), erstellt: qa('.c-g'), ring, ringUmfang: 157.08, knopf: pille, meldung: toast, tabbar: q('.tabbar'), werte: { kosten: q('.k1'), vorauszahlungen: q('.k2'), ergebnis: q('.k3'), stand: q('.k4'), standText: q('.k4-s') }, eur: eur2 };
+        return { el: wrap, handy, spalte, kopf: q('.spalte > .kopf'), leiste: q('.spalte > .leiste'), kennzahlen: q('.kz'), objekte: q('.ob'), zeilen: qa('.nkz'), inArbeit: qa('.c-o'), erstellt: qa('.c-g'), ring, ringUmfang: 157.08, knopf: pille, meldung: toast, tabbar: q('.tabbar'), werte: { kosten: q('.k1'), vorauszahlungen: q('.k2'), ergebnis: q('.k3'), stand: q('.k4'), standText: q('.k4-s') }, eur: eur2,
+          mitteilung: immoMitteilung(K, handy, n, `Abrechnung ${jahr}: ${O.length} Objekte bereit`) };
       }
       const D = [['Jana Weber', 'Lindenstraße 12 · EG', 850], ['Tim Albers', 'Kastanienallee 7', 1120], ['Karl Meyer', 'Lindenstraße 12 · OG', 790]];
       const M = (Array.isArray(o.mieter) && o.mieter.length ? o.mieter.slice(0, 3) : D.map(([name, objekt, b]) => ({ name, objekt, betrag: b }))).map((x) => ({ name: txt(x.name, 22, ''), objekt: txt(x.objekt, 26, ''), betrag: betrag(x.betrag, 0) }));
@@ -288,7 +306,55 @@
       const splash = q('.splash');
       if (splash && !o.splash) splash.remove();
       const cash = karten.find((k) => k.textContent.includes('Cashflow'));
-      return { el: wrap, handy, spalte, kopf, karten, offeneMieten: om, zeilen: [...om.querySelectorAll('.graviert > div')], haken: [...om.querySelectorAll('a[aria-label="Zahlung buchen"]')], betrag: om.querySelector('.num'), summe, mieter: M, cashflow: cash, cashflowLinie: cash ? cash.querySelector('svg path') : null, splash: o.splash ? splash : null, splashLogo: o.splash && splash ? splash.querySelector('.logo-gross') : null, tabbar: q('.tabbar'), eur: eur0 };
+      const zeilen = [...om.querySelectorAll('.graviert > div')], betragEl = om.querySelector('.num');
+      // Zahlungen: jede Zeile, die bezahlt wird, zieht ihren Betrag von der Summe ab (stimmige Zahlen). Die Summe
+      // zählt nach jedem Bild aus der Zeit (die Szene ruft bild(l) selbst auf).
+      const zahlungen = [], zaehlEase = window.gsap.parseEase('power3.out');
+      let summeText = null;
+      const bild = (l) => {
+        let rest = summe;
+        for (const z of zahlungen) rest -= z.betrag * zaehlEase(clamp((l - z.t) / z.dauer));
+        const t = eur0(Math.max(0, rest));
+        if (t !== summeText) { betragEl.textContent = t; summeText = t; }
+      };
+      const bezahlt = (tl, i, at = 0, o = {}) => {
+        const G = window.gsap;
+        if (!tl || typeof tl.seek !== 'function') throw new Error('h.bezahlt: erstes Argument ist die Zeitleiste (api.zeitleiste()).');
+        const r = zeilen[i];
+        if (!r) throw new Error(`h.bezahlt: Zeile ${i} gibt es nicht (0 bis ${zeilen.length - 1}).`);
+        if (zahlungen.some((z) => z.i === i)) throw new Error(`h.bezahlt: Zeile ${i} ist schon bezahlt.`);
+        const av = r.children[0], unten = r.children[1].children[1], punkt = unten.children[1], seit = unten.children[2];
+        const haken = r.querySelector('a[aria-label="Zahlung buchen"]');
+        // Haken im Kreis mit den Initialen und das Wort „Bezahlt“ am Platz von „seit …“.
+        av.style.position = 'relative';
+        av.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" style="position:absolute;inset:8px;overflow:visible" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" pathLength="1" style="stroke-dasharray:1;stroke-dashoffset:1"></path></svg>');
+        const pfad = av.lastElementChild.firstElementChild;
+        unten.style.position = 'relative';
+        const wort = el('span');
+        wort.textContent = txt(o.text, 20, 'Bezahlt');
+        wort.style.cssText = 'position:absolute;right:0;top:0;bottom:0;display:flex;align-items:center;color:var(--green);font-weight:600;opacity:0';
+        unten.appendChild(wort);
+        const t = Number(at) || 0;
+        if (o.tippen !== false && haken && api && api.vorlage && api.vorlage.tippen) api.vorlage.tippen(tl, haken, t);
+        tl.fromTo(haken, { color: '#5AB0FF' }, { color: '#30D158', duration: 0.2, ease: 'power2.out', immediateRender: false }, t + 0.06)
+          .fromTo(av, { backgroundColor: '#1C1C1E', color: 'rgba(255,255,255,1)' }, { backgroundColor: '#30D158', color: 'rgba(255,255,255,0)', duration: 0.22, ease: 'power2.out', immediateRender: false }, t + 0.08)
+          .fromTo(pfad, { strokeDashoffset: 1 }, { strokeDashoffset: 0, duration: 0.3, ease: 'power2.inOut', immediateRender: false }, t + 0.16)
+          .to(punkt, { backgroundColor: '#30D158', scale: 1.8, duration: 0.1, ease: 'power2.out' }, t + 0.1)
+          .to(punkt, { scale: 1, duration: 0.22, ease: 'power2.out' }, t + 0.2)
+          .fromTo(seit, { opacity: 1, y: 0 }, { opacity: 0, y: -6, duration: 0.18, ease: 'power2.in', immediateRender: false }, t + 0.1)
+          .fromTo(wort, { opacity: 0, y: 6 }, { opacity: 1, y: 0, duration: 0.25, ease: 'power2.out', immediateRender: false }, t + 0.2);
+        zahlungen.push({ i, t: t + 0.12, dauer: 0.6, betrag: M[i].betrag });
+        if (o.weg !== false) {
+          const w = t + Number(o.stehen ?? 0.9);
+          tl.set(r, { overflow: 'hidden' }, w)
+            .fromTo(r, { opacity: 1, x: 0 }, { opacity: 0, x: 24, duration: 0.3, ease: 'power2.in', immediateRender: false }, w)
+            .to(r, { height: 0, minHeight: 0, borderBottomWidth: 0, duration: 0.4, ease: 'power3.inOut' }, w + 0.18);
+        }
+        if (api && typeof api.jedesBild === 'function') api.jedesBild(bild);
+        return { zeile: r, haken, wort };
+      };
+      return { el: wrap, handy, spalte, kopf, karten, offeneMieten: om, zeilen, haken: [...om.querySelectorAll('a[aria-label="Zahlung buchen"]')], erinnern: [...om.querySelectorAll('a[aria-label="Erinnern"]')], mahnungen: om.querySelector('a.taste'), betrag: betragEl, summe, mieter: M, cashflow: cash, cashflowLinie: cash ? cash.querySelector('svg path') : null, splash: o.splash ? splash : null, splashLogo: o.splash && splash ? splash.querySelector('.logo-gross') : null, tabbar: q('.tabbar'), eur: eur0,
+        bezahlt, bild, mitteilung: immoMitteilung(K, handy, n, `Miete offen: ${M[0] ? M[0].name + ' · ' + eur0(M[0].betrag) : 'neue Zahlung'}`) };
     };
     const immoLogo = (o) => {
       const K = immoKit(), n = ++immoN;
@@ -638,6 +704,7 @@
         const f = window.__FREI && window.__FREI[i];
         if (typeof f !== 'function') throw fail('Code fehlt', '');
         const zaehler = { bewegt: 0, funken: 0 };
+        const nachBild = [];
         const massstab = () => { const w = host.getBoundingClientRect().width; return w > 0 && host.offsetWidth > 0 ? w / host.offsetWidth : 1; };
         const api = {
           W: 1080, H, TALL, TOP, dauer: sc.b - sc.a,
@@ -675,7 +742,9 @@
           blurEin: (tl, els, at, step) => tl.fromTo(els, { opacity: 0, filter: 'blur(10px)' }, { opacity: 1, filter: 'blur(0px)', duration: 0.14, ease: 'power2.out', stagger: step ?? 0.067 }, at),
           blurAus: (tl, els, at) => tl.to(els, { opacity: 0, filter: 'blur(10px)', duration: 0.16, ease: 'power2.in', stagger: 0.025 }, at),
           // ImmoMVP-App (Design B, Handy 390 × 844) und Logo als stilneutrale Bauteile: in jeden Stil setzen (Laptop, Hand, 3D).
-          immoHandy: (opt) => immoHandy(opt || {}),
+          immoHandy: (opt) => immoHandy(opt || {}, api),
+          // Funktion (l) => {}, die nach jedem Bild dieser Szene läuft (Bausteine wie heraus und h.bezahlt melden sich selbst an).
+          jedesBild: (f) => { if (typeof f !== 'function') throw new Error('api.jedesBild: eine Funktion (l) => {} angeben.'); if (!nachBild.includes(f)) nachBild.push(f); return f; },
           immoLogo: (opt) => immoLogo(opt || {}),
           // Werte eines Motivs (typ "motiv"), sonst {}.
           p: s.p || {}
@@ -703,7 +772,7 @@
           }
           let r1;
           zufallSzene();
-          try { r1 = fn(l, d); } catch (e) { throw fail(e, ` bei ${l.toFixed(2)} s`); }
+          try { r1 = fn(l, d); for (const f of nachBild) f(l, d); } catch (e) { throw fail(e, ` bei ${l.toFixed(2)} s`); }
           // Eine GSAP-Zeitleiste hat auch then(): (l) => tl.seek(l) ist erlaubt.
           if (r1 && typeof r1.then === 'function' && !(G && r1 instanceof G.core.Animation)) throw fail('Die Bild-Funktion muss sofort malen und darf kein Promise zurückgeben (Laden gehört in den Aufbau).', '');
         };

@@ -69,7 +69,10 @@ describe('Art Director (video_kritik)', () => {
     expect(kritikPrompt({ titel: 'x', bilder: [] })).toContain('keine Referenz')
   })
   it('Anweisung: nur Bildqualität, feste Antwortform mit Note und höchstens 5 Befunden', () => {
-    for (const w of ['Welt', 'Material', 'Licht', 'Tiefe', 'Schrift', 'Bildaufbau', 'Finish', 'Note:', 'höchstens 5 Befunde', 'Read']) expect(ART_DIRECTOR_SYSTEM).toContain(w)
+    for (const w of ['Welt', 'Material', 'Licht', 'Tiefe', 'Schrift', 'Bildaufbau', 'Finish', 'Leben', 'Verlauf', 'nur dasteht', 'Note:', 'höchstens 5 Befunde', 'Read']) expect(ART_DIRECTOR_SYSTEM).toContain(w)
+    const t = kritikPrompt({ titel: 'x', bilder: [{ szene: 2, datei: '/p/szene-02.jpg', verlauf: '/p/verlauf-02.jpg', typ: 'frei', text: '', zeit: 3 }] })
+    expect(t).toContain('Verlauf (Anfang, Mitte, Ende): /p/verlauf-02.jpg')
+    expect(t).toContain('Verlauf aus drei Bildern')
   })
   it('Skill „Video erstellen“ verlangt den Look-Durchgang mit video_kritik und erklärt finish', () => {
     const s = readFileSync(join(process.cwd(), 'resources', 'video', 'SKILL.md'), 'utf8')
@@ -124,7 +127,10 @@ describe.skipIf(!ffmpegDa)('Art Director: Standbilder mit Referenz (echtes ffmpe
     expect(out).toContain('Note: 6 von 10')
     expect(out).toContain('Referenz ref1 oben im Bild')
     expect(lauf.ordner.startsWith(join(root, 'probe', 'kritik'))).toBe(true)
-    expect(readdirSync(lauf.ordner).sort()).toEqual(['szene-01.jpg', 'szene-02.jpg'])
+    expect(readdirSync(lauf.ordner).sort()).toEqual(['szene-01.jpg', 'szene-02.jpg', 'verlauf-01.jpg', 'verlauf-02.jpg'])
+    expect(lauf.auftrag).toContain('Verlauf (Anfang, Mitte, Ende)')
+    // Verlauf: drei Bilder nebeneinander (Platzhalter ohne Verkleinern: 3 × 720 breit).
+    expect(groesse(join(lauf.ordner, 'verlauf-01.jpg'))).toBe('2160,1280')
     expect(lauf.auftrag).toContain('oben die Referenz und darunter das Video')
     expect(lauf.auftrag).toContain('„Offene Miete?“')
     // Breite 720 (wie das Video), Höhe = Referenz-Ausschnitt (1206 × 678 → 720 × 404) + Video (1280).
@@ -144,7 +150,7 @@ describe.skipIf(!ffmpegDa)('Art Director: Standbilder mit Referenz (echtes ffmpe
     const { r, lauf } = aufbau()
     const out = await r.kritik({ drehbuch: db, szenen: [2] })
     expect(out).toContain('Art Director (1 Szenen')
-    expect(readdirSync(lauf.ordner)).toEqual(['szene-02.jpg'])
+    expect(readdirSync(lauf.ordner).sort()).toEqual(['szene-02.jpg', 'verlauf-02.jpg'])
     expect(lauf.auftrag).toContain('keine Referenz')
     expect(await r.kritik({ drehbuch: db, szenen: [20] })).toContain('Keine der angegebenen Szenen')
     expect(lauf.n).toBe(1)

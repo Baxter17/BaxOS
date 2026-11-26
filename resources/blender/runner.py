@@ -627,7 +627,40 @@ class Helfer:
             t = teil('Taste%d' % i, platte('Taste%d' % i, T * 0.16, lang, T * 0.32, T * 0.06, fase=0.0, segmente=1))
             t.location = (sx * (B / 2 + T * 0.03), 0.0, pz)
             t.data.materials.append(tasten)
+        if display is None:
+            hinweis = ('Handy ohne display: das Display bleibt dunkel. Ein Handy im Video zeigt immer einen Screen '
+                       '(display=\'Bild-Karte\'); im Eröffnungsbild lässt baxos.aufleuchten(teile, ab=...) ihn aufleuchten.')
+            if hinweis not in self._hinweise:
+                self._hinweise.append(hinweis)
         return {'handy': leer, 'display': disp}
+
+    def aufleuchten(self, teile, ab=1, dauer=12, helligkeit=None):
+        """
+        Display geht an: bis Bild ab schwarzes Glas (spiegelt), dann leuchtet der Screen in dauer Bildern weich auf.
+        Für Eröffnungsbilder (Sperrbildschirm mit der Mitteilung „Miete offen“). teile = Ergebnis von baxos.handy.
+        helligkeit: Endwert (Standard die Helligkeit aus baxos.handy). Gibt das Bild zurück, ab dem er ganz hell ist.
+        """
+        disp = teile.get('display') if isinstance(teile, dict) else teile
+        mats = getattr(getattr(disp, 'data', None), 'materials', None)
+        if not mats or mats[0] is None or not mats[0].node_tree:
+            raise ValueError('aufleuchten: teile aus baxos.handy übergeben.')
+        m = mats[0]
+        p = m.node_tree.nodes.get('Principled BSDF')
+        eingang = p.inputs.get('Emission Strength') if p else None
+        if eingang is None:
+            raise ValueError('aufleuchten: das Display hat kein Leuchten (Material verändert?).')
+        ziel = float(helligkeit) if helligkeit is not None else float(eingang.default_value)
+        ab = int(ab)
+        ende = ab + max(1, int(dauer))
+        eingang.default_value = 0.0
+        eingang.keyframe_insert('default_value', frame=ab)
+        eingang.default_value = ziel
+        eingang.keyframe_insert('default_value', frame=ende)
+        for fc in fcurves_von(m.node_tree):
+            for kp in fc.keyframe_points:
+                kp.interpolation = 'SINE'
+                kp.easing = 'EASE_OUT'
+        return ende
 
     def _bereinigt(self, bild):
         """Screenshot ohne Fensterrand, Scrollleiste und runde Ecken (neues Bild), sonst das Bild selbst."""
