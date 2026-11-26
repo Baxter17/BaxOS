@@ -94,6 +94,22 @@
     };
   };
 
+  // GSAP-Plugins (resources/video/gsap): einmal anmelden. SplitText meldet sich beim ersten Teilen selbst an.
+  const G = window.gsap;
+  if (G) G.registerPlugin(...[window.SplitText, window.DrawSVGPlugin, window.MorphSVGPlugin, window.MotionPathPlugin, window.CustomEase, window.EasePack && window.EasePack.SlowMo].filter(Boolean));
+  // Text in Zeilen, Wörter, Buchstaben teilen (SplitText). Ohne autoSplit, damit nichts nachträglich neu teilt.
+  const teilen = (n, o = {}) => {
+    if (!window.SplitText) throw new Error('SplitText fehlt (resources/video/gsap).');
+    if (!n || (n.length === 0 && typeof n !== 'string')) throw new Error('api.teilen: Element fehlt.');
+    const opt = { type: o.type || o.art || 'words,chars', aria: 'none' };
+    const maske = o.mask || o.maske;
+    if (maske) {
+      if (!['lines', 'words', 'chars'].includes(maske)) throw new Error("api.teilen: mask ist 'lines', 'words' oder 'chars'.");
+      opt.mask = maske;
+    }
+    for (const k of ['linesClass', 'wordsClass', 'charsClass', 'tag', 'smartWrap', 'ignore']) if (o[k] !== undefined) opt[k] = o[k];
+    return window.SplitText.create(n, opt);
+  };
   window.__init = async () => {
     const P = window.PLAN;
     // Stil aus dem Video-Editor. Ohne Angabe alles wie bisher.
@@ -639,6 +655,11 @@
           THREE: window.THREE,
           // GSAP (pausiert, wird pro Bild gesetzt): const tl = api.zeitleiste(); … return (l) => tl.seek(l, false)
           gsap: window.gsap,
+          // GSAP-Plugins: Text teilen (Zeilen mit Maske), Linien zeichnen (drawSVG), Formen verwandeln (morphSVG),
+          // Bahnen (motionPath), eigene Kurven (CustomEase), große Zooms (ease 'expoScale(1, 12, power2.in)').
+          SplitText: window.SplitText, CustomEase: window.CustomEase, MorphSVG: window.MorphSVGPlugin, DrawSVG: window.DrawSVGPlugin, MotionPath: window.MotionPathPlugin,
+          teilen: (n, o) => teilen(typeof n === 'string' ? $$(n, host) : n, o || {}),
+          verwuerfeln: (n, ziel, o) => window.baxVerwuerfeln(typeof n === 'string' ? $(n, host) : n, ziel, o || {}),
           zeitleiste: (opt) => window.gsap.timeline(Object.assign({ defaults: { ease: 'power3.out' } }, opt || {}, { paused: true })),
           // Echte Bewegungsunschärfe: misst die Bewegung der Ziele zwischen zwei Bildern und verwischt in Bewegungsrichtung.
           bewegt: (tl, ziele, staerke = 0.5) => { if (++zaehler.bewegt > 12) throw new Error('api.bewegt höchstens 12-mal je Szene, und nur beim Aufbau (nicht in der Bild-Funktion).'); return bewegt(host, i, tl, ziele, staerke); },
@@ -664,7 +685,11 @@
           fn = typeof v === 'function' ? v : v && typeof v.frame === 'function' ? v.frame.bind(v) : null;
           if (!fn) throw fail('js muss eine Funktion (l, d) => { … } zurückgeben (oder ein Promise darauf)', '');
         };
+        // Fester Zufall je Szene: Aufbau und jedes Bild starten mit derselben Folge. So hängt der Zufall nicht davon ab,
+        // welches Bild zuerst gemalt wird (Poster, Probebild, Kritik) oder wie viel Zufall andere Szenen verbraucht haben.
+        const zufallSzene = () => { if (window.__zufallStart) window.__zufallStart(0x51ed + i * 7919); };
         let r0;
+        zufallSzene();
         try { r0 = f(host, api); } catch (e) { throw fail(e, ' beim Start'); }
         if (r0 && typeof r0.then === 'function') loads.push(Promise.resolve(r0).then(set, (e) => { throw fail(e, ' beim Laden'); }));
         else set(r0);
@@ -675,8 +700,10 @@
             cam.style.transform = `translate(${(Math.sin(l * 0.9) * 8).toFixed(1)}px, ${(Math.cos(l * 0.7) * 6).toFixed(1)}px) scale(${lerp(1.025, 1.07, eInOut(p)).toFixed(4)})`;
           }
           let r1;
+          zufallSzene();
           try { r1 = fn(l, d); } catch (e) { throw fail(e, ` bei ${l.toFixed(2)} s`); }
-          if (r1 && typeof r1.then === 'function') throw fail('Die Bild-Funktion muss sofort malen und darf kein Promise zurückgeben (Laden gehört in den Aufbau).', '');
+          // Eine GSAP-Zeitleiste hat auch then(): (l) => tl.seek(l) ist erlaubt.
+          if (r1 && typeof r1.then === 'function' && !(G && r1 instanceof G.core.Animation)) throw fail('Die Bild-Funktion muss sofort malen und darf kein Promise zurückgeben (Laden gehört in den Aufbau).', '');
         };
       } else if (s.typ === 'modell') {
         // 3D-MODELL: GLB aus dem Board, Kamera nach Wahl, eingebaute Animation läuft mit.
