@@ -63,8 +63,39 @@ export interface VideoStil {
   untertitel?: boolean
   /** Mindestdauer einer Szene in Sekunden (1,2 bis 6). */
   tempo?: number
+  /** Finishing über das ganze Video (wie im Compositing eines Studios). Ohne Angabe: aus. */
+  finish?: VideoFinish
 }
 export const STIL_TEMPO = { min: 1.2, max: 6 } as const
+
+/** Stärken von 0 (aus) bis 1. look färbt das ganze Bild leicht ein. */
+export interface VideoFinish {
+  ueberstrahlung: number
+  lichtschein: number
+  staub: number
+  vignette: number
+  look: 'neutral' | 'kuehl' | 'warm'
+}
+
+/** Voreinstellungen: dezent für ruhige Produktvideos, kino für Referenzen mit viel Licht und Tiefe. */
+export const FINISH_VORLAGEN: Record<'dezent' | 'kino', VideoFinish> = {
+  dezent: { ueberstrahlung: 0.35, lichtschein: 0.25, staub: 0.2, vignette: 0.25, look: 'neutral' },
+  kino: { ueberstrahlung: 0.6, lichtschein: 0.45, staub: 0.4, vignette: 0.4, look: 'kuehl' }
+}
+
+/** Finishing aus Vorlage („dezent“, „kino“) oder Einzelwerten; Einzelwerte überschreiben die Vorlage. */
+export function parseFinish(v: unknown): VideoFinish | undefined {
+  if (v === 'dezent' || v === 'kino') return { ...FINISH_VORLAGEN[v] }
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined
+  const o = v as Record<string, unknown>
+  const basis: VideoFinish = o.vorlage === 'kino' || o.vorlage === 'dezent' ? { ...FINISH_VORLAGEN[o.vorlage] } : { ueberstrahlung: 0, lichtschein: 0, staub: 0, vignette: 0, look: 'neutral' }
+  for (const k of ['ueberstrahlung', 'lichtschein', 'staub', 'vignette'] as const) {
+    const x = o[k]
+    if (typeof x === 'number' && Number.isFinite(x)) basis[k] = Math.round(Math.min(1, Math.max(0, x)) * 100) / 100
+  }
+  if (o.look === 'neutral' || o.look === 'kuehl' || o.look === 'warm') basis.look = o.look
+  return basis.ueberstrahlung || basis.lichtschein || basis.staub || basis.vignette || basis.look !== 'neutral' ? basis : undefined
+}
 
 export interface Drehbuch {
   stil?: VideoStil
@@ -419,6 +450,8 @@ export function parseStil(v: unknown): VideoStil | undefined {
   if (o.darstellung === 'handy' || o.darstellung === 'flach' || o.darstellung === 'vollbild') out.darstellung = o.darstellung
   for (const k of ['ringe', 'leuchten', 'koernung', 'untertitel'] as const) if (typeof o[k] === 'boolean') out[k] = o[k] as boolean
   if (typeof o.tempo === 'number' && Number.isFinite(o.tempo)) out.tempo = Math.min(STIL_TEMPO.max, Math.max(STIL_TEMPO.min, Math.round(o.tempo * 10) / 10))
+  const finish = parseFinish(o.finish)
+  if (finish) out.finish = finish
   return Object.keys(out).length ? out : undefined
 }
 

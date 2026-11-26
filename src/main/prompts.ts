@@ -116,7 +116,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.',
     '- Liefere immer ein Ergebnis. Fehlt ein genannter Skill, Baustein oder eine Datei, nimm das Passendste, was es gibt, mach die Aufgabe fertig und nenne die Abweichung in einem Satz. Brich nicht ab, nur weil ein Name nicht genau passt.',
-    '- Videos (auch „Brag“-Videos) baust du immer mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen.',
+    '- Videos (auch „Brag“-Videos) baust du immer mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen und lass vor dem Rendern den Art Director (video_kritik) die Bildqualität prüfen.',
     '- Skripte für Reels und Videos legst du mit skript_speichern im Reiter „Skripte“ ab (eine Zeile pro Szene), nie als Karte im Referenz-Board.',
     HANDOVER_EXECUTOR_RULE,
     SUMMARY_RULE

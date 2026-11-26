@@ -86,15 +86,18 @@ const CAL_CACHE = join(ROOT, 'calendar-cache.json')
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'
 
 // ZUSCHAUEN: 'watch' ist der eigene Worker für die Video-Auswertung, nie der eines Teams.
-type WorkerKey = Lane | 'system' | 'watch'
-const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch'
+// ART DIRECTOR: 'artdirektor' prüft Standbilder eines Videos (video_kritik), ebenso nur mit Read auf den Bildordner.
+type WorkerKey = Lane | 'system' | 'watch' | 'artdirektor'
+const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && k !== 'artdirektor'
+/** Höchstdauer einer Kritik des Art Directors. */
+const KRITIK_MS = 10 * 60_000
 
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
 /** 3D: Fassungen des mitgelieferten Skills „3D-Szene bauen“, die beim Start auf den neuen Stand gehoben werden. */
-const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e']
+const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a']
 
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48']
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -355,6 +358,10 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       void videos.probe(ev.params as Record<string, unknown>).then(reply)
       return
     }
+    if (ev.method === 'video_kritik') {
+      void videos.kritik(ev.params as Record<string, unknown>).then(reply)
+      return
+    }
     if (ev.method === 'clip_import') {
       void importClip(lane, ev.params as Record<string, unknown>).then(reply)
       return
@@ -512,8 +519,8 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
     const work = join(WORK_DIR, team.replace('~', '-'))
     mkdirSync(work, { recursive: true })
     const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd }
-    // ZUSCHAUEN: nur Read, nur Leserecht auf den Bildordner der Karte.
-    if (team === 'watch' && watchDir) Object.assign(req, watchRunOptions(watchDir))
+    // ZUSCHAUEN und ART DIRECTOR: nur Read, nur Leserecht auf den Bildordner.
+    if ((team === 'watch' || team === 'artdirektor') && watchDir) Object.assign(req, watchRunOptions(watchDir))
     if (step.tools && isTeamKey(team)) {
       const st = loadSettings(SETTINGS_FILE)
       const c = connectorsFor(st, laneTeam(team), env())
@@ -1817,6 +1824,22 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     probeDir: join(board.assets, 'probe'),
     jpeg: (bgra, w, h) => nativeImage.createFromBitmap(Buffer.from(bgra.buffer, bgra.byteOffset, bgra.byteLength), { width: w, height: h }).toJPEG(82),
+    // ART DIRECTOR: frischer Blick im eigenen Worker (Opus), nur Read auf den Bildordner, mit Zeitgrenze.
+    kritik: async (dir, system, prompt) => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<never>((_ok, no) => (timer = setTimeout(() => no(new Error('Zeitgrenze erreicht')), KRITIK_MS)))
+      const run = runStep('artdirektor', { role: 'critic', model: loadSettings(SETTINGS_FILE).models.executorHeavy, system, prompt, tools: true, stream: false }, dir)
+      try {
+        return (await Promise.race([run, late])).text
+      } catch (e) {
+        // Lauf abbrechen und auf sein Ende warten (höchstens 30 s), damit die nächste Kritik nicht in ihn fällt.
+        workers.get('artdirektor')?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+        await Promise.race([run.catch(() => undefined), new Promise((ok) => setTimeout(ok, 30_000))])
+        throw e
+      } finally {
+        clearTimeout(timer)
+      }
+    },
     // Fortschritt auch an die Oberfläche (Video-Editor zeigt ihn beim eigenen Render).
     progress: (_team, text) => win?.webContents.send('video:progress', text),
     addVideo: async (file, name, o) => {

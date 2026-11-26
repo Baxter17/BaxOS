@@ -101,6 +101,18 @@ html, body { margin: 0; background: #000; overflow: hidden; }
 #mark { position: absolute; left: 0; bottom: 0; height: 1px; z-index: 999; display: flex; }
 #mark i { display: block; width: 16px; height: 1px; background: #000; }
 
+/* Finishing (stil.finish): liegt über allen Szenen wie das Compositing eines Studios, unter den Untertiteln (z 80),
+   damit sie klar lesbar bleiben. Werte setzt scenes.js je Bild. */
+.fin { position: absolute; inset: 0; pointer-events: none; display: none; }
+body.finish .fin { display: block; }
+#f-look { z-index: 75; mix-blend-mode: soft-light; }
+#f-leak { z-index: 76; mix-blend-mode: screen; }
+#f-staub { z-index: 77; overflow: hidden; }
+#f-staub i { position: absolute; left: 0; top: 0; border-radius: 50%; background: radial-gradient(circle, rgba(255,255,255,.95), rgba(255,255,255,.35) 40%, rgba(255,255,255,0) 70%); will-change: transform, opacity; }
+#f-vig { z-index: 78; }
+/* Mit Finishing regelt stil.finish die Vignette, die alte entfällt (sonst doppelt dunkel). */
+body.finish #vig { display: none; }
+
 /* Stil aus dem Video-Editor */
 body.no-rings .rings, body.no-glow .glow, body.no-glow #vig, body.no-grain #grain { display: none; }
 

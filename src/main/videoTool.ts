@@ -6,6 +6,7 @@ import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
 import { DEFAULT_VOICE, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type RenderPlan } from './video'
+import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
 import { aenderung, balken, bewegungJeSzene, bildwechsel, helligkeit, kachel, mittig, palette, stillstaende, verkleinern, verkleinernBild, videoGroesse, wechselAnteil, type Klein, type Probe } from '../shared/videoPruefung'
 
 /*
@@ -50,14 +51,20 @@ export interface VideoDeps {
   probeDir?: string
   /** BGRA-Bild als JPEG (für Bewegungsstreifen). */
   jpeg?: (bgra: Uint8Array, w: number, h: number) => Buffer
+  /** Art Director (video_kritik): eigener Lauf mit frischem Blick, nur Read auf dir. Liefert seine Antwort. */
+  kritik?: (dir: string, system: string, prompt: string) => Promise<string>
 }
 
 /** Höchstens so viele Probebilder je Aufruf; Breite der Probebilder in Pixeln. */
 export const PROBE_MAX = 12
 const PROBE_W = 540
+/** Unterordner des Probe-Ordners für die Bilder des Art Directors (je Kritik ein Ordner). */
+export const KRITIK_ORDNER = 'kritik'
 
 export class VideoRenderer {
   private busy: string | null = null
+  /** Art Director prüft gerade (Standbilder und Lauf): immer nur eine Kritik, sonst stören sich die Läufe. */
+  private kritikLaeuft = false
 
   constructor(private readonly d: VideoDeps) {}
 
@@ -335,19 +342,158 @@ export class VideoRenderer {
     }
   }
 
+  /**
+   * Werkzeug video_kritik (Art Director): je Szene ein Standbild des Videos, mit Referenz darüber oder daneben,
+   * dann ein eigener Lauf mit frischem Blick, der nur die Bildqualität beurteilt (Welt, Material, Licht, Tiefe,
+   * Schrift, Bildaufbau, Finish) und die größten Lücken mit Lösung nennt. Die Bilder bleiben für das Team lesbar.
+   */
+  async kritik(p: Record<string, unknown>): Promise<string> {
+    const parsed = parseDrehbuch(p.drehbuch)
+    if (!parsed.ok) return `Drehbuch nicht angenommen:\n- ${parsed.fehler.join('\n- ')}`
+    if (!this.d.probeDir || !this.d.kritik) return 'Der Art Director ist hier nicht verfügbar.'
+    if (this.kritikLaeuft) return 'Der Art Director prüft gerade ein anderes Video. Versuch es in ein paar Minuten noch einmal.'
+    if (this.busy) return `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.`
+    const db = parsed.drehbuch
+    const ff = this.ffmpeg() ?? ''
+    let refDatei = ''
+    if (p.referenz !== undefined && p.referenz !== '') {
+      if (!ff) return 'Für den Vergleich mit der Referenz fehlt ffmpeg (Thomas: Verbindungen, Video).'
+      const r = this.cardFile(String(p.referenz), 'video')
+      if (typeof r !== 'string') return `referenz: ${r.error} Gib die ID einer Video-Karte aus dem Board an (board_search, Art video).`
+      refDatei = r
+    }
+    if (!ff && db.szenen.some((x) => x.typ === 'clip')) return 'Für Clip-Szenen fehlt ffmpeg (Thomas: Verbindungen, Video).'
+    const nur = Array.isArray(p.szenen) ? p.szenen.map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= db.szenen.length) : []
+    if (Array.isArray(p.szenen) && p.szenen.length && !nur.length) return `Keine der angegebenen Szenen gibt es (das Drehbuch hat ${db.szenen.length}).`
+    const id = `kritik-${Date.now().toString(36)}`
+    const arbeit = join(this.d.root, 'video', id)
+    const ordner = join(this.d.probeDir, KRITIK_ORDNER, id)
+    this.kritikLaeuft = true
+    try {
+      return await this.kritikLauf(p, db, ff, refDatei, nur, arbeit, ordner)
+    } finally {
+      this.kritikLaeuft = false
+    }
+  }
+
+  private async kritikLauf(p: Record<string, unknown>, db: Drehbuch, ff: string, refDatei: string, nur: number[], arbeit: string, ordner: string): Promise<string> {
+    const probeDir = this.d.probeDir, kritik = this.d.kritik
+    if (!probeDir || !kritik) return 'Der Art Director ist hier nicht verfügbar.'
+    const zahl = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d)
+    this.busy = `Art Director: ${db.titel}`
+    let src: Awaited<ReturnType<VideoDeps['open']>> | null = null
+    const bilder: KritikBild[] = []
+    let anordnung: 'oben' | 'links' = 'oben'
+    try {
+      mkdirSync(probeDir, { recursive: true })
+      this.cleanProbes()
+      mkdirSync(ordner, { recursive: true })
+      const { plan } = await prepareRender({ ffmpeg: ff, dir: arbeit, drehbuch: db, cardFile: (cid, kind) => this.cardFile(cid, kind), tts: null, toUrl: (f) => pathToFileURL(f).href, ohneTon: true })
+      const szenen = plan.zeit.szenen.filter((z) => !nur.length || nur.includes(z.i + 1)).slice(0, KRITIK_MAX_SZENEN)
+      // Referenz: Ausschnitt (Bildschirmaufnahme) und Stelle je Szene an derselben relativen Stelle der Handlung.
+      let ref: { crop: string; zeiten: number[]; quer: boolean } | null = null
+      if (refDatei) {
+        const info = await ffmpegInfo(ff, refDatei)
+        const gr = videoGroesse(info)
+        if (!gr) return 'Die Referenz ließ sich nicht lesen (kein Videostrom gefunden).'
+        const a = p.ausschnitt && typeof p.ausschnitt === 'object' ? (p.ausschnitt as Record<string, unknown>) : {}
+        const ax = Math.max(0, Math.min(0.95, zahl(a.x, 0))), ay = Math.max(0, Math.min(0.95, zahl(a.y, 0)))
+        const ab = Math.max(0.05, Math.min(1 - ax, zahl(a.b, 1 - ax))), ah = Math.max(0.05, Math.min(1 - ay, zahl(a.h, 1 - ay)))
+        const cw = Math.max(2, Math.floor((gr.w * ab) / 2) * 2), ch = Math.max(2, Math.floor((gr.h * ah) / 2) * 2)
+        const refDauer = videoDauer(info) ?? 0
+        const refVon = Math.max(0, zahl(p.ref_von, 0))
+        if (refDauer && refVon >= refDauer - 0.3) return `ref_von (${refVon} s) liegt hinter dem Ende der Referenz (${refDauer.toFixed(1)} s).`
+        const refBis = Math.max(refVon + 0.5, Math.min(refDauer || Infinity, zahl(p.ref_bis, refDauer || refVon + plan.dauer)))
+        // Nie hinter das letzte Bild (Ton kann länger sein als das Bild): etwas Abstand zum Ende.
+        const ende = refDauer ? refDauer - 0.3 : Infinity
+        const alle = refZeiten({ szenen: plan.zeit.szenen, dauer: plan.dauer, refVon, refBis, zuordnung: parseZuordnung(p.zuordnung) }).map((t) => Math.max(0, Math.min(ende, t)))
+        ref = { crop: `crop=${cw}:${ch}:${Math.floor(gr.w * ax)}:${Math.floor(gr.h * ay)}`, zeiten: szenen.map((z) => alle[z.i]), quer: cw >= ch }
+        anordnung = ref.quer ? 'oben' : 'links'
+      }
+      src = await this.oeffnen(plan)
+      const bw = 720, bh = Math.round((bw * plan.h) / plan.w / 2) * 2
+      for (const [k, z] of szenen.entries()) {
+        const t = z.a + (z.b - z.a) * 0.55
+        const im = await src.image(t)
+        const eigen = 'resize' in im && typeof im.resize === 'function' ? im.resize({ width: bw }) : im
+        const nr = String(z.i + 1).padStart(2, '0')
+        const datei = join(ordner, `szene-${nr}.jpg`)
+        if (ref) {
+          // Referenz und Video in ein Bild: quer oben drüber (gleiche Breite), hoch daneben (gleiche Höhe).
+          const roh = join(ordner, `video-${nr}.jpg`)
+          writeFileSync(roh, eigen.toJPEG(88))
+          const fc = ref.quer
+            ? `[0:v]${ref.crop},scale=${bw}:-2:flags=lanczos[r];[r][1:v]vstack=inputs=2`
+            : `[0:v]${ref.crop},scale=-2:${bh}:flags=lanczos[r];[r][1:v]hstack=inputs=2`
+          // Hinter dem letzten Bild schreibt ffmpeg nichts (ohne Fehler): eine Sekunde früher versuchen, sonst ohne Referenz.
+          let refZeit: number | undefined
+          for (const rt of [ref.zeiten[k], Math.max(0, ref.zeiten[k] - 1)]) {
+            await runFfmpeg(ff, ['-ss', rt.toFixed(2), '-i', refDatei, '-i', roh, '-filter_complex', fc, '-frames:v', '1', '-q:v', '3', datei], 60_000)
+            if (existsSync(datei)) {
+              refZeit = rt
+              break
+            }
+          }
+          if (refZeit === undefined) writeFileSync(datei, eigen.toJPEG(88))
+          rmSync(roh, { force: true })
+          bilder.push({ szene: z.i + 1, datei, typ: db.szenen[z.i]?.typ ?? '?', text: szenenText(db.szenen[z.i] as unknown as Record<string, unknown>), zeit: t, ...(refZeit !== undefined ? { refZeit } : { ohneReferenz: true }) })
+        } else {
+          writeFileSync(datei, eigen.toJPEG(88))
+          bilder.push({ szene: z.i + 1, datei, typ: db.szenen[z.i]?.typ ?? '?', text: szenenText(db.szenen[z.i] as unknown as Record<string, unknown>), zeit: t })
+        }
+      }
+    } catch (e) {
+      return `Art Director: Standbilder fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`
+    } finally {
+      src?.close()
+      this.busy = null
+      try {
+        rmSync(arbeit, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        /* egal */
+      }
+    }
+    if (!bilder.length) return 'Keine der angegebenen Szenen gibt es.'
+    const vorgaben = typeof p.vorgaben === 'string' ? p.vorgaben.replace(/\s+/g, ' ').trim().slice(0, 1500) : ''
+    const prompt = kritikPrompt({ titel: db.titel, bilder, ...(refDatei ? { referenz: { name: String(p.referenz), anordnung } } : {}), ...(vorgaben ? { vorgaben } : {}) })
+    let urteil: string
+    try {
+      urteil = (await kritik(ordner, ART_DIRECTOR_SYSTEM, prompt)).trim()
+    } catch (e) {
+      return `Art Director: Die Bilder liegen bereit, die Kritik scheiterte (${e instanceof Error ? e.message : String(e)}). Sieh sie selbst mit Read an: ${bilder.map((b) => b.datei).join(', ')}`
+    }
+    return [
+      `Art Director (${bilder.length} Szenen${refDatei ? `, Referenz ${String(p.referenz)} ${anordnung === 'oben' ? 'oben' : 'links'} im Bild` : ''}):`,
+      urteil.slice(0, 6000) || '(keine Antwort)',
+      '',
+      `Standbilder zum Nachsehen (Read): ${bilder.map((b) => `Szene ${b.szene}: ${b.datei}`).join(' · ')}`,
+      'Behebe die Befunde (größter Hebel zuerst), dann erneut video_kritik. Höchstens 2 Runden; was danach offen ist, nennst du Thomas mit der Note.'
+    ].join('\n')
+  }
+
   /** Probebilder älter als ein Tag weg. */
   private cleanProbes(): void {
     const d = this.d.probeDir
     if (!d || !existsSync(d)) return
     const old = Date.now() - 24 * 3600_000
-    for (const f of readdirSync(d)) {
-      const fp = join(d, f)
-      try {
-        if (statSync(fp).mtimeMs < old) rmSync(fp, { force: true })
-      } catch {
-        /* egal */
+    // Im Probe-Ordner nur eigene Dateien; Ordner wie probe/blender gehören anderen (3D hebt 60 Tage auf).
+    // Ordner löschen nur unter probe/kritik (Bilder des Art Directors).
+    const weg = (dir: string, ordner: boolean): void => {
+      for (const f of readdirSync(dir)) {
+        const fp = join(dir, f)
+        try {
+          const st = statSync(fp)
+          if (st.mtimeMs >= old) continue
+          if (!st.isDirectory()) rmSync(fp, { force: true })
+          else if (ordner) rmSync(fp, { recursive: true, force: true })
+        } catch {
+          /* egal */
+        }
       }
     }
+    weg(d, false)
+    const k = join(d, KRITIK_ORDNER)
+    if (existsSync(k)) weg(k, true)
   }
 
   /** Werkzeug video_drehbuch: das Drehbuch einer gerenderten Video-Karte, zum Überarbeiten. */

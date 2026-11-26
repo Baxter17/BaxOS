@@ -10,9 +10,34 @@
 <div id="stage">
   <div id="shots"></div>
   <div id="subs"></div>
+  <!-- Finishing (stil.finish): Farblook, Überstrahlung, Lichtschein, Staub, Vignette -->
+  <div id="f-look" class="fin"></div>
+  <div id="f-leak" class="fin"></div>
+  <div id="f-staub" class="fin"></div>
+  <div id="f-vig" class="fin"></div>
   <div id="vig"></div>
   <div id="grain"></div>
 </div>
+<!-- Überstrahlung (stil.finish): helle Lichter und Kanten leuchten weich nach außen. Der kleine Weichzeichner wird mit
+     dem Gegenteil des großen malgenommen: große helle Flächen geben kaum Schein (kein Schleier über dunkler Schrift),
+     kleine Lichter und Kanten viel. Alpha bleibt überall 1, damit die Stärke linear regelbar ist. Werte setzt scenes.js. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="f-bloom" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feComponentTransfer in="SourceGraphic" result="hell">
+      <feFuncR type="linear" slope="4" intercept="-3"/><feFuncG type="linear" slope="4" intercept="-3"/><feFuncB type="linear" slope="4" intercept="-3"/><feFuncA type="linear" slope="0" intercept="1"/>
+    </feComponentTransfer>
+    <feGaussianBlur id="f-bloom-nah" in="hell" stdDeviation="18" edgeMode="duplicate" result="nah"/>
+    <feGaussianBlur id="f-bloom-weit" in="hell" stdDeviation="90" edgeMode="duplicate" result="weit"/>
+    <feComponentTransfer in="weit" result="rest">
+      <feFuncR type="linear" slope="-1" intercept="1"/><feFuncG type="linear" slope="-1" intercept="1"/><feFuncB type="linear" slope="-1" intercept="1"/><feFuncA type="linear" slope="0" intercept="1"/>
+    </feComponentTransfer>
+    <feComposite in="nah" in2="rest" operator="arithmetic" k1="1" k2="0" k3="0" k4="0" result="glanz"/>
+    <feComponentTransfer in="glanz" result="glanz2">
+      <feFuncR class="f-bloom-k" type="linear" slope="1"/><feFuncG class="f-bloom-k" type="linear" slope="1"/><feFuncB class="f-bloom-k" type="linear" slope="1"/><feFuncA type="linear" slope="0" intercept="1"/>
+    </feComponentTransfer>
+    <feBlend in="SourceGraphic" in2="glanz2" mode="screen"/>
+  </filter>
+</svg>
 <script src="three.min.js"></script>
 <script src="gsap.min.js"></script>
 <script src="immo-kit.js"></script>

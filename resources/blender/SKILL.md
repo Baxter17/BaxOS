@@ -91,10 +91,11 @@ baxos.kamerafahrt(ziel=(0, 0, 1.7), art='orbit', hoehe=0.5, winkel=(-24, 18))
 2. **Screen:** Ist der App-Screen scharf, unverzerrt, hell genug und nicht von der Insel verdeckt? Keine Browserreste, keine Scrollleiste? Meldet das Ergebnis „Screen … ist nur … Pixel“, nicht weiterbauen: einen größeren Screen holen (`canvas_als_bild`) oder Thomas um einen Handy-Screenshot bitten. Ein kleiner Screen bleibt im Video unscharf, egal wie gut der Rest ist.
 3. **Licht:** Lösen sich die Kanten vom Hintergrund (Kantenlicht sichtbar)? Keine hellen Flecken oder Lichtkegel auf dem Boden, kein graues Einerlei?
 4. **Tiefe:** Schärfentiefe sichtbar, Hintergrund weich, Schein oder Verlauf hinter dem Motiv?
-5. **Bewegung:** Kamera und Motiv bewegen sich gleichmäßig, mit weichem Anfang und Ende, nichts ruckt, nichts steht ganz still?
-6. **Referenz:** Passen Stimmung, Farben und Kamerawinkel zur Referenz? Die größte Abweichung zuerst beheben.
+5. **Set:** Wünscht der Auftrag eine Welt (Schreibtisch, Raum, Draufsicht), ist das Bild randvoll wie ein echtes Set: 6 bis 12 Requisiten mit echtem Material (Papier mit Struktur und Druck, Glas, Metall, Kunststoff), am Rand angeschnitten, ein Objekt unscharf im Vordergrund? Nie ein Motiv allein im leeren Grund, außer der Auftrag will genau das (Produktlicht).
+6. **Bewegung:** Kamera und Motiv bewegen sich gleichmäßig, mit weichem Anfang und Ende, nichts ruckt, nichts steht ganz still?
+7. **Referenz:** Passen Stimmung, Farben und Kamerawinkel zur Referenz? Die größte Abweichung zuerst beheben.
 
-Erst wenn alle sechs Punkte passen, `blender_render`. Was nach drei Runden noch nicht passt, nennst du im Ergebnis.
+Erst wenn alle sieben Punkte passen, `blender_render`. Was nach drei Runden noch nicht passt, nennst du im Ergebnis.
 
 ## Stolperfallen
 

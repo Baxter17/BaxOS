@@ -40,6 +40,60 @@
     c.style.opacity = (Math.sin(p * Math.PI) * 0.55).toFixed(3);
   });
 
+  // Finishing über das ganze Video (stil.finish), wie das Compositing eines Studios: Farblook, Überstrahlung,
+  // Lichtschein, Staub, Vignette. Reine Funktion der Zeit (fester Zufall), damit jedes Bild gleich bleibt.
+  const finishing = (F, W, H) => {
+    document.body.classList.add('finish');
+    const S = Math.min(W, H) / 1080;
+    const look = $('#f-look'), leak = $('#f-leak'), staub = $('#f-staub'), vig = $('#f-vig');
+    const ton = { kuehl: '61,123,217', warm: '217,138,61' }[F.look];
+    if (ton) { look.style.background = `rgb(${ton})`; look.style.opacity = '0.15'; } else look.style.display = 'none';
+    if (F.ueberstrahlung > 0) {
+      // SVG-Filter auf den Szenen (nicht auf Untertiteln und Finishing-Ebenen): Lichter ab etwa 75 % Helligkeit leuchten.
+      $('#f-bloom-nah').setAttribute('stdDeviation', String(Math.round(18 * S)));
+      $('#f-bloom-weit').setAttribute('stdDeviation', String(Math.round(90 * S)));
+      $$('.f-bloom-k').forEach((f) => f.setAttribute('slope', (1.6 * F.ueberstrahlung).toFixed(3)));
+      // Der Filterbereich richtet sich nach dem Kasten: #shots bekommt die Größe der Bühne (sonst 0 × 0).
+      const sh = $('#shots');
+      sh.style.position = 'absolute';
+      sh.style.inset = '0';
+      sh.style.filter = 'url(#f-bloom)';
+    }
+    if (F.vignette > 0) vig.style.background = `radial-gradient(ellipse at 50% 46%, rgba(0,0,0,0) 52%, rgba(0,0,0,${(0.7 * F.vignette).toFixed(3)}) 100%)`;
+    else vig.style.display = 'none';
+    if (!(F.lichtschein > 0)) leak.style.display = 'none';
+    // Staub: weiche Lichtpunkte in verschiedenen Tiefen (hinten klein und langsam, vorne groß, unscharf, schneller).
+    let a = 0x9e3779b9;
+    const rnd = () => { a = (a + 0x6D2B79F5) | 0; let x = Math.imul(a ^ (a >>> 15), 1 | a); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+    const punkte = [];
+    const n = Math.round(46 * (F.staub || 0));
+    for (let i = 0; i < n; i++) {
+      const tief = rnd();
+      const d = Math.max(2, Math.round((2 + tief * tief * 34) * S));
+      const e = el('i');
+      e.style.width = e.style.height = d + 'px';
+      if (tief > 0.75) e.style.filter = `blur(${Math.round(tief * 6 * S)}px)`;
+      staub.appendChild(e);
+      punkte.push({ e, d, x: rnd() * W, y: rnd() * H, v: (12 + tief * 60) * S, op: 0.15 + rnd() * 0.5 * (1 - tief * 0.5), f: 0.3 + rnd() * 0.9, ph: rnd() * 6.283, dx: (10 + rnd() * 30) * S });
+    }
+    if (!n) staub.style.display = 'none';
+    const lf = F.look === 'warm' ? '255,196,140' : F.look === 'kuehl' ? '150,200,255' : '255,248,240';
+    return (t) => {
+      if (F.lichtschein > 0) {
+        const x1 = 18 + 14 * Math.sin(t * 0.31), y1 = 8 + 10 * Math.cos(t * 0.23), x2 = 84 + 10 * Math.cos(t * 0.27), y2 = 78 + 8 * Math.sin(t * 0.19);
+        const puls = 0.6 + 0.4 * Math.sin(t * 0.55 + 1.3) ** 2, L = F.lichtschein;
+        leak.style.background = `radial-gradient(60% 42% at ${x1.toFixed(2)}% ${y1.toFixed(2)}%, rgba(255,255,255,${(0.55 * L * puls).toFixed(3)}), rgba(${lf},${(0.25 * L * puls).toFixed(3)}) 45%, rgba(${lf},0) 75%), radial-gradient(45% 35% at ${x2.toFixed(2)}% ${y2.toFixed(2)}%, rgba(${lf},${(0.35 * L).toFixed(3)}), rgba(${lf},0) 70%)`;
+      }
+      for (const q of punkte) {
+        const span = H + q.d * 2;
+        const y = (((q.y - t * q.v) % span) + span) % span - q.d;
+        const x = q.x + Math.sin(t * q.f + q.ph) * q.dx;
+        q.e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+        q.e.style.opacity = (q.op * (0.55 + 0.45 * Math.sin(t * q.f * 2.1 + q.ph))).toFixed(3);
+      }
+    };
+  };
+
   window.__init = async () => {
     const P = window.PLAN;
     // Stil aus dem Video-Editor. Ohne Angabe alles wie bisher.
@@ -56,6 +110,9 @@
       try { await im.decode(); a.ratio = im.naturalWidth / im.naturalHeight; } catch { /* bleibt 9:16 */ }
     }));
     const H = P.h, TALL = H > 1500;
+    const fin = ST.finish ? finishing(ST.finish, P.w, H) : null;
+    // Filmkorn lebt: jedes Bild ein anderer Ausschnitt des Rauschens (fester Versatz je Bildnummer).
+    const grain = $('#grain');
     const TOP = TALL ? 230 : 100;            // Text oben (Paid-Safe-Area im 9:16)
     const SUBY = TALL ? 1400 : 1130;         // Untertitel, nur mit Erzähler
     const stage = $('#stage'), root = $('#shots'), subs = $('#subs');
@@ -701,6 +758,8 @@
       return waits.length ? Promise.all(waits).then(() => draw(t)) : draw(t);
     };
     const draw = (t) => {
+      if (fin) fin(t);
+      if (grain) { const f = Math.round(t * 60); grain.style.transform = `translate(${-((f * 37) % 60)}px, ${-((f * 61) % 60)}px)`; }
       scenes.forEach((sc, i) => {
         if (shot(sc.node, t, sc.a, sc.b, enterOf(i), i === scenes.length - 1 ? 'schnitt' : enterOf(i + 1), H)) sc.draw(t, Math.max(0, t - sc.a), sc.b - sc.a);
       });
