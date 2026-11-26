@@ -157,6 +157,8 @@ export interface Task {
   auftragWarten?: { seit: string }
   /** Diese Aufgabe ist ein Auftrag einer anderen Aufgabe (eine Ebene tief, gibt nicht weiter). */
   auftragVon?: { taskId: string; nr: string; team: TeamId; chatId?: string }
+  /** VERBESSERN: Startpunkt der Arbeitskopie (Branch des Videos, das verbessert wird). */
+  basis?: string
   /** Wer das Ergebnis freigegeben hat: nur die Prüfung oder Thomas selbst (Klick im Master oder Push). */
   approval?: 'pruefung' | 'nutzer'
   /** Push- und Pull-Request-Stand bei Projekt-Aufgaben. */
@@ -319,6 +321,8 @@ export interface VideoHerkunft {
   bewertung?: string
   /** Video-Karte der Fassung davor. */
   vorgaenger?: string
+  /** Arbeits-Branch der Aufgabe, in der das Video entstand (nur mit eigener Arbeitskopie). */
+  branch?: string
 }
 
 export const BLOCK_KINDS = ['figur', 'bewegung', 'stil', 'vorlage'] as const
@@ -708,6 +712,8 @@ export interface SendOptions {
   where?: 'lokal' | 'cloud'
   /** AUFTRAG: nur BaxOS selbst setzt das (auftrag_an_team), nie die Oberfläche (parseSendOptions lässt es weg). */
   auftragVon?: Task['auftragVon']
+  /** VERBESSERN: Arbeitskopie vom Branch des Videos statt vom Standard-Branch. Nur BaxOS selbst setzt das. */
+  basis?: string
 }
 
 /** Kurzname für /befehle, wie bei Skills: klein, ohne Umlaute und Leerzeichen. */

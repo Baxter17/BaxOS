@@ -68,7 +68,9 @@ S<n> · Frame <von>–<bis> · Endcard
 <Faden landet im Logo. Master-Claim „Dein ganzes Portfolio. Ein ruhiges Cockpit.“, darunter immomvp.de. Auch hier bewegt sich etwas bis zum letzten Frame.>
 
 FAKTEN
-<keine | F1: <Tatsache wörtlich, wie sie im Video steht> · F2: …>
+<keine, oder je Zeile ein Fakt:>
+F1: <Tatsache wörtlich, wie sie im Video steht>
+F2: <…>
 Jede Tatsache außer den Demo-Zahlen und den Sätzen aus marke-immomvp.md steht hier. Marketing belegt sie mit quellen_belegen, während Content baut.
 
 PRÜFEN, BEVOR DU RENDERST

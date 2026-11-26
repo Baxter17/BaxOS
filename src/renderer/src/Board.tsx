@@ -1182,7 +1182,7 @@ function Detail({
           </div>
         )}
 
-        {card.kind === 'video' && card.asset && <VerbessernPanel card={card} />}
+        {card.kind === 'video' && card.asset && card.herkunft?.team && !card.tags.includes('benchmark') && <VerbessernPanel card={card} />}
 
         {card.kind === 'video' && <WatchPanel card={card} video={videoRef} />}
 

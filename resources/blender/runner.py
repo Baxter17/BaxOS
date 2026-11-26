@@ -1940,7 +1940,7 @@ def warnungen_fuer(sc):
     if not lichter and not welt_hell:
         w.append('Kein Licht und eine dunkle Welt: das Bild wird fast schwarz. Licht setzen oder baxos.studio() nutzen.')
     if sc.render.film_transparent:
-        w.append('Transparenter Hintergrund: im Clip (MP4) wird er schwarz. Für Überlagerungen lieber eine Hintergrundfarbe setzen.')
+        w.append('Transparenter Hintergrund: blender_render liefert ein WebM mit Alpha, das Content in Remotion über Motion-Design legt. Nur wenn ffmpeg kein WebM schreiben kann, wird es ein MP4 mit schwarzem Hintergrund.')
     if not any(fcurves_von(o) for o in sc.objects):
         w.append('Nichts ist animiert: der Clip zeigt ein stehendes Bild. Kamera oder Objekte mit Keyframes bewegen.')
     return w

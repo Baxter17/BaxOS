@@ -12,7 +12,7 @@ import { resolveProgram } from './projectChecks'
 /** Höchstens so lange darf ein Render laufen. */
 export const REMOTION_ZEIT_MS = 3 * 60 * 60_000
 /** Name einer Remotion-Komposition: nur Zeichen, die keine Shell und kein Pfad deuten kann. */
-export const KOMPOSITION = /^[A-Za-z0-9_-]{1,80}$/
+export const KOMPOSITION = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/
 
 /** Ordner des Remotion-Projekts im Arbeitsordner, oder ein Fehlersatz. Nie außerhalb, nie in .git oder node_modules. */
 export function remotionProjekt(root: string, projekt: unknown): string | { fehler: string } {
@@ -78,7 +78,8 @@ export function starteRemotion(o: { cwd: string; args: string[]; env: Record<str
   const platform = o.platform ?? process.platform
   const r = resolveProgram(['npx', ...o.args], platform, o.env, existsSync)
   if (!r) return 'npx wurde nicht gefunden. Ist Node.js installiert und im PATH?'
-  const child: ChildProcess = (o.spawnFn ?? spawn)(r.file, r.args, { cwd: o.cwd, env: o.env, shell: r.shell, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  // Unter POSIX eine eigene Prozessgruppe, damit stop() auch Chrome und ffmpeg von Remotion trifft.
+  const child: ChildProcess = (o.spawnFn ?? spawn)(r.file, r.args, { cwd: o.cwd, env: o.env, shell: r.shell, windowsHide: true, detached: platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] })
   const zeilen: string[] = []
   let rest = ''
   let timedOut = false
@@ -95,29 +96,51 @@ export function starteRemotion(o: { cwd: string; args: string[]; env: Record<str
   }
   child.stdout?.on('data', lies)
   child.stderr?.on('data', lies)
+  let beendet = false
+  let hart: NodeJS.Timeout | undefined
+  const toeten = (signal: NodeJS.Signals): void => {
+    try {
+      if (platform !== 'win32' && child.pid) process.kill(-child.pid, signal)
+      else child.kill(signal)
+    } catch {
+      // schon weg
+    }
+  }
   const stop = (): void => {
-    if (child.exitCode !== null || child.killed) return
+    if (beendet) return
     // Unter Windows läuft npx in cmd.exe: den ganzen Baum beenden, sonst rendert Chrome weiter.
     if (platform === 'win32' && child.pid) spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).on('error', () => child.kill())
-    else child.kill('SIGTERM')
+    else {
+      toeten('SIGTERM')
+      // Reagiert der Baum nicht, nach 10 Sekunden hart beenden.
+      hart ??= setTimeout(() => toeten('SIGKILL'), 10_000)
+      hart.unref?.()
+    }
   }
   const timer = setTimeout(() => {
     timedOut = true
     stop()
   }, o.timeoutMs ?? REMOTION_ZEIT_MS)
   const done = new Promise<{ code: number; tail: string; timedOut: boolean }>((fertig) => {
-    child.on('error', (e) => {
+    const ende = (code: number): void => {
+      if (beendet) return
+      beendet = true
       clearTimeout(timer)
-      fertig({ code: -1, tail: e.message, timedOut })
-    })
-    child.on('close', (code) => {
-      clearTimeout(timer)
+      if (hart) clearTimeout(hart)
       if (rest.trim()) {
         zeilen.push(rest.slice(0, 400))
         o.onLine?.(rest)
+        rest = ''
       }
-      fertig({ code: typeof code === 'number' ? code : -1, tail: zeilen.slice(-15).join('\n').slice(-1500), timedOut })
+      fertig({ code, tail: zeilen.slice(-15).join('\n').slice(-1500), timedOut })
+    }
+    child.on('error', (e) => {
+      zeilen.push(e.message.slice(0, 400))
+      ende(-1)
     })
+    // close wartet auf alle offenen Rohre; hält ein Kindprozess sie offen, reicht exit mit kurzer Gnadenfrist.
+    child.on('exit', (code) => setTimeout(() => ende(typeof code === 'number' ? code : -1), 5_000).unref?.())
+    child.on('close', (code) => ende(typeof code === 'number' ? code : -1))
   })
   return { done, stop }
 }

@@ -365,8 +365,10 @@ export class Board {
       const v = patch[k]
       if (typeof v === 'string' && /^[a-z0-9]{1,40}$/i.test(v)) next[k] = v
     }
-    if (typeof patch.projekt === 'string' && patch.projekt.trim() && patch.projekt.length <= 200) next.projekt = patch.projekt.trim()
-    if (typeof patch.komposition === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(patch.komposition)) next.komposition = patch.komposition
+    // Projektordner kommt später in eine Nachricht an das Team: eine Zeile, ohne Steuerzeichen.
+    if (typeof patch.projekt === 'string' && /^[^\x00-\x1f\x7f]{1,200}$/.test(patch.projekt.trim())) next.projekt = patch.projekt.trim()
+    if (typeof patch.komposition === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(patch.komposition)) next.komposition = patch.komposition
+    if (typeof patch.branch === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(patch.branch) && !patch.branch.includes('..')) next.branch = patch.branch
     c.herkunft = next
     this.save()
     return c

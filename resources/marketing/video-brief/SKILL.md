@@ -131,7 +131,7 @@ So genau, dass ein Motion Designer ohne Rückfrage bauen kann.
 - Das Logo liegt als Datei im Video-Projekt oder als Baustein im Board. Nenne, welches gilt.
 - **Baukasten:** Content baut im vorhandenen Remotion-Projekt eine neue Komposition und nutzt die Bausteine in `src/bausteine` (Punkt, Typo-Schlag, Schockwelle, Ringe, Partikel-Zahl, Kamera-Ruck, Lichtblitz, Filmkorn, Endcard, Ton-Mischung). Nenne im Brief, welche Bausteine die Szenen nutzen.
 - **Bewegungsunschärfe** nur an schnellen Stellen und mit 4 bis 6 samples. Zehn samples über das ganze Video machen den Render um ein Vielfaches langsamer.
-- **FAKTEN:** Jede Tatsache im Video, die nicht aus `marke-immomvp.md` stammt (Datum, Gesetz, Frist, Zahl außer den Demo-Zahlen), steht unter FAKTEN als F1, F2 … und genau so wörtlich im Video. Ohne solche Tatsachen steht dort „keine“.
+- **FAKTEN:** Jede Tatsache im Video, die nicht aus `marke-immomvp.md` stammt (Datum, Gesetz, Frist, Zahl außer den Demo-Zahlen), steht unter FAKTEN, je Zeile ein Fakt als `F1: …`, und genau so wörtlich im Video. Ohne solche Tatsachen steht dort „keine“.
 
 ## 7. Speichern, übergeben und Fakten belegen
 
@@ -141,7 +141,7 @@ So genau, dass ein Motion Designer ohne Rückfrage bauen kann.
    - karten: die Brief-Karte, die Referenz und die drei Vergleichsvideos, auf die sich der Brief stützt
 3. **Fakten belegen, während Content baut:** Für jeden Fakt unter FAKTEN suchst du eine öffentliche HTML-Seite, am besten das Gesetz (gesetze-im-internet.de), ein Ministerium oder eine Behörde. Dann `quellen_belegen` mit brief (Karten-ID), je Fakt fakt, aussage, url und einem ganzen Satz wörtlich von der Seite als zitat. BaxOS lädt die Seite und prüft das Zitat.
    - Ist eine Quelle nicht bestätigt, nimm den genauen Wortlaut von der Seite oder eine bessere Seite. PDFs kann BaxOS nicht prüfen.
-   - Findest du keinen Beleg, gib Content mit einem neuen Auftrag vor, den Satz zu streichen. Ein unbelegter Fakt kommt nie ins Video.
+   - Findest du keinen Beleg, nimm den Fakt mit `artifact_update` aus dem Abschnitt FAKTEN des Briefs und gib Content mit einem neuen Auftrag vor, den Satz zu streichen. Ein unbelegter Fakt kommt nie ins Video.
 4. Beende deinen Lauf mit einem kurzen Zwischenstand. Kommt das Ergebnis zurück, nenn Thomas:
    - die Video-Karte
    - die letzte Note des Kritikers

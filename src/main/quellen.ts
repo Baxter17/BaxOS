@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { checkImportUrl, safeFetch, type FetchLike, type Resolver } from './imports'
 import { readJson, writeJson } from './store'
 
 /*
@@ -39,34 +40,37 @@ export const STATUS_TEXT: Record<QuellenStatus, string> = {
   ungueltig: 'ungültig'
 }
 
-/** Fakten aus dem Abschnitt FAKTEN des Briefs: „F1: …“. „keine“ oder ohne Abschnitt: keine Fakten. */
+/**
+ * Fakten aus dem Abschnitt FAKTEN des Briefs: „F1: …“, je Zeile oder mit „·“ getrennt, auch fett (**F1:**).
+ * „keine“ oder ohne Abschnitt: keine Fakten. Ein Kennzeichen wie F3, das sich nicht lesen ließ, zählt trotzdem als
+ * Fakt (ohne Text), damit es nicht unbemerkt ohne Quelle durchgeht.
+ */
 export function faktenAusBrief(text: string): Fakt[] {
   const zeilen = text.replace(/\r\n/g, '\n').split('\n')
-  const start = zeilen.findIndex((z) => /^\s*#*\s*FAKTEN\b/.test(z))
+  const start = zeilen.findIndex((z) => /^\s*#*\s*\**\s*fakten\b/i.test(z))
   if (start < 0) return []
-  const out: Fakt[] = []
+  const abschnitt: string[] = []
   for (const z of zeilen.slice(start + 1)) {
-    // Nächste Überschrift in Versalien (PRÜFEN, ABGABE …) beendet den Abschnitt.
-    if (/^\s*#*\s*[A-ZÄÖÜ][A-ZÄÖÜ ,&()/-]{3,}\s*$/.test(z)) break
-    const m = /^\s*[-*•]?\s*(F\d{1,2})\s*[:·–-]\s*(.+?)\s*$/.exec(z)
+    // Nächste Überschrift (Versalien wie PRÜFEN oder Markdown ##) beendet den Abschnitt.
+    if (/^\s*[A-ZÄÖÜ][A-ZÄÖÜ ,&()/-]{3,}\s*$/.test(z) || /^\s*#{1,6}\s+\S/.test(z)) break
+    abschnitt.push(z)
+  }
+  const out: Fakt[] = []
+  const teile = abschnitt.join('\n').replace(/\*\*/g, '').split(/\n|·(?=\s*F\d{1,2}\b)/)
+  for (const t of teile) {
+    const m = /^\s*[-*•]?\s*(F\d{1,2})\s*[:·–-]\s*(.+?)\s*$/.exec(t)
     if (m && !out.some((f) => f.id === m[1])) out.push({ id: m[1], aussage: m[2].slice(0, 400) })
   }
+  // Fail closed: jedes weitere Kennzeichen im Abschnitt ist ein Fakt, auch wenn sein Text nicht lesbar war.
+  for (const id of abschnitt.join('\n').match(/\bF\d{1,2}\b/g) ?? []) if (!out.some((f) => f.id === id)) out.push({ id, aussage: '(Text im Brief nicht lesbar)' })
   return out.slice(0, 12)
 }
 
-/** Nur öffentliche https-Seiten: keine IP-Adressen, kein localhost, keine internen Namen. */
+/** Nur öffentliche https-Seiten (Port 443, keine internen Namen oder Adressen). Leer = erlaubt. Den DNS prüft safeFetch. */
 export function quelleErlaubt(url: string): string {
-  let u: URL
-  try {
-    u = new URL(url)
-  } catch {
-    return 'Das ist keine gültige Adresse.'
-  }
-  if (u.protocol !== 'https:') return 'Nur https-Adressen.'
-  if (u.username || u.password) return 'Adressen mit Zugangsdaten sind nicht erlaubt.'
-  const host = u.hostname.toLowerCase()
-  if (!host.includes('.') || /^[\d.]+$/.test(host) || host.includes(':') || host.startsWith('[')) return 'Nur Seiten mit Domainnamen, keine IP-Adressen.'
-  if (/(^|\.)(localhost|local|internal|intranet|lan|home|corp)$/.test(host)) return 'Interne Adressen sind nicht erlaubt.'
+  const r = checkImportUrl(url)
+  if ('error' in r) return r.error
+  if (/^[\d.]+$|:|^\[/.test(r.url.hostname.replace(/\.$/, ''))) return 'Nur Seiten mit Domainnamen, keine IP-Adressen.'
   return ''
 }
 
@@ -97,44 +101,43 @@ export function seitenText(html: string): string {
 }
 
 /** Zeichensatz aus Content-Type oder meta-Angabe, sonst UTF-8. */
-function zeichensatz(typ: string, kopf: Buffer): string {
-  const m = /charset=["']?([\w-]+)/i.exec(typ) ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(kopf.toString('latin1'))
-  return (m?.[1] ?? 'utf-8').toLowerCase()
+function zeichensatz(header: string | undefined, kopf: Buffer): string {
+  return (header ?? /<meta[^>]+charset=["']?([\w-]+)/i.exec(kopf.toString('latin1'))?.[1] ?? 'utf-8').toLowerCase()
 }
 
-export type QuellenFetch = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; headers: { get(name: string): string | null }; arrayBuffer(): Promise<ArrayBuffer> }>
+export interface QuellenDeps {
+  fetchFn?: FetchLike
+  resolve?: Resolver
+}
 
-/** Lädt die Seite und prüft, ob das Zitat wörtlich darauf steht. */
-export async function pruefeQuelle(fetch: QuellenFetch, e: Omit<QuelleEintrag, 'status' | 'grund' | 'geprueft'>, now = new Date()): Promise<QuelleEintrag> {
+const ZU_GROSS = 'Die Seite ist größer als 3 MB.'
+
+/**
+ * Lädt die Seite über safeFetch (kein eigenes Netz, nur Port 443, DNS geprüft, Weiterleitungen einzeln geprüft,
+ * Größe beim Lesen gezählt) und prüft, ob das Zitat wörtlich darauf steht.
+ */
+export async function pruefeQuelle(d: QuellenDeps, e: Omit<QuelleEintrag, 'status' | 'grund' | 'geprueft'>, now = new Date()): Promise<QuelleEintrag> {
   const fertig = (status: QuellenStatus, grund: string): QuelleEintrag => ({ ...e, status, grund, geprueft: now.toISOString() })
   const falsch = quelleErlaubt(e.url)
   if (falsch) return fertig('ungueltig', falsch)
   const zitat = angleichen(e.zitat)
   if (zitat.length < 15) return fertig('ungueltig', 'Das Zitat ist zu kurz. Nimm einen ganzen Satz wörtlich von der Seite (mindestens 15 Zeichen).')
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), ZEIT_MS)
+  let seite: Awaited<ReturnType<typeof safeFetch>>
   try {
-    const res = await fetch(e.url, { signal: ctrl.signal, headers: { Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5' } })
-    if (!res.ok) return fertig('nicht_erreichbar', `Die Seite antwortet mit ${res.status}.`)
-    const typ = res.headers.get('content-type') ?? ''
-    const len = Number(res.headers.get('content-length') ?? 0)
-    if (len > MAX_SEITE) return fertig('nicht_pruefbar', 'Die Seite ist größer als 3 MB.')
-    if (/pdf|octet-stream|image|video|audio/i.test(typ)) return fertig('nicht_pruefbar', 'PDFs und Dateien kann BaxOS nicht prüfen. Nimm eine HTML-Seite mit demselben Inhalt, etwa gesetze-im-internet.de oder die Seite des Ministeriums.')
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (buf.length > MAX_SEITE) return fertig('nicht_pruefbar', 'Die Seite ist größer als 3 MB.')
-    let roh: string
-    try {
-      roh = new TextDecoder(zeichensatz(typ, buf.subarray(0, 4096))).decode(buf)
-    } catch {
-      roh = buf.toString('utf8')
-    }
-    const seite = angleichen(/html|xml/i.test(typ) || /<html|<body/i.test(roh.slice(0, 2000)) ? seitenText(roh) : roh)
-    return seite.includes(zitat) ? fertig('bestaetigt', 'Das Zitat steht wörtlich auf der Seite.') : fertig('zitat_fehlt', 'Das Zitat steht so nicht auf der Seite. Kopier den Satz genau, wie er dort steht.')
+    seite = await safeFetch(e.url, { maxBytes: MAX_SEITE, timeoutMs: ZEIT_MS, accept: 'text/html,application/xhtml+xml,text/plain;q=0.9', fetchFn: d.fetchFn, resolve: d.resolve, tooBig: ZU_GROSS, slow: 'Die Seite hat nicht innerhalb von 20 Sekunden geantwortet.', maxRedirects: 3 })
   } catch (err) {
-    return fertig('nicht_erreichbar', ctrl.signal.aborted ? 'Die Seite hat nicht innerhalb von 20 Sekunden geantwortet.' : `Die Seite ließ sich nicht laden (${err instanceof Error ? err.message.slice(0, 120) : 'Fehler'}).`)
-  } finally {
-    clearTimeout(timer)
+    const m = err instanceof Error ? err.message.slice(0, 160) : 'Fehler'
+    return m === ZU_GROSS ? fertig('nicht_pruefbar', m) : fertig('nicht_erreichbar', m)
   }
+  if (/pdf|octet-stream|image|video|audio|zip/i.test(seite.type)) return fertig('nicht_pruefbar', 'PDFs und Dateien kann BaxOS nicht prüfen. Nimm eine HTML-Seite mit demselben Inhalt, etwa gesetze-im-internet.de oder die Seite des Ministeriums.')
+  let roh: string
+  try {
+    roh = new TextDecoder(zeichensatz(seite.charset, seite.data.subarray(0, 4096))).decode(seite.data)
+  } catch {
+    roh = seite.data.toString('utf8')
+  }
+  const text = angleichen(/html|xml/i.test(seite.type) || /<html|<body/i.test(roh.slice(0, 2000)) ? seitenText(roh) : roh)
+  return text.includes(zitat) ? fertig('bestaetigt', 'Das Zitat steht wörtlich auf der Seite.') : fertig('zitat_fehlt', 'Das Zitat steht so nicht auf der Seite. Kopier den Satz genau, wie er dort steht.')
 }
 
 /** Fakten ohne bestätigte Quelle, als harte Grenze für den Kritiker. */
@@ -143,7 +146,7 @@ export function quellenGrenzen(fakten: Fakt[], eintraege: QuelleEintrag[]): stri
     .filter((f) => !eintraege.some((q) => q.fakt === f.id && q.status === 'bestaetigt'))
     .map((f) => {
       const q = eintraege.find((x) => x.fakt === f.id)
-      return `Fakt ${f.id} („${f.aussage.slice(0, 80)}“) hat ${q ? `keine bestätigte Quelle (${STATUS_TEXT[q.status]})` : 'noch keine Quelle'}. Das belegt Marketing mit quellen_belegen. Content ändert dafür nichts am Video, außer Marketing streicht den Fakt.`
+      return `Fakt ${f.id} („${f.aussage.slice(0, 80)}“) hat ${q ? `keine bestätigte Quelle (${STATUS_TEXT[q.status]})` : 'noch keine Quelle'}. Das belegt Marketing mit quellen_belegen. Content ändert dafür nichts am Video. Streicht Marketing den Fakt, nimmt es ihn auch aus dem Abschnitt FAKTEN des Briefs (artifact_update) und lässt Content den Satz entfernen.`
     })
 }
 
@@ -197,10 +200,23 @@ export class QuellenStore {
     const d = this.data[brief]
     return { eintraege: Array.isArray(d?.eintraege) ? d.eintraege : [], ...(d?.karte ? { karte: d.karte } : {}) }
   }
-  /** Neue Prüfungen ersetzen ältere desselben Fakts. */
+  /**
+   * Neue Prüfungen ersetzen ältere desselben Fakts, je Fakt bleibt einer: bestätigte gehen vor. Ein Ausfall der Seite
+   * (nicht erreichbar) stuft eine schon bestätigte Prüfung mit gleicher Adresse und gleichem Zitat nicht herab.
+   */
   set(brief: string, neu: QuelleEintrag[], karte?: string): QuelleEintrag[] {
     const alt = this.get(brief)
-    const eintraege = [...alt.eintraege.filter((q) => !neu.some((n) => n.fakt === q.fakt)), ...neu].sort((a, b) => a.fakt.localeCompare(b.fakt, 'de', { numeric: true }))
+    const besser = (a: QuelleEintrag | undefined, b: QuelleEintrag): QuelleEintrag => (a && a.status === 'bestaetigt' && b.status !== 'bestaetigt' ? a : b)
+    const je = new Map<string, QuelleEintrag>()
+    for (const q of alt.eintraege) je.set(q.fakt, q)
+    const frisch = new Map<string, QuelleEintrag>()
+    for (const q of neu) frisch.set(q.fakt, besser(frisch.get(q.fakt), q))
+    for (const [fakt, q] of frisch) {
+      const vorher = je.get(fakt)
+      const gleich = vorher && vorher.url === q.url && vorher.zitat === q.zitat
+      je.set(fakt, gleich && vorher.status === 'bestaetigt' && q.status === 'nicht_erreichbar' ? vorher : q)
+    }
+    const eintraege = [...je.values()].sort((a, b) => a.fakt.localeCompare(b.fakt, 'de', { numeric: true }))
     this.data[brief] = { eintraege, ...((karte ?? alt.karte) ? { karte: karte ?? alt.karte } : {}) }
     writeJson(this.file, this.data)
     return eintraege

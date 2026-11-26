@@ -145,39 +145,50 @@ const dnsResolve: Resolver = async (host) => (await lookup(host, { all: true, ve
  * Adresse geprüft, keine Weiterleitungen, Größe beim Lesen gezählt, Zeitlimit. Ein Rest bleibt:
  * zwischen Prüfung und Abruf könnte der DNS-Eintrag wechseln.
  */
-export async function safeFetch(raw: string, o: { maxBytes: number; timeoutMs: number; accept: string; fetchFn?: FetchLike; resolve?: Resolver; tooBig: string; slow?: string }): Promise<{ data: Buffer; type: string }> {
-  const checked = checkImportUrl(raw)
-  if ('error' in checked) throw new Error(checked.error)
-  const host = checked.url.hostname.replace(/^\[|\]$/g, '')
-  if (!isIP(host)) {
-    const addrs = await (o.resolve ?? dnsResolve)(host).catch(() => [] as string[])
-    if (!addrs.length) throw new Error('Der Host ließ sich nicht auflösen.')
-    if (addrs.some(blockedAddress)) throw new Error('Der Host zeigt ins eigene Netz.')
-  }
+export async function safeFetch(raw: string, o: { maxBytes: number; timeoutMs: number; accept: string; fetchFn?: FetchLike; resolve?: Resolver; tooBig: string; slow?: string; maxRedirects?: number }): Promise<{ data: Buffer; type: string; url: string; charset?: string }> {
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), o.timeoutMs)
   try {
-    const res = await (o.fetchFn ?? (fetch as unknown as FetchLike))(checked.url.href, { redirect: 'manual', signal: ctrl.signal, headers: { Accept: o.accept } })
-    if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') throw new Error('Die Adresse leitet weiter. Weiterleitungen folgt BaxOS nicht, nimm die direkte Adresse.')
-    if (!res.ok) throw new Error(`Der Server antwortet mit ${res.status}.`)
-    const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
-    const len = Number(res.headers.get('content-length') ?? '0')
-    if (len > o.maxBytes) throw new Error(o.tooBig)
-    if (!res.body) throw new Error('Der Server hat keine Daten geliefert.')
-    const chunks: Uint8Array[] = []
-    let size = 0
-    const reader = res.body.getReader()
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      size += value.byteLength
-      if (size > o.maxBytes) {
-        await reader.cancel().catch(() => {})
-        throw new Error(o.tooBig)
+    let next = raw
+    // Weiterleitungen nur, wenn der Aufrufer sie erlaubt; jedes Ziel wird wie die erste Adresse geprüft (Host, DNS, Port).
+    for (let hop = 0; ; hop++) {
+      const checked = checkImportUrl(next)
+      if ('error' in checked) throw new Error(checked.error)
+      const host = checked.url.hostname.replace(/^\[|\]$/g, '')
+      if (!isIP(host)) {
+        const addrs = await (o.resolve ?? dnsResolve)(host).catch(() => [] as string[])
+        if (!addrs.length) throw new Error('Der Host ließ sich nicht auflösen.')
+        if (addrs.some(blockedAddress)) throw new Error('Der Host zeigt ins eigene Netz.')
       }
-      chunks.push(value)
+      const res = await (o.fetchFn ?? (fetch as unknown as FetchLike))(checked.url.href, { redirect: 'manual', signal: ctrl.signal, headers: { Accept: o.accept } })
+      if ((res.status >= 300 && res.status < 400) || res.type === 'opaqueredirect') {
+        const ziel = res.headers.get('location')
+        if (!o.maxRedirects || hop >= o.maxRedirects || !ziel) throw new Error(o.maxRedirects ? 'Die Adresse leitet zu oft oder ohne Ziel weiter.' : 'Die Adresse leitet weiter. Weiterleitungen folgt BaxOS nicht, nimm die direkte Adresse.')
+        next = new URL(ziel, checked.url).href
+        await res.body?.cancel().catch(() => {})
+        continue
+      }
+      if (!res.ok) throw new Error(`Der Server antwortet mit ${res.status}.`)
+      const type = (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+      const len = Number(res.headers.get('content-length') ?? '0')
+      if (len > o.maxBytes) throw new Error(o.tooBig)
+      if (!res.body) throw new Error('Der Server hat keine Daten geliefert.')
+      const chunks: Uint8Array[] = []
+      let size = 0
+      const reader = res.body.getReader()
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > o.maxBytes) {
+          await reader.cancel().catch(() => {})
+          throw new Error(o.tooBig)
+        }
+        chunks.push(value)
+      }
+      const charset = /charset=["']?([\w-]+)/i.exec(res.headers.get('content-type') ?? '')?.[1]
+      return { data: Buffer.concat(chunks), type, url: checked.url.href, ...(charset ? { charset: charset.toLowerCase() } : {}) }
     }
-    return { data: Buffer.concat(chunks), type }
   } catch (err) {
     if (ctrl.signal.aborted) throw new Error(o.slow ?? `Das Laden hat länger als ${Math.round(o.timeoutMs / 1000)} Sekunden gedauert.`)
     throw err

@@ -24,53 +24,53 @@ function aufbau() {
 }
 
 describe('clip_holen', () => {
-  it('legt den Clip in einen Unterordner und nennt den Remotion-Aufruf', () => {
+  it('legt den Clip in einen Unterordner und nennt den Remotion-Aufruf', async () => {
     const { ws, d } = aufbau()
-    const t = clipHolen(d, { karte: 'w1', ordner: 'launch/public/figuren', name: 'handy' })
+    const t = (await clipHolen(d, { karte: 'w1', ordner: 'launch/public/figuren', name: 'handy' }))
     expect(readFileSync(join(ws, 'launch', 'public', 'figuren', 'handy.webm'), 'utf8')).toBe('WEBM')
     expect(t).toContain('Abgelegt: launch/public/figuren/handy.webm')
     expect(t).toContain("<OffthreadVideo src={staticFile('figuren/handy.webm')} />")
     expect(t).toContain('transparent')
   })
-  it('nimmt MP4 ohne transparent und leitet den Namen aus dem Titel ab', () => {
+  it('nimmt MP4 ohne transparent und leitet den Namen aus dem Titel ab', async () => {
     const { ws, d } = aufbau()
-    const t = clipHolen(d, { karte: 'w1', ordner: 'public' })
+    const t = (await clipHolen(d, { karte: 'w1', ordner: 'public' }))
     expect(existsSync(join(ws, 'public', 'handy-figur.webm'))).toBe(true)
-    const m = clipHolen(d, { karte: 'm1', ordner: 'public', name: 'film' })
+    const m = (await clipHolen(d, { karte: 'm1', ordner: 'public', name: 'film' }))
     expect(m).toContain("staticFile('film.mp4')")
     expect(m).not.toContain('transparent')
     expect(t).toContain('Abgelegt')
   })
-  it('ohne Arbeitsordner, Karte oder Video', () => {
+  it('ohne Arbeitsordner, Karte oder Video', async () => {
     const { d } = aufbau()
-    expect(clipHolen({ ...d, workspace: undefined }, { karte: 'w1', ordner: 'public' })).toContain('nur in einer Aufgabe mit Projekt')
-    expect(clipHolen(d, { karte: 'nix', ordner: 'public' })).toContain('gibt es nicht')
-    expect(clipHolen(d, { karte: 'b1', ordner: 'public' })).toContain('kein Video')
-    expect(clipHolen(d, { karte: 'v0', ordner: 'public' })).toContain('kein Video')
-    expect(clipHolen(d, { ordner: 'public' })).toContain('karte fehlt')
+    expect((await clipHolen({ ...d, workspace: undefined }, { karte: 'w1', ordner: 'public' }))).toContain('nur in einer Aufgabe mit Projekt')
+    expect((await clipHolen(d, { karte: 'nix', ordner: 'public' }))).toContain('gibt es nicht')
+    expect((await clipHolen(d, { karte: 'b1', ordner: 'public' }))).toContain('kein Video')
+    expect((await clipHolen(d, { karte: 'v0', ordner: 'public' }))).toContain('kein Video')
+    expect((await clipHolen(d, { ordner: 'public' }))).toContain('karte fehlt')
   })
-  it('verweigert .git, node_modules (auch in Großschreibung) und ..', () => {
+  it('verweigert .git, node_modules (auch in Großschreibung) und ..', async () => {
     const { ws, d } = aufbau()
     for (const o of ['.git/x', 'node_modules/y', 'NODE_MODULES/y', 'a/.GIT', '../aussen', 'public/../../aussen']) {
-      const t = clipHolen(d, { karte: 'w1', ordner: o })
+      const t = (await clipHolen(d, { karte: 'w1', ordner: o }))
       expect(t, o).toContain('ordner muss im Arbeitsordner liegen')
     }
     expect(existsSync(join(ws, '.git'))).toBe(false)
     expect(existsSync(join(ws, 'node_modules'))).toBe(false)
   })
-  it('verweigert einen Ordner, der per Verknüpfung nach außen zeigt', () => {
+  it('verweigert einen Ordner, der per Verknüpfung nach außen zeigt', async () => {
     const { ws, aussen, d } = aufbau()
     try {
       symlinkSync(aussen, join(ws, 'raus'), 'dir')
     } catch {
       return
     }
-    expect(clipHolen(d, { karte: 'w1', ordner: 'raus' })).toContain('ordner muss im Arbeitsordner liegen')
-    expect(clipHolen(d, { karte: 'w1', ordner: 'raus/neu' })).toContain('ordner muss im Arbeitsordner liegen')
+    expect((await clipHolen(d, { karte: 'w1', ordner: 'raus' }))).toContain('ordner muss im Arbeitsordner liegen')
+    expect((await clipHolen(d, { karte: 'w1', ordner: 'raus/neu' }))).toContain('ordner muss im Arbeitsordner liegen')
     expect(existsSync(join(aussen, 'handy.webm'))).toBe(false)
     expect(existsSync(join(aussen, 'neu'))).toBe(false)
   })
-  it('verweigert eine vorhandene Zieldatei, die eine Verknüpfung ist', () => {
+  it('verweigert eine vorhandene Zieldatei, die eine Verknüpfung ist', async () => {
     const { ws, aussen, d } = aufbau()
     mkdirSync(join(ws, 'public'))
     writeFileSync(join(aussen, 'geheim.webm'), 'ORIGINAL')
@@ -79,12 +79,12 @@ describe('clip_holen', () => {
     } catch {
       return
     }
-    expect(clipHolen(d, { karte: 'w1', ordner: 'public', name: 'handy' })).toContain('keine normale Datei')
+    expect((await clipHolen(d, { karte: 'w1', ordner: 'public', name: 'handy' }))).toContain('keine normale Datei')
     expect(readFileSync(join(aussen, 'geheim.webm'), 'utf8')).toBe('ORIGINAL')
   })
-  it('lehnt ungültige Namen ab', () => {
+  it('lehnt ungültige Namen ab', async () => {
     const { ws, d } = aufbau()
-    for (const n of ['../x', 'a/b', 'a.b', '', 'x'.repeat(41), 'ä']) expect(clipHolen(d, { karte: 'w1', ordner: 'public', name: n }), n).toContain('name darf nur')
+    for (const n of ['../x', 'a/b', 'a.b', '', 'x'.repeat(41), 'ä']) expect((await clipHolen(d, { karte: 'w1', ordner: 'public', name: n })), n).toContain('name darf nur')
     expect(existsSync(join(ws, 'public'))).toBe(false)
   })
 })

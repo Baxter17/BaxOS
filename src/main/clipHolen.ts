@@ -1,4 +1,5 @@
-import { copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
+import { copyFile } from 'node:fs/promises'
 import { dirname, extname, join, relative } from 'node:path'
 import type { Card } from '../shared/types'
 import { musikErlaubt, musikZiel } from './openverse'
@@ -27,7 +28,7 @@ function clipName(p: Record<string, unknown>, karte: Card): string {
   return aus || 'clip'
 }
 
-export function clipHolen(d: ClipHolenDeps, p: Record<string, unknown>): string {
+export async function clipHolen(d: ClipHolenDeps, p: Record<string, unknown>): Promise<string> {
   const ws = d.workspace
   if (!ws || !existsSync(ws)) return 'Clips ins Projekt holen geht nur in einer Aufgabe mit Projekt (Arbeitsordner).'
   const id = typeof p.karte === 'string' ? p.karte.trim() : ''
@@ -66,7 +67,8 @@ export function clipHolen(d: ClipHolenDeps, p: Record<string, unknown>): string 
       vorhanden = false
     }
     if (vorhanden && !lstatSync(datei).isFile()) return `${relative(root, datei)} ist keine normale Datei. Wähl einen anderen name.`
-    copyFileSync(quelle, datei)
+    // Clips können Hunderte MB groß sein: nicht im Haupt-Thread blockierend kopieren.
+    await copyFile(quelle, datei)
     const rel = relative(root, datei).split('\\').join('/')
     // staticFile liest relativ zu public: liegt die Datei unter public/, gehört nur der Rest in den Aufruf.
     const m = /(?:^|\/)public\/(.+)$/.exec(rel)

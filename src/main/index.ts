@@ -17,7 +17,7 @@ import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
-import { benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
+import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { exportFigma, parseFigmaUrl } from './figma'
@@ -58,7 +58,7 @@ import { Implementer } from './implement'
 import { Updater, UPDATE_REPO } from './updater'
 import { registerImplement } from './implementIpc'
 import { registerSkillImport } from './skillImportIpc'
-import { execCheck, runChecks, scanProject } from './projectChecks'
+import { checkEnv, execCheck, runChecks, scanProject } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
 import { faktenAusBrief, pruefeQuelle, quellenGrenzen, quellenMarkdown, quellenPrompt, QuellenStore, STATUS_TEXT, type QuelleEintrag } from './quellen'
@@ -105,10 +105,10 @@ const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4
 
 /** VIDEO-BRIEF: unveränderte Fassungen aus 0.47.0 und 0.48 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
-  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609'],
+  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609'],
   dateien: {
-    'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d'],
-    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e']
+    'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d'],
+    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e']
   }
 }
 const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e']
@@ -212,9 +212,10 @@ const permissions = new Map<string, { team: Lane; permId: string; key: string; t
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
-const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void; always?: () => void }>()
-/** REMOTION-RENDER: laufender Render je Spur, endet mit dem Lauf. */
+const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void; always?: () => void; forTask?: () => void }>()
+/** REMOTION-RENDER: laufender Render je Spur, endet mit dem Lauf. Belegt schon während der Freigabe. */
 const remotionLaeufe = new Map<Lane, RemotionLauf>()
+const remotionBelegt = new Set<Lane>()
 /** Aufgaben und Warteschlange über einen Neustart hinweg (tasks.json). */
 let store: TaskStore
 let queue: TaskQueue
@@ -285,8 +286,9 @@ function worker(team: WorkerKey): UtilityProcess {
   w.on('message', (ev: WorkerEvent) => onWorkerEvent(team, ev))
   w.on('exit', () => {
     workers.delete(team)
-    // Agent-Prozess weg: sein Blender (laufend oder eingereiht) ebenfalls.
+    // Agent-Prozess weg: sein Blender (laufend oder eingereiht) und sein Remotion-Render ebenfalls.
     blenderJobs?.cancel(team)
+    remotionLaeufe.get(team as Lane)?.stop()
     const run = runs.get(team)
     runs.delete(team)
     if (isTeamKey(team)) closeStalePermissions(team)
@@ -433,7 +435,12 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       return
     }
     // FIGUREN: Video-Karte aus dem Board in den Ordner eines Remotion-Projekts (etwa 3D-Clips mit Alpha).
-    if (ev.method === 'clip_holen') return reply(clipHolen({ workspace: pipeline.task(lane)?.workspace?.path, card: (id) => board.card(id), assetPath: (a) => join(board.assets, a) }, ev.params as Record<string, unknown>))
+    if (ev.method === 'clip_holen') {
+      void clipHolen({ workspace: pipeline.task(lane)?.workspace?.path, card: (id) => board.card(id), assetPath: (a) => join(board.assets, a) }, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht geholt: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
     if (ev.method === 'canvas_als_bild') {
       void canvasAsCards(lane, ev.params as Record<string, unknown>)
         .catch((e: unknown) => `Nicht aufgenommen: ${e instanceof Error ? e.message : String(e)}`)
@@ -1414,7 +1421,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'))
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
-    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}) }, chatIdResolved, lane)
+    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.basis ? { basis: options.basis } : {}) }, chatIdResolved, lane)
   } finally {
     // AUFTRAG: Kam keine Aufgabe zustande (BaxOS-Projekt fehlt, Fehler vor dem Start), wartet der Auftraggeber nicht umsonst.
     if (options.auftragVon && !auftragItem(options.auftragVon)?.item.taskId) auftragOhneErgebnis(options.auftragVon, 'Der Auftrag konnte im anderen Team nicht starten.')
@@ -1579,7 +1586,16 @@ async function remotionRendern(lane: Lane, p: Record<string, unknown>): Promise<
   const proj = projectOf(task)
   const roots = proj ? taskRoots(task, proj) : null
   if (!task || !ws || !existsSync(ws) || !proj || !roots) return 'Remotion rendern geht nur in einer Aufgabe mit Projekt (Arbeitsordner).'
-  if (remotionLaeufe.has(lane)) return 'In dieser Aufgabe läuft schon ein Render. Warte auf sein Ergebnis.'
+  if (remotionBelegt.has(lane)) return 'In dieser Aufgabe läuft schon ein Render. Warte auf sein Ergebnis.'
+  remotionBelegt.add(lane)
+  try {
+    return await remotionRendernIn(lane, team, task, ws, proj, roots, p)
+  } finally {
+    remotionBelegt.delete(lane)
+  }
+}
+
+async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: string, proj: NonNullable<ReturnType<typeof projectOf>>, roots: NonNullable<ReturnType<typeof taskRoots>>, p: Record<string, unknown>): Promise<string> {
   const root = realpathSync(ws)
   const dir = remotionProjekt(root, p.projekt)
   if (typeof dir !== 'string') return dir.fehler
@@ -1589,9 +1605,8 @@ async function remotionRendern(lane: Lane, p: Record<string, unknown>): Promise<
   const von = ganz(p.von)
   const bis = ganz(p.bis)
   if (von !== undefined && bis !== undefined && bis < von) return 'bis muss größer oder gleich von sein.'
-  const ausgabe = ausgabeName(komposition, new Date(), (rel) => existsSync(join(dir, rel)))
-  const args = renderArgs(komposition, ausgabe, von, bis)
-  const befehl = befehlText(args)
+  // Für Freigabe und Regeln zählt der Befehl ohne Datum; der Dateiname entsteht erst nach der Freigabe.
+  const befehl = befehlText(renderArgs(komposition, `out/${komposition}.mp4`, von, bis))
   const rootsProj = { ...roots, cwd: dir }
   // Schon erlaubt: Regel im Projekt („Immer erlauben“) oder für diese Aufgabe.
   const regeln = commandRules(befehl, rootsProj)
@@ -1606,11 +1621,12 @@ async function remotionRendern(lane: Lane, p: Record<string, unknown>): Promise<
         kind: 'freigabe',
         title: 'Freigabe für einen Render (Remotion)',
         detail: `Das ${teamDef(team).name}-Team möchte das Remotion-Projekt ${relative(root, dir) || '.'} rendern:\n${befehl}\n\nRemotion führt dabei den Code des Projekts aus. Der Render kann lange dauern, der Fortschritt steht im Chat.${immer ? `\n\n„Immer erlauben“ gilt in diesem Projekt künftig für: ${regeln.rules.map(ruleEntry).join(', ')}` : ''}`,
-        actions: [{ id: 'approve', label: 'Einmal erlauben', primary: true }, ...(immer ? [{ id: 'allow-project', label: 'Immer erlauben' }] : []), { id: 'deny', label: 'Ablehnen' }]
+        actions: [{ id: 'approve', label: 'Einmal erlauben', primary: true }, ...(immer ? [{ id: 'allow-project', label: 'Immer erlauben' }, { id: 'allow-task', label: 'Für diese Aufgabe erlauben' }] : []), { id: 'deny', label: 'Ablehnen' }]
       })
       approvals.set(item.id, {
         team: lane,
         answer: done,
+        ...(immer ? { forTask: () => regeln.rules.forEach((r) => grants.grant(team, task.id, `regel:${r}`)) } : {}),
         ...(immer
           ? {
               always: () => {
@@ -1629,12 +1645,15 @@ async function remotionRendern(lane: Lane, p: Record<string, unknown>): Promise<
     })
     if (!ok) return 'Von Thomas abgelehnt, nicht gerendert.'
   }
+  const ausgabe = ausgabeName(komposition, new Date(), (rel) => existsSync(join(dir, rel)))
+  const args = renderArgs(komposition, ausgabe, von, bis)
   const start = Date.now()
   let gemeldet = ''
   const lauf = starteRemotion({
     cwd: dir,
     args,
-    env: agentEnv(process.env),
+    // Projektcode bekommt keine Zugangsdaten, auch nicht die von Claude (wie bei den Projekt-Prüfungen).
+    env: checkEnv(agentEnv(process.env)),
     onLine: (line) => {
       const f = remotionFortschritt(line)
       if (!f) return
@@ -1663,7 +1682,7 @@ async function remotionRendern(lane: Lane, p: Record<string, unknown>): Promise<
   const card = await board.addFilePath(datei, basename(datei), 'generiert', { title: titel, category: 'Content', tags: ['remotion', 'generiert'], team, only: 'video', note: `Remotion-Render: Komposition ${komposition} im Projekt ${relative(root, dir)}, Datei ${relative(root, datei)}.` })
   if (typeof card === 'string') return `Gerendert (${relative(root, datei)}), aber nicht im Board: ${card}`
   const vorher = verbesserungFuer(task)
-  board.setHerkunft(card.id, { team, projekt: relative(root, dir), komposition, ...(vorher ? { vorgaenger: vorher.alt } : {}) })
+  board.setHerkunft(card.id, { team, projekt: relative(root, dir), komposition, ...(task.workspace?.worktree && task.workspace.branch ? { branch: task.workspace.branch } : {}), ...(vorher ? { vorgaenger: vorher.alt } : {}) })
   remember(lane, card.id)
   boardChanged()
   return [
@@ -1697,7 +1716,8 @@ async function quellenBelegen(lane: Lane, p: Record<string, unknown>): Promise<s
     .filter((q) => /^F\d{1,2}$/.test(q.fakt) && q.url)
   if (!eingaben.length) return 'Keine gültigen Einträge: fakt heißt F1, F2 … wie im Brief, url ist die Adresse der Seite.'
   const unbekannt = fakten.length ? eingaben.filter((q) => !fakten.some((f) => f.id === q.fakt)).map((q) => q.fakt) : []
-  const geprueft = await Promise.all(eingaben.map((q) => pruefeQuelle((u, init) => net.fetch(u, init), { ...q, aussage: q.aussage || fakten.find((f) => f.id === q.fakt)?.aussage || '' })))
+  // Eigener Abruf ohne Sitzung der App (safeFetch in quellen.ts): kein eigenes Netz, Weiterleitungen einzeln geprüft.
+  const geprueft = await Promise.all(eingaben.map((q) => pruefeQuelle({}, { ...q, aussage: q.aussage || fakten.find((f) => f.id === q.fakt)?.aussage || '' })))
   const stand = quellen.get(brief.id)
   const alle = quellen.set(brief.id, geprueft)
   const md = quellenMarkdown(brief.titel, fakten, alle)
@@ -1721,9 +1741,21 @@ async function quellenBelegen(lane: Lane, p: Record<string, unknown>): Promise<s
     .join('\n')
 }
 
-/** VERBESSERN: Wünsche von Thomas je Chat (alte Video-Karte, Wünsche, Brief). */
-const verbesserungen = new Map<string, { alt: string; wuensche: string; brief?: string }>()
-const verbesserungFuer = (task: Task | null | undefined): { alt: string; wuensche: string; brief?: string } | undefined => (task?.chatId ? verbesserungen.get(task.chatId) : undefined)
+/** VERBESSERN: Wünsche von Thomas je Chat (alte Video-Karte, Wünsche, Brief), auf der Platte, damit ein Neustart sie nicht verliert. */
+type Verbesserung = { alt: string; wuensche: string; brief?: string; at: string }
+const VERBESSERUNGEN_FILE = join(ROOT, 'verbesserungen.json')
+let verbesserungenCache: Record<string, Verbesserung> | null = null
+function verbesserungen(): Record<string, Verbesserung> {
+  verbesserungenCache ??= readJson<Record<string, Verbesserung>>(VERBESSERUNGEN_FILE, {}, { valid: (v): v is Record<string, Verbesserung> => !!v && typeof v === 'object' && !Array.isArray(v) })
+  return verbesserungenCache
+}
+function verbesserungMerken(chatId: string, v: Verbesserung): void {
+  // Höchstens 100 Einträge, die ältesten fallen weg.
+  const alle = Object.entries({ ...verbesserungen(), [chatId]: v }).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 100)
+  verbesserungenCache = Object.fromEntries(alle)
+  writeJson(VERBESSERUNGEN_FILE, verbesserungenCache)
+}
+const verbesserungFuer = (task: Task | null | undefined): Verbesserung | undefined => (task?.chatId ? verbesserungen()[task.chatId] : undefined)
 
 /**
  * „Verbessern lassen“ an einer Video-Karte: neuer Chat beim Team des Videos. Der Kritiker macht aus den Wünschen
@@ -1735,14 +1767,17 @@ function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string
   const wuensche = typeof wunschRoh === 'string' ? wunschRoh.trim().slice(0, 2000) : ''
   if (wuensche.length < 3) return { fehler: 'Schreib kurz, was besser werden soll.' }
   const h = c.herkunft ?? {}
-  const team: TeamId = h.team && TEAMS.some((t) => t.id === h.team) ? h.team : 'content'
+  if (!h.team || c.tags.includes(BENCHMARK_TAG)) return { fehler: 'Verbessern geht nur bei Videos, die ein Team gebaut und bewertet hat.' }
+  const team: TeamId = TEAMS.some((t) => t.id === h.team) ? h.team : 'content'
   const brief = h.brief && board.cardOrArtifact(h.brief) ? h.brief : undefined
-  const titel = `Verbessern: ${c.title}`.slice(0, 80)
-  const chat = chats.create(team, { title: titel })
-  verbesserungen.set(chat.id, { alt: c.id, wuensche, ...(brief ? { brief } : {}) })
-  const wo = h.projekt ? `im Remotion-Projekt „${h.projekt}“${h.komposition ? `, Komposition „${h.komposition}“` : ''}` : 'im Remotion-Projekt, aus dem das Video stammt (steht in der Notiz der Video-Karte; findest du es nicht, frag mich)'
+  // Titel und Ordner können von Agenten stammen: eine Zeile, gekürzt, als Zitat.
+  const zeile = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[„“"]/g, '').trim().slice(0, max)
+  const name = zeile(c.title, 80) || 'Video'
+  const chat = chats.create(team, { title: `Verbessern: ${name}`.slice(0, 80) })
+  verbesserungMerken(chat.id, { alt: c.id, wuensche, ...(brief ? { brief } : {}), at: new Date().toISOString() })
+  const wo = h.projekt ? `im Remotion-Projekt „${zeile(h.projekt, 120)}“${h.komposition ? `, Komposition „${h.komposition}“` : ''}${h.branch ? ` (Arbeitskopie vom Branch ${h.branch})` : ''}` : 'im Remotion-Projekt, aus dem das Video stammt (steht in der Notiz der Video-Karte; findest du es nicht, frag mich)'
   const text = [
-    `Verbessern: Video „${c.title}“ (Karte ${c.id}). Diese Fassung gefällt mir so nicht.`,
+    `Verbessern: Video „${name}“ (Karte ${c.id}). Diese Fassung gefällt mir so nicht.`,
     '',
     'Meine Wünsche:',
     wuensche,
@@ -1753,7 +1788,7 @@ function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string
     `3. Rendere mit remotion_rendern und ruf video_bewerten mit der neuen Karte${brief ? ` und brief ${brief}` : ''} auf. Der Kritiker prüft dann, ob meine Wünsche erfüllt sind.`,
     '4. Nenne mir die neue Video-Karte und je Wunsch: umgesetzt oder nicht, mit Grund.'
   ].join('\n')
-  void send(team, text, undefined, { cards: [c.id, ...(brief ? [brief] : [])] }, 'du', chat.id)
+  void send(team, text, undefined, { cards: [c.id, ...(brief ? [brief] : [])], ...(h.branch ? { basis: h.branch } : {}) }, 'du', chat.id)
   chatsChanged()
   return { chatId: chat.id, team }
 }
@@ -1830,22 +1865,27 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
   if (!r.bewertung) return r.text
   bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer, ...(modus === 'vorher' || stand.wunschGeprueft ? { wunschGeprueft: true } : {}) })
-  const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise].slice(0, 2))
+  const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise].slice(0, 2), modus ? { wuensche: modus } : {})
   say(team, 'note', 'Kritiker', kurz, task?.chatId)
   // Auch im Chat des Auftraggebers (etwa Marketing): das Ergebnis eines Auftrags ist auf 1500 Zeichen gekürzt.
   if (task?.auftragVon?.chatId) say(task.auftragVon.team, 'note', 'Kritiker', kurz, task.auftragVon.chatId)
   // Die volle Bewertung als eigene Karte (ohne Längengrenze); die Video-Karte nennt sie in einer Zeile.
   const c = board.card(karte)
   let bewertungKarte = ''
-  if (c) {
+  if (c && modus === 'vorher') {
+    // Wünsche prüfen: eigene Karte, die alte Fassung behält Notiz und Bewertung.
+    bewertungKarte = board.saveArtifact(`Wünsche geprüft: ${c.title}`, 'markdown', r.text, { team, category: 'Motion' }).card.id
+    boardChanged()
+  } else if (c) {
     bewertungKarte = board.saveArtifact(`Bewertung: ${c.title}`, 'markdown', r.text, { team, category: 'Motion' }).card.id
     const zeile = `Kritiker Runde ${runde}: ${String(r.bewertung.gesamt).replace('.', ',')} von 10, ${r.bewertung.urteil === 'fertig' ? 'fertig' : 'nachbessern'}. Volle Bewertung: Karte ${bewertungKarte}.`
     // Die eigene Notiz der Karte (Quelle, Lizenz) bleibt, frühere Zeilen des Kritikers fallen weg.
     const eigen = (c.note ?? '').split(/\n*Kritiker,? Runde \d/)[0].trimEnd()
     const neu = eigen ? `${eigen.slice(0, Math.max(0, 2000 - zeile.length - 2))}\n\n${zeile}` : zeile
     if (board.update(karte, { note: neu })) boardChanged()
-    // VERBESSERN: Team, Brief und Bewertung an der Video-Karte, damit Thomas sie mit Wünschen zurückgeben kann.
-    board.setHerkunft(karte, { team, ...(briefId ? { brief: briefId } : {}), bewertung: bewertungKarte, ...(modus === 'nachher' && v ? { vorgaenger: v.alt } : {}) })
+    // VERBESSERN: Team, Brief und Bewertung an der Video-Karte. Das Team bleibt das, das sie gebaut hat
+    // (bewertet Marketing nach den Quellen selbst noch einmal, baut trotzdem Content).
+    board.setHerkunft(karte, { team: c.herkunft?.team ?? team, ...(briefId ? { brief: briefId } : {}), bewertung: bewertungKarte, ...(modus === 'nachher' && v ? { vorgaenger: v.alt } : {}) })
   }
   return bewertungKarte ? `${r.text}\nDie volle Bewertung liegt als Karte ${bewertungKarte} im Board, die Video-Karte nennt sie.` : r.text
 }
@@ -2475,7 +2515,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // REMOTE: Cloud-Aufgaben immer mit eigener Arbeitskopie, auch im Modus „Im Projektordner“.
       if ((p.mode ?? 'worktree') === 'worktree' || task.implement || task.remote) {
         // Neue Arbeitskopie vom aktuellen Stand auf GitHub, nicht vom (womöglich alten) Projektordner.
-        const fresh = p.repo && !(await projects.listWorktrees(p.path)).some((x) => x.branch.endsWith(task.id.replace(/[^A-Za-z0-9]/g, '').slice(-8))) ? await projects.freshBase(p.path, p.defaultBranch, githubToken()) : { note: '' }
+        // VERBESSERN: vom Branch des Videos aus, damit Komposition, Musik und Clips da sind (ensureWorktree prüft, ob es ihn gibt).
+        const fresh = task.basis ? { base: task.basis, note: '' } : p.repo && !(await projects.listWorktrees(p.path)).some((x) => x.branch.endsWith(task.id.replace(/[^A-Za-z0-9]/g, '').slice(-8))) ? await projects.freshBase(p.path, p.defaultBranch, githubToken()) : { note: '' }
         const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR, fresh.base)
         const note = [fresh.note, w.note].filter(Boolean).join(' ')
         return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: note || undefined }
@@ -2789,9 +2830,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (item.kind === 'freigabe') {
       const answer = approvals.get(item.id)
       approvals.delete(item.id)
-      // „Immer erlauben“ bei Freigaben des Main-Prozesses (remotion_rendern): Regel speichern, dann freigeben.
+      // „Immer erlauben“ und „Für diese Aufgabe erlauben“ bei Freigaben des Main-Prozesses (remotion_rendern).
+      // Andere Freigaben haben diese Rückrufe nicht: dort bleibt jede andere Aktion als „approve“ ein Nein.
       if (action === 'allow-project') answer?.always?.()
-      answer?.answer(action === 'approve' || (action === 'allow-project' && !!answer?.always))
+      if (action === 'allow-task') answer?.forTask?.()
+      answer?.answer(action === 'approve' || (action === 'allow-project' && !!answer?.always) || (action === 'allow-task' && !!answer?.forTask))
       const p = permissions.get(item.id)
       permissions.delete(item.id)
       if (p) {

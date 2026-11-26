@@ -75,7 +75,7 @@ describe('REMOTION-RENDER: Lauf', () => {
       c.stderr = new PassThrough()
       c.exitCode = null
       c.killed = false
-      c.pid = 4711
+      c.pid = undefined as never
       c.kill = () => {
         c.killed = true
         setTimeout(() => c.emit('close', null), 0)
@@ -112,6 +112,19 @@ describe('REMOTION-RENDER: Lauf', () => {
     if (typeof lauf === 'string') throw new Error(lauf)
     expect((await lauf.done).timedOut).toBe(true)
   })
+  it.skipIf(process.platform === 'win32')('beendet beim Abbruch den ganzen Prozessbaum, nicht nur npx', async () => {
+    // Ein „npx“, das wie Remotion Kindprozesse startet, die die Ausgabe offen halten.
+    const bin = mkdtempSync(join(tmpdir(), 'bin-'))
+    writeFileSync(join(bin, 'npx'), '#!/bin/sh\necho "Rendered 1/100"\nsleep 30 &\nsleep 30\n', { mode: 0o755 })
+    const t0 = Date.now()
+    const lauf = starteRemotion({ cwd: bin, args: ['remotion', 'render'], env: { PATH: `${bin}:/usr/bin:/bin` }, platform: process.platform, timeoutMs: 300 })
+    if (typeof lauf === 'string') throw new Error(lauf)
+    const r = await lauf.done
+    expect(r.timedOut).toBe(true)
+    expect(r.tail).toContain('Rendered 1/100')
+    // Ohne Gruppen-Kill hielte das zweite sleep die Rohre 30 s offen.
+    expect(Date.now() - t0).toBeLessThan(3000)
+  }, 15000)
   it('ohne npx im PATH gibt es einen klaren Satz statt eines Absturzes', () => {
     expect(starteRemotion({ cwd: '/p', args: ['remotion'], env: { PATH: mkdtempSync(join(tmpdir(), 'leer-')) }, platform: 'linux' })).toMatch(/npx wurde nicht gefunden/)
   })

@@ -360,10 +360,10 @@ export function bibliothekZeile(b: Bewertung): string {
 }
 
 /** Kurzfassung für den Chat von Thomas. */
-export function bewertungKurz(b: Bewertung, runde: number, hinweise: string[] = []): string {
+export function bewertungKurz(b: Bewertung, runde: number, hinweise: string[] = [], o: { wuensche?: Wuensche['modus'] } = {}): string {
   const schwach = b.kriterien.filter((k) => k.note < FERTIG_AB || k.vergleich === 'schlechter').map((k) => `${k.name} ${zahl(k.note)}`)
   return [
-    `Kritiker (Runde ${runde} von ${MAX_RUNDEN}): ${zahl(b.gesamt)} von 10, ${b.urteil === 'fertig' ? 'fertig' : 'wird nachgebessert'}.`,
+    o.wuensche === 'vorher' ? `Kritiker hat deine Wünsche geprüft (zählt nicht als Runde): Diese Fassung hat ${zahl(b.gesamt)} von 10, das Team setzt die Änderungen jetzt um.` : `Kritiker (Runde ${runde} von ${MAX_RUNDEN}): ${zahl(b.gesamt)} von 10, ${b.urteil === 'fertig' ? 'fertig' : 'wird nachgebessert'}.`,
     schwach.length ? `Schwächer: ${schwach.join(', ')}.` : '',
     b.wuensche?.length ? `Deine Wünsche: ${b.wuensche.filter((w) => w.status === 'umgesetzt').length} von ${b.wuensche.length} umgesetzt.` : '',
     b.aenderungen[0] ? `Größter Hebel: ${b.aenderungen[0].was}` : '',
