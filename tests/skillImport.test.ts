@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
@@ -11,6 +11,7 @@ import {
   installStaged,
   listZip,
   MAX_FILE_BYTES,
+  MAX_PREVIEW_MD_BYTES,
   parseGithub,
   parseSkillMarkdown,
   refCandidates,
@@ -374,5 +375,71 @@ describe('Übernehmen', () => {
     expect(s.get(ids[3])).not.toBeNull()
     now = 2000
     expect(s.get(ids[3])).toBeNull()
+  })
+})
+
+describe('Befunde der Prüfung', () => {
+  const stage1 = (extra: SourceFile[]) => stageFiles([file('s/SKILL.md', skillMd('s', 'Ein Skill')), ...extra], { source: 'x', kind: 'zip', fallbackName: 'x' })
+
+  it('reservierte Namen gelten ohne Rücksicht auf Groß- und Kleinschreibung (macOS, Windows)', () => {
+    const it = stage1([file('s/changelog.md', 'x'), file('s/CHANGELOG.MD', 'x'), file('s/Stats.json', 'x'), file('s/Versions/1.0.0.md', 'böse'), file('s/docs/changelog.md', 'ok')]).preview.items[0]
+    expect(it.files).toEqual(['docs/changelog.md'])
+    expect(it.notes.join(' ')).toMatch(/4 Dateien bleiben draußen \(reserviert\)/)
+  })
+
+  it('Namen, die auf macOS kollidieren, kommen nur einmal mit', () => {
+    const it = stage1([file('s/README.md', 'a'), file('s/readme.md', 'b'), file('s/a', 'datei'), file('s/a/b.txt', 'im Ordner')]).preview.items[0]
+    expect(it.files).toEqual(['a/b.txt', 'README.md'])
+    expect(it.notes.join(' ')).toMatch(/2 Dateien bleiben draußen \(gleicher Name\)/)
+  })
+
+  it('geänderte Dateien bei gleicher Anleitung ergeben eine neue Version', () => {
+    const dir = tmp()
+    const skills = new Skills(dir)
+    const src = (code: string) => stageFiles([file('p/SKILL.md', skillMd('p', 'Mit Skript')), file('p/run.py', code)], { source: 'x', kind: 'zip', fallbackName: 'x' })
+    expect(installStaged(src('print(1)'), [{ id: 'p', team: 'coding' }], { skills, isTeam }).installed[0]).toMatchObject({ version: '1.0.0', unchanged: false })
+    expect(installStaged(src('print(1)'), [{ id: 'p', team: 'coding' }], { skills, isTeam }).installed[0]).toMatchObject({ version: '1.0.0', unchanged: true })
+    expect(installStaged(src('print(2)'), [{ id: 'p', team: 'coding' }], { skills, isTeam }).installed[0]).toMatchObject({ version: '1.1.0', unchanged: false })
+    expect(readFileSync(join(dir, 'skills/coding/p/run.py'), 'utf8')).toBe('print(2)')
+    expect(readFileSync(join(dir, 'skills/coding/p/CHANGELOG.md'), 'utf8').trim().split('\n')).toHaveLength(2)
+  })
+
+  it('passt eine Datei nicht zu Vorhandenem (Ordner statt Datei, Verknüpfung), entsteht nichts', () => {
+    const dir = tmp()
+    const skills = new Skills(dir)
+    skills.create('coding', 'p', 'alt', 'Alte Anleitung', { today: '2026-11-01' })
+    const folder = join(dir, 'skills/coding/p')
+    writeFileSync(join(folder, 'a'), 'eine Datei')
+    const r = installStaged(stageFiles([file('p/SKILL.md', skillMd('p', 'Neu')), file('p/a/b.txt', 'x')], { source: 'x', kind: 'zip', fallbackName: 'x' }), [{ id: 'p', team: 'coding' }], { skills, isTeam })
+    expect(r.installed).toEqual([])
+    expect(r.errors[0]).toMatch(/„a\/b.txt“ passt nicht/)
+    expect(skills.list('coding')[0]).toMatchObject({ version: '1.0.0', description: 'alt' })
+
+    const outside = join(tmp(), 'ziel.txt')
+    writeFileSync(outside, 'unberührt')
+    symlinkSync(outside, join(folder, 'link.txt'))
+    const r2 = installStaged(stageFiles([file('p/SKILL.md', skillMd('p', 'Neu')), file('p/link.txt', 'überschrieben')], { source: 'x', kind: 'zip', fallbackName: 'x' }), [{ id: 'p', team: 'coding' }], { skills, isTeam })
+    expect(r2.installed).toEqual([])
+    expect(readFileSync(outside, 'utf8')).toBe('unberührt')
+  })
+
+  it('GitHub: kodierte Schrägstriche und .. in Branch oder Ordner werden abgelehnt', () => {
+    expect(parseGithub('evil/x/tree/%2E%2E%2F%2E%2E%2F%2E%2E%2Fvictim%2Fpriv')).toBeNull()
+    expect(parseGithub('a/b/tree/main/%2E%2E')).toBeNull()
+    expect(parseGithub('a/b/tree/main/a%5Cb')).toBeNull()
+    expect(parseGithub('a/b/tree/feature%20x/skills')).toEqual({ owner: 'a', repo: 'b', rest: ['feature x', 'skills'] })
+  })
+
+  it('leerer Kopf schluckt keinen Text', () => {
+    expect(parseSkillMarkdown('---\n---\n# Titel\n\nSchritt eins\n\n---\n\nSchritt zwei')).toEqual({ meta: {}, body: '# Titel\n\nSchritt eins\n\n---\n\nSchritt zwei', head: true })
+  })
+
+  it('zu viel Anleitungstext in einer Vorschau: der Rest ist nicht übernehmbar, statt den Speicher zu füllen', () => {
+    const big = 900 * 1024
+    const fit = Math.floor(MAX_PREVIEW_MD_BYTES / big)
+    const files = Array.from({ length: fit + 3 }, (_, i) => ({ path: `k${String(i).padStart(2, '0')}/SKILL.md`, size: big, read: () => Buffer.from(skillMd(`k${i}`, 'groß')) }))
+    const items = stageFiles(files, { source: 'x', kind: 'zip', fallbackName: 'x' }).preview.items
+    expect(items.filter((x) => !x.invalid)).toHaveLength(fit)
+    expect(items[fit].invalid).toMatch(/zu viel Anleitungstext/)
   })
 })

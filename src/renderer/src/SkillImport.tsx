@@ -44,11 +44,23 @@ export function SkillImport({ skills, onDone }: { skills: SkillInfo[] | null; on
   const [result, setResult] = useState<SkillImportResult | null>(null)
   const [drag, setDrag] = useState(false)
   const previewId = useRef<string | null>(null)
+  const mounted = useRef(true)
   // Beim Verlassen der Seite die Vorschau im Main-Prozess freigeben.
-  useEffect(() => () => void (previewId.current && window.bax.skillImportCancel(previewId.current)), [])
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      if (previewId.current) void window.bax.skillImportCancel(previewId.current)
+    }
+  }, [])
 
   const take = (r: SkillImportLoad): void => {
     if (!r) return
+    // Seite schon verlassen, während die Quelle lud: Vorschau gleich wieder freigeben.
+    if (!mounted.current) {
+      if (!('error' in r)) void window.bax.skillImportCancel(r.id)
+      return
+    }
     if ('error' in r) {
       setError(r.error)
       return
@@ -130,7 +142,7 @@ export function SkillImport({ skills, onDone }: { skills: SkillInfo[] | null; on
     e.preventDefault()
     setDrag(false)
     const file = e.dataTransfer.files[0]
-    if (file) run('drop', () => window.bax.skillImportFile(file))
+    if (file && !busy) run('drop', () => window.bax.skillImportFile(file))
   }
 
   return (
@@ -304,7 +316,7 @@ function ImportRow({ previewId, item, on, team, clash, existing, onToggle, onTea
           {!item.invalid && existing && (
             <li>
               <History size={16} strokeWidth={1.5} aria-hidden="true" />
-              Gibt es im Team {teamName(team)} schon (Version {existing.version}). Wird Version {nextVersion(existing.version)}, die alte bleibt abrufbar.
+              Gibt es im Team {teamName(team)} schon (Version {existing.version}). Ist der Inhalt anders, wird es Version {nextVersion(existing.version)}: Die alte Anleitung bleibt abrufbar, Dateien mit gleichem Namen werden ersetzt.
             </li>
           )}
           {clash && (

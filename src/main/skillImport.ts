@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
-import { dirname, resolve, sep } from 'node:path'
+import { lstatSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
 import * as zlib from 'node:zlib'
 import type { TeamId } from '../shared/types'
 import type { SkillImportItem, SkillImportPick, SkillImportPreview, SkillImportResult } from '../shared/skillImportTypes'
@@ -24,6 +24,8 @@ export const MAX_TOTAL_BYTES = 200 * 1024 * 1024
 export const MAX_FILE_BYTES = 25 * 1024 * 1024
 /** Größte SKILL.md. */
 export const MAX_SKILL_MD_BYTES = 1024 * 1024
+/** Alle SKILL.md einer Vorschau zusammen (ausgepackt), damit ein kleines Archiv nicht den Speicher füllt. */
+export const MAX_PREVIEW_MD_BYTES = 25 * 1024 * 1024
 /** Höchstens so viele Einträge im Archiv. */
 export const MAX_ENTRIES = 20_000
 /** Höchstens so viele Skills je Import. */
@@ -216,10 +218,11 @@ function unquoteYaml(v: string): string {
  */
 export function parseSkillMarkdown(text: string): { meta: Record<string, string>; body: string; head: boolean } {
   const t = text.replace(/^﻿/, '').replace(/\r\n?/g, '\n')
-  const m = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(t)
+  // Kopf zwischen zwei ---, auch leer (---\n---).
+  const m = /^---[ \t]*\n(?:([\s\S]*?)\n)??---[ \t]*(?:\n|$)/.exec(t)
   if (!m) return { meta: {}, body: t.trim(), head: false }
   const meta: Record<string, string> = {}
-  const lines = m[1].split('\n')
+  const lines = (m[1] ?? '').split('\n')
   for (let i = 0; i < lines.length; i++) {
     const km = /^([A-Za-z0-9_-]+)[ \t]*:(?:[ \t]+(.*)|[ \t]*)$/.exec(lines[i])
     if (!km) continue
@@ -278,13 +281,34 @@ const isSkillMd = (p: string): boolean => lastPart(p).toLowerCase() === 'skill.m
 
 /** Grund, warum eine Datei im Skill-Ordner nicht mitkommt, oder null. rel ist relativ zum Skill-Ordner. */
 function skipReason(rel: string, size: number): 'versteckt' | 'Zugangsdaten' | 'reserviert' | 'zu groß' | null {
-  const parts = rel.split('/')
-  if (parts.some((x) => x.startsWith('.') || SKIP_DIRS.has(x.toLowerCase()))) return 'versteckt'
+  const parts = rel.toLowerCase().split('/')
+  if (parts.some((x) => x.startsWith('.') || SKIP_DIRS.has(x))) return 'versteckt'
   if (isSensitive(rel)) return 'Zugangsdaten'
-  // Diese Namen verwaltet BaxOS selbst im Skill-Ordner.
-  if (rel === 'CHANGELOG.md' || rel === 'stats.json' || parts[0] === 'versions') return 'reserviert'
+  // Diese Namen verwaltet BaxOS selbst im Skill-Ordner. Ohne Rücksicht auf Groß- und Kleinschreibung,
+  // weil macOS und Windows sie gleich behandeln (changelog.md würde CHANGELOG.md überschreiben).
+  if (parts[0] === 'versions' || (parts.length === 1 && (parts[0] === 'changelog.md' || parts[0] === 'stats.json'))) return 'reserviert'
   if (size > MAX_FILE_BYTES) return 'zu groß'
   return null
+}
+
+/**
+ * Dateien, die auf macOS oder Windows kollidieren würden: gleicher Name bis auf Groß- und Kleinschreibung
+ * (README.md und readme.md) oder eine Datei mit dem Namen eines Ordners (a und a/b). Die erste gewinnt.
+ */
+function nameClashes(rels: string[]): Set<string> {
+  const dirs = new Set<string>()
+  for (const r of rels) {
+    const parts = r.toLowerCase().split('/')
+    for (let i = 1; i < parts.length; i++) dirs.add(parts.slice(0, i).join('/'))
+  }
+  const files = new Set<string>()
+  const out = new Set<string>()
+  for (const r of rels) {
+    const l = r.toLowerCase()
+    if (files.has(l) || dirs.has(l)) out.add(r)
+    else files.add(l)
+  }
+  return out
 }
 
 const fmtBytes = (n: number): string => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
@@ -320,6 +344,7 @@ export function stageFiles(files: SourceFile[], src: { source: string; kind: Ski
   }
 
   const items = new Map<string, StagedItem>()
+  let mdTotal = 0
   for (const d of dirs) {
     const md = main.get(d)!
     const others = byDir.get(d)!
@@ -332,13 +357,21 @@ export function stageFiles(files: SourceFile[], src: { source: string; kind: Ski
       if (why) skipped.set(why, (skipped.get(why) ?? 0) + 1)
       else kept.push({ rel: r, size: f.size, read: f.read })
     }
+    // Reihenfolge der Quelle entscheidet, welche von zwei kollidierenden Dateien bleibt.
+    const clashing = nameClashes(kept.map((f) => f.rel))
+    if (clashing.size) {
+      skipped.set('gleicher Name', clashing.size)
+      kept.splice(0, kept.length, ...kept.filter((f) => !clashing.has(f.rel)))
+    }
     kept.sort((a, b) => a.rel.localeCompare(b.rel))
     const fallback = d ? lastPart(d) : src.fallbackName
     const itemNotes: string[] = []
     let invalid: string | undefined
     let parsed: ReturnType<typeof parseSkillMarkdown> = { meta: {}, body: '', head: false }
     if (md.size > MAX_SKILL_MD_BYTES) invalid = `Die SKILL.md ist größer als ${fmtBytes(MAX_SKILL_MD_BYTES)}.`
+    else if (mdTotal + md.size > MAX_PREVIEW_MD_BYTES) invalid = `Die Quelle hat zu viel Anleitungstext für eine Vorschau (über ${fmtBytes(MAX_PREVIEW_MD_BYTES)}). Importier weniger auf einmal, etwa einen Unterordner des Repos.`
     else {
+      mdTotal += md.size
       try {
         const raw = md.read()
         const text = new TextDecoder('utf-8', { fatal: true }).decode(raw)
@@ -446,7 +479,8 @@ export function parseGithub(input: string): GithubRef | null {
   if (parts.length > 2) {
     if (parts[2] !== 'tree' && parts[2] !== 'blob') return null
     rest = parts.slice(3)
-    if (rest.some((x) => x === '..' || x === '.')) return null
+    // Nach dem Dekodieren: kein %2F oder %2E%2E, das die API-Adresse auf ein anderes Repo lenken könnte.
+    if (rest.some((x) => x === '..' || x === '.' || /[\\/]/.test(x))) return null
     // Datei-Adresse (blob/…/SKILL.md): der Ordner der Datei zählt.
     if (parts[2] === 'blob' && rest.length > 1 && /\.(md|markdown)$/i.test(rest[rest.length - 1])) rest = rest.slice(0, -1)
   }
@@ -475,7 +509,7 @@ class HttpError extends ImportError {
 /** Liest den Körper einer Antwort, höchstens max Byte. */
 async function readCapped(res: Response, max: number): Promise<Buffer> {
   const len = Number(res.headers.get('content-length') ?? '')
-  if (len > max) throw new ImportError(`Das Repo ist als Archiv größer als ${fmtBytes(max)}. Gib einen Unterordner an (…/tree/<branch>/<ordner>).`)
+  if (len > max) throw new ImportError(`Das Repo ist als Archiv größer als ${fmtBytes(max)}. So große Repos übernimmt BaxOS nicht; lad den Skill-Ordner als ZIP herunter und importier die Datei.`)
   if (!res.body) return Buffer.from(await res.arrayBuffer())
   const reader = res.body.getReader()
   const chunks: Buffer[] = []
@@ -486,7 +520,7 @@ async function readCapped(res: Response, max: number): Promise<Buffer> {
     total += value.byteLength
     if (total > max) {
       await reader.cancel().catch(() => undefined)
-      throw new ImportError(`Das Repo ist als Archiv größer als ${fmtBytes(max)}. Gib einen Unterordner an (…/tree/<branch>/<ordner>).`)
+      throw new ImportError(`Das Repo ist als Archiv größer als ${fmtBytes(max)}. So große Repos übernimmt BaxOS nicht; lad den Skill-Ordner als ZIP herunter und importier die Datei.`)
     }
     chunks.push(Buffer.from(value))
   }
@@ -519,7 +553,7 @@ async function zipball(g: GithubRef, ref: string | undefined, deps: { fetch: Fet
       return await readCapped(res, deps.maxBytes)
     } catch (err) {
       if (err instanceof ImportError) throw err
-      throw new ImportError(ac.signal.aborted ? 'Der Download von GitHub dauert zu lange. Gib einen Unterordner an.' : 'Der Download von GitHub brach ab. Versuch es noch einmal.')
+      throw new ImportError(ac.signal.aborted ? 'Der Download von GitHub dauert zu lange. Versuch es noch einmal oder lad den Skill-Ordner als ZIP herunter.' : 'Der Download von GitHub brach ab. Versuch es noch einmal.')
     }
   } finally {
     clearTimeout(timer)
@@ -632,28 +666,66 @@ export function installStaged(st: Staged, picks: SkillImportPick[], deps: { skil
   if (total > MAX_TOTAL_BYTES) return { installed: [], errors: [`Die Auswahl ist ${fmtBytes(total)} groß, erlaubt sind ${fmtBytes(MAX_TOTAL_BYTES)}. Wähl weniger Skills.`] }
 
   for (const { s, team } of chosen) {
+    let r: ReturnType<Skills['install']> = null
+    let written = 0
     try {
-      // Dateien zuerst lesen: ist das Archiv beschädigt, entsteht kein halber Skill.
-      const data = s.files.map((f) => ({ rel: f.rel, buf: f.read() }))
+      // Erst alles lesen und prüfen, dann schreiben: ein beschädigtes Archiv oder ein Namenskonflikt
+      // mit vorhandenen Dateien lässt keinen halben Skill zurück.
+      const root = resolve(deps.skills.folder(team, s.item.slug))
+      const data = s.files.map((f) => ({ rel: f.rel, dest: resolve(root, ...f.rel.split('/')), buf: f.read() }))
+      const blocked = data.find((f) => !f.dest.startsWith(root + sep) || blocksWrite(root, f.dest))
+      if (blocked) {
+        result.errors.push(`„${s.name}“: Die Datei „${blocked.rel}“ passt nicht zu den vorhandenen Dateien des Skills im Team. Nichts übernommen.`)
+        continue
+      }
+      // Geänderte Dateien (etwa ein Skript) ergeben eine neue Version, auch wenn die Anleitung gleich bleibt.
+      const changed = data.filter((f) => !sameFile(f.dest, f.buf)).length
       const from = `importiert aus ${st.preview.source}${s.item.path && st.preview.kind !== 'datei' ? ` (${s.item.path})` : ''}${s.license ? `, Lizenz: ${s.license}` : ''}`
-      const r = deps.skills.install(team, s.name, s.description, s.body, from, deps.today)
+      r = deps.skills.install(team, s.name, s.description, s.body, from, deps.today, changed > 0)
       if (!r) {
         result.errors.push(`„${s.name}“ konnte nicht angelegt werden.`)
         continue
       }
-      const root = resolve(deps.skills.folder(team, r.info.slug))
-      let written = 0
       for (const f of data) {
-        const dest = resolve(root, ...f.rel.split('/'))
-        if (!dest.startsWith(root + sep)) continue
-        mkdirSync(dirname(dest), { recursive: true })
-        writeFileAtomic(dest, f.buf)
+        mkdirSync(dirname(f.dest), { recursive: true })
+        writeFileAtomic(f.dest, f.buf)
         written++
       }
       result.installed.push({ team, name: r.info.name, slug: r.info.slug, version: r.info.version, updated: r.updated, unchanged: r.unchanged, files: written })
     } catch (err) {
-      result.errors.push(`„${s.name}“: ${err instanceof ImportError ? err.message : 'Dateien konnten nicht geschrieben werden.'}`)
+      const why = err instanceof ImportError ? err.message : 'Dateien konnten nicht geschrieben werden.'
+      if (r) {
+        // Der Skill steht schon, nur Dateien fehlen: so melden, dass es sichtbar bleibt.
+        result.installed.push({ team, name: r.info.name, slug: r.info.slug, version: r.info.version, updated: r.updated, unchanged: r.unchanged, files: written })
+        result.errors.push(`„${s.name}“: ${why} ${s.files.length - written} von ${s.files.length} Dateien fehlen.`)
+      } else result.errors.push(`„${s.name}“: ${why}`)
     }
   }
   return result
+}
+
+/** true, wenn an dest nicht geschrieben werden darf: ein Ordner oder eine Verknüpfung liegt dort oder auf dem Weg dahin eine Datei. */
+function blocksWrite(root: string, dest: string): boolean {
+  const parts = dest.slice(root.length + 1).split(sep)
+  let p = root
+  for (let i = 0; i < parts.length; i++) {
+    p = join(p, parts[i])
+    let st: ReturnType<typeof lstatSync>
+    try {
+      st = lstatSync(p)
+    } catch {
+      return false
+    }
+    if (st.isSymbolicLink()) return true
+    if (i < parts.length - 1 ? !st.isDirectory() : !st.isFile()) return true
+  }
+  return false
+}
+
+const sameFile = (p: string, buf: Buffer): boolean => {
+  try {
+    return readFileSync(p).equals(buf)
+  } catch {
+    return false
+  }
 }

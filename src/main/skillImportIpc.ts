@@ -3,7 +3,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import type { TeamId } from '../shared/types'
 import type { SkillImportLoad, SkillImportPick } from '../shared/skillImportTypes'
-import { ImportError, ImportStage, MAX_ARCHIVE_BYTES, installStaged, stageGithub, stageMarkdown, stageZip, type Staged } from './skillImport'
+import { ImportError, ImportStage, MAX_ARCHIVE_BYTES, MAX_SKILL_MD_BYTES, installStaged, stageGithub, stageMarkdown, stageZip, type Staged } from './skillImport'
 import type { Skills } from './skills'
 
 /*
@@ -37,7 +37,10 @@ export function registerSkillImport(d: { win: () => BrowserWindow | null; skills
         if (size > MAX_ARCHIVE_BYTES) throw new ImportError(`Die ZIP-Datei ist größer als ${MAX_ARCHIVE_BYTES / 1024 / 1024} MB.`)
         return stageZip(readFileSync(file), basename(file))
       }
-      if (/\.(md|markdown)$/i.test(file)) return stageMarkdown(readFileSync(file), basename(file), basename(dirname(file)))
+      if (/\.(md|markdown)$/i.test(file)) {
+        if (size > MAX_SKILL_MD_BYTES) throw new ImportError(`Die Datei ist größer als ${MAX_SKILL_MD_BYTES / 1024 / 1024} MB.`)
+        return stageMarkdown(readFileSync(file), basename(file), basename(dirname(file)))
+      }
       throw new ImportError('BaxOS übernimmt Skills aus .zip- und .md-Dateien.')
     })
 
