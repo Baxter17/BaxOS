@@ -195,6 +195,53 @@ MATERIAL_ARTEN = {
 }
 
 
+def mix_farbe(nt, art='MIX'):
+    """Farb-Mischknoten (Blender 4 und 5: ShaderNodeMix mit RGBA)."""
+    m = nt.nodes.new('ShaderNodeMix')
+    m.data_type = 'RGBA'
+    m.blend_type = art
+    return m
+
+
+def mix_ein(m, ab):
+    for s in m.inputs:
+        if s.identifier == ab + '_Color':
+            return s
+    raise RuntimeError('Mischknoten ohne Farbeingang %s.' % ab)
+
+
+def mix_aus(m):
+    for s in m.outputs:
+        if s.identifier == 'Result_Color':
+            return s
+    raise RuntimeError('Mischknoten ohne Farbausgang.')
+
+
+def ph_ordner(a, wurzel):
+    """Echter Ordner eines Poly-Haven-Assets, nur wenn er unter der Wurzel des Zwischenspeichers liegt, sonst None."""
+    if not wurzel or not isinstance(a, dict) or not a.get('ordner'):
+        return None
+    w = os.path.realpath(str(wurzel))
+    o = os.path.realpath(str(a['ordner']))
+    return o if o.startswith(w + os.sep) else None
+
+
+def ph_dateien(polyhaven, wurzel):
+    """Alle Dateien der Poly-Haven-Assets dieses Auftrags (Modelle bringen Texturen in Unterordnern mit). Nur echte
+    Dateien unter der Wurzel des Zwischenspeichers, keine Verknüpfungen."""
+    out = []
+    for a in (polyhaven or {}).values():
+        ordner = ph_ordner(a, wurzel)
+        if not ordner:
+            continue
+        for w, _, namen in os.walk(ordner, followlinks=False):
+            for n in namen:
+                pfad = os.path.join(w, n)
+                if not os.path.islink(pfad) and os.path.isfile(pfad):
+                    out.append(pfad)
+    return out
+
+
 def fcurves_von(id_daten):
     """F-Kurven eines Datenblocks, für Blender 4.x (action.fcurves) und 5.x (Slots und Ebenen)."""
     ad = getattr(id_daten, 'animation_data', None)
@@ -342,6 +389,9 @@ class Helfer:
         self._bereinigte = {}
         self._handys = []
         self._hinweise = []
+        # Poly Haven: Dateien setzt BaxOS vor dem Lauf (polyhaven.ts); _quellen nennt, was die Szene davon nutzt.
+        self._polyhaven = {k: v for k, v in (job.get('polyhaven') or {}).items() if isinstance(v, dict)}
+        self._quellen = set()
 
     @property
     def breite(self):
@@ -949,6 +999,796 @@ class Helfer:
             sc.frame_set(jetzt)
         return round(bester, 3) if bester is not None else None
 
+    # ── Sets: Welt statt Leere ───────────────────────────────────────────────────
+    # Maßstab wie beim Handy (3,0 hoch ≈ 14,7 cm): 1 Einheit ≈ 5 cm. Ein A4-Blatt ist 4,2 × 5,9, eine Tasse 1,9 hoch.
+    # Alles steht auf z = 0 (Tischplatte oder Boden), Vorderseite Richtung -Y (zur Kamera).
+
+    def _ph(self, kennung, art):
+        """Geladenes Poly-Haven-Asset (Dateien setzt BaxOS) oder ein klarer Fehler."""
+        a = self._polyhaven.get(str(kennung))
+        if not a:
+            raise ValueError('„%s“ ist nicht geladen. Gib die ID bei blender_szene unter polyhaven an (suchen mit blender_polyhaven).' % kennung)
+        if a.get('art') != art:
+            namen = {'hdri': 'HDRI', 'textur': 'Textur', 'modell': 'Modell'}
+            raise ValueError('„%s“ ist ein %s, kein %s.' % (kennung, namen.get(a.get('art'), a.get('art')), namen.get(art, art)))
+        ordner = ph_ordner(a, self._job.get('polyhaven_dir'))
+        dateien = a.get('dateien') or {}
+        if not ordner or not all(isinstance(p, str) and os.path.realpath(p).startswith(ordner + os.sep) and not os.path.islink(p) for p in dateien.values()):
+            raise ValueError('„%s“ liegt nicht im Zwischenspeicher von BaxOS.' % kennung)
+        self._quellen.add(str(kennung))
+        return dateien
+
+    def hdri(self, kennung, staerke=1.0, drehung=0.0, sichtbar=False, hintergrund='#0B0D12'):
+        """Licht und Spiegelungen aus einem HDRI von Poly Haven (echte Umgebung: Studio, Raum, Himmel). sichtbar=False:
+        die Kamera sieht hintergrund (Hex) bzw. deine Kulisse, das HDRI wirkt nur als Licht und in Spiegelungen.
+        drehung in Grad dreht das Licht um die Hochachse. Gibt die Welt zurück."""
+        dateien = self._ph(kennung, 'hdri')
+        sc = bpy.context.scene
+        welt = sc.world or bpy.data.worlds.new('Welt')
+        sc.world = welt
+        welt.use_nodes = True
+        nt = welt.node_tree
+        nt.nodes.clear()
+        aus = nt.nodes.new('ShaderNodeOutputWorld')
+        koord = nt.nodes.new('ShaderNodeTexCoord')
+        abb = nt.nodes.new('ShaderNodeMapping')
+        abb.inputs['Rotation'].default_value[2] = math.radians(float(drehung))
+        env = nt.nodes.new('ShaderNodeTexEnvironment')
+        env.image = bpy.data.images.load(dateien['hdri'], check_existing=True)
+        welt['baxos_hdri'] = str(kennung)
+        licht = nt.nodes.new('ShaderNodeBackground')
+        licht.inputs[1].default_value = float(staerke)
+        nt.links.new(koord.outputs['Generated'], abb.inputs['Vector'])
+        nt.links.new(abb.outputs['Vector'], env.inputs['Vector'])
+        nt.links.new(env.outputs['Color'], licht.inputs['Color'])
+        if sichtbar:
+            nt.links.new(licht.outputs[0], aus.inputs['Surface'])
+        else:
+            # Kamerastrahlen sehen die Hintergrundfarbe, alles andere (Licht, Spiegelung) das HDRI.
+            grund = nt.nodes.new('ShaderNodeBackground')
+            grund.inputs[0].default_value = hex_linear(hintergrund)
+            grund.inputs[1].default_value = 1.0
+            weg = nt.nodes.new('ShaderNodeLightPath')
+            mix = nt.nodes.new('ShaderNodeMixShader')
+            nt.links.new(weg.outputs['Is Camera Ray'], mix.inputs[0])
+            nt.links.new(licht.outputs[0], mix.inputs[1])
+            nt.links.new(grund.outputs[0], mix.inputs[2])
+            nt.links.new(mix.outputs[0], aus.inputs['Surface'])
+        try:
+            sc.eevee.use_raytracing = True
+        except Exception:
+            pass
+        return welt
+
+    def pbr(self, ziel, kennung, groesse=1.0, farbe=None, relief=1.0):
+        """Echtes Material aus einer Textur von Poly Haven (Holz, Beton, Stoff, Leder, Fliesen …) mit Farbe, Rauheit,
+        Normalen und Relief. groesse: Kantenlänge einer Kachel in Einheiten (Holz meist 6 bis 12). farbe (Hex)
+        tönt die Textur. ziel: Objekt (bekommt das Material) oder None. Gibt das Material zurück."""
+        dateien = self._ph(kennung, 'textur')
+        m = bpy.data.materials.new('Poly Haven ' + str(kennung))
+        m.use_nodes = True
+        nt = m.node_tree
+        p = nt.nodes.get('Principled BSDF')
+        koord = nt.nodes.new('ShaderNodeTexCoord')
+        abb = nt.nodes.new('ShaderNodeMapping')
+        s = 1.0 / max(0.01, float(groesse))
+        abb.inputs['Scale'].default_value = (s, s, s)
+        nt.links.new(koord.outputs['Object'], abb.inputs['Vector'])
+
+        def karte(name, farbig):
+            pfad = dateien.get(name)
+            if not pfad:
+                return None
+            k = nt.nodes.new('ShaderNodeTexImage')
+            k.image = bpy.data.images.load(pfad, check_existing=True)
+            if not farbig:
+                k.image.colorspace_settings.name = 'Non-Color'
+            k.projection = 'BOX'
+            k.projection_blend = 0.25
+            nt.links.new(abb.outputs['Vector'], k.inputs['Vector'])
+            return k
+
+        diff = karte('diffuse', True)
+        farbe_aus = diff.outputs['Color']
+        if farbe:
+            mix = mix_farbe(nt, 'MULTIPLY')
+            mix.inputs[0].default_value = 1.0
+            nt.links.new(diff.outputs['Color'], mix_ein(mix, 'A'))
+            mix_ein(mix, 'B').default_value = hex_linear(farbe)
+            farbe_aus = mix_aus(mix)
+        nt.links.new(farbe_aus, p.inputs['Base Color'])
+        rau = karte('rauheit', False)
+        arm = karte('arm', False)
+        if rau:
+            nt.links.new(rau.outputs['Color'], p.inputs['Roughness'])
+        elif arm:
+            teil = nt.nodes.new('ShaderNodeSeparateColor')
+            nt.links.new(arm.outputs['Color'], teil.inputs[0])
+            nt.links.new(teil.outputs[1], p.inputs['Roughness'])
+            nt.links.new(teil.outputs[2], p.inputs['Metallic'])
+        met = karte('metall', False)
+        if met:
+            nt.links.new(met.outputs['Color'], p.inputs['Metallic'])
+        nor = karte('normal', False)
+        normale = None
+        if nor:
+            nm = nt.nodes.new('ShaderNodeNormalMap')
+            nt.links.new(nor.outputs['Color'], nm.inputs['Color'])
+            normale = nm.outputs['Normal']
+        hoehe = karte('verschiebung', False)
+        if hoehe and relief:
+            bump = nt.nodes.new('ShaderNodeBump')
+            bump.inputs['Strength'].default_value = 0.25 * float(relief)
+            bump.inputs['Distance'].default_value = 0.02 * float(groesse)
+            nt.links.new(hoehe.outputs['Color'], bump.inputs['Height'])
+            if normale is not None:
+                nt.links.new(normale, bump.inputs['Normal'])
+            normale = bump.outputs['Normal']
+        if normale is not None:
+            nt.links.new(normale, p.inputs['Normal'])
+        if isinstance(ziel, bpy.types.Object) and getattr(ziel, 'data', None) is not None and hasattr(ziel.data, 'materials'):
+            ziel.data.materials.clear()
+            ziel.data.materials.append(m)
+        return m
+
+    def requisite(self, kennung, ort=(0.0, 0.0, 0.0), hoehe=None, drehung=0.0):
+        """Echtes 3D-Modell von Poly Haven (Pflanze, Lampe, Stuhl, Bücher, Kamera …). Steht mit der Unterseite auf
+        ort (z), hoehe in Einheiten skaliert es (Topfpflanze etwa 8, Laptop zu 1,8). Gibt das Leerobjekt zum Bewegen zurück."""
+        dateien = self._ph(kennung, 'modell')
+        vorher = set(bpy.data.objects)
+        bpy.ops.import_scene.gltf(filepath=dateien['gltf'])
+        neu = [o for o in bpy.data.objects if o not in vorher]
+        if not neu:
+            raise ValueError('Das Modell „%s“ ist leer.' % kennung)
+        sc = bpy.context.scene
+        wurzel = bpy.data.objects.new('Requisite ' + str(kennung), None)
+        sc.collection.objects.link(wurzel)
+        for o in neu:
+            if o.parent is None or o.parent not in neu:
+                o.parent = wurzel
+        bpy.context.view_layer.update()
+        punkte = []
+        for o in neu:
+            if o.type == 'MESH':
+                punkte += [o.matrix_world @ mathutils.Vector(e) for e in o.bound_box]
+        if punkte:
+            unten = min(p.z for p in punkte)
+            oben = max(p.z for p in punkte)
+            mx = (min(p.x for p in punkte) + max(p.x for p in punkte)) / 2
+            my = (min(p.y for p in punkte) + max(p.y for p in punkte)) / 2
+            k = float(hoehe) / max(1e-6, oben - unten) if hoehe else 1.0
+            for o in neu:
+                if o.parent is wurzel:
+                    o.location = (o.location - mathutils.Vector((mx, my, unten))) * k
+                    o.scale = o.scale * k
+        wurzel.location = ort
+        wurzel.rotation_euler = (0.0, 0.0, math.radians(float(drehung)))
+        return wurzel
+
+    # ── Requisiten aus eigener Herstellung (ohne Download) ──
+
+    def _druckbild(self, seed=1, akzent='#0A84FF', art='brief'):
+        """Bedrucktes Blatt als erzeugtes Bild (Kopf, Textzeilen, Tabelle, Summe), wird mit der Szene eingepackt."""
+        import numpy as np  # noqa: PLC0415 (bpy bringt numpy mit; das Skript selbst darf es nicht laden)
+        w, h = 620, 877
+        rnd = random.Random(int(seed))
+        img = np.ones((h, w, 4), dtype=np.float32)
+
+        def block(x, y, b, hh, farbe):
+            # y von oben gemessen, Blender-Bilder beginnen unten; was unten herausragt, entfällt.
+            oben, unten = h - y - hh, h - y
+            if unten <= 0:
+                return
+            img[max(0, oben):unten, x:min(w, x + b), :3] = farbe
+
+        ak = [c ** (1 / 2.2) for c in hex_linear(akzent)[:3]]
+        dunkel, mittel, hell = (0.16, 0.17, 0.2), (0.45, 0.47, 0.52), (0.78, 0.8, 0.84)
+        block(48, 48, 56, 56, ak)
+        block(120, 56, 170, 16, dunkel)
+        block(120, 82, 110, 10, mittel)
+        block(420, 56, 150, 10, mittel)
+        block(420, 74, 120, 10, mittel)
+        y = 170
+        block(48, y, 300, 20, dunkel)
+        y += 50
+        for _ in range(3 if art == 'brief' else 1):
+            for _ in range(rnd.randint(2, 4)):
+                block(48, y, rnd.randint(380, 524), 9, mittel)
+                y += 22
+            block(48, y, rnd.randint(140, 330), 9, mittel)
+            y += 40
+        # Tabelle mit Beträgen
+        y += 8
+        block(48, y, 524, 2, hell)
+        for i in range(rnd.randint(3, 5)):
+            y += 34
+            block(48, y, rnd.randint(150, 260), 9, mittel)
+            block(472, y, rnd.randint(60, 100), 9, dunkel)
+            block(48, y + 18, 524, 1, hell)
+        y += 50
+        block(352, y, 220, 3, dunkel)
+        block(352, y + 18, 110, 12, dunkel)
+        block(492, y + 18, 80, 12, ak)
+        bild = bpy.data.images.new('Druck %d' % int(seed), w, h, alpha=False)
+        bild.pixels.foreach_set(img.ravel())
+        # Wird nach der Prüfung mit der Szene eingepackt (wie die bereinigten Screens).
+        self._erzeugte_bilder.append(bild)
+        return bild
+
+    def _papier_material(self, name, farbe, bild=None):
+        m = self.material(name, farbe, 'papier')
+        nt = m.node_tree
+        p = nt.nodes.get('Principled BSDF')
+        setze_eingang(p, ('Sheen Weight', 'Sheen'), 0.25)
+        # Faser: feines Rauschen als Relief, damit Licht auf dem Blatt Struktur zeigt.
+        rausch = nt.nodes.new('ShaderNodeTexNoise')
+        rausch.inputs['Scale'].default_value = 900.0
+        rausch.inputs['Detail'].default_value = 6.0
+        bump = nt.nodes.new('ShaderNodeBump')
+        bump.inputs['Strength'].default_value = 0.06
+        nt.links.new(rausch.outputs['Fac'], bump.inputs['Height'])
+        nt.links.new(bump.outputs['Normal'], p.inputs['Normal'])
+        if bild is not None:
+            tex = nt.nodes.new('ShaderNodeTexImage')
+            tex.image = bild
+            mix = mix_farbe(nt, 'MULTIPLY')
+            mix.inputs[0].default_value = 1.0
+            mix_ein(mix, 'A').default_value = hex_linear(farbe)
+            nt.links.new(tex.outputs['Color'], mix_ein(mix, 'B'))
+            nt.links.new(mix_aus(mix), p.inputs['Base Color'])
+        return m
+
+    def papier(self, ort=(0.0, 0.0, 0.0), drehung=0.0, breite=4.2, hoehe=5.9, bild=None, druck=True, farbe='#F6F4EF', wellig=0.25, ecke=0.0, seed=1, akzent='#0A84FF'):
+        """Blatt Papier (Standard A4) liegt flach auf z, leicht gewellt, mit Faser im Licht. bild: Bild-Karte als
+        Aufdruck (z. B. eine Abrechnung), sonst ein erzeugter Brief mit Kopf, Zeilen und Tabelle (druck=False: leer).
+        ecke hebt die vordere rechte Ecke an (0 bis 1). Gibt das Objekt zurück."""
+        nx, ny = 26, 36
+        me = bpy.data.meshes.new('Papier')
+        bm = bmesh.new()
+        uv = bm.loops.layers.uv.new('UVMap')
+        rnd = random.Random(int(seed))
+        ph1, ph2 = rnd.uniform(0, 6.28), rnd.uniform(0, 6.28)
+        verts = {}
+        for j in range(ny + 1):
+            for i in range(nx + 1):
+                u, v = i / nx, j / ny
+                x, y = (u - 0.5) * breite, (v - 0.5) * hoehe
+                z = 0.004 + float(wellig) * 0.035 * (math.sin(u * 3.1 + ph1) * 0.6 + math.sin(v * 2.3 + ph2) * 0.4 + 1)
+                if ecke:
+                    d = max(0.0, (u - 0.6) / 0.4) * max(0.0, (0.4 - v) / 0.4)
+                    z += float(ecke) * 0.9 * d * d
+                verts[i, j] = bm.verts.new((x, y, z))
+        for j in range(ny):
+            for i in range(nx):
+                f = bm.faces.new((verts[i, j], verts[i + 1, j], verts[i + 1, j + 1], verts[i, j + 1]))
+                for lp, (a, b) in zip(f.loops, ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))):
+                    lp[uv].uv = (a / nx, b / ny)
+        bm.to_mesh(me)
+        bm.free()
+        for poly in me.polygons:
+            poly.use_smooth = True
+        ob = bpy.data.objects.new('Papier', me)
+        bpy.context.scene.collection.objects.link(ob)
+        dick = ob.modifiers.new('Dicke', 'SOLIDIFY')
+        dick.thickness = 0.012
+        dick.offset = -1.0
+        aufdruck = self.bild(bild) if bild else (self._druckbild(seed, akzent) if druck else None)
+        ob.data.materials.append(self._papier_material('Papier', farbe, aufdruck))
+        ob.location = ort
+        ob.rotation_euler = (0.0, 0.0, math.radians(float(drehung)))
+        return ob
+
+    def umschlag(self, ort=(0.0, 0.0, 0.0), drehung=0.0, breite=4.4, hoehe=2.2, farbe='#F1ECE2', offen=0.0, innen='#0A84FF'):
+        """Briefumschlag liegt flach auf z, Klappe oben (hinten). offen von 0 (zu) bis 1 (ganz auf); zum Animieren
+        teile['klappe'].rotation_euler.x keyframen (0 = zu, -2.9 = auf). Gibt {'umschlag', 'klappe'} zurück."""
+        sc = bpy.context.scene
+        koerper = platte('Umschlag', breite, hoehe, 0.06, 0.06, fase=0.01)
+        koerper.rotation_euler = (math.radians(90), 0.0, 0.0)
+        koerper.location = (0.0, 0.0, 0.035)
+        mat = self._papier_material('Umschlag', farbe)
+        koerper.data.materials.append(mat)
+        leer = bpy.data.objects.new('Umschlag', None)
+        sc.collection.objects.link(leer)
+        koerper.parent = leer
+        # Klappe: Dreieck an der hinteren Kante, Gelenk entlang X.
+        gelenk = bpy.data.objects.new('Klappe', None)
+        sc.collection.objects.link(gelenk)
+        gelenk.parent = leer
+        gelenk.location = (0.0, hoehe / 2, 0.066)
+        me = bpy.data.meshes.new('Klappe')
+        bm = bmesh.new()
+        a = bm.verts.new((-breite / 2, 0.0, 0.0))
+        b = bm.verts.new((breite / 2, 0.0, 0.0))
+        c = bm.verts.new((0.0, -hoehe * 0.62, 0.0))
+        bm.faces.new((a, b, c))
+        bm.to_mesh(me)
+        bm.free()
+        klappe = bpy.data.objects.new('Klappe Papier', me)
+        sc.collection.objects.link(klappe)
+        klappe.parent = gelenk
+        dicke = klappe.modifiers.new('Dicke', 'SOLIDIFY')
+        dicke.thickness = 0.012
+        fase = klappe.modifiers.new('Fase', 'BEVEL')
+        fase.width = 0.02
+        klappe.data.materials.append(mat)
+        # Innenseite in der Akzentfarbe (sichtbar, wenn die Klappe offen ist).
+        futter = bpy.data.objects.new('Futter', me.copy())
+        sc.collection.objects.link(futter)
+        futter.parent = gelenk
+        futter.location = (0.0, 0.0, -0.004)
+        futter.scale = (0.94, 0.94, 1.0)
+        futter.data.materials.clear()
+        futter.data.materials.append(self.material('Futter', innen, 'matt'))
+        gelenk.rotation_euler = (-2.9 * max(0.0, min(1.0, float(offen))), 0.0, 0.0)
+        leer.location = ort
+        leer.rotation_euler = (0.0, 0.0, math.radians(float(drehung)))
+        return {'umschlag': leer, 'klappe': gelenk}
+
+    def band(self, punkte, breite=0.6, farbe='#0A84FF', drall=0.0, glanz=0.35):
+        """Geschwungenes Band (Satin) durch punkte [(x, y, z), …], weich interpoliert. drall dreht das Band entlang
+        der Kurve (Grad je Punkt). Wachsen lassen: band.data.bevel_factor_end von 0 auf 1 keyframen. Gibt das Objekt zurück."""
+        pk = [mathutils.Vector(p) for p in punkte]
+        if len(pk) < 2:
+            raise ValueError('Ein Band braucht mindestens zwei Punkte.')
+        cu = bpy.data.curves.new('Band', 'CURVE')
+        cu.dimensions = '3D'
+        cu.twist_mode = 'MINIMUM'
+        cu.extrude = float(breite) / 2
+        cu.use_fill_caps = False
+        sp = cu.splines.new('BEZIER')
+        sp.bezier_points.add(len(pk) - 1)
+        for i, (bp, p) in enumerate(zip(sp.bezier_points, pk)):
+            bp.co = p
+            bp.handle_left_type = bp.handle_right_type = 'AUTO'
+            bp.tilt = math.radians(float(drall) * i)
+        cu.resolution_u = 24
+        ob = bpy.data.objects.new('Band', cu)
+        bpy.context.scene.collection.objects.link(ob)
+        dicke = ob.modifiers.new('Dicke', 'SOLIDIFY')
+        dicke.thickness = 0.03
+        m = self.material('Band', farbe, 'plastik', rauheit=float(glanz))
+        setze_eingang(m.node_tree.nodes.get('Principled BSDF'), ('Sheen Weight', 'Sheen'), 0.6)
+        setze_eingang(m.node_tree.nodes.get('Principled BSDF'), ('Coat Weight', 'Clearcoat'), 0.25)
+        cu.materials.append(m)
+        return ob
+
+    def zeiger(self, ort=(0.0, 0.0, 0.0), groesse=1.0, drehung=-18.0, farbe='#FFFFFF', rand='#14161A'):
+        """Großer 3D-Mauszeiger (Pfeil, weiß mit dunklem Rand, weich gefast) zum Klicken im Bild. Spitze bei ort,
+        steht senkrecht und schaut nach -Y. Gibt das Leerobjekt zurück (Spitze ist der Ursprung)."""
+        sc = bpy.context.scene
+        umriss = [(0.0, 0.0), (0.0, -0.82), (0.2, -0.64), (0.33, -0.94), (0.45, -0.89), (0.32, -0.6), (0.58, -0.6)]
+        leer = bpy.data.objects.new('Zeiger', None)
+        sc.collection.objects.link(leer)
+
+        def teil(name, s, tiefe, y, farbe_hex, art):
+            me = bpy.data.meshes.new(name)
+            bm = bmesh.new()
+            mx = sum(p[0] for p in umriss) / len(umriss)
+            my = sum(p[1] for p in umriss) / len(umriss)
+            pts = [((px - mx) * s + mx, (py - my) * s + my) for px, py in umriss]
+            vorn = [bm.verts.new((x * groesse, y - tiefe / 2, z * groesse)) for x, z in pts]
+            hinten = [bm.verts.new((x * groesse, y + tiefe / 2, z * groesse)) for x, z in pts]
+            bm.faces.new(vorn)
+            bm.faces.new(list(reversed(hinten)))
+            for i in range(len(pts)):
+                j = (i + 1) % len(pts)
+                bm.faces.new((vorn[i], vorn[j], hinten[j], hinten[i]))
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+            bm.to_mesh(me)
+            bm.free()
+            ob = bpy.data.objects.new(name, me)
+            sc.collection.objects.link(ob)
+            ob.parent = leer
+            f = ob.modifiers.new('Fase', 'BEVEL')
+            f.width = 0.03 * groesse
+            f.segments = 4
+            ob.data.materials.append(self.material(name, farbe_hex, art))
+            return ob
+
+        teil('Zeiger Rand', 1.16, 0.12 * groesse, 0.02 * groesse, rand, 'plastik')
+        teil('Zeiger', 1.0, 0.16 * groesse, -0.01 * groesse, farbe, 'glanz')
+        leer.location = ort
+        leer.rotation_euler = (0.0, 0.0, 0.0)
+        leer.rotation_euler.y = math.radians(float(drehung))
+        return leer
+
+    def schrift3d(self, text, groesse=1.0, tiefe=0.25, schrift='inter', gewicht=800, farbe='#FFFFFF', art='glanz', fase=0.03, ort=(0.0, 0.0, 0.0), drehung=0.0, liegend=False):
+        """Wort als 3D-Objekt (ausgezogen, Kanten gefast, glänzend): Schrift im Raum statt Titel obendrauf. Steht
+        senkrecht und schaut nach -Y (liegend=True: liegt auf z). Mittig um ort. Gibt das Objekt zurück."""
+        cu = bpy.data.curves.new('Schrift', 'FONT')
+        cu.body = str(text)[:80]
+        cu.font = self.schrift(schrift, gewicht)
+        cu.size = float(groesse)
+        cu.extrude = float(tiefe) / 2
+        cu.bevel_depth = float(fase)
+        cu.bevel_resolution = 4
+        cu.align_x = 'CENTER'
+        cu.align_y = 'CENTER'
+        ob = bpy.data.objects.new('Schrift', cu)
+        bpy.context.scene.collection.objects.link(ob)
+        cu.materials.append(self.material('Schrift', farbe, art))
+        ob.location = ort
+        ob.rotation_euler = (0.0 if liegend else math.radians(90), 0.0, math.radians(float(drehung)))
+        return ob
+
+    def staub(self, anzahl=90, mitte=(0.0, 0.0, 3.0), bereich=(14.0, 10.0, 8.0), groesse=0.01, helligkeit=0.05, drift=(0.6, 0.0, 0.25), seed=7):
+        """Staub im Licht: winzige helle Teilchen in einem Quader um mitte, die langsam treiben (drift in Einheiten über
+        den ganzen Clip). Sie leuchten kaum selbst und zeigen sich vor allem im Licht (Fenster, Gegenlicht) und mit
+        Unschärfe der Kamera. Gibt das Objekt zurück."""
+        sc = bpy.context.scene
+        rnd = random.Random(int(seed))
+        me = bpy.data.meshes.new('Staub')
+        bm = bmesh.new()
+        for _ in range(max(1, min(2000, int(anzahl)))):
+            r = groesse * rnd.uniform(0.5, 1.6)
+            m = mathutils.Matrix.Translation(((rnd.random() - 0.5) * bereich[0], (rnd.random() - 0.5) * bereich[1], (rnd.random() - 0.5) * bereich[2]))
+            bmesh.ops.create_icosphere(bm, subdivisions=1, radius=r, matrix=m)
+        bm.to_mesh(me)
+        bm.free()
+        ob = bpy.data.objects.new('Staub', me)
+        sc.collection.objects.link(ob)
+        mat = self.material('Staub', '#FFF6E8', 'matt', leuchtkraft=max(0.0, float(helligkeit)))
+        ob.data.materials.append(mat)
+        ob.visible_shadow = False
+        # Kulisse: in der 3D-Ansicht im Board würde der große Bereich das Motiv klein machen.
+        ob[KULISSE] = True
+        ob.location = mitte
+        ob.keyframe_insert('location', frame=sc.frame_start)
+        ob.location = (mitte[0] + drift[0], mitte[1] + drift[1], mitte[2] + drift[2])
+        ob.keyframe_insert('location', frame=sc.frame_end)
+        self.kurve(ob, 'LINEAR')
+        ob.location = mitte
+        return ob
+
+    def holz(self, name='Holz', ton='#B48A5E', maserung=1.0):
+        """Holz ohne Download: Maserung längs zur X-Achse (gestreckte, verzogene Bänder und feine Fasern), ruhige
+        Farbunterschiede, seidenmatt lackiert. ton ist die mittlere Holzfarbe."""
+        m = bpy.data.materials.new(name)
+        m.use_nodes = True
+        nt = m.node_tree
+        p = nt.nodes.get('Principled BSDF')
+        koord = nt.nodes.new('ShaderNodeTexCoord')
+        abb = nt.nodes.new('ShaderNodeMapping')
+        g = float(maserung)
+        abb.inputs['Scale'].default_value = (0.08 * g, 1.0 * g, 1.0)
+        nt.links.new(koord.outputs['Object'], abb.inputs['Vector'])
+        welle = nt.nodes.new('ShaderNodeTexWave')
+        welle.wave_type = 'BANDS'
+        welle.bands_direction = 'Y'
+        welle.inputs['Scale'].default_value = 0.9
+        welle.inputs['Distortion'].default_value = 5.0
+        welle.inputs['Detail'].default_value = 4.0
+        welle.inputs['Detail Scale'].default_value = 1.6
+        nt.links.new(abb.outputs['Vector'], welle.inputs['Vector'])
+        faser_abb = nt.nodes.new('ShaderNodeMapping')
+        faser_abb.inputs['Scale'].default_value = (0.4 * g, 18.0 * g, 1.0)
+        nt.links.new(koord.outputs['Object'], faser_abb.inputs['Vector'])
+        faser = nt.nodes.new('ShaderNodeTexNoise')
+        faser.inputs['Scale'].default_value = 6.0
+        faser.inputs['Detail'].default_value = 8.0
+        nt.links.new(faser_abb.outputs['Vector'], faser.inputs['Vector'])
+        summe = nt.nodes.new('ShaderNodeMath')
+        summe.operation = 'MULTIPLY_ADD'
+        nt.links.new(welle.outputs['Fac'], summe.inputs[0])
+        summe.inputs[1].default_value = 0.7
+        nt.links.new(faser.outputs['Fac'], summe.inputs[2])
+        rampe = nt.nodes.new('ShaderNodeValToRGB')
+        basis = hex_linear(ton)
+        e0, e1 = rampe.color_ramp.elements[0], rampe.color_ramp.elements[1]
+        e0.position, e1.position = 0.35, 1.05
+        e0.color = tuple(c * 0.62 for c in basis[:3]) + (1.0,)
+        e1.color = tuple(min(1.0, c * 1.12) for c in basis[:3]) + (1.0,)
+        nt.links.new(summe.outputs[0], rampe.inputs['Fac'])
+        nt.links.new(rampe.outputs['Color'], p.inputs['Base Color'])
+        p.inputs['Roughness'].default_value = 0.38
+        setze_eingang(p, ('Coat Weight', 'Clearcoat'), 0.2)
+        setze_eingang(p, ('Coat Roughness', 'Clearcoat Roughness'), 0.25)
+        bump = nt.nodes.new('ShaderNodeBump')
+        bump.inputs['Strength'].default_value = 0.05
+        nt.links.new(faser.outputs['Fac'], bump.inputs['Height'])
+        nt.links.new(bump.outputs['Normal'], p.inputs['Normal'])
+        return m
+
+    def _tasse(self, ort, farbe='#F4F2EE'):
+        sc = bpy.context.scene
+        me = bpy.data.meshes.new('Tasse')
+        bm = bmesh.new()
+        profil = [(0.0, 0.0), (0.72, 0.0), (0.8, 0.06), (0.85, 1.85), (0.78, 1.88), (0.74, 0.2), (0.0, 0.18)]
+        rand = [bm.verts.new((r, 0.0, z)) for r, z in profil]
+        kanten = [bm.edges.new((rand[i], rand[i + 1])) for i in range(len(rand) - 1)]
+        bmesh.ops.spin(bm, geom=rand + kanten, cent=(0, 0, 0), axis=(0, 0, 1), angle=math.radians(360), steps=48, use_duplicate=False)
+        bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-4)
+        bm.to_mesh(me)
+        bm.free()
+        for poly in me.polygons:
+            poly.use_smooth = True
+        tasse = bpy.data.objects.new('Tasse', me)
+        sc.collection.objects.link(tasse)
+        keramik = self.material('Keramik', farbe, 'glanz', rauheit=0.12)
+        tasse.data.materials.append(keramik)
+        cu = bpy.data.curves.new('Henkel', 'CURVE')
+        cu.dimensions = '3D'
+        cu.bevel_depth = 0.085
+        cu.bevel_resolution = 4
+        sp = cu.splines.new('BEZIER')
+        sp.bezier_points.add(2)
+        for bp, p in zip(sp.bezier_points, ((0.82, 0.0, 1.5), (1.32, 0.0, 1.0), (0.82, 0.0, 0.45))):
+            bp.co = p
+            bp.handle_left_type = bp.handle_right_type = 'AUTO'
+        henkel = bpy.data.objects.new('Henkel', cu)
+        sc.collection.objects.link(henkel)
+        cu.materials.append(keramik)
+        henkel.parent = tasse
+        kaffee_me = bpy.data.meshes.new('Kaffee')
+        bm = bmesh.new()
+        bmesh.ops.create_circle(bm, cap_ends=True, segments=48, radius=0.76)
+        bm.to_mesh(kaffee_me)
+        bm.free()
+        kaffee = bpy.data.objects.new('Kaffee', kaffee_me)
+        sc.collection.objects.link(kaffee)
+        kaffee.location = (0.0, 0.0, 1.62)
+        kaffee.parent = tasse
+        kaffee.data.materials.append(self.material('Kaffee', '#2A160B', 'glanz', rauheit=0.08))
+        tasse.location = ort
+        return tasse
+
+    def _notizbuch(self, ort, drehung, farbe='#1F2A3A'):
+        sc = bpy.context.scene
+        leer = bpy.data.objects.new('Notizbuch', None)
+        sc.collection.objects.link(leer)
+        deckel = platte('Notizbuch', 3.0, 4.2, 0.26, 0.12, fase=0.03)
+        deckel.rotation_euler = (math.radians(90), 0.0, 0.0)
+        deckel.location = (0.0, 0.0, 0.13)
+        deckel.parent = leer
+        deckel.data.materials.append(self.material('Einband', farbe, 'softplastik', rauheit=0.7))
+        seiten = platte('Seiten', 2.92, 4.12, 0.2, 0.1)
+        seiten.rotation_euler = (math.radians(90), 0.0, 0.0)
+        seiten.location = (0.06, 0.0, 0.13)
+        seiten.scale = (1.0, 1.0, 1.04)
+        seiten.parent = leer
+        seiten.data.materials.append(self._papier_material('Seiten', '#F3EFE6'))
+        gummi = platte('Gummiband', 0.14, 4.26, 0.3, 0.0)
+        gummi.rotation_euler = (math.radians(90), 0.0, 0.0)
+        gummi.location = (1.1, 0.0, 0.13)
+        gummi.parent = leer
+        gummi.data.materials.append(self.material('Gummiband', '#111318', 'matt'))
+        leer.location = ort
+        leer.rotation_euler = (0.0, 0.0, math.radians(drehung))
+        return leer
+
+    def _stift(self, ort, drehung, farbe='#16181D'):
+        sc = bpy.context.scene
+        leer = bpy.data.objects.new('Stift', None)
+        sc.collection.objects.link(leer)
+        schaft = zylinder('Stift', 0.1, 2.5)
+        schaft.rotation_euler = (0.0, 0.0, math.radians(90))
+        schaft.location = (0.0, 0.0, 0.1)
+        schaft.parent = leer
+        schaft.data.materials.append(self.material('Stiftschaft', farbe, 'glanz'))
+        me = bpy.data.meshes.new('Spitze')
+        bm = bmesh.new()
+        bmesh.ops.create_cone(bm, cap_ends=True, segments=32, radius1=0.1, radius2=0.012, depth=0.36, matrix=mathutils.Matrix.Rotation(math.radians(-90), 4, 'Y'))
+        bm.to_mesh(me)
+        bm.free()
+        spitze = bpy.data.objects.new('Spitze', me)
+        sc.collection.objects.link(spitze)
+        spitze.location = (-1.43, 0.0, 0.1)
+        spitze.parent = leer
+        spitze.data.materials.append(self.material('Spitze', '#C9CDD3', 'chrom'))
+        leer.location = ort
+        leer.rotation_euler = (0.0, 0.0, math.radians(drehung))
+        return leer
+
+    def _stiftebecher(self, ort, farbe='#2B2F36'):
+        sc = bpy.context.scene
+        becher = zylinder('Stiftebecher', 0.78, 2.0)
+        becher.rotation_euler = (math.radians(90), 0.0, 0.0)
+        becher.location = (ort[0], ort[1], ort[2] + 1.0)
+        becher.data.materials.append(self.material('Becher', farbe, 'metall', rauheit=0.45))
+        rnd = random.Random(3)
+        for i, ton in enumerate(('#E8B04A', '#0A84FF', '#F2F2F2')):
+            st = zylinder('Bleistift %d' % (i + 1), 0.08, 2.6)
+            st.rotation_euler = (math.radians(90 + rnd.uniform(-12, 12)), math.radians(rnd.uniform(-12, 12)), 0.0)
+            st.location = (ort[0] + (i - 1) * 0.28, ort[1] + rnd.uniform(-0.2, 0.2), ort[2] + 1.9)
+            st.data.materials.append(self.material('Bleistift %d' % (i + 1), ton, 'plastik'))
+        return becher
+
+    def schreibtisch(self, breite=30.0, tiefe=16.0, holz=None, holz_ton='#B48A5E', requisiten=True, papier_bild=None, pflanze=None, akzent='#0A84FF', wand='#D9D1C5', abstand=1.0, seed=3):
+        """Schreibtisch als Set: Tischplatte (Holz ohne Download oder Poly-Haven-Textur holz=ID), dazu Blätter mit
+        Druck, Notizbuch, Stift, Tasse mit Kaffee, Stiftebecher und optional eine Pflanze von Poly Haven (pflanze=ID).
+        wand (Hex oder None): Wand hinter dem Tisch, damit über der Kante kein leerer Raum bleibt. Die Requisiten liegen
+        so, dass sie im Hochformat bei einem Handy in der Mitte am Bildrand angeschnitten sind; abstand (1 bis 2)
+        rückt sie für Totalen oder Querformat nach außen.
+        Die Mitte (x 0, y 0) bleibt frei fürs Motiv (z. B. ein liegendes Handy). Licht setzt du dazu (fensterlicht,
+        hdri). Gibt alle Teile als dict zurück, 'platz' ist die freie Mitte."""
+        rnd = random.Random(int(seed))
+        teile = {'platz': (0.0, 0.0, 0.0)}
+        platte_ob = platte('Tischplatte', breite, tiefe, 0.7, 0.4, fase=0.06)
+        platte_ob.rotation_euler = (math.radians(90), 0.0, 0.0)
+        platte_ob.location = (0.0, 0.0, -0.35)
+        if holz:
+            self.pbr(platte_ob, holz, groesse=8.0)
+        else:
+            platte_ob.data.materials.append(self.holz('Tischplatte', holz_ton))
+        # Kulisse: in der 3D-Ansicht im Board zählen nur die Requisiten und das Motiv.
+        platte_ob[KULISSE] = True
+        teile['tisch'] = platte_ob
+        if wand:
+            w = platte('Wand hinter dem Tisch', breite * 3, 44.0, 0.4, 0.0)
+            w.location = (0.0, tiefe / 2 + 0.8, 18.0)
+            w.data.materials.append(self.material('Wand hinter dem Tisch', wand, 'matt'))
+            w[KULISSE] = True
+            teile['wand'] = w
+        if not requisiten:
+            return teile
+        f = float(abstand)
+        teile['papier'] = [
+            self.papier(ort=(-3.9 * f, -1.9 * f, 0.0), drehung=rnd.uniform(8, 16), bild=papier_bild, seed=seed, akzent=akzent),
+            self.papier(ort=(-3.3 * f, -0.9 * f, 0.03), drehung=rnd.uniform(-10, -4), seed=seed + 1, akzent=akzent, ecke=0.35),
+        ]
+        teile['notizbuch'] = self._notizbuch((3.9 * f, 2.3 * f, 0.0), rnd.uniform(-18, -8))
+        teile['stift'] = self._stift((2.7 * f, -3.2 * f, 0.0), rnd.uniform(20, 35))
+        teile['tasse'] = self._tasse((-3.4 * f, 3.9 * f, 0.0))
+        teile['becher'] = self._stiftebecher((4.4 * f, 6.0 * f, 0.0))
+        if pflanze:
+            teile['pflanze'] = self.requisite(pflanze, ort=(-6.0 * f, 6.8 * f, 0.0), hoehe=9.0)
+        return teile
+
+    def fensterlicht(self, richtung='links', staerke=1.0, farbe='#FFE9CF', sprossen=True, mitte=(0.0, 0.0, 0.0), hoehe=40.0, weich=2.5, fuell=1.0):
+        """Licht wie durch ein Fenster: Sonne fällt schräg durch eine Fensteröffnung, auf dem Set liegt ein heller
+        Fleck in Fensterform mit den Schatten der Sprossen, der Rest liegt im weichen Fülllicht (fuell). richtung:
+        links, rechts, hinten (woher das Licht kommt); hoehe: Sonnenhöhe in Grad; weich: Weichheit der Schattenkanten.
+        Gibt die Teile als dict zurück ('sonne', 'fenster', 'fuell')."""
+        sc = bpy.context.scene
+        az = {'links': 200.0, 'rechts': -20.0, 'hinten': 110.0}.get(str(richtung), 200.0)
+        h, a = math.radians(float(hoehe)), math.radians(az)
+        # Richtung zur Sonne (vom Set aus).
+        zur_sonne = mathutils.Vector((math.cos(h) * math.cos(a), math.cos(h) * math.sin(a), math.sin(h)))
+        so = bpy.data.lights.new('Fenstersonne', 'SUN')
+        so.energy = 5.0 * float(staerke)
+        so.angle = math.radians(float(weich))
+        so.color = hex_linear(farbe)[:3]
+        sob = bpy.data.objects.new('Fenstersonne', so)
+        sc.collection.objects.link(sob)
+        sob.rotation_euler = (-zur_sonne).to_track_quat('-Z', 'Y').to_euler()
+        teile = {'sonne': sob}
+        # Fensterwand zwischen Sonne und Set: große Fläche mit Öffnung (12 × 15) und Sprossenkreuz.
+        me = bpy.data.meshes.new('Fensteroeffnung')
+        bm = bmesh.new()
+        A, fb, fh, st = 90.0, 6.0, 7.5, 0.35
+        rechtecke = [(-A, A, fh, A), (-A, A, -A, -fh), (-A, -fb, -fh, fh), (fb, A, -fh, fh)]
+        if sprossen:
+            rechtecke += [(-st, st, -fh, fh), (-fb, fb, -st, st)]
+        for x0, x1, y0, y1 in rechtecke:
+            bm.faces.new([bm.verts.new(v) for v in ((x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0))])
+        bm.to_mesh(me)
+        bm.free()
+        wand = bpy.data.objects.new('Fensteroeffnung', me)
+        sc.collection.objects.link(wand)
+        wand.location = mathutils.Vector(mitte) + zur_sonne * 14.0
+        wand.rotation_euler = zur_sonne.to_track_quat('Z', 'Y').to_euler()
+        wand.data.materials.append(self.material('Fensteroeffnung', '#000000', 'matt'))
+        for attr in ('visible_camera', 'visible_glossy', 'visible_diffuse', 'visible_transmission', 'visible_volume_scatter'):
+            if hasattr(wand, attr):
+                setattr(wand, attr, False)
+        wand[KULISSE] = True
+        teile['fenster'] = wand
+        fd = bpy.data.lights.new('Fülllicht', 'AREA')
+        fd.size = 24.0
+        fd.energy = 2600 * float(fuell) * float(staerke)
+        fd.color = (0.88, 0.93, 1.0)
+        fo = bpy.data.objects.new('Fülllicht', fd)
+        sc.collection.objects.link(fo)
+        fo.location = (mitte[0] - zur_sonne.x * 10.0, mitte[1] - 16.0, mitte[2] + 14.0)
+        fo.rotation_euler = (mathutils.Vector(mitte) - fo.location).to_track_quat('-Z', 'Y').to_euler()
+        teile['fuell'] = fo
+        # Die Fensterwand hält nur die Sonne ab: für das Fülllicht wirft sie keinen Schatten (Schatten-Verknüpfung).
+        try:
+            ohne = bpy.data.collections.new('Ohne Fensterwand')
+            ohne.objects.link(wand)
+            for eintrag in ohne.collection_objects:
+                eintrag.light_linking.link_state = 'EXCLUDE'
+            fo.light_linking.blocker_collection = ohne
+        except Exception:
+            pass
+        try:
+            sc.view_settings.look = 'AgX - Punchy'
+        except Exception:
+            pass
+        return teile
+
+    def raum(self, breite=60.0, tiefe=40.0, hoehe=30.0, wand='#E9E3DA', boden=None, boden_ton='#9C6B43', fenster=True, strahlen=0.0, sonne='#FFE2B8', staerke=1.0):
+        """Raum als Set: Boden (Holz ohne Download oder Poly-Haven-Textur boden=ID), Rückwand und linke Wand mit
+        Fenster; Sonne fällt herein (Lichtfleck mit Sprossenschatten auf Boden und Rückwand, wie bei fensterlicht). strahlen (0 bis 1)
+        macht das Licht im Raum sichtbar (Dunst). Mitte des Bodens bei (0, 0, 0). Gibt die Teile als dict zurück."""
+        sc = bpy.context.scene
+        teile = {}
+        bo = platte('Boden', breite, tiefe, 0.4, 0.0)
+        bo.rotation_euler = (math.radians(90), 0.0, 0.0)
+        bo.location = (0.0, 0.0, -0.2)
+        if boden:
+            self.pbr(bo, boden, groesse=10.0)
+        else:
+            bo.data.materials.append(self.holz('Boden', boden_ton))
+        teile['boden'] = bo
+        wmat = self.material('Wand', wand, 'matt')
+        hinten = platte('Rückwand', breite, hoehe, 0.6, 0.0)
+        hinten.location = (0.0, tiefe / 2, hoehe / 2)
+        hinten.data.materials.append(wmat)
+        teile['rueckwand'] = hinten
+        me = bpy.data.meshes.new('Linke Wand')
+        bm = bmesh.new()
+        # Wand in der YZ-Ebene bei x = -breite/2 mit Fensteröffnung (Breite 14, Höhe 16, Unterkante 8).
+        fy0, fy1, fz0, fz1 = -4.0, 10.0, 8.0, 24.0
+        y0, y1 = -tiefe / 2, tiefe / 2
+        for a0, a1, b0, b1 in ((y0, fy0, 0, hoehe), (fy1, y1, 0, hoehe), (fy0, fy1, 0, fz0), (fy0, fy1, fz1, hoehe)):
+            vs = [bm.verts.new((-breite / 2, a, b)) for a, b in ((a0, b0), (a1, b0), (a1, b1), (a0, b1))]
+            bm.faces.new(vs)
+        if fenster:
+            s = 0.5
+            for a0, a1, b0, b1 in (((fy0 + fy1) / 2 - s / 2, (fy0 + fy1) / 2 + s / 2, fz0, fz1), (fy0, fy1, (fz0 + fz1) / 2 - s / 2, (fz0 + fz1) / 2 + s / 2)):
+                vs = [bm.verts.new((-breite / 2 + 0.1, a, b)) for a, b in ((a0, b0), (a1, b0), (a1, b1), (a0, b1))]
+                bm.faces.new(vs)
+        bm.to_mesh(me)
+        bm.free()
+        links = bpy.data.objects.new('Linke Wand', me)
+        sc.collection.objects.link(links)
+        dicke = links.modifiers.new('Dicke', 'SOLIDIFY')
+        dicke.thickness = 0.6
+        links.data.materials.append(wmat)
+        teile['linke_wand'] = links
+        for ob in (bo, hinten, links):
+            ob[KULISSE] = True
+        # Licht: die Wände werfen keinen Sonnenschatten, das Fensterlicht (Sonne durch eine Öffnung mit Sprossen)
+        # legt den Lichtfleck auf Boden und Rückwand; dazu weiches Raumlicht von der Kameraseite.
+        for ob in (hinten, links):
+            if hasattr(ob, 'visible_shadow'):
+                ob.visible_shadow = False
+        fl = self.fensterlicht('links', staerke=float(staerke), farbe=sonne, mitte=(-breite * 0.12, tiefe * 0.1, 0.0), hoehe=34.0, fuell=0.4) if fenster else {}
+        teile.update({'sonne': fl.get('sonne'), 'fenster': fl.get('fenster')})
+        rd = bpy.data.lights.new('Raumlicht', 'AREA')
+        rd.size = 30.0
+        rd.energy = 7000 * float(staerke)
+        rd.color = (1.0, 0.97, 0.93)
+        ro = bpy.data.objects.new('Raumlicht', rd)
+        sc.collection.objects.link(ro)
+        ro.location = (breite * 0.15, -tiefe / 2 - 6.0, hoehe * 0.55)
+        ro.rotation_euler = (mathutils.Vector((0.0, 0.0, hoehe * 0.25)) - ro.location).to_track_quat('-Z', 'Y').to_euler()
+        teile['raumlicht'] = ro
+        welt = sc.world or bpy.data.worlds.new('Welt')
+        sc.world = welt
+        welt.use_nodes = True
+        hg = welt.node_tree.nodes.get('Background')
+        # Hat das Skript schon ein HDRI gesetzt (baxos.hdri), bleibt die Welt, wie sie ist.
+        if hg and not welt.get('baxos_hdri'):
+            hg.inputs[0].default_value = hex_linear('#1A1D24')
+            hg.inputs[1].default_value = 0.35
+        if strahlen:
+            me = bpy.data.meshes.new('Dunst')
+            bm = bmesh.new()
+            bmesh.ops.create_cube(bm, size=1.0)
+            bm.to_mesh(me)
+            bm.free()
+            dunst = bpy.data.objects.new('Dunst', me)
+            sc.collection.objects.link(dunst)
+            dunst.scale = (breite, tiefe, hoehe)
+            dunst.location = (0.0, 0.0, hoehe / 2)
+            m = bpy.data.materials.new('Dunst')
+            m.use_nodes = True
+            nt = m.node_tree
+            nt.nodes.remove(nt.nodes.get('Principled BSDF'))
+            vol = nt.nodes.new('ShaderNodeVolumePrincipled')
+            vol.inputs['Density'].default_value = 0.012 * float(strahlen)
+            nt.links.new(vol.outputs[0], nt.nodes.get('Material Output').inputs['Volume'])
+            dunst.data.materials.append(m)
+            dunst[KULISSE] = True
+            teile['dunst'] = dunst
+        try:
+            sc.view_settings.look = 'AgX - Punchy'
+        except Exception:
+            pass
+        return teile
+
     def kulisse(self, *objekte):
         """Hintergrund, Wand oder Boden markieren: im Render sichtbar, in der 3D-Ansicht im Board und im .glb nicht."""
         for o in objekte:
@@ -1146,7 +1986,7 @@ def art_szene():
         ergebnis['fehler'] = ['Das Skript ist mit einem Fehler abgebrochen:'] + skriptfehler(sys.exc_info())
         return
     sc = bpy.context.scene
-    erlaubt = {norm(p) for p in list(helfer._bilder.values()) + list(helfer._schriften.values())}
+    erlaubt = {norm(p) for p in list(helfer._bilder.values()) + list(helfer._schriften.values()) + ph_dateien(helfer._polyhaven, auftrag.get('polyhaven_dir'))}
     fehler = nachpruefen(erlaubt) + grenzen_pruefen(sc)
     if fehler:
         ergebnis['fehler'] = fehler
@@ -1163,6 +2003,8 @@ def art_szene():
     bpy.ops.wm.save_as_mainfile(filepath=auftrag['blend'], compress=True)
     ergebnis['info'].update(szene_info(sc))
     ergebnis['warnungen'] = warnungen_fuer(sc) + list(helfer._hinweise)
+    if helfer._quellen:
+        ergebnis['info']['polyhaven'] = sorted(helfer._quellen)
     bild = auftrag.get('vorschau')
     if not isinstance(bild, int) or bild < sc.frame_start or bild > sc.frame_end:
         bild = (sc.frame_start + sc.frame_end) // 2

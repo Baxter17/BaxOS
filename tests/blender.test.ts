@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFil
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BlenderJobs, blenderEnv, parseFortschritt, parseVersion, PROBE_DATEI, probeAsset } from '../src/main/blenderJobs'
+import { BlenderJobs, blenderEnv, parseFortschritt, parseVersion, PROBE_DATEI, probeAsset, type BlenderDeps } from '../src/main/blenderJobs'
+import type { PhAsset } from '../src/main/polyhaven'
 
 describe('Blender: Hilfen', () => {
   it('liest Version und Fortschritt', () => {
@@ -24,7 +25,7 @@ describe('Blender: Hilfen', () => {
 type Verhalten = 'normal' | 'haengt' | 'startfehler'
 
 /** BlenderJobs mit unechtem Blender: der „Prozess“ schreibt das Ergebnis, das der Test vorgibt. */
-function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, unknown>, version: string | (() => string) = 'Blender 4.2.1', verhalten: (auftrag: Record<string, unknown>) => Verhalten = () => 'normal') {
+function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, unknown>, version: string | (() => string) = 'Blender 4.2.1', verhalten: (auftrag: Record<string, unknown>) => Verhalten = () => 'normal', extra: Partial<BlenderDeps> = {}) {
   const base = mkdtempSync(join(tmpdir(), 'baxos-blender-'))
   const res = join(base, 'res')
   mkdirSync(join(res, 'fonts'), { recursive: true })
@@ -32,6 +33,7 @@ function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, u
   const models: { file: string; taskId?: string }[] = []
   const sceneCards: { id: string; fassung: number; karte?: string; file: string }[] = []
   let sceneCardFehler = ''
+  const notes: string[] = []
   const jobs = new BlenderJobs({
     root: join(base, 'daten'),
     resDir: res,
@@ -47,8 +49,10 @@ function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, u
       return { id: 'm1' } as never
     },
     killMs: { hart: 20, aufgeben: 60 },
+    ...extra,
     sceneCard: async (o) => {
       if (sceneCardFehler) throw new Error(sceneCardFehler)
+      notes.push(o.note)
       sceneCards.push({ id: o.id, fassung: o.fassung, file: o.file, ...(o.karte ? { karte: o.karte } : {}) })
       return o.karte ?? `karte${sceneCards.length}`
     },
@@ -88,7 +92,7 @@ function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, u
     }) as never
   })
   writeFileSync(join(base, 'k1.png'), 'PNG')
-  return { jobs, calls, base, models, sceneCards, fehler: (t: string) => (sceneCardFehler = t) }
+  return { jobs, calls, base, models, sceneCards, notes, fehler: (t: string) => (sceneCardFehler = t) }
 }
 
 const SZENE_OK = (a: Record<string, unknown>) => ({ ok: true, info: { version: '4.2.1', engine: 'EEVEE', breite: a.breite, hoehe: a.hoehe, bilder: 90, sekunden: 3, fps: 30, kamera: 'Kamera', objekte: { MESH: 2 }, vorschau_bild: 45, vorschau_sekunden: 4 }, bilder: [join(String(a.ordner), 'vorschau.png')] })
@@ -298,14 +302,70 @@ print(json.dumps([rahmen_finden(fenster()), rahmen_finden(app), rahmen_finden(he
     expect(mitRand[1]).toBeCloseTo(1, 3)
     expect(mitRand[3]).toBeCloseTo(0.1, 3)
   })
-  it('das Beispiel im 3D-Skill besteht die Prüfung', () => {
+  it('jedes Beispiel im 3D-Skill besteht die Prüfung', () => {
     const skill = readFileSync(join(process.cwd(), 'resources', 'blender', 'SKILL.md'), 'utf8')
-    const beispiel = /```python\n([\s\S]*?)```/.exec(skill)![1]
-    expect(beispiel).toContain('baxos.handy(')
-    expect(pruefe([beispiel])).toEqual([[]])
+    const beispiele = [...skill.matchAll(/```python\n([\s\S]*?)```/g)].map((m) => m[1])
+    expect(beispiele.length).toBeGreaterThanOrEqual(2)
+    for (const b of beispiele) expect(b).toContain('baxos.handy(')
+    expect(beispiele.some((b) => b.includes('baxos.schreibtisch('))).toBe(true)
+    expect(pruefe(beispiele)).toEqual(beispiele.map(() => []))
   })
   it('sperrt Dateien, System, Interna und Code in der Szene', () => {
     const bad = ['import os', "__import__('os')", "open('x')", "getattr(bpy, 'utils')", 'x = (1).__class__', "'{0.__class__}'.format(1)", "bpy.data.images.load('C:/x.png')", "bpy.context.scene.render.filepath = 'x'", "bpy.ops.wm.save_as_mainfile(filepath='x')", "bpy.ops.export_scene.gltf()", "bpy.data.texts.new('x')", "o.driver_add('location')", "m.node_tree.nodes.new('ShaderNodeScript')", "bpy.context.window_manager.clipboard", 'class A:\n  pass', "g = (x for x in []); g.gi_frame.f_globals", 'import bpy_extras', 'bpy.app.handlers.frame_change_pre.append(f)', "bpy.ops.text.run_script()"]
     for (const [i, r] of pruefe(bad).entries()) expect(r.length, bad[i]).toBeGreaterThan(0)
   })
 })
+
+describe('Blender: Poly Haven', () => {
+  const asset = (id: string, art: PhAsset['art']): PhAsset => ({ id, art, name: id, aufloesung: '2k', ordner: `/cache/${id}/2k`, dateien: art === 'hdri' ? { hdri: `/cache/${id}/2k/${id}.hdr` } : art === 'textur' ? { diffuse: `/cache/${id}/2k/diffuse.jpg` } : { gltf: `/cache/${id}/1k/${id}.gltf` } })
+  const ph = (geladen: string[], fehler: Record<string, string> = {}) => ({
+    holen: async (id: string, _res?: string, progress?: (t: string) => void) => {
+      if (fehler[id]) throw new Error(fehler[id])
+      progress?.(`Poly Haven: lade „${id}“ …`)
+      geladen.push(id)
+      return asset(id, id.startsWith('studio') ? 'hdri' : id.includes('plant') ? 'modell' : 'textur')
+    },
+    suchen: async (art: string, suche?: string) => (suche === 'nichts' ? [] : [{ id: 'oak_veneer_01', name: 'Oak Veneer 01', kategorien: ['wood'], tags: ['oak'] }])
+  })
+  it('lädt die IDs vor dem Lauf, gibt Blender nur die Pfade und nennt die Quelle', async () => {
+    const geladen: string[] = []
+    const zeilen: string[] = []
+    let auftragPh: unknown
+    let wurzel: unknown
+    const h = harness((a) => {
+      auftragPh = a.polyhaven
+      wurzel = a.polyhaven_dir
+      return { ...SZENE_OK(a), info: { ...SZENE_OK(a).info, polyhaven: ['oak_veneer_01', 'studio_small_09'] } }
+    }, 'Blender 4.2.1', () => 'normal', { polyhaven: ph(geladen), polyhavenDir: '/cache' })
+    const r = await h.jobs.tool('blender_szene', { skript: 'x', polyhaven: ['oak_veneer_01', 'studio_small_09', 'oak_veneer_01'] }, { team: '3d', lane: '3d', progress: (t) => zeilen.push(t) })
+    expect(geladen).toEqual(['oak_veneer_01', 'studio_small_09'])
+    expect(auftragPh).toEqual({ oak_veneer_01: asset('oak_veneer_01', 'textur'), studio_small_09: asset('studio_small_09', 'hdri') })
+    expect(zeilen.some((z) => z.startsWith('Poly Haven: lade'))).toBe(true)
+    expect(r).toContain('Quelle: Poly Haven (polyhaven.com, CC0) – oak_veneer_01, studio_small_09')
+    expect(wurzel).toBe('/cache')
+    expect(zeilen).toContain('Material, Licht und Modelle von Poly Haven (polyhaven.com, CC0): oak_veneer_01, studio_small_09')
+    // Quellenangabe auch in der Karte der Szene im Board.
+    expect(h.notes.at(-1)).toContain('Poly Haven (polyhaven.com, CC0): oak_veneer_01, studio_small_09')
+  })
+  it('baut nicht bei ungültigen IDs, Ladefehlern oder ohne Poly Haven, und startet dann kein Blender', async () => {
+    const h = harness(SZENE_OK, 'Blender 4.2.1', () => 'normal', { polyhaven: ph([], { kaputt_01: 'nicht gefunden' }) })
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', polyhaven: ['../x'] }, { team: '3d', lane: '3d' })).toMatch(/ungültige IDs \(\.\.\/x\)/)
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', polyhaven: ['kaputt_01'] }, { team: '3d', lane: '3d' })).toMatch(/Poly Haven ließ sich nicht laden:\n- kaputt_01: nicht gefunden/)
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', polyhaven: Array.from({ length: 13 }, (_, i) => `a${i}`) }, { team: '3d', lane: '3d' })).toMatch(/höchstens 12/)
+    expect(h.calls.length).toBe(0)
+    const ohne = harness(SZENE_OK)
+    expect(await ohne.jobs.tool('blender_szene', { skript: 'x', polyhaven: ['oak_veneer_01'] }, { team: '3d', lane: '3d' })).toMatch(/nicht verfügbar/)
+    // Ohne polyhaven läuft alles wie bisher.
+    expect(await ohne.jobs.tool('blender_szene', { skript: 'x' }, { team: '3d', lane: '3d' })).toContain('Fassung 1')
+  })
+  it('Suche: liefert IDs mit Quelle und Hinweis aufs Skript, auch ohne Blender', async () => {
+    const h = harness(SZENE_OK, 'Blender 4.2.1', () => 'normal', { polyhaven: ph([]), find: () => null })
+    const r = await h.jobs.tool('blender_polyhaven', { art: 'textur', suche: 'oak' }, { team: '3d', lane: '3d' })
+    expect(r).toContain('Poly Haven (polyhaven.com, CC0)')
+    expect(r).toContain('- oak_veneer_01: Oak Veneer 01 (wood) – oak')
+    expect(r).toContain('baxos.pbr(objekt, id)')
+    expect(await h.jobs.tool('blender_polyhaven', { art: 'textur', suche: 'nichts' }, { team: '3d', lane: '3d' })).toMatch(/nichts gefunden/)
+    expect(await h.jobs.tool('blender_polyhaven', { art: 'video' }, { team: '3d', lane: '3d' })).toMatch(/hdri, textur oder modell/)
+  })
+})
+

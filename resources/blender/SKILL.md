@@ -32,6 +32,55 @@ Für Handy-, App- und Produkt-Szenen baust du nichts selbst, was ein Baustein ka
 
 Das Handy bewegt sich zusätzlich selbst (leicht schweben und drehen), dann wirkt die Szene lebendig. Beispiel unten.
 
+## Sets: Welt statt Leere
+
+Will der Auftrag eine Welt (Schreibtisch, Raum, Alltag), baust du sie aus diesen Bausteinen, nicht aus Kästen. Maßstab wie beim Handy (3,0 hoch ≈ 15 cm): 1 Einheit ≈ 5 cm, ein A4-Blatt ist 4,2 × 5,9, eine Tasse 1,9 hoch. Alles steht auf z = 0 und schaut nach -Y (zur Kamera).
+
+| Baustein | Was er macht |
+|---|---|
+| `teile = baxos.schreibtisch(holz=None, pflanze=None, papier_bild=None, wand='#D9D1C5', abstand=1.0, seed=3)` | Fertiger Schreibtisch: Holzplatte (ohne Download, oder `holz=` Poly-Haven-Textur), zwei Blätter mit Druck (Brief mit Kopf, Zeilen, Tabelle; `papier_bild` = Bild-Karte als Aufdruck), Notizbuch, Stift, Tasse mit Kaffee, Stiftebecher, Wand dahinter, `pflanze=` Poly-Haven-Modell. Die Mitte (0, 0) bleibt frei fürs Motiv; im Hochformat sind die Requisiten am Rand angeschnitten, `abstand` 1,5 bis 2 für Totalen. Gibt alle Teile zurück (`teile['tasse']` usw.). |
+| `baxos.fensterlicht(richtung='links', staerke=1.0, hoehe=40, weich=2.5, fuell=1.0)` | Sonne durch ein Fenster: heller Fleck in Fensterform mit Sprossenschatten auf dem Set, der Rest im weichen Fülllicht. Das schönste Licht für Sets. `richtung`: links, rechts, hinten. |
+| `teile = baxos.raum(wand='#E9E3DA', boden=None, fenster=True, strahlen=0.0)` | Raum: Holzboden (oder `boden=` Textur), Rückwand und linke Wand mit Fenster, Fensterlicht, weiches Raumlicht. `strahlen` 0,3 bis 1 macht das Licht im Raum sichtbar (Dunst, kostet Renderzeit). |
+| `baxos.papier(ort, drehung, bild=None, druck=True, wellig=0.25, ecke=0.0, seed=1)` | Einzelnes Blatt mit Faser und Druck, leicht gewellt; `ecke` hebt eine Ecke an. |
+| `teile = baxos.umschlag(ort, drehung, offen=0.0, innen='#0A84FF')` | Briefumschlag mit Klappe; `teile['klappe'].rotation_euler.x` keyframen (0 zu, -2,9 ganz auf), innen in der Akzentfarbe. |
+| `baxos.band(punkte, breite=0.6, farbe='#0A84FF', drall=0)` | Geschwungenes Satinband durch Punkte; wachsen lassen mit `band.data.bevel_factor_end` von 0 auf 1. |
+| `baxos.zeiger(ort, groesse=1.0, drehung=-18)` | Großer 3D-Mauszeiger (weiß, dunkler Rand), Spitze bei `ort`. |
+| `baxos.schrift3d('Bezahlt.', groesse=1.6, tiefe=0.3, farbe='#0A84FF', art='glanz', liegend=False)` | Wort als 3D-Objekt mit Fase: Schrift im Raum statt Titel obendrauf. |
+| `baxos.staub(mitte, bereich, anzahl=90)` | Staub im Licht, treibt langsam; zeigt sich im Fensterlicht und mit Unschärfe. |
+| `baxos.holz(name, ton='#B48A5E')` | Holzmaterial ohne Download (Maserung, Fasern, seidenmatt). |
+
+**Poly Haven (echte Materialien, Licht, Requisiten, alles CC0):** mit `blender_polyhaven` suchen (`art`: hdri, textur, modell; Suchwörter auf Englisch), die IDs bei `blender_szene` unter `polyhaven` angeben (höchstens 12), BaxOS lädt sie vorher. Im Skript:
+- `baxos.hdri(id, staerke=1.0, drehung=0, sichtbar=False)`: echtes Umgebungslicht und Spiegelungen (für Glas, Metall, das Handy-Display). `sichtbar=False`: die Kamera sieht deine Kulisse, das HDRI wirkt nur als Licht. Gut zu Sets: `brown_photostudio_02`, `studio_small_09`, `glasshouse_interior` (staerke 0,2 bis 0,5 neben fensterlicht).
+- `baxos.pbr(objekt, id, groesse=8)`: echtes Material (Holz `oak_veneer_01`, `wood_table_worn`, `laminate_floor_02`; Beton `concrete_floor_worn_001`; Putz `white_stucco`; Stoff `fabric_pattern_07`; Leder `leather_red_02`). `groesse` = Kantenlänge einer Kachel in Einheiten.
+- `baxos.requisite(id, ort, hoehe)`: echtes Modell (`potted_plant_02`, `classic_laptop`, `round_spectacles`, `pocket_watch`, `cardboard_box_01`, `mid_century_lounge_chair`); `hoehe` in Einheiten (Pflanze 8 bis 10).
+- Ohne Netz oder bei einem Fehler meldet `blender_szene`, was fehlt: dann ohne Poly Haven bauen (`holz`, `fensterlicht`, `studio`). Die Quelle (Poly Haven) nennst du Thomas im Bericht.
+
+Beispiel Set (getestet):
+```python
+sc = bpy.context.scene
+sc.frame_end = 90
+set_teile = baxos.schreibtisch(holz='oak_veneer_01', pflanze='potted_plant_02', seed=4)
+baxos.fensterlicht('links')
+baxos.hdri('brown_photostudio_02', staerke=0.3)
+baxos.umschlag(ort=(4.0, -4.4, 0.0), drehung=-14)
+baxos.staub(mitte=(-3, 0, 4), bereich=(14, 10, 7))
+teile = baxos.handy(display='<Bild-Karte>', ort=(0.0, -0.3, 0.2))
+teile['handy'].rotation_euler = (math.radians(-90), 0.0, math.radians(8))
+kamera = bpy.data.objects.new('Kamera', bpy.data.cameras.new('Kamera'))
+sc.collection.objects.link(kamera)
+sc.camera = kamera
+kamera.data.lens = 50
+kamera.data.dof.use_dof = True
+kamera.data.dof.focus_object = teile['handy']
+kamera.data.dof.aperture_fstop = 2.8
+kamera.location = (0.0, -11.5, 10.5)
+kamera.rotation_euler = (math.radians(48), 0.0, 0.0)
+kamera.keyframe_insert('location', frame=1)
+kamera.location = (0.8, -10.0, 9.6)
+kamera.keyframe_insert('location', frame=90)
+baxos.kurve(kamera, 'BEZIER', 'EASE_IN_OUT')
+```
+
 ## Hilfen (Objekt `baxos`)
 
 | Hilfe | Wofür |
@@ -91,7 +140,7 @@ baxos.kamerafahrt(ziel=(0, 0, 1.7), art='orbit', hoehe=0.5, winkel=(-24, 18))
 2. **Screen:** Ist der App-Screen scharf, unverzerrt, hell genug und nicht von der Insel verdeckt? Keine Browserreste, keine Scrollleiste? Meldet das Ergebnis „Screen … ist nur … Pixel“, nicht weiterbauen: einen größeren Screen holen (`canvas_als_bild`) oder Thomas um einen Handy-Screenshot bitten. Ein kleiner Screen bleibt im Video unscharf, egal wie gut der Rest ist.
 3. **Licht:** Lösen sich die Kanten vom Hintergrund (Kantenlicht sichtbar)? Keine hellen Flecken oder Lichtkegel auf dem Boden, kein graues Einerlei?
 4. **Tiefe:** Schärfentiefe sichtbar, Hintergrund weich, Schein oder Verlauf hinter dem Motiv?
-5. **Set:** Wünscht der Auftrag eine Welt (Schreibtisch, Raum, Draufsicht), ist das Bild randvoll wie ein echtes Set: 6 bis 12 Requisiten mit echtem Material (Papier mit Struktur und Druck, Glas, Metall, Kunststoff), am Rand angeschnitten, ein Objekt unscharf im Vordergrund? Nie ein Motiv allein im leeren Grund, außer der Auftrag will genau das (Produktlicht).
+5. **Set:** Wünscht der Auftrag eine Welt (Schreibtisch, Raum, Draufsicht), ist das Bild randvoll wie ein echtes Set: 6 bis 12 Requisiten mit echtem Material (Papier mit Struktur und Druck, Glas, Metall, Kunststoff), am Rand angeschnitten, ein Objekt unscharf im Vordergrund? Dafür gibt es `schreibtisch`, `raum`, `fensterlicht` und Poly Haven (oben). Nie ein Motiv allein im leeren Grund, außer der Auftrag will genau das (Produktlicht).
 6. **Bewegung:** Kamera und Motiv bewegen sich gleichmäßig, mit weichem Anfang und Ende, nichts ruckt, nichts steht ganz still?
 7. **Referenz:** Passen Stimmung, Farben und Kamerawinkel zur Referenz? Die größte Abweichung zuerst beheben.
 

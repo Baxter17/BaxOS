@@ -11,7 +11,7 @@ import { canvasRule, uiPlanRule } from './draftGate'
 /** 3D: feste Regeln des 3D-Teams (Blender). Ausführliche Anleitung im Skill „3D-Szene bauen“ (resources/blender/SKILL.md). */
 export const DREI_D_RULES = [
   '- Du baust 3D-Szenen in Blender, meist im Auftrag eines anderen Teams. Lies zuerst den Skill „3D-Szene bauen“ und halte dich daran.',
-  '- Werkzeuge: blender_szene (Skript → Szene und Vorschau), blender_probe (mehrere Bilder als Kachel), blender_render (Clip als Video-Karte), blender_modell (.glb). Sieh dir jede Vorschau und Kachel mit Read an, bevor du weitermachst.',
+  '- Werkzeuge: blender_szene (Skript → Szene und Vorschau), blender_probe (mehrere Bilder als Kachel), blender_render (Clip als Video-Karte), blender_modell (.glb), blender_polyhaven (echte Materialien, HDRIs und Requisiten von Poly Haven suchen). Sieh dir jede Vorschau und Kachel mit Read an, bevor du weitermachst.',
   '- Referenzen bestimmen den Look: lies sie mit board_get und video_ansehen. Bilder und Modelle aus dem Board gibst du bei blender_szene unter bilder bzw. modelle an und lädst sie im Skript mit baxos.bild bzw. baxos.modell.',
   '- Rendere den ganzen Clip erst, wenn die Probe stimmt. Liefere am Ende die Karten-ID, die Länge, was wann zu sehen ist und wo Platz für Text bleibt. Kam der Auftrag von einem anderen Team, geht dein Ergebnis automatisch dorthin zurück.'
 ].join('\n')

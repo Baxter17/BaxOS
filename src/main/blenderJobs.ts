@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { basename, dirname, join, resolve } from 'node:path'
 import type { BlenderScene, Card, TeamId } from '../shared/types'
 import { runFfmpeg } from './video'
+import { PH_ID, PH_QUELLE, type PhArt, type PhAsset, type PolyHaven } from './polyhaven'
 
 /*
  * 3D: Szenen des 3D-Teams in Blender (ohne Oberfläche). Das Team schreibt ein Blender-Skript, BaxOS prüft es
@@ -21,6 +22,8 @@ export const BLENDER_MIN: [number, number] = [4, 2]
 export const SKRIPT_MAX = 120_000
 const MAX_BILDER = 12
 const MAX_MODELLE = 4
+/** Poly-Haven-Assets je Szene (Material, HDRI, Requisiten). */
+const MAX_POLYHAVEN = 12
 const MAX_PROBE = 8
 const ZEIT = { szene: 15 * 60_000, probe: 30 * 60_000, modell: 10 * 60_000, render: 180 * 60_000 }
 const SZENE_ID = /^s[a-z0-9]{6,24}$/
@@ -59,6 +62,10 @@ export interface BlenderDeps {
    * Fassung, ohne Karte entsteht eine. Gibt die ID der Karte zurück oder null. Wirft mit einem Grund.
    */
   sceneCard?(o: { file: string; id: string; titel: string; fassung: number; team: TeamId; karte?: string; poster?: Buffer; note: string }): Promise<string | null>
+  /** Poly Haven (Material, HDRIs, Requisiten, CC0): lädt vor dem Blender-Lauf in den Zwischenspeicher. */
+  polyhaven?: Pick<PolyHaven, 'holen' | 'suchen'>
+  /** Ordner des Zwischenspeichers: Blender gibt nur Dateien darunter frei. */
+  polyhavenDir?: string
   /** Für Tests: eigener Prozessstart und eigene Versionsabfrage. */
   spawnBlender?: typeof spawn
   versionText?: (path: string) => Promise<string>
@@ -96,7 +103,12 @@ interface Meta {
   /** Fassung, die die Karte im Board zeigt (kann hinter fassung liegen, wenn die Ansicht nicht klappte). */
   karteFassung?: number
   chatId?: string
+  /** Poly-Haven-Assets der letzten Fassung (Quellenangabe in den Karten). */
+  polyhaven?: string[]
 }
+
+/** Quellenangabe für die Notiz einer Karte, wenn die Szene Poly Haven nutzt. */
+const quelleText = (ids?: string[]): string => (ids && ids.length ? ` Material, Licht und Modelle von ${PH_QUELLE}: ${ids.join(', ')}.` : '')
 
 interface Ergebnis {
   ok: boolean
@@ -253,6 +265,8 @@ export class BlenderJobs {
     const token: Token = { lane: ctx.lane, cancelled: false }
     this.tokens.add(token)
     try {
+      // Suche bei Poly Haven braucht kein Blender.
+      if (method === 'blender_polyhaven') return await this.polyhavenSuchen(p)
       const b = await this.blender()
       if ('error' in b) return b.error
       if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet.'
@@ -438,6 +452,28 @@ export class BlenderJobs {
     const bilder = this.karten(ids(p.bilder, MAX_BILDER), 'image')
     const modelle = this.karten(ids(p.modelle, MAX_MODELLE), 'model')
     if (bilder.fehler.length || modelle.fehler.length) return `Nicht gebaut:\n- ${[...bilder.fehler, ...modelle.fehler].join('\n- ')}`
+    // Poly Haven: vor dem Lauf laden (Blender selbst läuft ohne Netz), Dateien nur aus dem Zwischenspeicher.
+    const phRoh: unknown[] = Array.isArray(p.polyhaven) ? p.polyhaven : []
+    const phFalsch = phRoh.filter((x) => typeof x !== 'string' || !PH_ID.test(x))
+    if (phFalsch.length) return `Nicht gebaut: polyhaven enthält ungültige IDs (${phFalsch.slice(0, 3).map(String).join(', ')}). Erlaubt sind Buchstaben, Ziffern, _ und -.`
+    const phIds = [...new Set(phRoh as string[])]
+    if (phIds.length > MAX_POLYHAVEN) return `Nicht gebaut: höchstens ${MAX_POLYHAVEN} Poly-Haven-Assets je Szene.`
+    const polyhaven: Record<string, PhAsset> = {}
+    if (phIds.length) {
+      if (!this.d.polyhaven) return 'Nicht gebaut: Poly Haven ist hier nicht verfügbar. Bau die Szene ohne polyhaven (baxos.holz, baxos.studio, baxos.fensterlicht).'
+      const fehler: string[] = []
+      for (const id of phIds) {
+        if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet.'
+        try {
+          polyhaven[id] = await this.d.polyhaven.holen(id, '2k', ctx.progress, { abgebrochen: () => token.cancelled })
+        } catch (err) {
+          fehler.push(`${id}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+      if (fehler.length) return `Nicht gebaut: Poly Haven ließ sich nicht laden:\n- ${fehler.join('\n- ')}\nPrüf die IDs mit blender_polyhaven oder bau ohne diese Assets.`
+      // Quelle sichtbar im Chat, auch wenn alles schon im Zwischenspeicher lag (Bedingung der API).
+      ctx.progress?.(`Material, Licht und Modelle von ${PH_QUELLE}: ${phIds.join(', ')}`)
+    }
     const now = new Date().toISOString()
     if (!meta) meta = { id: `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, titel: str(p.titel, 120) || '3D-Szene', team: ctx.team, format, bilder: [], modelle: [], erstellt: now, geaendert: now }
     const dir = this.dir(meta.id)
@@ -451,7 +487,7 @@ export class BlenderJobs {
     const blend = join(ordner, 'szene.blend')
     const vorschau = typeof p.vorschau === 'number' && Number.isInteger(p.vorschau) ? p.vorschau : undefined
     const glb = join(ordner, 'szene.glb')
-    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), skala: 1, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
+    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), polyhaven, ...(this.d.polyhavenDir ? { polyhaven_dir: this.d.polyhavenDir } : {}), skala: 1, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
     if (!r.ergebnis?.ok || !existsSync(blend)) {
       // Eine neue Szene, die nie gebaut wurde, hinterlässt keinen Ordner.
       if (!vorhanden) rmSync(dir, { recursive: true, force: true })
@@ -465,7 +501,8 @@ export class BlenderJobs {
     // Frisch lesen: während dieser Lauf wartete, kann ein anderer Lauf die Szene geändert haben (Karte, Fassung).
     meta = this.meta(meta.id) ?? meta
     const fassung = (meta.fassung ?? 0) + 1
-    Object.assign(meta, { titel: str(p.titel, 120) || meta.titel, format, bilder: Object.keys(bilder.map), modelle: Object.keys(modelle.map), geaendert: now, info: r.ergebnis.info, fassung, ...(ctx.chatId ? { chatId: ctx.chatId } : {}) })
+    const phGenutzt = Array.isArray(r.ergebnis.info.polyhaven) ? (r.ergebnis.info.polyhaven as unknown[]).filter((x): x is string => typeof x === 'string' && PH_ID.test(x)) : []
+    Object.assign(meta, { titel: str(p.titel, 120) || meta.titel, format, bilder: Object.keys(bilder.map), modelle: Object.keys(modelle.map), geaendert: now, info: r.ergebnis.info, fassung, polyhaven: phGenutzt, ...(ctx.chatId ? { chatId: ctx.chatId } : {}) })
     this.saveMeta(meta)
     const [bild] = this.zeigen(meta.id, job, r.ergebnis.bilder)
     if (bild) ctx.images?.({ art: 'vorschau', szene: meta.id, titel: meta.titel, text: `Vorschau · ${meta.titel} · Fassung ${fassung}`, bilder: [{ file: bild, label: `Bild ${r.ergebnis.info.vorschau_bild}` }] })
@@ -474,7 +511,7 @@ export class BlenderJobs {
     if (this.d.sceneCard && r.ergebnis.modell && existsSync(glb) && !token.cancelled) {
       try {
         const poster = r.ergebnis.bilder[0] ? (this.d.jpeg?.(r.ergebnis.bilder[0]) ?? undefined) : undefined
-        const karte = await this.d.sceneCard({ file: glb, id: meta.id, titel: meta.titel, fassung, team: ctx.team, ...(meta.karte ? { karte: meta.karte } : {}), ...(poster ? { poster } : {}), note: `3D-Szene aus Blender (Szene ${meta.id}, Fassung ${fassung}). „In Blender öffnen“ öffnet eine Kopie dieser Fassung.` })
+        const karte = await this.d.sceneCard({ file: glb, id: meta.id, titel: meta.titel, fassung, team: ctx.team, ...(meta.karte ? { karte: meta.karte } : {}), ...(poster ? { poster } : {}), note: `3D-Szene aus Blender (Szene ${meta.id}, Fassung ${fassung}). „In Blender öffnen“ öffnet eine Kopie dieser Fassung.${quelleText(meta.polyhaven)}` })
         if (karte) {
           const jetzt = this.meta(meta.id) ?? meta
           Object.assign(jetzt, { karte, karteFassung: fassung })
@@ -489,11 +526,31 @@ export class BlenderJobs {
       `Szene ${meta.id} gebaut (${vorhanden ? 'neue Fassung' : 'neu'}, Fassung ${fassung}): ${this.infoText(r.ergebnis.info)}.`,
       bild ? `Vorschau (Bild ${r.ergebnis.info.vorschau_bild}, 40 %): ${bild} — sieh sie mit Read an. Die Vorschau brauchte ${min(Number(r.ergebnis.info.vorschau_sekunden) || 0)} (mit Übersetzen der Shader).` : '',
       w.length ? `Hinweise:\n- ${w.join('\n- ')}` : '',
+      phGenutzt.length ? `Quelle: ${PH_QUELLE} – ${phGenutzt.join(', ')}. Nenne Thomas die Quelle im Bericht.` : '',
       'Thomas sieht Vorschau und Probebilder direkt im Chat und die Szene im Board unter 3D. Nenne ihm keine Dateipfade.',
       'Weiter: blender_probe für mehrere Bilder der Bewegung, dann blender_render für den Clip.'
     ]
       .filter(Boolean)
       .join('\n')
+  }
+
+  /** Suche bei Poly Haven: HDRIs (Licht), Texturen (Material), Modelle (Requisiten). */
+  private async polyhavenSuchen(p: Record<string, unknown>): Promise<string> {
+    if (!this.d.polyhaven) return 'Poly Haven ist hier nicht verfügbar.'
+    const art = (['hdri', 'textur', 'modell'] as PhArt[]).find((a) => a === p.art)
+    if (!art) return 'art ist hdri, textur oder modell.'
+    let treffer
+    try {
+      treffer = await this.d.polyhaven.suchen(art, str(p.suche, 80), str(p.kategorie, 60))
+    } catch (err) {
+      return `Poly Haven ist gerade nicht erreichbar (${err instanceof Error ? err.message : String(err)}). Bau ohne (baxos.holz, baxos.studio, baxos.fensterlicht).`
+    }
+    if (!treffer.length) return `Bei Poly Haven nichts gefunden für „${str(p.suche, 80)}“ (${art}). Andere Wörter auf Englisch versuchen (wood, studio, plant).`
+    const fn = art === 'hdri' ? 'baxos.hdri(id)' : art === 'textur' ? 'baxos.pbr(objekt, id)' : 'baxos.requisite(id)'
+    return [
+      `${PH_QUELLE}, ${treffer.length} Treffer (${art}), meistgeladen zuerst. Im Skript mit ${fn}, die IDs bei blender_szene unter polyhaven angeben:`,
+      ...treffer.map((t) => `- ${t.id}: ${t.name}${t.kategorien.length ? ` (${t.kategorien.slice(0, 3).join(', ')})` : ''}${t.tags.length ? ` – ${t.tags.slice(0, 6).join(', ')}` : ''}`)
+    ].join('\n')
   }
 
   /** Ältere Auftragsordner einer Szene entfernen, die letzten AUFTRAEGE_BEHALTEN bleiben (Probebilder, Skripte). */
@@ -585,7 +642,7 @@ export class BlenderJobs {
     const poster = this.d.jpeg?.(posterPng) ?? undefined
     const sek = (anzahl / fps).toFixed(1).replace('.', ',')
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
-    const card = await this.d.addClip(mp4, `${meta.id}.mp4`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster })
+    const card = await this.d.addClip(mp4, `${meta.id}.mp4`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta.polyhaven)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster })
     if (typeof card === 'string') return `Der Clip ist gerendert, ließ sich aber nicht ins Board legen: ${card}`
     // Frisch lesen: eine neue Fassung während des Renders darf nicht überschrieben werden.
     const jetzt = this.meta(meta.id)
@@ -610,7 +667,7 @@ export class BlenderJobs {
     if (!r.ergebnis?.ok || !r.ergebnis.modell || !existsSync(r.ergebnis.modell)) return this.fehlerText(r, 'Export')
     if (statSync(r.ergebnis.modell).size > 150 * 1024 * 1024) return 'Das Modell ist größer als 150 MB. Verkleinere Texturen oder Netze.'
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, das Modell kommt nicht ins Board.'
-    const card = await this.d.addModel(r.ergebnis.modell, `${meta.id}.glb`, { title: str(p.titel, 120) || meta.titel, note: `3D-Modell aus Blender (Szene ${meta.id}).`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}) })
+    const card = await this.d.addModel(r.ergebnis.modell, `${meta.id}.glb`, { title: str(p.titel, 120) || meta.titel, note: `3D-Modell aus Blender (Szene ${meta.id}).${quelleText(meta.polyhaven)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}) })
     if (typeof card === 'string') return `Export gelungen, aber nicht im Board: ${card}`
     const w = r.ergebnis.warnungen ?? []
     return [`Modell im Board: Karte ${card.id}. Thomas sieht es im Reiter 3D.`, w.length ? `Hinweise:\n- ${w.join('\n- ')}` : ''].filter(Boolean).join('\n')

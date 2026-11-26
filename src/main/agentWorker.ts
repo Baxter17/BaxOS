@@ -50,9 +50,16 @@ function blenderTools(call: (method: string) => (params: Record<string, unknown>
         format: format.optional().describe('Bildformat, Standard 9:16 (1080×1920)'),
         bilder: z.array(z.string()).max(12).optional().describe('IDs von Bild-Karten, die das Skript mit baxos.bild(id) laden darf'),
         modelle: z.array(z.string()).max(4).optional().describe('IDs von 3D-Modell-Karten (.glb) für baxos.modell(id)'),
+        polyhaven: z.array(z.string()).max(12).optional().describe('IDs von Poly Haven (HDRI, Textur, Modell; CC0) für baxos.hdri, baxos.pbr, baxos.requisite. BaxOS lädt sie vor dem Bau. Suchen mit blender_polyhaven.'),
         vorschau: z.number().int().min(0).max(100000).optional().describe('Bildnummer der Vorschau, Standard die Mitte')
       },
       call('blender_szene')
+    ),
+    tool(
+      'blender_polyhaven',
+      'Sucht bei Poly Haven (polyhaven.com, alles CC0) nach echten HDRIs (Licht und Spiegelungen: studio, room, window, sunset), Texturen (Material: wood, concrete, fabric, leather, paper, marble) und Modellen (Requisiten: plant, lamp, chair, book, camera). Liefert IDs für blender_szene unter polyhaven. Suchwörter auf Englisch.',
+      { art: z.enum(['hdri', 'textur', 'modell']), suche: z.string().max(80).optional().describe('Wörter, die in Name, Kategorie oder Tags vorkommen, z. B. "studio soft" oder "oak wood"'), kategorie: z.string().max(60).optional().describe('Kategorie von Poly Haven, z. B. indoor, studio, wood, furniture') },
+      call('blender_polyhaven')
     ),
     tool('blender_probe', 'Rendert bis zu 8 Bilder einer Szene (Standard in voller Auflösung, so sieht Thomas sie im Chat) und legt sie verkleinert als eine Kachel zusammen (mit Read ansehen). Nutze das, um Bewegung, Licht und Bildaufbau mit den Referenzen zu vergleichen, bevor du den ganzen Clip renderst. Meldet auch eine grobe Renderzeit für den ganzen Clip.', { szene: z.string().max(40), bilder: z.array(z.number().int().min(0).max(100000)).max(8).optional().describe('Bildnummern, Standard 4 gleichmäßig verteilt'), skala: z.number().min(0.2).max(1).optional().describe('Größe, Standard 1 (volle Auflösung). 0.5 nur für schnelle Zwischenstände: Thomas sieht auch diese Bilder und hält sie sonst für unscharf.') }, call('blender_probe')),
     tool('blender_render', 'Rendert die ganze Szene (oder von bis) in voller Größe und legt den Clip als Video-Karte im Board ab. Kann je nach Grafikkarte viele Minuten dauern, der Fortschritt steht im Chat. Liefert die Karten-ID für die clip-Szene im Drehbuch.', { szene: z.string().max(40), titel: z.string().max(120).optional(), von: z.number().int().min(0).max(100000).optional(), bis: z.number().int().min(0).max(100000).optional() }, call('blender_render')),
