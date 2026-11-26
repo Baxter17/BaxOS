@@ -1,6 +1,8 @@
 # Vorlage: Video-Brief
 
-Ersetze alles in <spitzen Klammern>. Überschriften und Reihenfolge bleiben. Beispielwerte stammen aus dem ersten ImmoMVP-Launch-Video (9:16, 30 fps, 120 BPM, 18 s).
+Ersetze alles in <spitzen Klammern>. Überschriften und Reihenfolge bleiben.
+
+Beispielwerte stammen aus dem ersten ImmoMVP-Launch-Video (9:16, 30 fps, 120 BPM, 18 s). Die Länge richtest du nach dem Kanon in `marke-immomvp.md`.
 
 ---
 
@@ -10,8 +12,8 @@ VIDEO-BRIEF · <THEMA>
 
 AUFTRAG
 Baue in deinem Arbeitsordner ein Remotion-Projekt und darin die Komposition „<Name>“: <ein Satz, was für ein Video>. Rendere es als MP4.
-Gibt es noch kein Remotion-Projekt, leg eins an mit: npx create-video@latest --yes --blank --no-tailwind <ordner>
-Das Logo liegt als immomvp-logo.svg im Arbeitsordner. Kopiere es nach <ordner>/public/.
+Gibt es noch kein Remotion-Projekt und ist der Arbeitsordner ein eigenes Video-Projekt (keine andere App), leg eins an mit: npx create-video@latest --yes --blank --no-tailwind <ordner>
+Das Logo liegt als immomvp-logo.svg im Video-Projekt. Kopiere es nach <ordner>/public/. Fehlt es, melde das, statt ein Logo zu bauen.
 
 ZIEL UND GEFÜHL
 - Ziel: <Launch | Funktion | Anzeige | Erklärung>
@@ -67,4 +69,4 @@ ABGABE
 - Die MP4 mit clip_import (pfad) ins Board legen.
 - Mit video_bewerten (karte, brief: <ID dieses Briefs>) bewerten lassen.
 - Bei „nachbessern“ umsetzen, neu rendern und noch einmal bewerten, höchstens zwei Bewertungen.
-- Nennen: Video-Karte, letzte Note, geänderte Dateien und was offen bleibt.
+- Nennen: Video-Karte, letzte Note, geänderte Dateien, was offen bleibt und die Vorschläge des Kritikers für die Vergleichs-Bibliothek.

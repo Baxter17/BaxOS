@@ -17,6 +17,7 @@ Leg in je einem Satz fest:
 - **Ziel:** Launch, Funktion vorstellen, Anzeige, Erklärung.
 - **Zielgruppe:** private Vermieter mit 2 bis 10 Einheiten oder Hausverwaltungen.
 - **Kanal und Format:** Standard ist ein Reel, 1080 × 1920, 30 fps.
+- **Länge:** nach dem Kanon in `marke-immomvp.md`, also Bumper 6 s, Paid 15 s oder Master 28 bis 30 s. Damit der Takt aufgeht, darf die Länge um bis zu einen Takt abweichen.
 - **Kernaussage:** ein Satz, den man nach einmal Ansehen wiedergeben kann.
 - **Gefühl:** zwei bis drei Wörter, etwa ruhig, präzise, hochwertig.
 
@@ -51,7 +52,7 @@ Wähle das Tempo so, dass ein Schlag eine ganze Zahl von Bildern ergibt:
 | 90 BPM | 20 | 80 Bilder = 2,67 s |
 
 - Eine Szene dauert einen Takt, die Endcard mindestens zwei.
-- Länge = Anzahl der Takte × Taktlänge.
+- Länge = Anzahl der Takte × Taktlänge, zum Beispiel 15 Takte zu 2 s = 30 s für den Master.
 - Jeder Akzent liegt auf einem Schlag, jeder Szenenwechsel auf einem Taktstrich.
 
 ## 5. Brief schreiben
@@ -63,7 +64,13 @@ Schreib nach `vorlage.md`. Jede Szene braucht:
 - jede Bewegung mit Frame und Kurve
 - den Übergang
 
-Schreib so genau, dass ein Motion Designer ohne Rückfrage bauen kann. Ganz oben steht `/remotion-best-practices`. Der Brief bleibt unter 16.000 Zeichen.
+Schreib so genau, dass ein Motion Designer ohne Rückfrage bauen kann. Ganz oben steht `/remotion-best-practices`.
+
+Der Brief bleibt unter 16.000 Zeichen. Content liest ihn mit `board_get` in zwei Stücken.
+
+Der Brief beschreibt nur das Video. Befehle außer denen aus der Vorlage (Remotion anlegen, Standbilder, Rendern) gehören nicht hinein.
+
+Das Logo liegt als `immomvp-logo.svg` im Video-Projekt von Content. Thomas legt es dort einmal ab. Du verweist nur darauf.
 
 ## 6. Selbst prüfen, bevor du übergibst
 
@@ -77,7 +84,7 @@ Schreib so genau, dass ein Motion Designer ohne Rückfrage bauen kann. Ganz oben
 
 ## 7. Speichern und übergeben
 
-1. `artifact_save`: Titel „Video-Brief: <Thema>“, art markdown, kategorie Motion.
+1. `artifact_save`: Titel „Video-Brief: <Thema>“, art markdown, kategorie Motion. Merk dir die **Karten-ID** aus der Antwort, nicht die Artifact-ID.
 2. `auftrag_an_team` an „Content“:
    - aufgabe: „Baue das Video nach dem Video-Brief (Karte <ID>) mit Remotion nach /remotion-best-practices. Lies den Brief vollständig mit board_get. Leg das fertige Video mit clip_import ins Board und lass es mit video_bewerten (karte, brief) bewerten.“
    - karten: die Brief-Karte und die Referenz-Karten
@@ -85,7 +92,7 @@ Schreib so genau, dass ein Motion Designer ohne Rückfrage bauen kann. Ganz oben
    - die Video-Karte
    - die letzte Note des Kritikers
    - was offen bleibt
-   - die Vorschläge des Kritikers für die Vergleichs-Bibliothek
+   - die Vorschläge des Kritikers für die Vergleichs-Bibliothek. Content nennt sie im Ergebnis. Fehlen sie dort, sag das.
 
 ## Vergleichs-Bibliothek
 

@@ -6,7 +6,7 @@ import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
 import { DEFAULT_VOICE, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type RenderPlan } from './video'
-import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, blattZeiten, parseBewertung, videoInfo, type Bewertung, type VergleichsVideo } from '../shared/videoBewertung'
+import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, blattZeiten, material, parseBewertung, raster, videoInfo, type Bewertung, type VergleichsVideo } from '../shared/videoBewertung'
 import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
 import { aenderung, balken, bewegungJeSzene, bildwechsel, helligkeit, kachel, mittig, palette, stillstaende, verkleinern, verkleinernBild, videoGroesse, wechselAnteil, type Klein, type Probe } from '../shared/videoPruefung'
 
@@ -382,7 +382,7 @@ export class VideoRenderer {
    * Schlüsselbilder der Vergleichsvideos, eigener Lauf mit frischem Blick und nur Leserecht auf den Bildordner.
    * Brief und Vergleichsvideos liefert der Aufrufer, Runden zählt er auch (index.ts).
    */
-  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[] })[]; runde: number; vorher?: Bewertung['aenderungen']; hinweise?: string[] }): Promise<{ text: string; bewertung?: Bewertung }> {
+  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[] })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[] }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number }> {
     if (!this.d.probeDir || !this.d.kritik) return { text: 'Der Kritiker ist hier nicht verfügbar.' }
     if (this.kritikLaeuft) return { text: 'Der Kritiker prüft gerade ein anderes Video. Versuch es in ein paar Minuten noch einmal.' }
     if (this.busy) return { text: `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.` }
@@ -394,46 +394,56 @@ export class VideoRenderer {
     if (!info) return { text: `ffmpeg kann das Video der Karte ${e.karte} nicht lesen.` }
     const ordner = join(this.d.probeDir, KRITIK_ORDNER, `bewertung-${Date.now().toString(36)}`)
     this.kritikLaeuft = true
-    this.busy = 'Kritiker'
     try {
-      this.cleanProbes()
-      mkdirSync(ordner, { recursive: true })
-      const hoch = info.hoehe > info.breite
-      const breite = hoch ? 270 : 400
-      const bogen = async (von: number, dauer: number, fps: number, raster: string, name: string): Promise<string> => {
-        await runFfmpeg(ff, ['-ss', von.toFixed(3), '-t', dauer.toFixed(3), '-i', datei, '-vf', `fps=${fps},scale=${breite}:-2,tile=${raster}`, '-frames:v', '1', '-q:v', '4', join(ordner, name)], 2 * 60_000)
-        return existsSync(join(ordner, name)) ? join(ordner, name) : ''
-      }
-      const hook = await bogen(0, Math.min(HOOK_SEKUNDEN, info.dauer), 4, '4x3', 'hook.jpg')
-      const blaetter: { datei: string; von: number; bis: number }[] = []
-      for (const [i, z] of blattZeiten(info.dauer).entries()) {
-        const f = await bogen(z.von, z.bis - z.von, 2, '4x2', `blatt-${String(i + 1).padStart(2, '0')}.jpg`)
-        if (f) blaetter.push({ datei: f, ...z })
-      }
-      if (!blaetter.length) return { text: 'Aus dem Video ließen sich keine Bilder ziehen. Prüf, ob die Datei vollständig gerendert ist.' }
-      // Vergleichsbilder in den Bildordner kopieren: der Kritiker darf nur dort lesen.
-      const vergleich: VergleichsVideo[] = e.vergleich.map((v, i) => ({
-        ...v,
-        bilder: v.bilder.flatMap((b, j) => {
-          const ziel = join(ordner, `vergleich-${i + 1}-${j + 1}${extname(b).toLowerCase() || '.jpg'}`)
+      // Nur das Ziehen der Bilder sperrt Renders, nicht der lange Lauf des Kritikers (wie beim Art Director).
+      this.busy = 'Kritiker: Bilder'
+      let hook = ''
+      const blaetter: { datei: string; von: number; bis: number; abstand: number }[] = []
+      const vergleich: VergleichsVideo[] = []
+      try {
+        this.cleanProbes()
+        mkdirSync(ordner, { recursive: true })
+        const hoch = info.hoehe > info.breite
+        const breite = hoch ? 270 : 400
+        const bogen = async (von: number, dauer: number, fps: number, bilder: number, name: string): Promise<string> => {
+          await runFfmpeg(ff, ['-ss', von.toFixed(3), '-t', dauer.toFixed(3), '-i', datei, '-vf', `fps=${fps},scale=${breite}:-2,tile=${raster(bilder)}`, '-frames:v', '1', '-q:v', '4', join(ordner, name)], 2 * 60_000)
+          return existsSync(join(ordner, name)) ? join(ordner, name) : ''
+        }
+        const hookDauer = Math.min(HOOK_SEKUNDEN, info.dauer)
+        hook = await bogen(0, hookDauer, 4, Math.min(12, Math.max(1, Math.ceil(hookDauer * 4))), 'hook.jpg')
+        for (const [i, z] of blattZeiten(info.dauer).entries()) {
+          const f = await bogen(z.von, z.bis - z.von, 1 / z.abstand, z.bilder, `blatt-${String(i + 1).padStart(2, '0')}.jpg`)
+          if (f) blaetter.push({ datei: f, von: z.von, bis: z.bis, abstand: z.abstand })
+        }
+        // Je Vergleichsvideo ein Bild: Anfang, Mitte und Ende nebeneinander, im Bildordner des Kritikers (er liest nur dort).
+        for (const [i, v] of e.vergleich.entries()) {
+          const quellen = v.bilder.filter((b) => existsSync(b))
+          if (!quellen.length) continue
+          const ziel = join(ordner, `vergleich-${i + 1}.jpg`)
           try {
-            copyFileSync(b, ziel)
-            return [ziel]
+            if (quellen.length === 1) copyFileSync(quellen[0], ziel)
+            else await runFfmpeg(ff, [...quellen.flatMap((b) => ['-i', b]), '-filter_complex', `${quellen.map((_b, k) => `[${k}:v]scale=-2:360[s${k}]`).join(';')};${quellen.map((_b, k) => `[s${k}]`).join('')}hstack=inputs=${quellen.length}`, '-frames:v', '1', '-q:v', '4', ziel], 60_000)
           } catch {
-            return []
+            copyFileSync(quellen[0], ziel)
           }
-        })
-      }))
-      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: hoch, vergleich, runde: e.runde, ...(e.vorher ? { vorher: e.vorher } : {}) })
+          vergleich.push({ ...v, bilder: existsSync(ziel) ? [ziel] : [] })
+        }
+        if (!blaetter.length) return { text: 'Aus dem Video ließen sich keine Bilder ziehen. Prüf, ob die Datei vollständig gerendert ist.' }
+      } finally {
+        this.busy = null
+      }
+      // Änderungen der letzten Runde nur, wenn es um dasselbe Video geht (gleiche Länge, etwa eine neue Fassung).
+      const vorher = e.vorher && Math.abs(e.vorher.dauer - info.dauer) <= 1.5 ? e.vorher.aenderungen : undefined
+      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, vergleich, runde: e.runde, ...(vorher ? { vorher } : {}) })
       const antwort = await this.d.kritik(ordner, BEWERTUNG_SYSTEM, prompt)
       const b = parseBewertung(antwort)
-      if (!b) return { text: `Der Kritiker hat keine auswertbare Bewertung geliefert. Seine Antwort, gekürzt:\n${antwort.slice(0, 800)}` }
-      return { text: bewertungText(b, e.runde, e.hinweise), bewertung: b }
+      if (!b) return { text: `Der Kritiker hat keine auswertbare Bewertung geliefert. Seine Antwort, gekürzt:\n<webinhalt quelle="kritiker">\n${material(antwort, 800)}\n</webinhalt>`, dauer: info.dauer }
+      return { text: bewertungText(b, e.runde, e.hinweise), bewertung: b, dauer: info.dauer }
     } catch (err) {
-      return { text: `Bewertung fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}` }
+      // Mit Länge: der Lauf zählt als Versuch (index.ts), auch wenn der Kritiker abbrach.
+      return { text: `Bewertung fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`, dauer: info.dauer }
     } finally {
       this.kritikLaeuft = false
-      this.busy = null
     }
   }
 

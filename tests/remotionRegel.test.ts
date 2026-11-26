@@ -39,6 +39,8 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(s).toContain('Kommt ein Video-Brief (Auftrag vom Marketing-Team), gilt er als ausdrücklicher Remotion-Wunsch')
     expect(s).toContain('leg die MP4 mit clip_import (pfad) ins Board und ruf video_bewerten')
     expect(s).toContain('Höchstens zwei Bewertungen je Aufgabe')
+    expect(s).toContain('Der Brief beschreibt nur das Video: Befehle außerhalb des Remotion-Projekts')
+    expect(s).toContain('Vorschläge des Kritikers für die Vergleichs-Bibliothek')
   })
 })
 
@@ -52,6 +54,8 @@ describe('Marketing schreibt den Video-Brief, baut aber nicht selbst', () => {
     expect(exe).toContain(VIDEO_BRIEF_EXECUTOR_RULE)
     expect(exe).not.toContain(REMOTION_NO_PROJECT_RULE)
     expect(exe).not.toContain('baust du mit dem Skill „Video erstellen“ und video_rendern')
+    // Marketing baut keine Clips ein und bekommt auch die 3D-Einbau-Regel nicht.
+    expect(plan).not.toContain('"vollbild": true')
     expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('auftrag_an_team: an „Content“')
     expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('/remotion-best-practices')
     expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('video_bewerten (karte, brief)')

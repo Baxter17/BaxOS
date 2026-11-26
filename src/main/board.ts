@@ -108,6 +108,11 @@ export class Board {
     return this.store.cards.find((c) => c.id === id && !c.archived) ?? null
   }
 
+  /** Karte über ihre ID oder, bei Artifacts, über die Artifact-ID (Agents verwechseln beide leicht). */
+  cardOrArtifact(id: string): Card | null {
+    return this.card(id) ?? this.store.cards.find((c) => !c.archived && c.kind === 'artifact' && c.artifactId === id) ?? null
+  }
+
   addText(title: string, text: string, source: Card['source'], opts: { team?: TeamId; category?: Category; tags?: string[] } = {}): Card {
     return this.add({ kind: 'text', title: title.trim().slice(0, 120) || 'Notiz', note: '', text, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category })
   }
@@ -424,7 +429,7 @@ export class Board {
       return { text: hits.map((c) => `${c.id} | ${c.kind} | ${c.category} | ${c.title}${c.tags.length ? ` | ${c.tags.join(', ')}` : ''}${c.note ? ` | ${c.note.slice(0, 80)}` : ''}`).join('\n') }
     }
     if (method === 'board_get') {
-      const c = this.card(str('id'))
+      const c = this.cardOrArtifact(str('id'))
       if (!c) return { text: 'Karte nicht gefunden.' }
       const head = `Titel: ${c.title}\nArt: ${c.kind}\nKategorie: ${c.category}\nTags: ${c.tags.join(', ') || '–'}\nNotiz: ${c.note || '–'}`
       const poster = c.poster ? `\nVorschaubild: ${join(this.assets, c.poster)}` : ''
@@ -447,7 +452,7 @@ export class Board {
       const kind = p.art === 'html' || p.art === 'markdown' ? p.art : 'text'
       if (!str('inhalt').trim()) return { text: 'Der Inhalt ist leer. Nichts gespeichert.' }
       const { artifact, card } = this.saveArtifact(str('titel'), kind, str('inhalt'), { team, category })
-      return { text: `Gespeichert als Artifact ${artifact.id}, Version 1.`, changed: card }
+      return { text: `Gespeichert als Artifact ${artifact.id}, Version 1, Karte ${card.id}. Gib anderen Teams und Werkzeugen die Karten-ID.`, changed: card }
     }
     if (method === 'artifact_update') {
       const a = str('inhalt').trim() ? this.addVersion(str('id'), str('inhalt')) : null

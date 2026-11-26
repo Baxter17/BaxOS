@@ -1495,7 +1495,7 @@ function auftraegeBeenden(parentId: string, grund: string): void {
 }
 
 /** KRITIKER: Runden und letzte Bewertung je Aufgabe (höchstens MAX_RUNDEN). */
-const bewertungen = new Map<string, { runde: number; letzte?: Bewertung }>()
+const bewertungen = new Map<string, { runde: number; versuche: number; letzte?: Bewertung; briefId?: string; dauer?: number }>()
 
 /**
  * Werkzeug video_bewerten: Brief aus dem Board, Vergleichsvideos aus der Bibliothek (Karten mit „benchmark“),
@@ -1504,14 +1504,16 @@ const bewertungen = new Map<string, { runde: number; letzte?: Bewertung }>()
 async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown>): Promise<string> {
   const task = pipeline.task(lane)
   const key = task?.id ?? `spur-${lane}`
-  const stand = bewertungen.get(key) ?? { runde: 0 }
+  const stand = bewertungen.get(key) ?? { runde: 0, versuche: 0 }
   if (stand.runde >= MAX_RUNDEN) return `Grenze erreicht: höchstens ${MAX_RUNDEN} Bewertungen je Aufgabe. Nenne die offenen Punkte der letzten Bewertung unter „Offen“.`
+  // Auch fehlgeschlagene Läufe kosten: höchstens ein zusätzlicher Versuch über die Runden hinaus.
+  if (stand.versuche >= MAX_RUNDEN + 1) return 'Grenze erreicht: Der Kritiker ist in dieser Aufgabe schon zu oft gelaufen. Liefere das Video ohne weitere Bewertung und nenne das unter „Offen“.'
   const karte = typeof p.karte === 'string' ? p.karte.trim() : ''
   if (!karte) return 'karte fehlt: die ID der Video-Karte, die du mit clip_import abgelegt hast.'
   let brief: { titel: string; text: string } | undefined
   const briefId = typeof p.brief === 'string' ? p.brief.trim() : ''
   if (briefId) {
-    const c = board.card(briefId)
+    const c = board.cardOrArtifact(briefId)
     if (!c) return `Die Brief-Karte ${briefId} gibt es nicht. Gib die Karte des Video-Briefs an (board_search) oder lass brief weg.`
     const text = c.kind === 'artifact' && c.artifactId ? (board.artifact(c.artifactId)?.content ?? '') : (c.text ?? '')
     brief = { titel: c.title, text: text.slice(0, 24000) }
@@ -1544,9 +1546,13 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
     links.length ? `${links.length} Link-Karte${links.length === 1 ? '' : 'n'} mit „benchmark“ ${links.length === 1 ? 'ist' : 'sind'} noch nicht geladen: im Board öffnen und das Video holen.` : ''
   ].filter(Boolean)
   const runde = stand.runde + 1
-  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde, ...(stand.letzte ? { vorher: stand.letzte.aenderungen } : {}), hinweise })
+  // Änderungen der letzten Runde nur zum selben Brief (die Länge prüft der Renderer).
+  const vorher = stand.letzte && stand.dauer !== undefined && (stand.briefId ?? '') === briefId ? { aenderungen: stand.letzte.aenderungen, dauer: stand.dauer } : undefined
+  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde, ...(vorher ? { vorher } : {}), hinweise })
+  // Nur Läufe, die den Kritiker erreicht haben, zählen als Versuch (eine falsche Karten-ID nicht).
+  if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
   if (!r.bewertung) return r.text
-  bewertungen.set(key, { runde, letzte: r.bewertung })
+  bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer })
   say(team, 'note', 'Kritiker', bewertungKurz(r.bewertung, runde, hinweise.slice(0, 1)), task?.chatId)
   return r.text
 }
@@ -1559,7 +1565,7 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const task = parent!
   // Direkt im Projektordner (ohne eigene Arbeitskopie) würde eine andere Aufgabe den Ordner ändern, während diese wartet.
   if (task.workspace && !task.workspace.worktree) return 'Diese Aufgabe arbeitet direkt im Projektordner, ohne eigene Arbeitskopie. Dort kann sie nicht auf ein anderes Team warten. Mach es selbst oder nenne es in deinem Ergebnis unter „Offen“.'
-  const karten = ok.karten.filter((id) => board.card(id))
+  const karten = [...new Set(ok.karten.map((id) => board.cardOrArtifact(id)?.id).filter((id): id is string => !!id))]
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
   const title = `Aufträge von „${vonChat}“`.slice(0, 80)
   const chat = chats.all().find((c) => c.team === ok.ziel.id && c.title === title && !c.archived) ?? chats.create(ok.ziel.id, { title })
