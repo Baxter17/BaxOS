@@ -7,6 +7,7 @@ Ersetze alles in <spitzen Klammern>. Überschriften und Reihenfolge bleiben. Die
 /remotion-best-practices
 
 VIDEO-BRIEF · <THEMA>
+<Diese Zeile löschen. Nur wenn Thomas ausdrücklich ein ruhiges Format verlangt hat, steht hier die Markierung für ruhige Formate aus dem Skill.>
 
 AUFTRAG
 Baue in deinem Arbeitsordner ein Remotion-Projekt und darin die Komposition „<Name>“: ein Motion-Design-Reel, <ein Satz>. Rendere es als MP4 mit Ton.
@@ -33,7 +34,7 @@ TECHNIK (FEST)
 - 1080 × 1920 px, 30 fps, <N> Frames = <S> s.
 - Takt: <120> BPM. 1 Schlag = <15> Frames, 1 Takt = <60> Frames. Auf jedem Schlag passiert etwas.
 - Alles aus useCurrentFrame() mit interpolate() und spring(). Keine CSS-Animationen. Zufall nur mit random('name').
-- Schrift: Inter über @remotion/google-fonts/Inter, Gewichte 400 bis 900. Zahlen mit tabular-nums.
+- Schrift: Inter über @remotion/google-fonts/Inter, Gewichte 400 bis 900. Schlagwörter 140 bis 220 px, Nebentexte mindestens 32 px. Zahlen mit tabular-nums.
 - Bewegungsunschärfe mit @remotion/motion-blur an allen schnellen Bewegungen.
 - Kein Bild steht länger als 1 s still. Die ganze Fläche ist genutzt.
 

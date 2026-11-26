@@ -19,7 +19,9 @@ Im selben Ordner wie diese Datei liegen:
 
 1. **Stil der Vergleichs-Bibliothek und der Referenz:** Tempo, Schnitte, Energie, Bildideen, Farbwelt.
 2. **Fest aus der Marke:** Logo unverändert, Schrift Inter, Akzentblau als Signatur, freigegebene Sätze, keine erfundenen Funktionen oder Zahlen, Endcard mit Claim und `immomvp.de`. Farben und Schrift liest du im Zweifel mit `design_get` aus dem Design-System, Bausteine mit `baustein_get`.
-3. **Alles andere aus dem Brandbook** (dunkle Bühne, weiche Übergänge, kein Überschwingen, ruhige Kamera) gilt für Reels **nicht**. Es gilt nur für ruhige Formate wie Produkt-Spots oder Erklärvideos.
+3. **Alles andere aus dem Brandbook** (dunkle Bühne, weiche Übergänge, kein Überschwingen, ruhige Kamera) gilt für Reels **nicht**. Es gilt nur für ruhige Formate.
+
+**Ruhige Formate**, etwa ein ruhiger Produkt-Spot oder ein Erklärvideo, baust du nur, wenn Thomas das ausdrücklich verlangt. Dann steht ganz oben im Brief `RUHIGES FORMAT`. Es gelten die ruhigen Regeln aus `marke-immomvp.md`, und der Kritiker misst die Energie am Brief statt an der Bibliothek. Ohne diesen Wunsch ist jedes Video ein Reel.
 
 **Bausteine der Marke:** Nenne im Brief ausdrücklich, welche gelten, etwa das Logo. Ein Baustein für ruhige Bewegung, etwa „feste Kamera, ein Titel je Takt“, gilt für Reels nicht, auch wenn er im Board steht.
 
@@ -114,7 +116,7 @@ So genau, dass ein Motion Designer ohne Rückfrage bauen kann.
    - was offen bleibt
    - die Vorschläge für die Bibliothek
 
-   Die volle Bewertung steht an der Video-Karte. Lies sie mit `board_get`.
+   Die Video-Karte nennt in ihrer Notiz die Karte mit der vollen Bewertung. Lies beide mit `board_get`.
 
 ## Vergleichs-Bibliothek
 

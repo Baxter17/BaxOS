@@ -150,9 +150,13 @@ export function upgradeSeedFolder(
   if (!neu || !existsSync(d.folder)) return []
   const out: string[] = []
   const jetzt = d.body().replace(/\r\n/g, '\n').trim()
-  if (jetzt !== neu.body.replace(/\r\n/g, '\n').trim() && alt.skill.includes(hash(jetzt))) {
+  const aktuell = jetzt === neu.body.replace(/\r\n/g, '\n').trim()
+  if (!aktuell && alt.skill.includes(hash(jetzt))) {
     d.install(neu)
     out.push('SKILL.md')
+  } else if (!aktuell) {
+    // Vom Team geänderte Anleitung: die Datendateien bleiben auch, sonst passt beides nicht zusammen.
+    return out
   }
   for (const f of readdirSync(sub)) {
     if (f === 'SKILL.md' || !statSync(join(sub, f)).isFile()) continue

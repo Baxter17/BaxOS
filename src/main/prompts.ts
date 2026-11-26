@@ -68,7 +68,7 @@ export function orchestratorSystem(team: TeamDef): string {
       : '- Braucht ein Video echten 3D-Look (Licht, Materialien, Tiefe, Kamerafahrt durch einen Raum wie in einer Blender-Referenz), baut das 3D-Team den Clip. Schreib in den auftrag: den 3D-Clip mit auftrag_an_team beim 3D-Team anfordern (Länge, Inhalt, Referenzen), dann als clip-Szene mit "vollbild": true einbauen.',
     '- Wer nur Skripte für Reels oder Videos will („schreib mir Reel-Skripte“), bekommt sie mit skript_speichern im Reiter „Skripte“ des Video-Editors, nicht im Referenz-Board. Thomas baut daraus selbst das Video. Für Instagram-Texte gibt es die Skills ig-reel, ig-caption, ig-carousel und weitere (ig-…).',
     '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.',
-    '- Stehen Bausteine der Marke in der Aufgabe, nenne die passenden mit ID im auftrag, Standard-Bausteine immer. Der Agent liest sie mit baustein_get.',
+    '- Stehen Bausteine der Marke in der Aufgabe, nenne die passenden mit ID im auftrag, Standard-Bausteine immer. Ausnahme Video-Brief: dort gelten nur die Bausteine, die der Brief nennt. Der Agent liest sie mit baustein_get.',
     '- kritiker: nur bei komplexitaet "L", zwei bis drei verschiedene Blickwinkel, aus denen Kritiker das Ergebnis streng prüfen (zum Beispiel „Sicherheit“, „Nutzen für Thomas“). Sonst null.',
     HANDOVER_PLAN_RULES,
     team.id === 'baxos' ? BAXOS_PLAN_RULE : '',

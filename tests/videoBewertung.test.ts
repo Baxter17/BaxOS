@@ -16,7 +16,9 @@ import {
   KRITERIEN,
   material,
   messGrenzen,
-  messwerteAus,
+  messwerteBerechnen,
+  stillstandAus,
+  RUHIG_MARKE,
   bibliothekAbstand,
   tonAus,
   raster,
@@ -29,7 +31,7 @@ import { findFfmpeg } from '../src/main/video'
 import { VideoRenderer } from '../src/main/videoTool'
 import { Board, stueck, BOARD_STUECK } from '../src/main/board'
 import { readSeedSkills, seedSkillFolders, upgradeSeedFolder } from '../src/main/baxosTeam'
-import { musikZiel } from '../src/main/openverse'
+import { musikErlaubt, musikZiel } from '../src/main/openverse'
 import { createHash } from 'node:crypto'
 import { Skills } from '../src/main/skills'
 
@@ -168,9 +170,14 @@ describe('Kritiker: Auftrag und Auswahl', () => {
 })
 
 describe('Kritiker: Messwerte statt Eindruck', () => {
-  it('liest Schnitte, Stillstand und Lautstärke aus dem ffmpeg-Log', () => {
-    const log = '[Parsed_showinfo_3] n:0 pts:1 pts_time:1.5 x\n[Parsed_showinfo_3] n:1 pts:2 pts_time:3.0 x\n[freezedetect] lavfi.freezedetect.freeze_start: 4.2\n[freezedetect] lavfi.freezedetect.freeze_duration: 1.8\n[freezedetect] lavfi.freezedetect.freeze_end: 6\n[freezedetect] lavfi.freezedetect.freeze_start: 8.5'
-    expect(messwerteAus(log, 10, -18.4)).toEqual({ schnitte: 2, abstand: 3.33, stillstand: 3.3, laengsterStillstand: 1.8, ton: -18.4 })
+  it('zählt Schnitte wie bei den Vergleichsvideos und liest Stillstand und Lautstärke', () => {
+    const log = '[freezedetect] lavfi.freezedetect.freeze_start: 4.2\n[freezedetect] lavfi.freezedetect.freeze_duration: 1.8\n[freezedetect] lavfi.freezedetect.freeze_end: 6\n[freezedetect] lavfi.freezedetect.freeze_start: 8.5'
+    expect(stillstandAus(log, 10)).toEqual({ stillstand: 3.3, laengsterStillstand: 1.8 })
+    // Proben alle 0,2 s, zwei klare Sprünge (bei 2 s und 6 s), dazwischen kaum Änderung.
+    const probes = Array.from({ length: 50 }, (_, i) => ({ t: Math.round(i * 0.2 * 10) / 10, diff: i === 10 || i === 30 ? 0.4 : 0.002 }))
+    expect(messwerteBerechnen(probes, 10, log, -18.4)).toEqual({ schnitte: 2, abstand: 5, stillstand: 3.3, laengsterStillstand: 1.8, ton: -18.4 })
+    // Ohne Schnitt: Abstand = ganze Länge; Ton nicht gemessen: fehlt.
+    expect(messwerteBerechnen(probes.map((p) => ({ ...p, diff: 0.002 })), 10, '')).toEqual({ schnitte: 0, abstand: 10, stillstand: 0, laengsterStillstand: 0 })
     expect(tonAus('[Parsed_volumedetect_0] mean_volume: -23.5 dB')).toBe(-23.5)
     expect(tonAus('mean_volume: -inf dB')).toBe(-91)
     expect(tonAus('nichts')).toBeNull()
@@ -183,13 +190,20 @@ describe('Kritiker: Messwerte statt Eindruck', () => {
     expect(messGrenzen({ ...gut, ton: -60 }, 1.0)[0]).toContain('praktisch stumm')
     expect(messGrenzen({ ...gut, abstand: 3.75 }, 1.2)[0]).toContain('alle 3,8 s, die Vergleichsvideos alle 1,2 s')
     expect(messGrenzen({ ...gut, laengsterStillstand: 2.6 }, null)[0]).toContain('2,6 s passiert im Bild nichts')
+    // Ton nicht gemessen: keine Grenze daraus. Ruhiges Format: nur der Ton zählt.
+    const { ton: _t, ...ohneTon } = gut
+    expect(messGrenzen({ ...ohneTon, abstand: 1.4 }, 1.0)).toEqual([])
+    expect(messGrenzen({ ...gut, abstand: 9, laengsterStillstand: 4 }, 1.0, true)).toEqual([])
+    expect(messGrenzen({ ...gut, ton: null, abstand: 9 }, 1.0, true)).toHaveLength(1)
     expect(bibliothekAbstand([{ schnitte: { anzahl: 9, mittlererAbstand: 1.2 } }, { schnitte: { anzahl: 5, mittlererAbstand: 0.8 } }])).toBeNull()
     expect(bibliothekAbstand([1.2, 0.8, 2.0, 1.0].map((m) => ({ schnitte: { anzahl: 5, mittlererAbstand: m } })))).toBe(1.1)
   })
 
   it('der Auftrag nennt die Messwerte und den Bewegungsstreifen; das Raster misst Energie an der Bibliothek', () => {
     const p = bewertungPrompt({ blaetter: [], dauer: 30, hochformat: true, runde: 1, vergleich: [1.2, 0.8, 1.0].map((m, i) => ({ id: `b${i}`, titel: `Reel ${i}`, notiz: '', bilder: [`/k/v${i}.jpg`, `/k/v${i}-bewegung.jpg`], schnitte: { anzahl: 10, mittlererAbstand: m } })), messwerte: { schnitte: 7, abstand: 3.75, stillstand: 4, laengsterStillstand: 1.5, ton: null } })
-    expect(p).toContain('- Dieses Video: 7 harte Schnitte, im Schnitt alle 3,8 s.')
+    expect(p).toContain('- Dieses Video: 7 Schnitte, im Schnitt alle 3,8 s.')
+    expect(bewertungPrompt({ brief: `${RUHIG_MARKE}\nS1 …`, blaetter: [], dauer: 30, hochformat: true, runde: 1, vergleich: [] })).toContain('Der Brief verlangt ausdrücklich ein RUHIGES FORMAT')
+    expect(bewertungPrompt({ blaetter: [], dauer: 30, hochformat: true, runde: 1, vergleich: [] })).toContain('Messwerte: nicht verfügbar')
     expect(p).toContain('Ton: keine Tonspur')
     expect(p).toContain('- Vergleichsvideos: Schnitt im Median alle 1 s.')
     expect(p).toContain('Bewegungsstreifen (6 Bilder im Abstand 0,1 s, links beginnt): /k/v0-bewegung.jpg')
@@ -201,7 +215,11 @@ describe('Kritiker: Messwerte statt Eindruck', () => {
   it('musik_holen schreibt nur in den Arbeitsordner', () => {
     expect(musikZiel('/w/projekt', 'reel/public')).toBe(join('/w/projekt', 'reel', 'public'))
     expect(musikZiel('/w/projekt', undefined)).toBe('/w/projekt')
-    for (const bad of ['../anderes', '/etc', 'reel/../../x', '.git/hooks', 'node_modules/x']) expect(musikZiel('/w/projekt', bad)).toHaveProperty('fehler')
+    for (const bad of ['../anderes', '/etc', 'reel/../../x', '.git/hooks', '.GIT/hooks', 'Node_Modules/x']) expect(musikZiel('/w/projekt', bad)).toHaveProperty('fehler')
+    // Nach dem Auflösen von Verknüpfungen: echter Pfad muss im Arbeitsordner und nicht in .git liegen.
+    expect(musikErlaubt('/w/projekt', '/w/projekt/reel/public')).toBe(true)
+    expect(musikErlaubt('/w/projekt', '/w/anderes/public')).toBe(false)
+    expect(musikErlaubt('/w/projekt', join('/w/projekt', '.Git', 'x'))).toBe(false)
   })
 })
 
@@ -283,6 +301,10 @@ describe('Skill „Video-Brief“ fürs Marketing-Team', () => {
     expect(upgradeSeedFolder(join(dir, 'video-brief'), deps, bekannt)).toEqual([])
     // Vom Team geänderte Anleitung wird nie ersetzt.
     skills.improve('marketing', 'video-brief', 'Eigene Fassung des Teams', 'Team')
+    // Vom Team geänderte Anleitung: auch eine alte Vorlage bleibt, damit beides zusammenpasst.
+    writeFileSync(join(folder, 'vorlage.md'), alt.vorlage)
+    expect(upgradeSeedFolder(join(dir, 'video-brief'), deps, bekannt)).toEqual([])
+    expect(readFileSync(join(folder, 'vorlage.md'), 'utf8')).toBe(alt.vorlage)
     expect(upgradeSeedFolder(join(dir, 'video-brief'), deps, { ...bekannt, skill: [h(alt.body), h('Eigene Fassung des Teams')].slice(0, 1) })).toEqual([])
     expect(skills.body('marketing', 'video-brief')).toBe('Eigene Fassung des Teams')
   })
@@ -364,10 +386,10 @@ describe.skipIf(!ffmpegDa)('Kritiker mit echtem ffmpeg', () => {
     // Drei Farbflächen je 1 s (zwei harte Schnitte), dann 3 s Stillstand, mit Ton.
     execFileSync(ff, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=270x480:d=1:r=30', '-f', 'lavfi', '-i', 'color=c=blue:s=270x480:d=1:r=30', '-f', 'lavfi', '-i', 'color=c=green:s=270x480:d=4:r=30', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-filter_complex', '[0][1][2]concat=n=3:v=1:a=0[v]', '-map', '[v]', '-map', '3:a', '-pix_fmt', 'yuv420p', '-shortest', join(root, 'v1.mp4')])
     const mit = await r.bewerten({ karte: 'v1', vergleich: [], runde: 1 })
-    expect(mit.messwerte).toMatchObject({ schnitte: 2, abstand: 2 })
+    expect(mit.messwerte).toMatchObject({ schnitte: 2, abstand: 3 })
     expect(mit.messwerte!.laengsterStillstand).toBeGreaterThanOrEqual(2.5)
     expect(mit.messwerte!.ton).toBeGreaterThan(-45)
-    expect(lauf.prompt).toContain('2 harte Schnitte')
+    expect(lauf.prompt).toContain('2 Schnitte, im Schnitt alle 3 s')
     // Langer Stillstand: trotz „fertig“ wird nachgebessert, mit Grund.
     expect(mit.bewertung!.urteil).toBe('nachbessern')
     expect(mit.text).toContain('Messwert: Bis zu')
@@ -377,6 +399,20 @@ describe.skipIf(!ffmpegDa)('Kritiker mit echtem ffmpeg', () => {
     expect(ohne.messwerte!.ton).toBeNull()
     expect(ohne.text).toContain('keine Tonspur')
     expect(ohne.bewertung!.urteil).toBe('nachbessern')
+  }, 60_000)
+
+  it('Wort-auf-Wort-Schnitte auf dunkler Bühne zählen wie bei den Vergleichsvideos', async () => {
+    const { root, r } = aufbau()
+    // 8 s auf #121212: ein weißer Balken springt jede Sekunde an eine andere Stelle (harter Schnitt, wenig Fläche).
+    const balken = Array.from({ length: 8 }, (_, i) => `drawbox=x=20:y=${60 + (i % 4) * 90}:w=230:h=40:color=white:t=fill:enable='between(t,${i},${i + 1})'`).join(',')
+    execFileSync(ff, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x121212:s=270x480:d=8:r=30', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=8', '-vf', balken, '-pix_fmt', 'yuv420p', '-shortest', join(root, 'v1.mp4')])
+    const out = await r.bewerten({ karte: 'v1', vergleich: [], runde: 1 })
+    expect(out.messwerte!.schnitte).toBeGreaterThanOrEqual(6)
+    expect(out.messwerte!.abstand).toBeLessThan(1.4)
+    expect(out.grenzen).toEqual([])
+    // Gegen eine Bibliothek, die alle 0,3 s schneidet, ist dasselbe Video zu langsam, auch wenn die Vergleichsvideos keine Bilder haben.
+    const schnell = await r.bewerten({ karte: 'v1', vergleich: [0, 1, 2].map((i) => ({ id: `s${i}`, titel: 'schnell', notiz: '', bilder: [], schnitte: { anzahl: 50, mittlererAbstand: 0.3 } })), runde: 1 })
+    expect(schnell.grenzen!.join(' ')).toContain('die Vergleichsvideos alle 0,3 s')
   }, 60_000)
 
   it('Fehlerfälle: keine Video-Karte, unbrauchbare Antwort', async () => {

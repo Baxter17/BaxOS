@@ -108,6 +108,15 @@ export function listText(ts: Track[]): string {
 export function musikZiel(root: string, ordner: unknown): string | { fehler: string } {
   const ziel = resolve(root, typeof ordner === 'string' ? ordner.trim() : '.')
   const teile = relative(root, ziel).split(sep)
-  if ((ziel !== root && !ziel.startsWith(root + sep)) || teile.some((t) => t === '..' || t === '.git' || t === 'node_modules')) return { fehler: 'ordner muss im Arbeitsordner liegen, etwa "immomvp-launch/public".' }
+  if ((ziel !== root && !ziel.startsWith(root + sep)) || teile.some(gesperrt)) return { fehler: 'ordner muss im Arbeitsordner liegen, etwa "immomvp-launch/public".' }
   return ziel
+}
+
+/** .git und node_modules ohne Rücksicht auf Groß- und Kleinschreibung (macOS, Windows). */
+const gesperrt = (t: string): boolean => t === '..' || t.toLowerCase() === '.git' || t.toLowerCase() === 'node_modules'
+
+/** Liegt der echte Pfad (nach Auflösen von Verknüpfungen) im Arbeitsordner und nicht in .git oder node_modules? */
+export function musikErlaubt(root: string, echt: string): boolean {
+  if (echt !== root && !echt.startsWith(root + sep)) return false
+  return !relative(root, echt).split(sep).some(gesperrt)
 }
