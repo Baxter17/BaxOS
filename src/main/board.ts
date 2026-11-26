@@ -43,6 +43,18 @@ interface Store {
  * Referenz-Board: Karten und Artifacts in board.json, Dateien nach Inhalt benannt im Asset-Ordner.
  * Gleicher Inhalt wird nur einmal gespeichert, Artifact-Versionen werden nie überschrieben.
  */
+/** Lesegröße von board_get. Längere Texte kommen in Stücken, damit ein langer Video-Brief nicht abgeschnitten wird. */
+export const BOARD_STUECK = 8000
+
+/** Ein Stück Text ab Zeichen ab, mit Hinweis, wie es weitergeht. */
+export function stueck(text: string, ab: unknown): string {
+  const start = typeof ab === 'number' && Number.isInteger(ab) && ab > 0 ? Math.min(ab, text.length) : 0
+  const ende = Math.min(text.length, start + BOARD_STUECK)
+  const teil = text.slice(start, ende)
+  const vorn = start > 0 ? `[Zeichen ${start} bis ${ende} von ${text.length}]\n` : ''
+  return ende < text.length ? `${vorn}${teil}\n\n[gekürzt: noch ${text.length - ende} Zeichen, weiter mit ab: ${ende}]` : `${vorn}${teil}`
+}
+
 export class Board {
   private store: Store = { cards: [], artifacts: [] }
   private readonly file: string
@@ -422,9 +434,9 @@ export class Board {
       if (c.kind === 'url') return { text: `${head}\nLink: ${c.url}${c.origin ? `\nHerkunft: ${c.origin}` : ''}${poster}` }
       if (c.kind === 'artifact') {
         const v = this.artifact(c.artifactId!)
-        return { text: `${head}\nArtifact-ID: ${c.artifactId} (Version ${v?.version})\n\n${(v?.content ?? '').slice(0, 8000)}` }
+        return { text: `${head}\nArtifact-ID: ${c.artifactId} (Version ${v?.version})\n\n${stueck(v?.content ?? '', p.ab)}` }
       }
-      return { text: `${head}\n\n${(c.text ?? '').slice(0, 8000)}` }
+      return { text: `${head}\n\n${stueck(c.text ?? '', p.ab)}` }
     }
     if (method === 'board_add') {
       const opts = { team, category, tags: cleanTags(p.tags), title: str('titel') }

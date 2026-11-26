@@ -1,0 +1,150 @@
+# ImmoMVP: Markenregeln für Videos
+
+Auszug aus `brandbook/ImmoMVP_Brandbook.md` (Version 1.1) und `PRODUCT.md` im ImmoMVP-Repo, übernommen am 26.11.2026.
+
+**Rangfolge bei Widerspruch:** Zuerst gilt das Design-System (`design_get`, aus `lib/utils/design_tokens.dart`), dann diese Datei. Ändert sich das Brandbook, muss diese Datei nachgezogen werden.
+
+## Marke in einem Satz
+ImmoMVP ist das Verwaltungs-Cockpit für private und semi-professionelle Vermieter.
+
+Haltung: kompetent, ruhig, ein bisschen premium. Nie laut, nie verspielt, nie behördentrocken. Wie eine gute Banking-App mit Apple-Sorgfalt: Nichts schreit, Zahlen stehen vorn, alles wirkt im Griff.
+
+**Zielgruppen:**
+- Private Vermieter mit 2 bis 10 Einheiten. Sie wollen kurz wissen: Ist alles bezahlt, muss ich etwas tun?
+- Hausverwaltungen. Sie brauchen Überblick über Bestand, Rückstände, Fristen und Vorgänge.
+
+## Echte Funktionen (nur diese zeigen)
+- **Cockpit:** Portfolio-Wert, Belegungsrate, Cashflow, Instandhaltung
+- **Mieten und Rückstände:** Mieteingänge, offene Mieten, Mahnwesen
+- **Belege:** Kategorie und Umlage, KI-Belegextraktion
+- **Nebenkostenabrechnung:** Stepper in 4 Schritten, Umlage, Nachzahlung
+- **Steuer:** Anlage V, DATEV-Export
+- **Objekt:** Eckdaten, Einheiten, Mietverträge
+- **Weitere:** Vorgänge, Mieterportal, Eigentümerportal, WEG, Dokumente (Ordner), Mieter-Kommunikation
+
+Nichts erfinden: keine Funktion, keine Zahl, keine Bildschirme aus zwei Modi gemischt.
+
+## Demo-Daten (in allen Videos gleich, nie eigene erfinden)
+- Portfoliowert **1.950.000 €**
+- Mieteingänge **5 von 7 Mieten · 8.470 € von 11.870 €**
+- Personen: Max Mustermann, Erika Musterfrau
+- Den Portfolio-Score (A+) nur zeigen, wenn Thomas ihn ausdrücklich will, denn seine Berechnung ist noch offen.
+
+## Sätze (freigegeben)
+**Master-Claim**, steht auf jeder Endcard: „Dein ganzes Portfolio. Ein ruhiges Cockpit.“
+
+**Sekundär-Claim:** „Weniger verwalten. Mehr vermieten.“
+
+**Hook**, nur in Szene 1 und nie auf der Endcard: „Vermieten ist einfach. Verwalten nicht.“
+
+**Weitere freigegebene Sätze:**
+- „In Minuten eingerichtet. Nach 30 Tagen entscheidest du.“
+- „Wer hat gezahlt? Sofort sichtbar.“
+- „Netto. Ehrlich. Zwölf Monate.“
+- „Nichts bleibt liegen.“
+- „Alles abgelegt. Alles findbar.“
+
+**Vertrauens-Chips:** „30 Tage kostenlos · ohne Kreditkarte“ · „Server in Frankfurt · DSGVO-konform“ · „Made in Germany“. Die Domain ist `immomvp.de`.
+
+„Kostenlos starten“ meint den 30-Tage-Test und steht nie ohne „30 Tage“.
+
+**Sprache:**
+- Du-Form, kurze sachlich-warme Sätze, keine Ausrufezeichen, keine Emoji, keine Anglizismen.
+- Zahlen de-DE: `11.120,00 €` (Leerzeichen vor €), `53%` (ohne Leerzeichen), Minus als `−`, Trenner `·`.
+- Signalwörter genau so: Bezahlt / Ausstehend / Überfällig · Vermietet / Frei.
+
+## Farben (Dark, die einzige Bühne in Videos)
+| Rolle | Wert |
+|---|---|
+| Bühne | #121212 |
+| Karte | #1C1C1E |
+| Chips, Tracks | #2C2C2E |
+| angehoben | #26262A |
+| vertieft | #161618 |
+| Haarlinie | rgba(255,255,255,0.06) |
+| Text primär, **jede Zahl** | #FFFFFF |
+| Text sekundär | rgba(235,235,245,0.6) |
+| Micro-Labels | #6B7394 |
+| ruhend | #9CA8C5 |
+| Akzent | #0A84FF (hell #5AB0FF, Cyan #1C99FF) |
+
+**Status**, nur als Information, immer mit Punkt und Wort:
+- Bezahlt #30D158
+- Überfällig #FF453A
+- Warnung #FF9F0A
+- Ausstehend #E8A838
+- Einrichtung #4FD9C4
+
+**Kategorien:**
+- Reparatur #FF9F0A
+- Instandhaltung #1C99FF
+- Versicherung #4FD9C4
+- Verwaltung #30D158
+- Nebenkosten #0A84FF
+- Zinsen #9CA8C5
+- Sonstiges #6B7394
+
+**Regeln:**
+- Werte sind weiß, Farbe trägt nur Veränderung oder Status. Null ist nie grün.
+- Blau ist Akzent (Fortschritt, Hauptknopf, aktive Chips), nie Status.
+- **Aurora** ist nur der Verlauf des Logos: #003E8F → #0A84FF → #1C99FF, diagonal von unten links nach oben rechts. Als Fläche höchstens ein Moment im Video.
+- **Verboten:** Lila, helle oder cremefarbene Flächen, die Alt-Farben #22D87A, #F5A623, #F55E5E, #7C5CBF und #7C6EF5, große Flächen in Statusfarben.
+
+## Schrift
+Inter in den Gewichten 400, 600, 700 und 800. Zahlen immer mit Tabellenziffern.
+
+Im Video bei 1080 px Breite:
+- Kicker und Micro-Label: 600 · 20 bis 22 px · Sperrung 3 px · Versalien
+- Headline: 800 · 74 bis 78 px · Sperrung −2,2 bis −2,4 px
+- Unterzeile: 400 · 29 bis 30 px
+
+Text nie kleiner als 20 px.
+
+## Logo
+- **Zeichen:** iOS-Squircle mit Aurora-Verlauf und weißem Haus mit Aufwärtspfeil. Datei `immomvp-logo.svg` aus `web/app/Logo/` im ImmoMVP-Repo. Nie nachzeichnen, umfärben, beschneiden oder ein zweites Mal runden.
+- **Wortmarke:** „ImmoMVP“ in Inter 600, einfarbig #F2F5FA. Ab 40 px Sperrung −0,5 bis −1,4 px. Keine Zweifarbigkeit.
+- **Lockup:** Logo und Wortmarke, Abstand eine halbe Logobreite. Schein nur auf dunklem Grund: 0 0 26–60px rgba(10,132,255,0.35).
+- Auf einer Fläche steht das Logo genau einmal.
+
+## Bewegung
+- Eine Kurve: `Easing.bezier(0.33, 1, 0.68, 1)`. Springs nur mit `damping: 200`.
+- **Kein Überschwingen, kein Bounce, kein easeOutBack.**
+- Einblenden: Fade plus translateY 8 bis 12 px, etwa 300 ms. Atmen (Sinus) höchstens 2 % Amplitude.
+
+## Video-Kanon
+- **Format:** Master 9:16, 1080 × 1920, 30 fps. Fassungen: Bumper 6 s, Paid 15 s, Master 28 bis 30 s. Andere Formate entstehen durch Neu-Anordnen derselben Szenen, nicht durch neues Layout.
+- **Hook:** Sekunde 0 bis 3 trägt die Aussage, nicht das Logo. Kein Logo-Intro, kein Anlauf.
+- **Dynamik:** keine Szene ohne Bewegung, in jeder Szene eine geführte Aufmerksamkeit (Kamerafahrt, Hervorhebung oder Scroll).
+- **Bühne:** #121212 mit zwei driftenden blauen Radials (oben 20 %, unten 10 % Deckkraft).
+- **Rahmen:**
+  - Lockup oben bei 78 px, Logo 42 px.
+  - Fortschritts-Rail unten: links und rechts 80 px, unten 74 px, 4 px hoch, Track #2C2C2E, Füllung #0A84FF.
+  - Der Rahmen läuft durch die Schnitte.
+- **Sicherer Bereich (Paid):** oben etwa 260 px, unten etwa 440 px, rechts etwa 140 px frei.
+- **Übergänge:**
+  - Dissolve 0,30 s je Seite: Deckkraft, translateY 26 px, Scale 0,984 → 1, Transform-Origin 50 % 46 %.
+  - Hervorhebungen in einer Szene: Crossfade 0,4 s, nie hart umschalten.
+- **Handy-Bildschirm:**
+  - Perspektive 1600 px, Zoom bis 2,35×, rotateY bis 24°, rotateX höchstens 5°.
+  - Listen frontal, ohne Neigung.
+  - Ein Scroll endet ohne Leerraum.
+- **Hervorgehobenes Element:**
+  - Ring 2 px rgba(10,132,255,0.85) mit 30 px Schein, Scale +2,2 %.
+  - Umfeld auf 0,34 Deckkraft und saturate(0.55).
+- **Untertitel:**
+  - Pflicht, sobald es einen Sprecher gibt, wortgleich mit dem Gesprochenen.
+  - Höchstens 2 Zeilen, 600 · 34 bis 38 px, weiß auf einer Pill in rgba(0,0,0,0.55).
+  - Unten mittig, über dem sicheren Bereich.
+- **Endcard:**
+  1. Das Logo fliegt in 0,42 s herein und skaliert von 0,42 auf 1.
+  2. Danach: Master-Claim (800 · 74 px), Unterzeile, Domain-Pill `immomvp.de` (#0A84FF, ganz rund, atmender Schein), Vertrauens-Chips.
+  3. Keine Store-Badges, solange es keine Store-Einträge gibt.
+
+## Nicht tun
+- Grüne Null, Blau als Status, Lila, helle Flächen.
+- Bounce oder Überschwingen.
+- Gezeichnete Häuser oder Illustrationen.
+- Doppelte Kennzahl auf einem Bild.
+- Erfundene Funktionen oder Zahlen.
+- Store-Badges ohne Store-Eintrag.
+- Inhalte fremder Marken aus Referenzvideos.

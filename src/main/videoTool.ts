@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { MODELL_MAX_BYTES, drehbuchKompakt, parseDrehbuch, type Drehbuch } from '../shared/video'
 import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
 import { DEFAULT_VOICE, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type RenderPlan } from './video'
+import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, blattZeiten, parseBewertung, videoInfo, type Bewertung, type VergleichsVideo } from '../shared/videoBewertung'
 import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
 import { aenderung, balken, bewegungJeSzene, bildwechsel, helligkeit, kachel, mittig, palette, stillstaende, verkleinern, verkleinernBild, videoGroesse, wechselAnteil, type Klein, type Probe } from '../shared/videoPruefung'
 
@@ -373,6 +374,66 @@ export class VideoRenderer {
       return await this.kritikLauf(p, db, ff, refDatei, nur, arbeit, ordner)
     } finally {
       this.kritikLaeuft = false
+    }
+  }
+
+  /**
+   * Werkzeug video_bewerten (Kritiker): Kontaktbögen des fertigen Videos (Hook dicht, Rest alle 0,5 s),
+   * Schlüsselbilder der Vergleichsvideos, eigener Lauf mit frischem Blick und nur Leserecht auf den Bildordner.
+   * Brief und Vergleichsvideos liefert der Aufrufer, Runden zählt er auch (index.ts).
+   */
+  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[] })[]; runde: number; vorher?: Bewertung['aenderungen']; hinweise?: string[] }): Promise<{ text: string; bewertung?: Bewertung }> {
+    if (!this.d.probeDir || !this.d.kritik) return { text: 'Der Kritiker ist hier nicht verfügbar.' }
+    if (this.kritikLaeuft) return { text: 'Der Kritiker prüft gerade ein anderes Video. Versuch es in ein paar Minuten noch einmal.' }
+    if (this.busy) return { text: `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.` }
+    const datei = this.cardFile(e.karte, 'video')
+    if (typeof datei !== 'string') return { text: `karte: ${datei.error} Leg das gerenderte Video mit clip_import (pfad) ins Board und gib die Karten-ID an.` }
+    const ff = this.ffmpeg()
+    if (!ff) return { text: 'Für die Bewertung fehlt ffmpeg. Sag Thomas: unter Verbindungen, Video, den Pfad zu ffmpeg eintragen.' }
+    const info = videoInfo(await ffmpegInfo(ff, datei))
+    if (!info) return { text: `ffmpeg kann das Video der Karte ${e.karte} nicht lesen.` }
+    const ordner = join(this.d.probeDir, KRITIK_ORDNER, `bewertung-${Date.now().toString(36)}`)
+    this.kritikLaeuft = true
+    this.busy = 'Kritiker'
+    try {
+      this.cleanProbes()
+      mkdirSync(ordner, { recursive: true })
+      const hoch = info.hoehe > info.breite
+      const breite = hoch ? 270 : 400
+      const bogen = async (von: number, dauer: number, fps: number, raster: string, name: string): Promise<string> => {
+        await runFfmpeg(ff, ['-ss', von.toFixed(3), '-t', dauer.toFixed(3), '-i', datei, '-vf', `fps=${fps},scale=${breite}:-2,tile=${raster}`, '-frames:v', '1', '-q:v', '4', join(ordner, name)], 2 * 60_000)
+        return existsSync(join(ordner, name)) ? join(ordner, name) : ''
+      }
+      const hook = await bogen(0, Math.min(HOOK_SEKUNDEN, info.dauer), 4, '4x3', 'hook.jpg')
+      const blaetter: { datei: string; von: number; bis: number }[] = []
+      for (const [i, z] of blattZeiten(info.dauer).entries()) {
+        const f = await bogen(z.von, z.bis - z.von, 2, '4x2', `blatt-${String(i + 1).padStart(2, '0')}.jpg`)
+        if (f) blaetter.push({ datei: f, ...z })
+      }
+      if (!blaetter.length) return { text: 'Aus dem Video ließen sich keine Bilder ziehen. Prüf, ob die Datei vollständig gerendert ist.' }
+      // Vergleichsbilder in den Bildordner kopieren: der Kritiker darf nur dort lesen.
+      const vergleich: VergleichsVideo[] = e.vergleich.map((v, i) => ({
+        ...v,
+        bilder: v.bilder.flatMap((b, j) => {
+          const ziel = join(ordner, `vergleich-${i + 1}-${j + 1}${extname(b).toLowerCase() || '.jpg'}`)
+          try {
+            copyFileSync(b, ziel)
+            return [ziel]
+          } catch {
+            return []
+          }
+        })
+      }))
+      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: hoch, vergleich, runde: e.runde, ...(e.vorher ? { vorher: e.vorher } : {}) })
+      const antwort = await this.d.kritik(ordner, BEWERTUNG_SYSTEM, prompt)
+      const b = parseBewertung(antwort)
+      if (!b) return { text: `Der Kritiker hat keine auswertbare Bewertung geliefert. Seine Antwort, gekürzt:\n${antwort.slice(0, 800)}` }
+      return { text: bewertungText(b, e.runde, e.hinweise), bewertung: b }
+    } catch (err) {
+      return { text: `Bewertung fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}` }
+    } finally {
+      this.kritikLaeuft = false
+      this.busy = null
     }
   }
 

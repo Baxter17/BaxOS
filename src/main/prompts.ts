@@ -22,13 +22,27 @@ export const DREI_D_RULES = [
  * die Anleitung kommt aus einem importierten Remotion-Skill (etwa remotion-best-practices).
  */
 export const REMOTION_PLAN_RULE =
-  '- Ausnahme Remotion: Verlangt Thomas ausdrücklich Remotion (das Wort Remotion oder einen Skill /remotion-…), entsteht das Video als Remotion-Projekt im Arbeitsordner des Teams und nicht mit video_rendern. Nenne im auftrag den Remotion-Skill des Teams (etwa remotion-best-practices) und, was das Video zeigen soll.'
+  '- Ausnahme Remotion: Verlangt Thomas ausdrücklich Remotion (das Wort Remotion oder einen Skill /remotion-…) oder kommt ein Video-Brief vom Marketing-Team, entsteht das Video als Remotion-Projekt im Arbeitsordner des Teams und nicht mit video_rendern. Nenne im auftrag den Remotion-Skill des Teams (etwa remotion-best-practices), die Karte des Video-Briefs, falls es einen gibt, und, was das Video zeigen soll. Zum Abschluss gehört die Bewertung mit video_bewerten.'
 export const REMOTION_EXECUTOR_RULE = [
   '- Ausnahme Remotion: Verlangt der Auftrag ausdrücklich Remotion, baust du das Video als Remotion-Projekt in deinem Arbeitsordner nach dem Remotion-Skill deines Teams (etwa remotion-best-practices) und renderst es mit npx remotion render. video_rendern, video_probe und video_kritik gelten dann nicht. Nenne am Ende den Pfad der gerenderten Datei.',
+  '- Kommt ein Video-Brief (Auftrag vom Marketing-Team), gilt er als ausdrücklicher Remotion-Wunsch. Lies ihn vollständig mit board_get (lange Briefs in Stücken mit ab) und bau genau, was dort steht. Weichst du ab, nenne die Abweichung und den Grund.',
+  '- Nach jedem Remotion-Render: leg die MP4 mit clip_import (pfad) ins Board und ruf video_bewerten mit der Video-Karte und, falls es einen gibt, der Brief-Karte auf. Bei „nachbessern“ setzt du die Änderungen um, renderst neu, legst die neue Fassung ab und lässt noch einmal bewerten. Höchstens zwei Bewertungen je Aufgabe. Nenne am Ende die Video-Karte, die letzte Note und was offen bleibt.',
   '- Gehört dein Arbeitsordner zu einer anderen App (etwa einer Flutter- oder Web-App), installierst du Remotion dort nicht. Sag Thomas dann in einem Satz, dass er für Videos ein eigenes Remotion-Projekt mit dem Team verbinden soll.'
 ].join('\n')
 export const REMOTION_NO_PROJECT_RULE =
   '- Remotion braucht ein verbundenes Projekt, und dein Team hat keins. Verlangt der Auftrag ausdrücklich Remotion, baust du kein Ersatzvideo mit video_rendern, sondern sagst Thomas in einem Satz, dass er ein Remotion-Projekt mit dem Team verbinden soll.'
+
+/**
+ * VIDEO-BRIEF: Das Marketing-Team schreibt das Drehbuch (Skill „Video-Brief“, resources/marketing/video-brief),
+ * das Content-Team baut es mit Remotion, der Kritiker (video_bewerten) bewertet gegen Brief und Vergleichs-Bibliothek.
+ */
+export const VIDEO_BRIEF_PLAN_RULE =
+  '- Videos (Spot, Reel, Launch-, Feature- oder Erklärvideo) baut das Marketing-Team nicht selbst. Es schreibt den Video-Brief nach dem Skill „Video-Brief“ und gibt ihn mit auftrag_an_team an das Content-Team, das ihn mit Remotion baut und vom Kritiker bewerten lässt. Nenne im auftrag den Skill „Video-Brief“, das Ziel des Videos und die Referenz-Karten, falls Thomas welche nennt.'
+export const VIDEO_BRIEF_EXECUTOR_RULE = [
+  '- Videos baust du nicht selbst. Lies zuerst den Skill „Video-Brief“ und halte dich daran: Brief schreiben, mit artifact_save (art markdown, kategorie Motion) speichern, dann mit auftrag_an_team an das Content-Team geben.',
+  '- auftrag_an_team: an „Content“, aufgabe „Baue das Video nach dem Video-Brief (Karte <ID>) mit Remotion nach /remotion-best-practices. Lies den Brief vollständig mit board_get. Leg das fertige Video mit clip_import ins Board und lass es mit video_bewerten (karte, brief) bewerten.“, karten: die Brief-Karte und die Referenz-Karten.',
+  '- Ist das Ergebnis da, nenn Thomas die Video-Karte, die letzte Note des Kritikers und was offen bleibt. Steht etwas davon nicht im Ergebnis, sag das, statt es zu erfinden.'
+].join('\n')
 
 export function orchestratorSystem(team: TeamDef): string {
   return [
@@ -47,8 +61,7 @@ export function orchestratorSystem(team: TeamDef): string {
     '- auftrag: präziser Arbeitsauftrag in höchstens 120 Wörtern, mit allem, was der Agent wissen muss. Nenne passende Notiz-IDs aus dem Gedächtnis-Index.',
     '- Nennt Thomas einen Skill des Teams mit /name (zum Beispiel /fehler-untersuchen), ist dieser Skill für diese Aufgabe verbindlich. Nenne ihn im auftrag ausdrücklich mit Namen, damit der Agent ihn zuerst liest und befolgt.',
     '- Schreibe nie Abbruch-Regeln in den auftrag („findest du X nicht, brich ab“). Fehlt etwas Genanntes, soll der Agent das Passendste nehmen, was es gibt, das Ergebnis trotzdem liefern und die Abweichung in einem Satz nennen.',
-    '- Videos, Reels, Spots und alles mit „Brag“ entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern. Nenne beides im auftrag. „Ohne Erzähler“ heißt im Drehbuch "erzaehler": false. Für hochwertige Videos mit Referenzen, Animationen oder 3D-Modellen: freie Szenen und Probebilder (video_probe) laut Skill, Referenzen und Modell-Karten im auftrag nennen.',
-    REMOTION_PLAN_RULE,
+    ...(team.id === 'marketing' ? [VIDEO_BRIEF_PLAN_RULE] : ['- Videos, Reels, Spots und alles mit „Brag“ entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern. Nenne beides im auftrag. „Ohne Erzähler“ heißt im Drehbuch "erzaehler": false. Für hochwertige Videos mit Referenzen, Animationen oder 3D-Modellen: freie Szenen und Probebilder (video_probe) laut Skill, Referenzen und Modell-Karten im auftrag nennen.', REMOTION_PLAN_RULE]),
     team.id === '3d'
       ? '- Das 3D-Team baut Szenen, Kamerafahrten und Modelle in Blender mit blender_szene, blender_probe, blender_render und blender_modell nach dem Skill „3D-Szene bauen“. Nenne Skill und Werkzeuge im auftrag, dazu Referenz-Karten, gewünschte Länge in Sekunden, Format (meist 9:16) und wo Platz für Text bleiben soll.'
       : '- Braucht ein Video echten 3D-Look (Licht, Materialien, Tiefe, Kamerafahrt durch einen Raum wie in einer Blender-Referenz), baut das 3D-Team den Clip. Schreib in den auftrag: den 3D-Clip mit auftrag_an_team beim 3D-Team anfordern (Länge, Inhalt, Referenzen), dann als clip-Szene mit "vollbild": true einbauen.',
@@ -131,8 +144,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.',
     '- Liefere immer ein Ergebnis. Fehlt ein genannter Skill, Baustein oder eine Datei, nimm das Passendste, was es gibt, mach die Aufgabe fertig und nenne die Abweichung in einem Satz. Brich nicht ab, nur weil ein Name nicht genau passt.',
-    '- Videos (auch „Brag“-Videos) baust du mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen und lass vor dem Rendern den Art Director (video_kritik) die Bildqualität prüfen.',
-    p ? REMOTION_EXECUTOR_RULE : REMOTION_NO_PROJECT_RULE,
+    ...(team.id === 'marketing' ? [VIDEO_BRIEF_EXECUTOR_RULE] : ['- Videos (auch „Brag“-Videos) baust du mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen und lass vor dem Rendern den Art Director (video_kritik) die Bildqualität prüfen.', p ? REMOTION_EXECUTOR_RULE : REMOTION_NO_PROJECT_RULE]),
     '- Skripte für Reels und Videos legst du mit skript_speichern im Reiter „Skripte“ ab (eine Zeile pro Szene), nie als Karte im Referenz-Board.',
     HANDOVER_EXECUTOR_RULE,
     SUMMARY_RULE
