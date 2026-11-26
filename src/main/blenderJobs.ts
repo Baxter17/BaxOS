@@ -636,13 +636,29 @@ export class BlenderJobs {
     if (!anzahl) return 'Render nicht gelungen: Blender hat keine Bilder geschrieben.'
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
     const fps = Number(r.ergebnis.info.fps) || 30
-    const mp4 = join(ordner, 'clip.mp4')
-    await runFfmpeg(ff, ['-framerate', String(fps), '-i', join(frames, '%05d.png'), '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '14', '-preset', 'medium', '-movflags', '+faststart', mp4], 30 * 60_000)
+    const eingabe = ['-framerate', String(fps), '-i', join(frames, '%05d.png')]
+    // Durchsichtiger Hintergrund (film_transparent): WebM mit Alpha, damit die Figur in Remotion über Motion-Design liegen kann.
+    const durchsichtig = r.ergebnis.info.transparent === true
+    let datei = join(ordner, 'clip.mp4')
+    let endung = 'mp4'
+    let verlust = ''
+    if (durchsichtig) {
+      const webm = join(ordner, 'clip.webm')
+      try {
+        await runFfmpeg(ff, [...eingabe, '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '20', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '2', '-auto-alt-ref', '0', webm], 30 * 60_000)
+        datei = webm
+        endung = 'webm'
+      } catch (e) {
+        rmSync(webm, { force: true })
+        verlust = e instanceof Error ? e.message.slice(0, 200) : String(e).slice(0, 200)
+      }
+    }
+    if (endung === 'mp4') await runFfmpeg(ff, [...eingabe, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '14', '-preset', 'medium', '-movflags', '+faststart', datei], 30 * 60_000)
     const posterPng = join(frames, `${String(Math.max(1, Math.round(anzahl / 2))).padStart(5, '0')}.png`)
     const poster = this.d.jpeg?.(posterPng) ?? undefined
     const sek = (anzahl / fps).toFixed(1).replace('.', ',')
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
-    const card = await this.d.addClip(mp4, `${meta.id}.mp4`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta.polyhaven)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster })
+    const card = await this.d.addClip(datei, `${meta.id}.${endung}`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender${endung === 'webm' ? ' mit durchsichtigem Hintergrund' : ''} (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta.polyhaven)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster })
     if (typeof card === 'string') return `Der Clip ist gerendert, ließ sich aber nicht ins Board legen: ${card}`
     // Frisch lesen: eine neue Fassung während des Renders darf nicht überschrieben werden.
     const jetzt = this.meta(meta.id)
@@ -652,7 +668,12 @@ export class BlenderJobs {
     }
     return [
       `Clip gerendert: Karte ${card.id} (${sek} s, ${breite}×${hoehe}, ${fps} fps, Renderzeit ${min(Number(r.ergebnis.info.renderzeit) || 0)}).`,
-      `Im Drehbuch des Content-Teams: {"typ": "clip", "karte": "${card.id}", "vollbild": true, "sprecher": "…"}`,
+      ...(endung === 'webm'
+        ? [`Der Clip hat einen durchsichtigen Hintergrund (WebM). Das Content-Team holt ihn mit clip_holen (karte ${card.id}) in ein Remotion-Projekt und nutzt ihn als <OffthreadVideo transparent src={staticFile('<name>.webm')} />, über Motion-Design.`]
+        : [
+            ...(verlust ? [`Achtung: Der Clip hat seine Durchsichtigkeit verloren. ffmpeg konnte kein WebM mit Alpha schreiben (vermutlich ohne libvpx): ${verlust}. Es gibt nur ein MP4 mit festem Hintergrund.`] : []),
+            `Im Drehbuch des Content-Teams: {"typ": "clip", "karte": "${card.id}", "vollbild": true, "sprecher": "…"}`
+          ]),
       'Thomas öffnet die Szene im Board unter 3D („In Blender öffnen“). Nenne ihm keine Dateipfade.'
     ].join('\n')
   }

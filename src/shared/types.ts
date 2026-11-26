@@ -303,6 +303,22 @@ export interface Card {
   size?: number
   /** ZUSCHAUEN: Abschnitt „Gesehen“ einer Video-Karte (Status und Ergebnis der Auswertung). */
   watch?: CardWatch
+  /** VERBESSERN: Woher ein Video kommt (Team, Remotion-Projekt, Brief, letzte Bewertung, Fassung davor). */
+  herkunft?: VideoHerkunft
+}
+
+/** Herkunft einer Video-Karte, damit Thomas sie mit Wünschen zurück an Kritiker und Team geben kann. */
+export interface VideoHerkunft {
+  team?: TeamId
+  /** Ordner des Remotion-Projekts im Arbeitsordner des Teams. */
+  projekt?: string
+  komposition?: string
+  /** Karte des Video-Briefs. */
+  brief?: string
+  /** Karte mit der vollen Bewertung des Kritikers. */
+  bewertung?: string
+  /** Video-Karte der Fassung davor. */
+  vorgaenger?: string
 }
 
 export const BLOCK_KINDS = ['figur', 'bewegung', 'stil', 'vorlage'] as const

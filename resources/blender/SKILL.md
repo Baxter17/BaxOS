@@ -148,6 +148,10 @@ baxos.kamerafahrt(ziel=(0, 0, 1.7), art='orbit', hoehe=0.5, winkel=(-24, 18))
 
 Erst wenn alle sieben Punkte passen, `blender_render`. Was nach drei Runden noch nicht passt, nennst du im Ergebnis.
 
+## Figuren-Clips für Remotion (durchsichtiger Hintergrund)
+
+Soll die Figur im Video über Motion-Design liegen, setz `scene.render.film_transparent = True` und bau keinen Hintergrund ins Bild (keine Welt-Farbe sichtbar, keine Bodenfläche, die den Rand füllt; Schatten nur auf einer Schattenfläche). `blender_render` liefert dann eine **WebM mit durchsichtigem Hintergrund**; die Karten-ID nennst du wie immer. Das Content-Team holt den Clip mit `clip_holen` ins Remotion-Projekt und legt ihn über die Animation. Ohne `film_transparent` bleibt es beim normalen MP4. Achte auf saubere Kanten ohne Halo.
+
 ## Stolperfallen
 
 - Die Schutzprüfung sperrt auch harmlose kurze Namen, die nach Blender-Bereichen klingen: `wm`, `ui`, `app`, `text`, `path`, `file`, `screen`, `utils`, `format` und Namen mit `_` am Anfang. Nimm sprechende Namen (`handy`, `karte`, `licht`, `pfad_kamera`).

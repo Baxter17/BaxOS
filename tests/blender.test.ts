@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -217,6 +217,75 @@ describe('Blender: Aufträge', () => {
     for (const j of readdirSync(auftraege)) expect(existsSync(join(auftraege, j, 'bilder')), j).toBe(false)
     expect(await h.jobs.tool('blender_modell', { szene: id }, { ...ctx, taskId: 'aufgabe-7' })).toContain('Karte m1')
     expect(h.models[0].taskId).toBe('aufgabe-7')
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('Blender: Clip mit durchsichtigem Hintergrund', () => {
+  /** Unechtes ffmpeg: schreibt die letzte Angabe als Datei; mit ohneVp9 scheitert libvpx. */
+  function ffmpegFake(base: string, ohneVp9: boolean): string {
+    const f = join(base, 'ffmpeg-fake.sh')
+    writeFileSync(f, `#!/bin/sh\nfor last; do :; done\nargs="$*"\n${ohneVp9 ? 'case "$args" in *libvpx*) echo "Unknown encoder libvpx-vp9" >&2; exit 1;; esac\n' : ''}echo "$args" > "$last"\n`)
+    chmodSync(f, 0o755)
+    return f
+  }
+  function lauf(transparent: boolean, ohneVp9: boolean) {
+    const clips: { file: string; name: string; inhalt: string }[] = []
+    const base = mkdtempSync(join(tmpdir(), 'baxos-ff-'))
+    const h = harness(
+      (a) => {
+        if (a.art === 'szene') return SZENE_OK(a)
+        mkdirSync(join(String(a.ordner), 'bilder'), { recursive: true })
+        writeFileSync(join(String(a.ordner), 'bilder', '00001.png'), 'PNG')
+        return { ok: true, ordner_bilder: join(String(a.ordner), 'bilder'), info: { fps: 30, renderzeit: 5, transparent } }
+      },
+      'Blender 4.2.1',
+      () => 'normal',
+      {
+        ffmpeg: () => ffmpegFake(base, ohneVp9),
+        addClip: async (file, name) => {
+          clips.push({ file, name, inhalt: readFileSync(file, 'utf8') })
+          return { id: 'c1' } as never
+        }
+      }
+    )
+    return { h, clips }
+  }
+  const ctx = { team: '3d' as const, lane: '3d' }
+  async function rendere(l: ReturnType<typeof lauf>): Promise<string> {
+    const id = /Szene (s[a-z0-9]+)/.exec(await l.h.jobs.tool('blender_szene', { skript: 'x' }, ctx))![1]
+    return l.h.jobs.tool('blender_render', { szene: id }, ctx)
+  }
+  it('schreibt bei film_transparent eine WebM mit Alpha', async () => {
+    const l = lauf(true, false)
+    const t = await rendere(l)
+    expect(l.clips).toHaveLength(1)
+    expect(l.clips[0].name).toMatch(/\.webm$/)
+    expect(l.clips[0].file).toMatch(/clip\.webm$/)
+    expect(l.clips[0].inhalt).toContain('libvpx-vp9')
+    expect(l.clips[0].inhalt).toContain('yuva420p')
+    expect(t).toContain('Karte c1')
+    expect(t).toContain('durchsichtigen Hintergrund')
+    expect(t).toContain('clip_holen')
+    expect(t).toContain("<OffthreadVideo transparent src={staticFile('<name>.webm')} />")
+  })
+  it('bleibt ohne Durchsicht beim MP4', async () => {
+    const l = lauf(false, false)
+    const t = await rendere(l)
+    expect(l.clips[0].name).toMatch(/\.mp4$/)
+    expect(l.clips[0].inhalt).toContain('libx264')
+    expect(l.clips[0].inhalt).toContain('yuv420p')
+    expect(t).not.toContain('clip_holen')
+    expect(t).not.toContain('Durchsichtigkeit')
+  })
+  it('fällt ohne libvpx auf MP4 zurück und sagt, dass die Durchsichtigkeit fehlt', async () => {
+    const l = lauf(true, true)
+    const t = await rendere(l)
+    expect(l.clips).toHaveLength(1)
+    expect(l.clips[0].name).toMatch(/\.mp4$/)
+    expect(l.clips[0].inhalt).toContain('libx264')
+    expect(t).toContain('Durchsichtigkeit verloren')
+    expect(t).toContain('libvpx')
+    expect(t).not.toContain('<OffthreadVideo')
   })
 })
 

@@ -63,6 +63,8 @@ export interface UiApi {
   setReview(on: boolean): Promise<boolean>
   figmaSet(): Promise<boolean>
   videoStatus(): Promise<VideoStatus>
+  /** VERBESSERN: Video-Karte mit Wünschen zurück an Kritiker und Team. */
+  videoVerbessern(cardId: string, wuensche: string): Promise<{ chatId: string; team: string } | { fehler: string }>
   videoSet(patch: { voice?: string; ffmpeg?: string }): Promise<VideoStatus | string>
   /** VIDEO-EDITOR */
   videoSkripte(): Promise<VideoSkript[]>

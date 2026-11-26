@@ -3,7 +3,7 @@ import { createReadStream, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { copyFile, open, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isObject, readJson, writeFileAtomic, writeJson } from './store'
-import { CATEGORIES, type Artifact, type ArtifactKind, type ArtifactView, type Block, type Card, type Category, type TeamId } from '../shared/types'
+import { CATEGORIES, TEAMS, type Artifact, type ArtifactKind, type ArtifactView, type Block, type Card, type Category, type TeamId, type VideoHerkunft } from '../shared/types'
 import { BLOCK_LABEL, blockDetail, blocksFor, isBlockKind, normalizeBlock } from './blocks'
 import { checkMedia, imageSize, isAnimated, KNOWN_EXT, linkOrigin, MEDIA_LIMIT_TEXT, MEDIA_MAX, ratioOf, READ_WHOLE_MAX, sniffMedia, type MediaKind } from './media'
 
@@ -353,6 +353,23 @@ export class Board {
     const before = this.store.blocks?.length ?? 0
     this.store.blocks = (this.store.blocks ?? []).filter((b) => b.id !== id)
     if (this.store.blocks.length !== before) this.save()
+  }
+
+  /** VERBESSERN: Herkunft einer Video-Karte ergänzen (nur bekannte Felder, kurze Werte). */
+  setHerkunft(id: string, patch: VideoHerkunft): Card | null {
+    const c = this.card(id)
+    if (!c || c.kind !== 'video') return null
+    const next: VideoHerkunft = { ...(c.herkunft ?? {}) }
+    if (patch.team && TEAMS.some((t) => t.id === patch.team)) next.team = patch.team
+    for (const k of ['brief', 'bewertung', 'vorgaenger'] as const) {
+      const v = patch[k]
+      if (typeof v === 'string' && /^[a-z0-9]{1,40}$/i.test(v)) next[k] = v
+    }
+    if (typeof patch.projekt === 'string' && patch.projekt.trim() && patch.projekt.length <= 200) next.projekt = patch.projekt.trim()
+    if (typeof patch.komposition === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(patch.komposition)) next.komposition = patch.komposition
+    c.herkunft = next
+    this.save()
+    return c
   }
 
   update(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags' | 'review'>>): Card | null {

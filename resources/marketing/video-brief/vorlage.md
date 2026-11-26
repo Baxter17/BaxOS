@@ -1,6 +1,6 @@
 # Vorlage: Video-Brief für ein Motion-Design-Reel
 
-Ersetze alles in <spitzen Klammern>. Überschriften und Reihenfolge bleiben. Die Länge richtest du nach dem Kanon in `marke-immomvp.md`: Bumper 6 s, Paid 15 s oder Master 28 bis 30 s.
+Ersetze alles in <spitzen Klammern>. Überschriften und Reihenfolge bleiben. Die Länge richtest du nach dem Kanon in `marke-immomvp.md`: Story-Reel 15 s (Standard), Bumper 6 s, Master 30 s, Film 60 s nur auf ausdrücklichen Wunsch.
 
 ---
 
@@ -10,7 +10,7 @@ VIDEO-BRIEF · <THEMA>
 <Diese Zeile löschen. Nur wenn Thomas ausdrücklich ein ruhiges Format verlangt hat, steht hier die Markierung für ruhige Formate aus dem Skill.>
 
 AUFTRAG
-Baue in deinem Arbeitsordner ein Remotion-Projekt und darin die Komposition „<Name>“: ein Motion-Design-Reel, <ein Satz>. Rendere es als MP4 mit Ton.
+Baue im Remotion-Projekt <ordner> in deinem Arbeitsordner die neue Komposition „<Name>“: ein Motion-Design-Reel, <ein Satz>. Nutze die Bausteine in src/bausteine, fehlende baust du dort wiederverwendbar. Rendere mit remotion_rendern als MP4 mit Ton.
 Gibt es noch kein Remotion-Projekt und ist der Arbeitsordner ein eigenes Video-Projekt (keine andere App), leg eins an mit: npx create-video@latest --yes --blank --no-tailwind <ordner>
 Logo: <immomvp-logo.svg im Video-Projekt | Baustein <ID>>. Ins public-Ordner kopieren, nie nachzeichnen. Fehlt es, melden.
 
@@ -18,6 +18,12 @@ ZIEL UND GEFÜHL
 - Ziel: <Launch | Funktion | Anzeige>
 - Kernaussage: <ein Satz>
 - Gefühl: <zwei bis drei Wörter>
+
+GESCHICHTE (Story-Reel 15 s; bei anderen Formaten die Teile sinngemäß)
+- Hook, 0–2 s: <Wort oder Bild, das sofort packt>
+- Problem, 2–6 s: <das Problem des Vermieters in einem Bild>
+- Wende, 6–11 s: <wie ImmoMVP es löst, eine echte Funktion>
+- Lösung und Claim, 11–15 s: <Ergebnis, dann Endcard, höchstens 2,5 s>
 
 IDEE
 <Drei bis fünf Sätze: der durchgehende Faden (Motiv, das jede Szene verbindet und im Logo landet), die Aussage und woher die Energie kommt.>
@@ -29,18 +35,22 @@ STIL AUS DER BIBLIOTHEK
 - Techniken, die wir übernehmen: <etwa Typo-Schläge, Formverwandlungen, Partikel, Laufschrift, Masken, Farbflächen im Wechsel, Kamera, Bewegungsunschärfe>
 - Farbwelt: <etwa dunkel mit Vollflächen in Blau, Weiß und einer kräftigen Zweitfarbe>
 - Bildaufbau und Schrift: <etwa randvoll, Schlagwörter 140 bis 220 px>
+- Bausteine aus src/bausteine: <etwa Punkt, Typo-Schlag, Schockwelle, Endcard>
+
+FIGUREN
+<keine | je Figur: Baustein, Karte des Clips, in welchen Szenen und wo im Bild. Content holt die Clips mit clip_holen.>
 
 TECHNIK (FEST)
 - 1080 × 1920 px, 30 fps, <N> Frames = <S> s.
 - Takt: <120> BPM. 1 Schlag = <15> Frames, 1 Takt = <60> Frames. Auf jedem Schlag passiert etwas.
 - Alles aus useCurrentFrame() mit interpolate() und spring(). Keine CSS-Animationen. Zufall nur mit random('name').
 - Schrift: Inter über @remotion/google-fonts/Inter, Gewichte 400 bis 900. Schlagwörter 140 bis 220 px, Nebentexte mindestens 32 px. Zahlen mit tabular-nums.
-- Bewegungsunschärfe mit @remotion/motion-blur an allen schnellen Bewegungen.
-- Kein Bild steht länger als 1 s still. Die ganze Fläche ist genutzt.
+- Bewegungsunschärfe mit @remotion/motion-blur nur an schnellen Bewegungen, 4 bis 6 samples.
+- Kein Bild steht länger als 1 s still, keine Bildidee länger als 2 s. Die ganze Fläche ist genutzt.
 
 TON
-- Musik: <Charakter>, etwa <BPM> BPM. Suchbegriffe für musik_suchen: „<…>“, „<…>“. Mit musik_holen nach <ordner>/public/ holen und mit <Audio> einbinden, Schnitte auf den Schlägen.
-- Akzente: <Whoosh oder Hit auf Schnitt X, Y>. Suchbegriffe für Geräusche: „<…>“.
+- Musik (nur CC0, CC BY oder gemeinfrei): <Charakter>, etwa <BPM> BPM. openverse:<ID> „<Titel>“, Ersatz openverse:<ID>. Mit musik_holen nach <ordner>/public/ holen und mit <Audio> einbinden, Schnitte auf den Schlägen.
+- Akzente: <Whoosh oder Hit auf Schnitt X, Y> mit openverse:<ID> (musik_suchen, art geraeusch).
 - Die Namensnennung des Stücks gehört ins Ergebnis.
 
 MARKE
@@ -57,6 +67,10 @@ S2 · …
 S<n> · Frame <von>–<bis> · Endcard
 <Faden landet im Logo. Master-Claim „Dein ganzes Portfolio. Ein ruhiges Cockpit.“, darunter immomvp.de. Auch hier bewegt sich etwas bis zum letzten Frame.>
 
+FAKTEN
+<keine | F1: <Tatsache wörtlich, wie sie im Video steht> · F2: …>
+Jede Tatsache außer den Demo-Zahlen und den Sätzen aus marke-immomvp.md steht hier. Marketing belegt sie mit quellen_belegen, während Content baut.
+
 PRÜFEN, BEVOR DU RENDERST
 1. Standbilder mit npx remotion still <Komposition> out/check-<frame>.png --frame=<frame> bei <Frames, je Szene eins>. Jedes mit Read ansehen.
 2. Prüfen:
@@ -66,11 +80,11 @@ PRÜFEN, BEVOR DU RENDERST
    - Der Faden ist sichtbar.
    - Das Logo ist unverändert.
 3. Beheben und noch einmal prüfen.
-4. Rendern: npx remotion render <Komposition> out/<datei>.mp4 --codec=h264 --crf=18
+4. Rendern mit remotion_rendern (projekt <ordner>, komposition <Komposition>). Das Werkzeug legt die Video-Karte selbst ins Board.
 
 ABGABE
-- Die MP4 mit clip_import (pfad) ins Board legen.
-- Mit video_bewerten (karte, brief: <ID dieses Briefs>) bewerten lassen.
+- Mit video_bewerten (karte von remotion_rendern, brief: <ID dieses Briefs>) bewerten lassen.
+- Meldet der Kritiker nur fehlende Quellen, nicht neu rendern: das belegt Marketing. Unter „Offen“ nennen.
 - Bei „nachbessern“ umsetzen, neu rendern und noch einmal bewerten, höchstens zwei Bewertungen.
 - Nennen:
   - Video-Karte und letzte Note
