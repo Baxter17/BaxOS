@@ -6,6 +6,7 @@ import { placeholderLabel } from '../../shared/placeholders'
 import { Markdown, stripFrontmatter } from './Markdown'
 import { AutoTextarea, Disclosure, InfoTip, niceDate, PageHeader, Select, TeamTile, teamName as nameOf } from './ui'
 import { rateLevel } from './accent'
+import { SkillImport } from './SkillImport'
 import './skills.css'
 
 const teamName = (id: string): string => (id === 'lernen' ? 'Lernmaterial' : nameOf(id))
@@ -43,6 +44,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
             Wartet auf dich{open.length > 0 && <span className="count">{open.length}</span>}
           </a>
           <a href="#sk-teams">Skills je Team</a>
+          <a href="#sk-import">Importieren</a>
           <a href="#sk-flows">Workflows</a>
           <a href="#sk-learn">Lernen</a>
         </nav>
@@ -93,6 +95,8 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
             </Disclosure>
           ))}
         </section>
+
+        <SkillImport skills={skills} onDone={load} />
 
         <section id="sk-flows" className="sk-sec" aria-labelledby="sk-flows-h">
           <h2 id="sk-flows-h" className="sk-h">

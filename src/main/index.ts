@@ -56,6 +56,7 @@ import { isStandKey } from '../shared/chatStand'
 import { Implementer } from './implement'
 import { Updater, UPDATE_REPO } from './updater'
 import { registerImplement } from './implementIpc'
+import { registerSkillImport } from './skillImportIpc'
 import { execCheck, runChecks, scanProject } from './projectChecks'
 import { openFolderIfFound } from './editor'
 // ZUSCHAUEN: Videos zerlegen und auswerten (watch.ts)
@@ -2256,6 +2257,17 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   registerImplement(implementer, () => {})
   implementer.resume()
+  // Skills importieren (ZIP, SKILL.md, GitHub-Repo) unter „Skills und Lernen“.
+  registerSkillImport({
+    win: () => win,
+    skills,
+    isTeam,
+    githubToken,
+    changed: () => {
+      vault.reload()
+      libraryChanged()
+    }
+  })
   // ── REMOTE: Cloud-Server (Verbindungen → Cloud-Server, Abgleich alle 30 s, sofort beim Start) ──
   remoteHub = new RemoteHub({
     root: ROOT,
