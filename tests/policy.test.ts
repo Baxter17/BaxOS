@@ -203,7 +203,15 @@ describe('Shell-Befehle', () => {
     ['head {src/a.ts,../../other/x.txt}', 'ask'],
     ['touch dr*/x.txt', 'deny'],
     ['cat dr*/x.txt', 'deny'],
-    ['cat <>/tmp/neu.txt', 'deny']
+    ['cat <>/tmp/neu.txt', 'deny'],
+    // „..“ nach einer Verknüpfung führt aus deren Ziel heraus, nicht zurück ins Projekt
+    ['cat draussen/../other/x.txt', 'deny'],
+    // Gezählt wird der echte Weg: über ~/other und .. wieder ins Projekt ist erlaubt.
+    ['cat draussen/../BaxOS/projects/app/src/a.ts', 'allow'],
+    ['cd draussen && cat ../other/x.txt', 'deny'],
+    ['cat src/../src/a.ts', 'allow'],
+    ['cd lib && cat ../src/a.ts', 'allow'],
+    ['cat lib/clean/../../src/a.ts', 'allow']
   ]
   for (const [cmd, want] of cases) {
     it(`${want}: ${cmd.replace(/\n/g, '\\n')}`, () => expect(b(cmd)).toBe(want))
@@ -224,7 +232,11 @@ describe('Shell-Befehle', () => {
 describe('ffprobe: Angaben von Mediendateien lesen', () => {
   const w = world()
   for (const d of [join(w.project, 'film', 'public', 'sfx'), join(w.project, 'film', 'out')]) mkdirSync(d, { recursive: true })
-  for (const f of [join(w.project, 'film', 'public', 'sfx', 'riser.mp3'), join(w.project, 'film', 'public', 'musik.mp3'), join(w.project, 'film', 'out', 'film.mp4'), join(w.project, 'film', 'public', 'liste.m3u8'), join(w.home, 'other', 'song.mp3')]) writeFileSync(f, '')
+  for (const f of [join(w.project, 'film', 'public', 'sfx', 'riser.mp3'), join(w.project, 'film', 'public', 'musik.mp3'), join(w.project, 'film', 'public', 'LAUT.MP3'), join(w.project, 'film', 'out', 'film.mp4'), join(w.project, 'film', 'public', 'liste.m3u8'), join(w.project, 'film', 'public', 'notiz.txt'), join(w.project, 'film', 'public', 'ohne'), join(w.home, 'other', 'song.mp3'), join(w.vault, 'v.mp3')]) writeFileSync(f, 'ID3')
+  // Vom Agenten selbst geschriebene Dateien mit Medien-Endung, deren Inhalt auf andere Dateien zeigt.
+  writeFileSync(join(w.project, 'film', 'public', 'liste.mp4'), 'ffconcat version 1.0\nfile ../../../other/song.mp3\n')
+  writeFileSync(join(w.project, 'film', 'public', 'dash.mp4'), `${'\0'.repeat(5000)}<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" profiles="urn:mpeg:dash:profile:isoff-live:2011">`)
+  writeFileSync(join(w.project, 'film', 'public', 'hls.mp3'), '#EXTM3U\n#EXTINF:1,\n/etc/hosts\n')
   const b = (cmd: string): string => bashVerdict(cmd, w.roots).verdict
   const cases: [string, 'allow' | 'ask' | 'deny'][] = [
     // Die Form, in der Content Längen misst (Screenshot aus dem Master), läuft ohne Rückfrage.
@@ -232,7 +244,10 @@ describe('ffprobe: Angaben von Mediendateien lesen', () => {
     ['ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 film/out/film.mp4', 'allow'],
     ['ffprobe -hide_banner -show_format -show_streams -of json film/public/musik.mp3', 'allow'],
     ['ffprobe -i film/public/musik.mp3 -show_entries format=duration:stream=codec_type -v quiet -of default=noprint_wrappers=1:nokey=1', 'allow'],
-    ['ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 film/out/film.mp4', 'allow'],
+    ['ffprobe -v error -count_packets -select_streams v:0 -show_entries stream=nb_read_packets -of csv=p=0 film/out/film.mp4', 'allow'],
+    ['ffprobe -v error -show_entries format=duration -of csv=p=0 film/public/LAUT.MP3 2>/dev/null', 'allow'],
+    // Lesen in anderen freigegebenen Ordnern (Vault) wie bei cat
+    ['ffprobe ../../vault/v.mp3', 'allow'],
     // Netz, Protokolle, Wiedergabelisten, Rohdaten, Ausgabedateien, fremde Formate: Nachfrage
     ['ffprobe https://example.com/a.mp3', 'ask'],
     ["ffprobe 'concat:film/public/musik.mp3|film/public/sfx/riser.mp3'", 'ask'],
@@ -245,7 +260,38 @@ describe('ffprobe: Angaben von Mediendateien lesen', () => {
     ['ffprobe -o bericht.txt film/public/musik.mp3', 'ask'],
     ['ffprobe -report film/public/musik.mp3', 'ask'],
     ['ffprobe -protocol_whitelist file,http -i film/public/musik.mp3', 'ask'],
-    ['ffprobe -of csv=p=0;x film/public/musik.mp3', 'ask'],
+    ["ffprobe -of 'csv=p=0;x' film/public/musik.mp3", 'ask'],
+    ['ffprobe -print_format yaml film/public/musik.mp3', 'ask'],
+    ['ffprobe -output_format json=x film/public/musik.mp3 -v debug', 'ask'],
+    ['ffprobe -v debug film/public/musik.mp3', 'ask'],
+    ['ffprobe -loglevel trace film/public/musik.mp3', 'ask'],
+    ['ffprobe -select_streams m:language:eng film/public/musik.mp3', 'ask'],
+    ['ffprobe -show_entries frame=pts film/public/musik.mp3', 'ask'],
+    ['ffprobe -show_entries programs film/public/musik.mp3', 'ask'],
+    ['ffprobe -count_frames film/out/film.mp4', 'ask'],
+    ['ffprobe -safe 0 film/public/musik.mp3', 'ask'],
+    ['ffprobe -allowed_extensions ALL film/public/musik.mp3', 'ask'],
+    ['ffprobe -enable_drefs 1 film/out/film.mp4', 'ask'],
+    ['ffprobe -/of bericht.txt film/public/musik.mp3', 'ask'],
+    ['ffprobe -show_format film/public/musik.mp3 > bericht.txt', 'ask'],
+    ['ffprobe -', 'ask'],
+    ['ffprobe -i -', 'ask'],
+    ['ffprobe -- film/public/musik.mp3', 'ask'],
+    ['ffprobe toString film/public/musik.mp3', 'ask'],
+    ['ffprobe constructor', 'ask'],
+    ['ffprobe __proto__ film/public/musik.mp3', 'ask'],
+    ['ffprobe film/public/notiz.txt', 'ask'],
+    ['ffprobe film/public/ohne', 'ask'],
+    ['ffprobe C:/film/public/musik.mp3', 'ask'],
+    ['ffprobe film/public/musik.mp3:ads.mp3', 'ask'],
+    // Bildfolgen und Dateien, die selbst auf andere Dateien zeigen
+    ['ffprobe film/public/frame%03d.png', 'ask'],
+    ['ffprobe film%1d/a.png', 'ask'],
+    ['ffprobe -show_format film/public/liste.mp4', 'ask'],
+    ['ffprobe -show_format film/public/dash.mp4', 'ask'],
+    ['ffprobe -show_format film/public/hls.mp3', 'ask'],
+    ['ffprobe film/public/fehlt.mp3', 'ask'],
+    ['cd film/public; ffprobe sfx/riser.mp3', 'ask'],
     ['ffprobe film/public/sfx/*.mp3', 'ask'],
     ['ffprobe film/public/musik.mp3 film/public/sfx/riser.mp3', 'ask'],
     ['ffprobe -v error', 'ask'],
@@ -253,6 +299,7 @@ describe('ffprobe: Angaben von Mediendateien lesen', () => {
     // Außerhalb des Projekts, über eine Verknüpfung nach außen, geschützte Dateien: gesperrt
     ['ffprobe ../../../other/song.mp3', 'deny'],
     ['ffprobe draussen/song.mp3', 'deny'],
+    ['ffprobe draussen/../other/song.mp3', 'deny'],
     ['cd film && ffprobe ../../../../other/song.mp3', 'deny'],
     ['ffprobe ~/.ssh/id_rsa', 'deny']
   ]
@@ -261,6 +308,13 @@ describe('ffprobe: Angaben von Mediendateien lesen', () => {
   }
   it('bietet für ffprobe kein „Immer erlauben“ an, weil es ohnehin ohne Rückfrage läuft oder einzeln geprüft wird', () => {
     expect(commandRules('ffprobe https://example.com/a.mp3', w.roots).rules).toEqual([])
+    expect(autoApproves('ffprobe https://example.com/a.mp3', w.roots)).toBe(false)
+    expect(autoApproves('ffprobe -show_format film/public/liste.mp4', w.roots)).toBe(false)
+    expect(projectAllows('ffprobe https://example.com/a.mp3', [], w.roots)).toBe(false)
+  })
+  it('liest beim Prüfen höchstens den Anfang der Datei, ein Verweis dahinter stört nicht', () => {
+    writeFileSync(join(w.project, 'film', 'public', 'lang.mp3'), Buffer.concat([Buffer.alloc((1 << 20) + 10), Buffer.from('#EXTM3U')]))
+    expect(b('ffprobe film/public/lang.mp3')).toBe('allow')
   })
 })
 
