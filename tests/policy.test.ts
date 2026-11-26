@@ -221,6 +221,49 @@ describe('Shell-Befehle', () => {
   })
 })
 
+describe('ffprobe: Angaben von Mediendateien lesen', () => {
+  const w = world()
+  for (const d of [join(w.project, 'film', 'public', 'sfx'), join(w.project, 'film', 'out')]) mkdirSync(d, { recursive: true })
+  for (const f of [join(w.project, 'film', 'public', 'sfx', 'riser.mp3'), join(w.project, 'film', 'public', 'musik.mp3'), join(w.project, 'film', 'out', 'film.mp4'), join(w.project, 'film', 'public', 'liste.m3u8'), join(w.home, 'other', 'song.mp3')]) writeFileSync(f, '')
+  const b = (cmd: string): string => bashVerdict(cmd, w.roots).verdict
+  const cases: [string, 'allow' | 'ask' | 'deny'][] = [
+    // Die Form, in der Content Längen misst (Screenshot aus dem Master), läuft ohne Rückfrage.
+    ['cd film/public && ffprobe -v error -show_entries format=duration -of csv=p=0 sfx/riser.mp3 && ffprobe -v error -show_entries format=duration -of csv=p=0 musik.mp3', 'allow'],
+    ['ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 film/out/film.mp4', 'allow'],
+    ['ffprobe -hide_banner -show_format -show_streams -of json film/public/musik.mp3', 'allow'],
+    ['ffprobe -i film/public/musik.mp3 -show_entries format=duration:stream=codec_type -v quiet -of default=noprint_wrappers=1:nokey=1', 'allow'],
+    ['ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=nb_read_frames -of csv=p=0 film/out/film.mp4', 'allow'],
+    // Netz, Protokolle, Wiedergabelisten, Rohdaten, Ausgabedateien, fremde Formate: Nachfrage
+    ['ffprobe https://example.com/a.mp3', 'ask'],
+    ["ffprobe 'concat:film/public/musik.mp3|film/public/sfx/riser.mp3'", 'ask'],
+    ['ffprobe file:film/public/musik.mp3', 'ask'],
+    ['ffprobe -f lavfi -i "movie=film/public/musik.mp3"', 'ask'],
+    ['ffprobe film/public/liste.m3u8', 'ask'],
+    ['ffprobe -show_data -show_packets film/public/musik.mp3', 'ask'],
+    ['ffprobe -show_frames film/public/musik.mp3', 'ask'],
+    ['ffprobe -show_entries packet=data film/public/musik.mp3', 'ask'],
+    ['ffprobe -o bericht.txt film/public/musik.mp3', 'ask'],
+    ['ffprobe -report film/public/musik.mp3', 'ask'],
+    ['ffprobe -protocol_whitelist file,http -i film/public/musik.mp3', 'ask'],
+    ['ffprobe -of csv=p=0;x film/public/musik.mp3', 'ask'],
+    ['ffprobe film/public/sfx/*.mp3', 'ask'],
+    ['ffprobe film/public/musik.mp3 film/public/sfx/riser.mp3', 'ask'],
+    ['ffprobe -v error', 'ask'],
+    ['ffprobe -v', 'ask'],
+    // Außerhalb des Projekts, über eine Verknüpfung nach außen, geschützte Dateien: gesperrt
+    ['ffprobe ../../../other/song.mp3', 'deny'],
+    ['ffprobe draussen/song.mp3', 'deny'],
+    ['cd film && ffprobe ../../../../other/song.mp3', 'deny'],
+    ['ffprobe ~/.ssh/id_rsa', 'deny']
+  ]
+  for (const [cmd, want] of cases) {
+    it(`${want}: ${cmd}`, () => expect(b(cmd)).toBe(want))
+  }
+  it('bietet für ffprobe kein „Immer erlauben“ an, weil es ohnehin ohne Rückfrage läuft oder einzeln geprüft wird', () => {
+    expect(commandRules('ffprobe https://example.com/a.mp3', w.roots).rules).toEqual([])
+  })
+})
+
 describe('Umgebung der Agent-Prozesse', () => {
   it('entfernt Zugangsdaten, behält die Claude-Anmeldung und schaltet Git-Hooks ab', () => {
     const env = agentEnv({ PATH: '/bin', HOME: '/h', GITHUB_TOKEN: 'g', OPENAI_API_KEY: 'o', GEMINI_API_KEY: 'm', META_ADS_TOKEN: 'a', LEXWARE_API_TOKEN: 'l', MOTION_MCP_TOKEN: 't', NPM_TOKEN: 'n', AWS_SECRET_ACCESS_KEY: 's', ANTHROPIC_API_KEY: 'k', CLAUDE_CODE_OAUTH_TOKEN: 'c', GIT_CONFIG_COUNT: '9' })
