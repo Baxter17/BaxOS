@@ -20,8 +20,8 @@ export interface Punkt {
 /** Optional in jeder Szene: Geräusch von Openverse zum Szenenbeginn („openverse:<id>“). */
 export type Szene = SzeneBasis & { geraeusch?: string; uebergang?: Uebergang; /** Mindestdauer in Sekunden (0,8 bis 15). */ dauer?: number }
 /** Übergang in diese Szene. Ohne Angabe wechseln zoom, schieben und kreis ab. */
-export type Uebergang = 'zoom' | 'schieben' | 'kreis' | 'wisch' | 'schnitt'
-export const UEBERGAENGE = ['zoom', 'schieben', 'kreis', 'wisch', 'schnitt'] as const
+export type Uebergang = 'zoom' | 'schieben' | 'kreis' | 'wisch' | 'schnitt' | 'durchflug' | 'blitz' | 'lichtleck' | 'fokus' | 'abblende' | 'whip-hoch' | 'whip-runter' | 'whip-rechts'
+export const UEBERGAENGE = ['zoom', 'schieben', 'kreis', 'wisch', 'schnitt', 'durchflug', 'blitz', 'lichtleck', 'fokus', 'abblende', 'whip-hoch', 'whip-runter', 'whip-rechts'] as const
 type SzeneBasis =
   | { typ: 'hook'; text: string; zeile2?: string; karte?: string; sprecher: string }
   | { typ: 'bild'; karte: string; titel?: string; zeile2?: string; kamera?: Kamera; sprecher: string }

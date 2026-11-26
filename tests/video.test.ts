@@ -65,7 +65,7 @@ describe('Drehbuch prüfen', () => {
     const r = parseDrehbuch({ titel: 'X', szenen: [{ typ: 'screen', karten: ['a', 'b'], text: 'Alle Gruppen.', seite: 'links', tipp: { x: 0.5, y: 0.2 }, zoom: { x: 0.4, y: 0.6 }, sprecher: 'x', uebergang: 'kreis' }] })
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.drehbuch.szenen[0]).toMatchObject({ typ: 'screen', karten: ['a', 'b'], seite: 'links', uebergang: 'kreis' })
-    const bad = parseDrehbuch({ titel: 'X', szenen: [{ typ: 'screen', karten: [], text: 'x', tipp: { x: 2, y: 0 }, sprecher: 'x', uebergang: 'blitz' }] })
+    const bad = parseDrehbuch({ titel: 'X', szenen: [{ typ: 'screen', karten: [], text: 'x', tipp: { x: 2, y: 0 }, sprecher: 'x', uebergang: 'stern' }] })
     expect(bad.ok).toBe(false)
     if (!bad.ok) {
       const all = bad.fehler.join(' | ')

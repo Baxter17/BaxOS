@@ -91,6 +91,11 @@ html, body { margin: 0; background: #000; overflow: hidden; }
 .rings i { position: absolute; left: 0; top: 0; width: 1100px; height: 1100px; border-radius: 50%; border: 26px solid rgba(10,132,255,.22); box-shadow: 0 0 80px rgba(10,132,255,.18) inset; }
 
 
+/* Übergänge blitz und lichtleck: Licht über dem Schnitt, unter Finishing und Untertiteln */
+#ue-blitz { position: absolute; inset: 0; pointer-events: none; z-index: 70; background: #fff; opacity: 0; display: none; }
+#ue-leck { position: absolute; inset: 0; pointer-events: none; z-index: 71; mix-blend-mode: screen; opacity: 0; display: none; overflow: hidden; }
+#ue-leck i { position: absolute; display: block; border-radius: 50%; }
+
 /* Untertitel: eingebrannt, max. zwei Zeilen */
 #subs { position: absolute; left: 90px; right: 90px; z-index: 80; text-align: center; opacity: 0; }
 #subs span { display: inline; padding: 10px 24px; border-radius: 18px; background: rgba(0,0,0,.62); font: 700 50px/1.5 var(--font); letter-spacing: -.01em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }

@@ -87,7 +87,7 @@ Gemessen an Thomas' Referenzen, angelehnt an den Motion-Leitfaden von HyperFrame
 - **Lesezeit:** eine Zeile steht etwa 0,5 s plus 0,3 s je Wort, die letzte Zeile des Videos mindestens 2 s.
 - **Größe:** Hauptwörter füllen 60 bis 90 % der Breite (`api.fuellen`), leise Zeilen 2,5 bis 4 % der Bildhöhe. Ein Wort in Akzentfarbe, das Bedeutung trägt.
 - **Rhythmus:** Tempo wechseln. Montagen schneiden alle 0,13 bis 0,8 s; Produktszenen halten den Rahmen länger, während die App arbeitet (Zahlen zählen, Haken erscheinen, Karten lösen sich heraus).
-- **Übergänge mit Grund:** 3 bis 5 Arten je Video, jeweils von etwas im Bild ausgelöst: Zoom durch ein Element, Objekt wird zur Welt, Farbflut, Whip mit Unschärfe, harter Schnitt mit kurzem Abdunkeln. Schnitt im schnellsten Moment einer Bewegung, Richtung und Tempo auf beiden Seiten gleich (Whip nach oben → nächste Szene kommt von unten).
+- **Übergänge mit Grund:** 3 bis 5 Arten je Video, jeweils von etwas im Bild ausgelöst: Zoom durch ein Element (`api.vorlage.durchflug`, dann `schnitt`), Objekt wird zur Welt, Farbflut, Whip mit Unschärfe (`whip-hoch`, `whip-runter`, `whip-rechts`, `wisch`), harter Schnitt mit kurzem Abdunkeln (`abblende`), Licht (`blitz`, `lichtleck`), Unschärfe (`fokus`). Höchstens ein Drittel der Szenenwechsel sind harte Schnitte; zwei Welten nie einfach überblenden. Schnitt im schnellsten Moment einer Bewegung, Richtung und Tempo auf beiden Seiten gleich (Whip nach oben → nächste Szene kommt von unten).
 - **Was generiert aussieht:** atmende oder schwebende Dauerschleifen statt echter Bewegung, Titel, die nach dem Landen weiter gleiten oder wachsen, langsames Heranschieben am Szenenende, Hüpfen auf Oberflächen, jede Szene gleich eröffnet. Darum bei freien Szenen `"kamera": "aus"` und die Kamera selbst führen.
 - **Ton:** Sounddesign folgt den Schnitten (Whoosh beim Whip, Schlag beim Landen, heller Ton bei Erfolg), Musik ruhig darunter. Starke Bewegung braucht keinen lauten Ton.
 
@@ -127,7 +127,7 @@ Messen (Breiten, `api.fuellen`) geht erst im ersten Bild, nicht im Aufbau: darum
 
 - **html/css:** Bühne ist 1080 × 1920 (9:16) bzw. 1080 × 1350 (4:5), Ursprung oben links, alles `position:absolute`. Schrift Inter (500 bis 900). Schreib dein CSS für die Elemente dieser Szene (BaxOS setzt es unter die Szene); kein `<script>`, `<style>` oder `<link>` im html, keine on…-Attribute. Eine 3D-Fläche (`api.drei`) liegt unter deinem HTML: Text darüber braucht kein z-index. Bilder aus dem Board: `<img data-karte="ID">` oder ein Element mit `data-karte` (wird Hintergrundbild); die IDs müssen in `karten` stehen.
 - **js** ist der Rumpf von `function (root, api)`. Er baut einmal auf und gibt `(l, d) => { … }` zurück: `l` = Sekunden seit Szenenbeginn, `d` = Szenenlänge. Darf auch ein Promise auf diese Funktion zurückgeben (z. B. nach dem Laden eines 3D-Modells). Kein `setTimeout`, kein `requestAnimationFrame`, kein `Date`, kein `Math.random` (für Zufall `api.zufall(startwert)`, liefert eine Funktion wie Math.random): jedes Bild hängt nur von `l` ab. Die Bild-Funktion malt sofort, ohne Promise. Kein Netz, keine Dateien außer den angegebenen Karten.
-- **api:** `W`, `H`, `dauer`, `TALL` (9:16), `TOP` (Höhe der Textzeile oben); **GSAP:** `gsap`, `zeitleiste(opt)` (pausierte Zeitleiste, Standardkurve `power3.out`; im Bild `tl.seek(Math.max(1e-4, l), false)`, damit ein `set` bei 0 auch im ersten Bild greift), `bewegt(tl, elemente, staerke)` → `(l) => {}` setzt die Zeitleiste auf `l` und gibt den Elementen echte Bewegungsunschärfe in Bewegungsrichtung (Stärke 0,4 bis 0,6; das Element darf dann keinen eigenen `filter` tweenen), `zerlegen(el, 'c' | 'w')` (Buchstaben bzw. Wörter als Spans), `fuellen(el, breite, max)` (Schrift so groß, dass der Text `breite` px füllt), `blurEin(tl, els, zeit, staffel)` und `blurAus(tl, els, zeit)`, `funken({ farbe, anzahl, seed, steigen, z })` → `(l, staerke) => {}` (glühende Partikel; `bewegt` höchstens 12-mal, `funken` höchstens 3-mal je Szene, beide nur beim Aufbau), `massstab()` (Skalierung der Szene durch Übergang; Werte aus `getBoundingClientRect` dadurch teilen). GSAP läuft nur über die Zeitleiste: ein direktes `gsap.to(...)` ohne Zeitleiste steht still, und Callbacks (`onUpdate`, `call`) dürfen nichts verändern, was das Bild bestimmt; Schnitte: `schnitt(l, [grenzen])` → `{ i, l }`, `wackeln(l, staerke)` → `{ x, y, r }`; Zeit: `prog(l, a, b)`, `lerp(a, b, k)`, `clamp(k)`, `eOut`, `eIn`, `eInOut`, `federn(k)`; Bausteine im alten BaxOS-Look: `aufbau`, `rise`, `slam`, `ringe(y)`, `symbol(name)`, `finger`, `haken`; `bild(id)` (URL einer Karte); 3D: `drei({ fov, w, h, left, top, belichtung })` → `{ THREE, scene, camera, renderer, render() }`, `modell(id)`, `einpassen(obj, groesse)`, `abstand(camera, obj, rand)`, `animation(gltf, obj)`; `THREE`; `el(tag, klasse, html)`, `esc(text)`, `zufall(startwert)`; GSAP-Plugins: `teilen`, `verwuerfeln`, `SplitText`, `CustomEase`, `MorphSVG`, `DrawSVG`, `MotionPath` (siehe unten). `drei()` nur beim Aufbau, höchstens 8 je Video.
+- **api:** `W`, `H`, `dauer`, `TALL` (9:16), `TOP` (Höhe der Textzeile oben); **GSAP:** `gsap`, `zeitleiste(opt)` (pausierte Zeitleiste, Standardkurve `power3.out`; im Bild `tl.seek(Math.max(1e-4, l), false)`, damit ein `set` bei 0 auch im ersten Bild greift), `bewegt(tl, elemente, staerke)` → `(l) => {}` setzt die Zeitleiste auf `l` und gibt den Elementen echte Bewegungsunschärfe in Bewegungsrichtung (Stärke 0,4 bis 0,6; das Element darf dann keinen eigenen `filter` tweenen), `zerlegen(el, 'c' | 'w')` (Buchstaben bzw. Wörter als Spans), `fuellen(el, breite, max)` (Schrift so groß, dass der Text `breite` px füllt), `blurEin(tl, els, zeit, staffel)` und `blurAus(tl, els, zeit)`, `funken({ farbe, anzahl, seed, steigen, z })` → `(l, staerke) => {}` (glühende Partikel; `bewegt` höchstens 12-mal, `funken` höchstens 3-mal je Szene, beide nur beim Aufbau), `massstab()` (Skalierung der Szene durch Übergang; Werte aus `getBoundingClientRect` dadurch teilen). GSAP läuft nur über die Zeitleiste: ein direktes `gsap.to(...)` ohne Zeitleiste steht still, und Callbacks (`onUpdate`, `call`) dürfen nichts verändern, was das Bild bestimmt; Schnitte: `schnitt(l, [grenzen])` → `{ i, l }`, `wackeln(l, staerke)` → `{ x, y, r }`; Zeit: `prog(l, a, b)`, `lerp(a, b, k)`, `clamp(k)`, `eOut`, `eIn`, `eInOut`, `federn(k)`; Bausteine im alten BaxOS-Look: `aufbau`, `rise`, `slam`, `ringe(y)`, `symbol(name)`, `finger`, `haken`; `bild(id)` (URL einer Karte); 3D: `drei({ fov, w, h, left, top, belichtung })` → `{ THREE, scene, camera, renderer, render() }`, `modell(id)`, `einpassen(obj, groesse)`, `abstand(camera, obj, rand)`, `animation(gltf, obj)`; `THREE`; `el(tag, klasse, html)`, `esc(text)`, `zufall(startwert)`; GSAP-Plugins: `teilen`, `verwuerfeln`, `SplitText`, `CustomEase`, `MorphSVG`, `DrawSVG`, `MotionPath` (siehe unten); Vorlagen: `vorlage` (siehe „Vorlagen für freie Szenen“). `drei()` nur beim Aufbau, höchstens 8 je Video.
 - **Schriften:** Inter (100 bis 900) und `'Instrument Serif'` (normal und kursiv) für ruhige Gegenzeilen.
 
 **GSAP-Plugins (alle geladen und angemeldet).** Damit baust du die Technik der Referenzen nach, statt sie mit Einblenden zu ersetzen:
@@ -166,6 +166,49 @@ return api.modell('<3D-Karte>').then((g) => {
 ```
 
 **Nur ein Modell zeigen** geht schneller mit der festen 3D-Szene: `{ "typ": "modell", "karte": "<3D-Karte>", "kamera": "drehen", "text": "Dein Objekt. In 3D.", "dauer": 3 }`. kamera: drehen, heran, schwenk, flug oder ruhig. Eingebaute Animationen des Modells laufen mit.
+
+## Übergänge (`uebergang` in jeder Szene, gilt für den Weg in diese Szene)
+
+Nach dem Motion-Leitfaden von HyperFrames (HeyGen, Apache-2.0). Die mit * wechseln das Bild genau am Schnitt: die alte Szene endet mit ihrer Bewegung, die neue beginnt mit ihrer.
+
+| uebergang | Wirkung | passt zu |
+|---|---|---|
+| `schnitt` | harter Schnitt | Pointe, Schnitt im schnellsten Moment einer Bewegung, nach `api.vorlage.durchflug` |
+| `durchflug`* | alte Szene schießt auf 2,6-fach mit Unschärfe nach vorn, neue landet groß und unscharf und wird scharf (0,7 s) | Kapitelwechsel mit Energie, „hinein in die App“ |
+| `blitz`* | Überbelichtung: alte Szene wird hell, weißer Blitz am Schnitt, neue kommt aus dem Licht (0,7 s) | Wendepunkt, Erfolgsmoment, Wechsel dunkel → hell |
+| `lichtleck`* | warmer Lichteinfall wandert über den Schnitt (mit `finish.look: "kuehl"` blau) (0,9 s) | ruhige Wechsel mit Gefühl, Raum → Produkt |
+| `fokus`* | alte Szene verschwimmt, neue wird scharf, der Grund bleibt (0,6 s) | gleiche Welt, neuer Gedanke; ruhige Szenen |
+| `abblende`* | die letzten 3 Bilder der alten Szene 40 % dunkler, dann harter Schnitt | ein Schnitt, der gewollt wirken soll |
+| `whip-hoch`, `whip-runter`, `whip-rechts`, `wisch` (nach links) | beide Szenen fliegen mit Unschärfe in Laufrichtung (0,3 s) | Montage, Tempo; Richtung der Bewegung im Bild weiterführen |
+| `zoom`, `schieben`, `kreis` | ältere weiche Übergänge | nur, wenn die Referenz genau das zeigt; `kreis` nie in hochwertigen Videos |
+
+## Vorlagen für freie Szenen (`api.vorlage`)
+
+Fertige Bausteine nach den gemessenen Werten von HyperFrames; nimm sie, statt dieselbe Bewegung jedes Mal neu zu schreiben. Elemente gehen als Element, Liste oder Selektor (sucht nur in deiner Szene). Bausteine, die messen (`titel` mit `maske`, `rolle`, `klick`, `durchflug`), rufst du im ersten Bild auf, wie im Beispiel oben.
+
+| Baustein | Wirkung |
+|---|---|
+| `titel(tl, el, at, { art })` | Titel auf eine von fünf Arten: `maske` (Zeilen steigen aus einer Maske, 0,7 s, `expo.out`), `scharf` (Wörter blur 6 → 0 in 0,13 s, 0,067 s versetzt), `grau` (Wörter von grau zur Schriftfarbe), `buchstaben` (Buchstaben 0,3 → 1 mit leichter Unschärfe, für Namen), `zeile` (ganze Zeile wird scharf). Gibt die Teile zurück. Je Video die Arten abwechseln. |
+| `rolle(el, ['schreiben', 'prüfen', 'versenden'], { start, je })` → `(l) => {}` | Ein Wort im Satz rollt wie ein Spielautomat und bleibt auf dem letzten stehen. `el` ist ein Span im Satz. |
+| `zaehler(el, { von, bis, format, start, dauer })` → `(l) => {}` | Zahl zählt hoch, kommt genau an, ein ruhiger Puls beim Landen. `format`: `zahl`, `eur` (8.470 €), `eur2`, `prozent`. |
+| `klick(tl, ziel, at, { von, zeiger })` | Mauszeiger kommt gebremst ins Bild, drückt `ziel` (beide geben kurz nach), bleibt darunter stehen. `von`: `unten-rechts`, `unten-links`, `rechts`, `links`, `unten`; `zeiger: 'finger'` für die Hand. |
+| `glanz(tl, el, at, { dauer, winkel, staerke })` | Lichtstreifen fährt über Karte, Handy oder Glas (setzt `overflow:hidden` am Element). |
+| `fokus(tl, vorne, hinten, at, { staerke })` | Schärfe wandert vom einen zum anderen (Rack Focus). Nicht mit `api.bewegt` auf denselben Elementen. |
+| `tiefe({ ebenen: [{ el, z }], fahrt: [{ zeit, x, y, zoom }], unschaerfe, fokus })` → `(l) => {}` | Kamera mit Parallaxe: z 0 vorne, 1 Motiv, 3 weit hinten; `unschaerfe` Pixel je Tiefenschritt Abstand zum Fokus. |
+| `durchflug(tl, el, at, { dauer })` | Kamera fliegt in ein Element, bis seine Fläche das Bild füllt (Knopf, Karte). Nächste Szene in dieser Farbe mit `"uebergang": "schnitt"`. Bewegt die ganze Szene. |
+| `raster(tl, els, at, { staffel, richtung, grid })` | Karten und Listen setzen sich nacheinander, Blende und kurzer Weg, ohne Überschwingen; `grid: [zeilen, spalten]`. |
+| `strich(tl, pfade, at, { dauer, fuellen })` | SVG-Strich zeichnet sich (Haken, Unterschrift, Skizze), geschlossene Formen füllen sich danach. |
+
+## Szenen-Vorlagen (Aufbau typischer Szenen)
+
+Bauanleitungen, keine fertigen Szenen: Welt, Farben und Schrift kommen aus der Referenz. Zeiten in Sekunden ab Szenenbeginn.
+
+- **Hook (1,5 bis 2,5 s):** Schlüsselwort füllt 60 bis 90 % der Breite (`api.fuellen`), `titel` mit `maske` ab 0,1; bei 0,6 kommt die leise Zeile (`scharf`). Vordergrund zieht unscharf vorbei, Hintergrund bewegt sich langsam (`tiefe`). Die nächste Szene bekommt `"uebergang": "whip-hoch"` oder `"durchflug"`.
+- **Problem-Montage (2 bis 3 s):** 3 bis 5 Bilder in der Szene (`api.schnitt(l, [0.5, 1.0, 1.5])`), jedes mit eigenem Auftritt; ein Wort rollt (`rolle`) oder Zettel fliegen ins Bild (`motionPath`). Die nächste Szene bekommt `"uebergang": "abblende"` oder `"blitz"` als Wendepunkt.
+- **Produkt-Auftritt (3 bis 5 s):** Handy (`api.immoHandy`) im Set, `glanz` über das Display bei 0,8, Karten der App mit `raster`, `klick` auf den Knopf, danach `zaehler` auf den Betrag. Kamera mit `tiefe` (Zoom 1 → 1,08). Hinein in die nächste Szene mit `api.vorlage.durchflug` auf den Knopf, die nächste Szene beginnt in der Knopffarbe mit `"uebergang": "schnitt"`.
+- **Beweis-Zahl (2 bis 2,5 s):** große Zahl mit `zaehler` (1,2 bis 1,6 s), darunter `titel` `grau`, danach 0,5 s stehen lassen. Ein Haken mit `strich`.
+- **Funktionen (3 bis 4 s):** 3 bis 6 Kacheln mit `raster` (`grid`), je Kachel ein Symbol mit `strich`; die wichtigste bekommt `glanz` und Akzentfarbe.
+- **Schluss (2,5 bis 3 s):** Logo zeichnet sich (`api.immoLogo` und `strich`), Claim mit `titel` `buchstaben` oder `scharf`, steht mindestens 2 s still. Diese Szene bekommt `"uebergang": "lichtleck"` oder `"fokus"`.
 
 ## Echte 3D-Clips vom 3D-Team
 
@@ -214,7 +257,7 @@ Ohne Erzähler: `"erzaehler": false` setzen. Die `sprecher`-Sätze schreibst du 
 
 `screen`: `{ "typ": "screen", "karten": ["<Screen 1>", "<Screen 2>"], "text": "Alle Gruppen. Ein Ort.", "seite": "rechts", "tipp": { "x": 0.58, "y": 0.26 }, "zoom": { "x": 0.5, "y": 0.45 }, "sprecher": "…" }`. seite = wo das Handy steht. text höchstens 40 Zeichen.
 
-`uebergang` (in jeder Szene, gilt für den Weg in diese Szene): zoom, schieben, kreis, wisch oder schnitt. Ohne Angabe wechseln zoom, schieben und kreis ab. Setz ihn nur, wenn ein bestimmter Übergang zur Stelle passt (schnitt für harte Pointen, kreis für den Wechsel zum Produkt).
+`uebergang` (in jeder Szene, gilt für den Weg in diese Szene): siehe „Übergänge“ unter Freie Szene. Ohne Angabe wechseln zoom, schieben und kreis ab (älterer Look); setz in eigenen Videos jeden Übergang selbst.
 
 `symbol`: weiße Strichzeichnung, die sich selbst zeichnet, mit Text darüber (höchstens 48 Zeichen). Symbole: haken, uhr, dokument, euro, haus, lupe, kalender, warnung, pokal, stern, schloss, glocke, handy, ordner, wachstum, frage, beleg, sparschwein, blitz, funken, liste, schutz.
 

@@ -9,6 +9,9 @@
 <!-- BaxOS-Videovorlage. Aufbau nach dem Brag-Kit von Thomas: jedes Bild ist eine reine Funktion der Zeit (window.render(t)). -->
 <div id="stage">
   <div id="shots"></div>
+  <!-- Licht über dem Schnitt (uebergang blitz und lichtleck), Werte setzt scenes.js -->
+  <div id="ue-blitz"></div>
+  <div id="ue-leck"><i></i><i></i></div>
   <div id="subs"></div>
   <!-- Finishing (stil.finish): Farblook, Überstrahlung, Lichtschein, Staub, Vignette -->
   <div id="f-look" class="fin"></div>
@@ -51,6 +54,7 @@
 <script src="gsap/CustomEase.min.js"></script>
 <script src="gsap/EasePack.min.js"></script>
 <script src="verwuerfeln.js"></script>
+<script src="vorlagen.js"></script>
 <script src="immo-kit.js"></script>
 <script src="core.js"></script>
 <script src="symbols.js"></script>

@@ -680,6 +680,8 @@
           // Werte eines Motivs (typ "motiv"), sonst {}.
           p: s.p || {}
         };
+        // Vorlagen (resources/video/vorlagen.js): fertige Bausteine nach dem Motion-Leitfaden von HyperFrames.
+        api.vorlage = window.BAX_VORLAGEN ? window.BAX_VORLAGEN(host, api) : {};
         let fn = null;
         const set = (v) => {
           fn = typeof v === 'function' ? v : v && typeof v.frame === 'function' ? v.frame.bind(v) : null;
@@ -778,6 +780,32 @@
     const AUTO = ['zoom', 'schieben', 'zoom', 'kreis'];
     const enterOf = (i) => (i === 0 ? 'schnitt' : P.szenen[i].uebergang || AUTO[(i - 1) % AUTO.length]);
     const outroAt = scenes[scenes.length - 1].s.typ === 'outro' ? scenes[scenes.length - 1].a : Infinity;
+    // Licht über dem Schnitt: weißer Blitz (blitz) bzw. Lichteinfall, der über das Bild wandert (lichtleck).
+    const lichtSchnitte = scenes.map((sc, i) => ({ art: i ? enterOf(i) : 'schnitt', c: sc.a })).filter((x) => x.art === 'blitz' || x.art === 'lichtleck');
+    const blitzEl = $('#ue-blitz'), leckEl = $('#ue-leck');
+    const kuehl = !!(ST.finish && ST.finish.look === 'kuehl');
+    const [leck1, leck2] = leckEl ? [...leckEl.children] : [];
+    if (leck1) {
+      leck1.style.cssText += `;width:1700px;height:1700px;top:${Math.round(H * 0.08)}px;background:radial-gradient(circle,${kuehl ? 'rgba(120,190,255,.85)' : 'rgba(255,150,60,.85)'},rgba(0,0,0,0) 62%)`;
+      leck2.style.cssText += `;width:1300px;height:1300px;top:${Math.round(H * 0.45)}px;background:radial-gradient(circle,${kuehl ? 'rgba(200,230,255,.7)' : 'rgba(255,214,160,.7)'},rgba(0,0,0,0) 62%)`;
+    }
+    const lichtMalen = (t) => {
+      let fb = 0, fl = 0, pl = 0;
+      for (const x of lichtSchnitte) {
+        const k = K.licht(x.art, t, x.c);
+        if (x.art === 'blitz') fb = Math.max(fb, k);
+        else if (k > fl) { fl = k; const d = K.dauer(x.art); pl = clamp((t - (x.c - d / 2)) / d); }
+      }
+      if (blitzEl) { blitzEl.style.display = fb > 0.001 ? 'block' : 'none'; blitzEl.style.opacity = fb.toFixed(3); }
+      if (leckEl) {
+        leckEl.style.display = fl > 0.001 ? 'block' : 'none';
+        leckEl.style.opacity = fl.toFixed(3);
+        if (fl > 0.001) {
+          leck1.style.transform = `translate(${lerp(-1500, 500, pl).toFixed(1)}px, 0)`;
+          leck2.style.transform = `translate(${lerp(-700, 1100, pl).toFixed(1)}px, 0)`;
+        }
+      }
+    };
     // GSAP läuft nie nach der Uhr: Zeitleisten setzt nur die Bild-Funktion (seek). Direkte gsap.to(...) stehen still.
     if (window.gsap) window.gsap.globalTimeline.pause();
     window.render = (t) => {
@@ -786,6 +814,7 @@
     };
     const draw = (t) => {
       if (fin) fin(t);
+      if (lichtSchnitte.length) lichtMalen(t);
       if (grain) { const f = Math.round(t * 60); grain.style.transform = `translate(${-((f * 37) % 60)}px, ${-((f * 61) % 60)}px)`; }
       scenes.forEach((sc, i) => {
         if (shot(sc.node, t, sc.a, sc.b, enterOf(i), i === scenes.length - 1 ? 'schnitt' : enterOf(i + 1), H)) sc.draw(t, Math.max(0, t - sc.a), sc.b - sc.a);
