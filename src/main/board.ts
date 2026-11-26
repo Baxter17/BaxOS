@@ -43,6 +43,18 @@ interface Store {
  * Referenz-Board: Karten und Artifacts in board.json, Dateien nach Inhalt benannt im Asset-Ordner.
  * Gleicher Inhalt wird nur einmal gespeichert, Artifact-Versionen werden nie überschrieben.
  */
+/** Lesegröße von board_get. Längere Texte kommen in Stücken, damit ein langer Video-Brief nicht abgeschnitten wird. */
+export const BOARD_STUECK = 8000
+
+/** Ein Stück Text ab Zeichen ab, mit Hinweis, wie es weitergeht. */
+export function stueck(text: string, ab: unknown): string {
+  const start = typeof ab === 'number' && Number.isInteger(ab) && ab > 0 ? Math.min(ab, text.length) : 0
+  const ende = Math.min(text.length, start + BOARD_STUECK)
+  const teil = text.slice(start, ende)
+  const vorn = start > 0 ? `[Zeichen ${start} bis ${ende} von ${text.length}]\n` : ''
+  return ende < text.length ? `${vorn}${teil}\n\n[gekürzt: noch ${text.length - ende} Zeichen, weiter mit ab: ${ende}]` : `${vorn}${teil}`
+}
+
 export class Board {
   private store: Store = { cards: [], artifacts: [] }
   private readonly file: string
@@ -94,6 +106,11 @@ export class Board {
 
   card(id: string): Card | null {
     return this.store.cards.find((c) => c.id === id && !c.archived) ?? null
+  }
+
+  /** Karte über ihre ID oder, bei Artifacts, über die Artifact-ID (Agents verwechseln beide leicht). */
+  cardOrArtifact(id: string): Card | null {
+    return this.card(id) ?? this.store.cards.find((c) => !c.archived && c.kind === 'artifact' && c.artifactId === id) ?? null
   }
 
   addText(title: string, text: string, source: Card['source'], opts: { team?: TeamId; category?: Category; tags?: string[] } = {}): Card {
@@ -412,7 +429,7 @@ export class Board {
       return { text: hits.map((c) => `${c.id} | ${c.kind} | ${c.category} | ${c.title}${c.tags.length ? ` | ${c.tags.join(', ')}` : ''}${c.note ? ` | ${c.note.slice(0, 80)}` : ''}`).join('\n') }
     }
     if (method === 'board_get') {
-      const c = this.card(str('id'))
+      const c = this.cardOrArtifact(str('id'))
       if (!c) return { text: 'Karte nicht gefunden.' }
       const head = `Titel: ${c.title}\nArt: ${c.kind}\nKategorie: ${c.category}\nTags: ${c.tags.join(', ') || '–'}\nNotiz: ${c.note || '–'}`
       const poster = c.poster ? `\nVorschaubild: ${join(this.assets, c.poster)}` : ''
@@ -422,9 +439,9 @@ export class Board {
       if (c.kind === 'url') return { text: `${head}\nLink: ${c.url}${c.origin ? `\nHerkunft: ${c.origin}` : ''}${poster}` }
       if (c.kind === 'artifact') {
         const v = this.artifact(c.artifactId!)
-        return { text: `${head}\nArtifact-ID: ${c.artifactId} (Version ${v?.version})\n\n${(v?.content ?? '').slice(0, 8000)}` }
+        return { text: `${head}\nArtifact-ID: ${c.artifactId} (Version ${v?.version})\n\n${stueck(v?.content ?? '', p.ab)}` }
       }
-      return { text: `${head}\n\n${(c.text ?? '').slice(0, 8000)}` }
+      return { text: `${head}\n\n${stueck(c.text ?? '', p.ab)}` }
     }
     if (method === 'board_add') {
       const opts = { team, category, tags: cleanTags(p.tags), title: str('titel') }
@@ -435,7 +452,7 @@ export class Board {
       const kind = p.art === 'html' || p.art === 'markdown' ? p.art : 'text'
       if (!str('inhalt').trim()) return { text: 'Der Inhalt ist leer. Nichts gespeichert.' }
       const { artifact, card } = this.saveArtifact(str('titel'), kind, str('inhalt'), { team, category })
-      return { text: `Gespeichert als Artifact ${artifact.id}, Version 1.`, changed: card }
+      return { text: `Gespeichert als Artifact ${artifact.id}, Version 1, Karte ${card.id}. Gib anderen Teams und Werkzeugen die Karten-ID.`, changed: card }
     }
     if (method === 'artifact_update') {
       const a = str('inhalt').trim() ? this.addVersion(str('id'), str('inhalt')) : null

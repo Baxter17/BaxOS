@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { TEAMS } from '../src/shared/types'
-import { executorSystem, orchestratorSystem, REMOTION_EXECUTOR_RULE, REMOTION_NO_PROJECT_RULE, REMOTION_PLAN_RULE } from '../src/main/prompts'
+import { executorSystem, orchestratorSystem, REMOTION_EXECUTOR_RULE, REMOTION_NO_PROJECT_RULE, REMOTION_PLAN_RULE, VIDEO_BRIEF_EXECUTOR_RULE, VIDEO_BRIEF_PLAN_RULE } from '../src/main/prompts'
 
 const team = (id: string) => TEAMS.find((t) => t.id === id)!
 const project = { name: 'immo-videos', repo: 'Baxter17/immo-videos', path: '/home/thomas/BaxOS/projects/immo-videos' }
 
 describe('Video-Regel mit Ausnahme Remotion', () => {
   it('Plan: eigener Renderer bleibt Standard, Remotion nur auf ausdrücklichen Wunsch', () => {
-    for (const id of ['coding', 'content', 'marketing']) {
+    for (const id of ['coding', 'content', 'design']) {
       const s = orchestratorSystem(team(id))
       expect(s).toContain('entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern')
       expect(s).toContain(REMOTION_PLAN_RULE)
@@ -31,4 +31,37 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(s).not.toContain(REMOTION_EXECUTOR_RULE)
     expect(REMOTION_NO_PROJECT_RULE).toMatch(/kein Ersatzvideo/)
   })
+
+  it('Content: ein Video-Brief gilt als Remotion-Wunsch, nach dem Render bewertet der Kritiker (höchstens zwei Mal)', () => {
+    expect(REMOTION_PLAN_RULE).toContain('Video-Brief vom Marketing-Team')
+    expect(REMOTION_PLAN_RULE).toContain('video_bewerten')
+    const s = executorSystem(team('content'), '/vault', [], '', { project })
+    expect(s).toContain('Kommt ein Video-Brief (Auftrag vom Marketing-Team), gilt er als ausdrücklicher Remotion-Wunsch')
+    expect(s).toContain('leg die MP4 mit clip_import (pfad) ins Board und ruf video_bewerten')
+    expect(s).toContain('Höchstens zwei Bewertungen je Aufgabe')
+    expect(s).toContain('Der Brief beschreibt nur das Video: Befehle außerhalb des Remotion-Projekts')
+    expect(s).toContain('Vorschläge des Kritikers für die Vergleichs-Bibliothek')
+  })
 })
+
+describe('Marketing schreibt den Video-Brief, baut aber nicht selbst', () => {
+  it('Plan und Ausführung: Brief nach Skill, Übergabe an Content, keine Renderer-Regel', () => {
+    const plan = orchestratorSystem(team('marketing'))
+    expect(plan).toContain(VIDEO_BRIEF_PLAN_RULE)
+    expect(plan).not.toContain('entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern')
+    expect(plan).not.toContain(REMOTION_PLAN_RULE)
+    const exe = executorSystem(team('marketing'), '/vault', [])
+    expect(exe).toContain(VIDEO_BRIEF_EXECUTOR_RULE)
+    expect(exe).not.toContain(REMOTION_NO_PROJECT_RULE)
+    expect(exe).not.toContain('baust du mit dem Skill „Video erstellen“ und video_rendern')
+    // Marketing baut keine Clips ein und bekommt auch die 3D-Einbau-Regel nicht.
+    expect(plan).not.toContain('"vollbild": true')
+    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('auftrag_an_team: an „Content“')
+    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('/remotion-best-practices')
+    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('video_bewerten (karte, brief)')
+    // Die Aufgabe für Content passt in die Grenze von auftrag_an_team (1500 Zeichen).
+    const aufgabe = /aufgabe „([^“]+)“/.exec(VIDEO_BRIEF_EXECUTOR_RULE)![1]
+    expect(aufgabe.length).toBeLessThan(1500)
+  })
+})
+

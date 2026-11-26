@@ -17,6 +17,7 @@ import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
+import { benchmarkAuswahl, bewertungKurz, dreiBilder, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { exportFigma, parseFigmaUrl } from './figma'
@@ -364,6 +365,13 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       void videos.kritik(ev.params as Record<string, unknown>).then(reply)
       return
     }
+    // KRITIKER: fertiges Video gegen Brief und Vergleichs-Bibliothek bewerten (videoBewertung.ts).
+    if (ev.method === 'video_bewerten') {
+      void videoBewerten(lane, team, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Bewertung fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
     if (ev.method === 'clip_import') {
       void importClip(lane, ev.params as Record<string, unknown>).then(reply)
       return
@@ -495,7 +503,7 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       }
       // ZUSCHAUEN: Inhalte aus Videos (video_ansehen) gelten wie Webinhalt.
       // Eine gelesene Seh-Notiz (type watching, per Read oder als Fundstelle der Gedächtnissuche) zählt genauso.
-      const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser|video_ansehen/i.test(t)) || readsWatchingNote(ev.reads ?? [], VAULT_DIR)
+      const webContent = (ev.tools ?? []).some((t) => t === 'WebFetch' || t === 'WebSearch' || /chrome|browser|video_ansehen|video_bewerten/i.test(t)) || readsWatchingNote(ev.reads ?? [], VAULT_DIR)
       // Für „Benutzt“ in der Leiste: Werkzeugnamen als verständliche Verbindungen, gelesene Skills.
       const known = Object.entries(loadSettings(SETTINGS_FILE).connectors).map(([id, c]) => ({ id, label: c.label }))
       // Höchstzahl an Schritten: nur der Ausführer einer Aufgabe macht in derselben Sitzung weiter, alle anderen Läufe enden wie bisher mit Fehler.
@@ -1486,6 +1494,69 @@ function auftraegeBeenden(parentId: string, grund: string): void {
   for (const i of offen) kindBeenden(parent.id, i, grund)
 }
 
+/** KRITIKER: Runden und letzte Bewertung je Aufgabe (höchstens MAX_RUNDEN). */
+const bewertungen = new Map<string, { runde: number; versuche: number; letzte?: Bewertung; briefId?: string; dauer?: number }>()
+
+/**
+ * Werkzeug video_bewerten: Brief aus dem Board, Vergleichsvideos aus der Bibliothek (Karten mit „benchmark“),
+ * Lauf des Kritikers im VideoRenderer. Fehlen Seh-Notizen der Vergleichsvideos, startet das Ansehen für die nächste Runde.
+ */
+async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown>): Promise<string> {
+  const task = pipeline.task(lane)
+  const key = task?.id ?? `spur-${lane}`
+  const stand = bewertungen.get(key) ?? { runde: 0, versuche: 0 }
+  if (stand.runde >= MAX_RUNDEN) return `Grenze erreicht: höchstens ${MAX_RUNDEN} Bewertungen je Aufgabe. Nenne die offenen Punkte der letzten Bewertung unter „Offen“.`
+  // Auch fehlgeschlagene Läufe kosten: höchstens ein zusätzlicher Versuch über die Runden hinaus.
+  if (stand.versuche >= MAX_RUNDEN + 1) return 'Grenze erreicht: Der Kritiker ist in dieser Aufgabe schon zu oft gelaufen. Liefere das Video ohne weitere Bewertung und nenne das unter „Offen“.'
+  const karte = typeof p.karte === 'string' ? p.karte.trim() : ''
+  if (!karte) return 'karte fehlt: die ID der Video-Karte, die du mit clip_import abgelegt hast.'
+  let brief: { titel: string; text: string } | undefined
+  const briefId = typeof p.brief === 'string' ? p.brief.trim() : ''
+  if (briefId) {
+    const c = board.cardOrArtifact(briefId)
+    if (!c) return `Die Brief-Karte ${briefId} gibt es nicht. Gib die Karte des Video-Briefs an (board_search) oder lass brief weg.`
+    const text = c.kind === 'artifact' && c.artifactId ? (board.artifact(c.artifactId)?.content ?? '') : (c.text ?? '')
+    brief = { titel: c.title, text: text.slice(0, 24000) }
+  }
+  const { videos: ids, links } = benchmarkAuswahl(board.cards())
+  const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number } }[] = []
+  let wartet = 0
+  for (const id of ids) {
+    const c = board.card(id)
+    const f = watcher.frames(id)
+    if (!c || !f) {
+      // Noch nicht zerlegt: jetzt ansehen lassen, ist bei der nächsten Bewertung dabei.
+      if (c && !watcher.start(id, team)) wartet++
+      continue
+    }
+    const w = c.watch
+    const notiz = (w?.noteId ? vault.read(w.noteId)?.body : '') || w?.summary || ''
+    vergleich.push({
+      id,
+      titel: c.title,
+      notiz: notiz.slice(0, 1500),
+      bilder: dreiBilder(f.frames).map((x) => join(watcher.dir(id), x.file)),
+      ...(f.duration ? { dauer: f.duration } : {}),
+      ...(w?.schnitte ? { schnitte: { anzahl: w.schnitte.anzahl, mittlererAbstand: w.schnitte.mittlererAbstand } } : {})
+    })
+  }
+  const hinweise = [
+    vergleich.length < MIN_VERGLEICH ? `Die Vergleichs-Bibliothek hat erst ${vergleich.length} fertige Videos, gut sind mindestens ${MIN_VERGLEICH}: Thomas legt starke Reels ins Board und gibt ihnen das Schlagwort „benchmark“.` : '',
+    wartet ? `${wartet} Vergleichsvideo${wartet === 1 ? ' wird' : 's werden'} gerade angesehen und ${wartet === 1 ? 'ist' : 'sind'} beim nächsten Mal dabei.` : '',
+    links.length ? `${links.length} Link-Karte${links.length === 1 ? '' : 'n'} mit „benchmark“ ${links.length === 1 ? 'ist' : 'sind'} noch nicht geladen: im Board öffnen und das Video holen.` : ''
+  ].filter(Boolean)
+  const runde = stand.runde + 1
+  // Änderungen der letzten Runde nur zum selben Brief (die Länge prüft der Renderer).
+  const vorher = stand.letzte && stand.dauer !== undefined && (stand.briefId ?? '') === briefId ? { aenderungen: stand.letzte.aenderungen, dauer: stand.dauer } : undefined
+  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde, ...(vorher ? { vorher } : {}), hinweise })
+  // Nur Läufe, die den Kritiker erreicht haben, zählen als Versuch (eine falsche Karten-ID nicht).
+  if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
+  if (!r.bewertung) return r.text
+  bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer })
+  say(team, 'note', 'Kritiker', bewertungKurz(r.bewertung, runde, hinweise.slice(0, 1)), task?.chatId)
+  return r.text
+}
+
 /** Werkzeug auftrag_an_team: Auftrag anlegen und im anderen Team sofort starten. */
 function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const parent = pipeline.task(lane)
@@ -1494,7 +1565,7 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const task = parent!
   // Direkt im Projektordner (ohne eigene Arbeitskopie) würde eine andere Aufgabe den Ordner ändern, während diese wartet.
   if (task.workspace && !task.workspace.worktree) return 'Diese Aufgabe arbeitet direkt im Projektordner, ohne eigene Arbeitskopie. Dort kann sie nicht auf ein anderes Team warten. Mach es selbst oder nenne es in deinem Ergebnis unter „Offen“.'
-  const karten = ok.karten.filter((id) => board.card(id))
+  const karten = [...new Set(ok.karten.map((id) => board.cardOrArtifact(id)?.id).filter((id): id is string => !!id))]
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
   const title = `Aufträge von „${vonChat}“`.slice(0, 80)
   const chat = chats.all().find((c) => c.team === ok.ziel.id && c.title === title && !c.archived) ?? chats.create(ok.ziel.id, { title })
@@ -1948,6 +2019,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     has: (slug) => skills.list('content').some((x) => x.slug === slug),
     create: (x) => void skills.create('content', x.name, x.description, x.body),
     folder: (slug) => skills.folder('content', slug)
+  })
+  // VIDEO-BRIEF: Skill „Video-Brief“ fürs Marketing-Team (Drehbuch für Content und Kritiker) samt Vorlage und Markenregeln.
+  seedSkillFolders(join(app.getAppPath(), 'resources', 'marketing'), {
+    has: (slug) => skills.list('marketing').some((x) => x.slug === slug),
+    create: (x) => void skills.create('marketing', x.name, x.description, x.body),
+    folder: (slug) => skills.folder('marketing', slug)
   })
   // 3D: mitgelieferter Skill „3D-Szene bauen“ fürs 3D-Team (resources/blender/SKILL.md).
   seedBaxosSkills(

@@ -411,7 +411,7 @@ export class Watcher {
       const file = join(tmp, name)
       if (statSync(file).size > MEDIA_MAX.video) return { error: `Das Video ist größer als 2 GB. ${LINK_WAY_OUT}` }
       // Gestreamt ablegen: ein großes Video liegt nie ganz im Speicher.
-      const r = await this.d.board.addFilePath(file, `${card.title.slice(0, 80) || 'Video'}.${name.split('.').pop()}`, 'url', { move: true, title: card.title, url: card.url, origin: card.origin, note: `Quelle: ${card.url}`, category: card.review ? undefined : card.category })
+      const r = await this.d.board.addFilePath(file, `${card.title.slice(0, 80) || 'Video'}.${name.split('.').pop()}`, 'url', { move: true, title: card.title, url: card.url, origin: card.origin, tags: card.tags, note: `Quelle: ${card.url}`, category: card.review ? undefined : card.category })
       if (typeof r === 'string') return { error: `${r} ${LINK_WAY_OUT}` }
       this.d.boardChanged()
       return { card: r }
