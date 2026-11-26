@@ -63,7 +63,7 @@ export function blockBrief(blocks: Block[], team: TeamId, max = 12): string {
   if (!list.length) return ''
   const rows = list.slice(0, max).map((b) => `- ${b.id} | ${BLOCK_LABEL[b.kind]} | ${b.name}${b.standard ? ' | Standard' : ''}${b.purpose ? ` | ${b.purpose}` : ''}`)
   if (list.length > max) rows.push(`- und ${list.length - max} weitere (baustein_get ohne id listet alle)`)
-  return `Bausteine der Marke (Standard immer verwenden, die anderen wenn sie passen; Einzelheiten mit baustein_get):\n${rows.join('\n')}`
+  return `Bausteine der Marke (Standard immer verwenden, die anderen wenn sie passen; bei einem Video-Brief gelten nur die Bausteine, die der Brief nennt; Einzelheiten mit baustein_get):\n${rows.join('\n')}`
 }
 
 /** Bilddatei einer Karte für Referenzen: das Bild selbst oder das Vorschaubild. */

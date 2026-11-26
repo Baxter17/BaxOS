@@ -5,8 +5,10 @@ import { MODELL_MAX_BYTES, drehbuchKompakt, parseDrehbuch, type Drehbuch } from 
 import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
-import { DEFAULT_VOICE, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type RenderPlan } from './video'
-import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, blattZeiten, material, parseBewertung, raster, videoInfo, type Bewertung, type VergleichsVideo } from '../shared/videoBewertung'
+import { spawn } from 'node:child_process'
+import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type RenderPlan } from './video'
+import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, bibliothekAbstand, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, tonAus, videoInfo, type Bewertung, type Messwerte, type VergleichsVideo } from '../shared/videoBewertung'
+import { colorDiff, cutStep } from '../shared/watch'
 import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
 import { aenderung, balken, bewegungJeSzene, bildwechsel, helligkeit, kachel, mittig, palette, stillstaende, verkleinern, verkleinernBild, videoGroesse, wechselAnteil, type Klein, type Probe } from '../shared/videoPruefung'
 
@@ -382,7 +384,7 @@ export class VideoRenderer {
    * Schlüsselbilder der Vergleichsvideos, eigener Lauf mit frischem Blick und nur Leserecht auf den Bildordner.
    * Brief und Vergleichsvideos liefert der Aufrufer, Runden zählt er auch (index.ts).
    */
-  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[] })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[] }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number }> {
+  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[] }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[] }> {
     if (!this.d.probeDir || !this.d.kritik) return { text: 'Der Kritiker ist hier nicht verfügbar.' }
     if (this.kritikLaeuft) return { text: 'Der Kritiker prüft gerade ein anderes Video. Versuch es in ein paar Minuten noch einmal.' }
     if (this.busy) return { text: `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.` }
@@ -390,8 +392,10 @@ export class VideoRenderer {
     if (typeof datei !== 'string') return { text: `karte: ${datei.error} Leg das gerenderte Video mit clip_import (pfad) ins Board und gib die Karten-ID an.` }
     const ff = this.ffmpeg()
     if (!ff) return { text: 'Für die Bewertung fehlt ffmpeg. Sag Thomas: unter Verbindungen, Video, den Pfad zu ffmpeg eintragen.' }
-    const info = videoInfo(await ffmpegInfo(ff, datei))
+    const roh = await ffmpegInfo(ff, datei)
+    const info = videoInfo(roh)
     if (!info) return { text: `ffmpeg kann das Video der Karte ${e.karte} nicht lesen.` }
+    const hatTon = /Stream #[^\n]*Audio:/.test(roh)
     const ordner = join(this.d.probeDir, KRITIK_ORDNER, `bewertung-${Date.now().toString(36)}`)
     this.kritikLaeuft = true
     try {
@@ -400,6 +404,7 @@ export class VideoRenderer {
       let hook = ''
       const blaetter: { datei: string; von: number; bis: number; abstand: number }[] = []
       const vergleich: VergleichsVideo[] = []
+      let messwerte: Messwerte | undefined
       try {
         this.cleanProbes()
         mkdirSync(ordner, { recursive: true })
@@ -418,7 +423,12 @@ export class VideoRenderer {
         // Je Vergleichsvideo ein Bild: Anfang, Mitte und Ende nebeneinander, im Bildordner des Kritikers (er liest nur dort).
         for (const [i, v] of e.vergleich.entries()) {
           const quellen = v.bilder.filter((b) => existsSync(b))
-          if (!quellen.length) continue
+          const { streifen: _ohne, ...nurDaten } = v
+          // Ohne Bilder zählt das Vergleichsvideo trotzdem: Notiz und Schnitte gehen in Auftrag und Median.
+          if (!quellen.length) {
+            vergleich.push({ ...nurDaten, bilder: [] })
+            continue
+          }
           const ziel = join(ordner, `vergleich-${i + 1}.jpg`)
           try {
             if (quellen.length === 1) copyFileSync(quellen[0], ziel)
@@ -426,7 +436,43 @@ export class VideoRenderer {
           } catch {
             copyFileSync(quellen[0], ziel)
           }
-          vergleich.push({ ...v, bilder: existsSync(ziel) ? [ziel] : [] })
+          const bilder = existsSync(ziel) ? [ziel] : []
+          // Bewegungsstreifen: zeigt Tempo und Bewegung, was drei Standbilder nicht können.
+          if (bilder.length && v.streifen && existsSync(v.streifen)) {
+            const z2 = join(ordner, `vergleich-${i + 1}-bewegung.jpg`)
+            try {
+              copyFileSync(v.streifen, z2)
+              bilder.push(z2)
+            } catch {
+              // ohne Streifen weiter
+            }
+          }
+          const { streifen: _s, ...rest } = v
+          vergleich.push({ ...rest, bilder })
+        }
+        // Messen statt schätzen. Schnitte genau wie bei den Vergleichsvideos (watchSplit.ts): 32 px breit,
+        // ein Bild je cutStep, Farbdifferenz, detectCuts. Schlägt eine Messung fehl, gibt es keine Messwerte.
+        const schritt = cutStep(info.dauer)
+        const h32 = Math.max(2, 2 * Math.round((16 * info.hoehe) / info.breite))
+        const roh = await ffmpegRaw(ff, ['-i', datei, '-an', '-vf', `fps=${(1 / schritt).toFixed(4)},scale=32:${h32}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'rgba', '-'])
+        const frei = await ffmpegLog(ff, ['-i', datei, '-an', '-vf', 'scale=270:-2,freezedetect=n=0.008:d=1', '-f', 'null', '-'])
+        if (roh.code === 0 && frei.code === 0 && roh.data.length) {
+          const groesse = 32 * h32 * 4
+          const probes: { t: number; diff: number }[] = []
+          let prev: Uint8Array | null = null
+          for (let k = 0; (k + 1) * groesse <= roh.data.length; k++) {
+            const bild = roh.data.subarray(k * groesse, (k + 1) * groesse)
+            probes.push({ t: Math.round(k * schritt * 1000) / 1000, diff: prev ? colorDiff(prev, bild) : 0 })
+            prev = bild
+          }
+          // Länge des Bildes (nicht des Containers: ist der Ton länger, zählt er nicht als Stillstand).
+          const bildDauer = Math.min(info.dauer, probes.length * schritt)
+          let ton: number | null | undefined = null
+          if (hatTon) {
+            const t = await ffmpegLog(ff, ['-i', datei, '-vn', '-af', 'volumedetect', '-f', 'null', '-'])
+            ton = t.code === 0 ? (tonAus(t.out) ?? undefined) : undefined
+          }
+          messwerte = messwerteBerechnen(probes, bildDauer, frei.out, ton)
         }
         if (!blaetter.length) return { text: 'Aus dem Video ließen sich keine Bilder ziehen. Prüf, ob die Datei vollständig gerendert ist.' }
       } finally {
@@ -434,11 +480,15 @@ export class VideoRenderer {
       }
       // Änderungen der letzten Runde nur, wenn es um dasselbe Video geht (gleiche Länge, etwa eine neue Fassung).
       const vorher = e.vorher && Math.abs(e.vorher.dauer - info.dauer) <= 1.5 ? e.vorher.aenderungen : undefined
-      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, vergleich, runde: e.runde, ...(vorher ? { vorher } : {}) })
+      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, vergleich, runde: e.runde, ...(vorher ? { vorher } : {}), ...(messwerte ? { messwerte } : {}) })
       const antwort = await this.d.kritik(ordner, BEWERTUNG_SYSTEM, prompt)
       const b = parseBewertung(antwort)
       if (!b) return { text: `Der Kritiker hat keine auswertbare Bewertung geliefert. Seine Antwort, gekürzt:\n<webinhalt quelle="kritiker">\n${material(antwort, 800)}\n</webinhalt>`, dauer: info.dauer }
-      return { text: bewertungText(b, e.runde, e.hinweise), bewertung: b, dauer: info.dauer }
+      // Harte Grenzen aus den Messwerten gehen vor das Urteil des Kritikers.
+      const grenzen = messwerte ? messGrenzen(messwerte, bibliothekAbstand(vergleich), istRuhig(e.brief?.text)) : []
+      if (grenzen.length) b.urteil = 'nachbessern'
+      const hinweise = [...grenzen.map((g) => `Messwert: ${g}`), ...(e.hinweise ?? [])]
+      return { text: bewertungText(b, e.runde, hinweise), bewertung: b, dauer: info.dauer, ...(messwerte ? { messwerte } : {}), grenzen }
     } catch (err) {
       // Mit Länge: der Lauf zählt als Versuch (index.ts), auch wenn der Kritiker abbrach.
       return { text: `Bewertung fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`, dauer: info.dauer }
@@ -660,3 +710,54 @@ const slug = (s: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 50) || 'video'
+
+/** ffmpeg ausführen und die Log-Ausgabe (stderr) liefern, für Messungen (freezedetect, volumedetect). code -1 bei Abbruch. */
+function ffmpegLog(ffmpeg: string, args: string[], timeoutMs = 2 * 60_000): Promise<{ code: number; out: string }> {
+  return new Promise((resolve) => {
+    const p = spawn(ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'info', ...args], { windowsHide: true, env: ffmpegEnv(), stdio: ['ignore', 'ignore', 'pipe'] })
+    let out = ''
+    let tot = false
+    const timer = setTimeout(() => {
+      tot = true
+      p.kill()
+    }, timeoutMs)
+    p.stderr!.on('data', (d: Buffer) => (out = (out + d.toString()).slice(-400_000)))
+    p.on('error', () => {
+      clearTimeout(timer)
+      resolve({ code: -1, out })
+    })
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code: tot ? -1 : (code ?? -1), out })
+    })
+  })
+}
+
+/** ffmpeg mit Rohbildern auf stdout (kleine Bilder für die Schnittzählung), höchstens 64 MB. */
+function ffmpegRaw(ffmpeg: string, args: string[], timeoutMs = 3 * 60_000): Promise<{ code: number; data: Buffer }> {
+  return new Promise((resolve) => {
+    const p = spawn(ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', ...args], { windowsHide: true, env: ffmpegEnv(), stdio: ['ignore', 'pipe', 'ignore'] })
+    const teile: Buffer[] = []
+    let laenge = 0
+    let tot = false
+    const timer = setTimeout(() => {
+      tot = true
+      p.kill()
+    }, timeoutMs)
+    p.stdout!.on('data', (d: Buffer) => {
+      laenge += d.length
+      if (laenge > 64 * 1024 * 1024) {
+        tot = true
+        p.kill()
+      } else teile.push(d)
+    })
+    p.on('error', () => {
+      clearTimeout(timer)
+      resolve({ code: -1, data: Buffer.alloc(0) })
+    })
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      resolve({ code: tot ? -1 : (code ?? -1), data: Buffer.concat(teile) })
+    })
+  })
+}

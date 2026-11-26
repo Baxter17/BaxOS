@@ -2,18 +2,41 @@
 
 Auszug aus `brandbook/ImmoMVP_Brandbook.md` (Version 1.1) und `PRODUCT.md` im ImmoMVP-Repo, übernommen am 26.11.2026.
 
-**Rangfolge bei Widerspruch:** Zuerst gilt das Design-System (`design_get`, aus `lib/utils/design_tokens.dart`), dann diese Datei. Ändert sich das Brandbook, muss diese Datei nachgezogen werden.
+**Rangfolge bei Widerspruch:** Für die Werte von Farben und Schrift (Hex-Codes, Gewichte) gilt zuerst das Design-System (`design_get`, aus `lib/utils/design_tokens.dart`), dann diese Datei. Für den Stil von Reels gilt die Vergleichs-Bibliothek (siehe unten). Ändert sich das Brandbook, muss diese Datei nachgezogen werden.
+
+## Motion-Design-Reels: Stil vor Brandbook
+
+Thomas hat entschieden: In Reels bestimmen die Vergleichs-Bibliothek und die Referenz den Stil, also Tempo, Schnitte, Energie, Bildideen und Farbwelt. Aus der Marke bleibt nur, was hier unter „fest“ steht.
+
+**Fest in jedem Video:**
+- Das Logo ist unverändert (siehe „Logo“), auf der Endcard genau einmal.
+- Schrift ist Inter. Zahlen haben Tabellenziffern.
+- Akzentblau #0A84FF ist die Signatur, etwa beim Faden, bei Hervorhebungen und in der Endcard.
+- Nur freigegebene Sätze, Sprache wie unter „Sätze“.
+- Nur echte Funktionen und die Demo-Zahlen. Nichts erfinden.
+- Die Endcard trägt den Master-Claim und `immomvp.de`.
+
+**Frei in Reels:**
+- Kräftige Vollflächen, auch neben Blau, zum Beispiel Weiß, Gelb, Rot oder Cremeton als Szenenfläche. Statusfarben bleiben im Bild trotzdem Status.
+- Harte Schnitte auf dem Takt, Überschwingen, Squash und Stretch, Bewegungsunschärfe.
+- Kamerafahrten, Zoom, Drehung, 3D-Look, Partikel, Masken.
+- Wechsel zwischen hellen und dunklen Szenen.
+- Die App muss nicht vorkommen. Höchstens ein kurzer Moment, wenn er die Idee trägt.
+
+Die Abschnitte **Bewegung** und **Video-Kanon** weiter unten gelten nur für ruhige Formate wie Produkt-Spots und Erklärvideos.
 
 ## Marke in einem Satz
 ImmoMVP ist das Verwaltungs-Cockpit für private und semi-professionelle Vermieter.
 
-Haltung: kompetent, ruhig, ein bisschen premium. Nie laut, nie verspielt, nie behördentrocken. Wie eine gute Banking-App mit Apple-Sorgfalt: Nichts schreit, Zahlen stehen vorn, alles wirkt im Griff.
+Haltung in Sprache und Produkt: kompetent, ein bisschen premium, nie behördentrocken. Im Produkt und in ruhigen Formaten wie eine gute Banking-App mit Apple-Sorgfalt: nichts schreit, alles wirkt im Griff.
+
+In Reels heißt die Haltung **präzise und überraschend**. Die Bilder dürfen laut sein, die Sätze bleiben sachlich.
 
 **Zielgruppen:**
 - Private Vermieter mit 2 bis 10 Einheiten. Sie wollen kurz wissen: Ist alles bezahlt, muss ich etwas tun?
 - Hausverwaltungen. Sie brauchen Überblick über Bestand, Rückstände, Fristen und Vorgänge.
 
-## Echte Funktionen (nur diese zeigen)
+## Echte Funktionen (nur über diese sprechen)
 - **Cockpit:** Portfolio-Wert, Belegungsrate, Cashflow, Instandhaltung
 - **Mieten und Rückstände:** Mieteingänge, offene Mieten, Mahnwesen
 - **Belege:** Kategorie und Umlage, KI-Belegextraktion
@@ -53,7 +76,7 @@ Nichts erfinden: keine Funktion, keine Zahl, keine Bildschirme aus zwei Modi gem
 - Zahlen de-DE: `11.120,00 €` (Leerzeichen vor €), `53%` (ohne Leerzeichen), Minus als `−`, Trenner `·`.
 - Signalwörter genau so: Bezahlt / Ausstehend / Überfällig · Vermietet / Frei.
 
-## Farben (Dark, die einzige Bühne in Videos)
+## Farben der Marke (in ruhigen Formaten die einzige Bühne)
 | Rolle | Wert |
 |---|---|
 | Bühne | #121212 |
@@ -88,12 +111,14 @@ Nichts erfinden: keine Funktion, keine Zahl, keine Bildschirme aus zwei Modi gem
 - Werte sind weiß, Farbe trägt nur Veränderung oder Status. Null ist nie grün.
 - Blau ist Akzent (Fortschritt, Hauptknopf, aktive Chips), nie Status.
 - **Aurora** ist nur der Verlauf des Logos: #003E8F → #0A84FF → #1C99FF, diagonal von unten links nach oben rechts. Als Fläche höchstens ein Moment im Video.
-- **Verboten:** Lila, helle oder cremefarbene Flächen, die Alt-Farben #22D87A, #F5A623, #F55E5E, #7C5CBF und #7C6EF5, große Flächen in Statusfarben.
+- **Verboten:** Lila, in ruhigen Formaten auch helle oder cremefarbene Flächen, die Alt-Farben #22D87A, #F5A623, #F55E5E, #7C5CBF und #7C6EF5, große Flächen in Statusfarben.
 
 ## Schrift
-Inter in den Gewichten 400, 600, 700 und 800. Zahlen immer mit Tabellenziffern.
+Inter. Im Produkt die Gewichte 400, 600, 700 und 800, in Reels zusätzlich 900 für Schlagwörter. Zahlen immer mit Tabellenziffern.
 
-Im Video bei 1080 px Breite:
+In Reels sind Schlagwörter 140 bis 220 px groß, Nebentexte mindestens 32 px.
+
+In ruhigen Formaten bei 1080 px Breite:
 - Kicker und Micro-Label: 600 · 20 bis 22 px · Sperrung 3 px · Versalien
 - Headline: 800 · 74 bis 78 px · Sperrung −2,2 bis −2,4 px
 - Unterzeile: 400 · 29 bis 30 px
@@ -106,12 +131,12 @@ Text nie kleiner als 20 px.
 - **Lockup:** Logo und Wortmarke, Abstand eine halbe Logobreite. Schein nur auf dunklem Grund: 0 0 26–60px rgba(10,132,255,0.35).
 - Auf einer Fläche steht das Logo genau einmal.
 
-## Bewegung
+## Bewegung (ruhige Formate)
 - Eine Kurve: `Easing.bezier(0.33, 1, 0.68, 1)`. Springs nur mit `damping: 200`.
 - **Kein Überschwingen, kein Bounce, kein easeOutBack.**
 - Einblenden: Fade plus translateY 8 bis 12 px, etwa 300 ms. Atmen (Sinus) höchstens 2 % Amplitude.
 
-## Video-Kanon
+## Video-Kanon (ruhige Formate; für Reels gilt davon nur das Format)
 - **Format:** Master 9:16, 1080 × 1920, 30 fps. Fassungen: Bumper 6 s, Paid 15 s, Master 28 bis 30 s. Andere Formate entstehen durch Neu-Anordnen derselben Szenen, nicht durch neues Layout.
 - **Hook:** Sekunde 0 bis 3 trägt die Aussage, nicht das Logo. Kein Logo-Intro, kein Anlauf.
 - **Dynamik:** keine Szene ohne Bewegung, in jeder Szene eine geführte Aufmerksamkeit (Kamerafahrt, Hervorhebung oder Scroll).
@@ -140,10 +165,9 @@ Text nie kleiner als 20 px.
   2. Danach: Master-Claim (800 · 74 px), Unterzeile, Domain-Pill `immomvp.de` (#0A84FF, ganz rund, atmender Schein), Vertrauens-Chips.
   3. Keine Store-Badges, solange es keine Store-Einträge gibt.
 
-## Nicht tun
-- Grüne Null, Blau als Status, Lila, helle Flächen.
-- Bounce oder Überschwingen.
-- Gezeichnete Häuser oder Illustrationen.
+## Nicht tun (in jedem Format)
+- Grüne Null, Blau als Status, Lila.
+- Logo verändern, nachzeichnen oder doppelt zeigen.
 - Doppelte Kennzahl auf einem Bild.
 - Erfundene Funktionen oder Zahlen.
 - Store-Badges ohne Store-Eintrag.

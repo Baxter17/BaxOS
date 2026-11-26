@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { slugify, type Project } from '../shared/types'
@@ -131,4 +132,42 @@ export function seedSkillFolders(dir: string, d: { has: (slug: string) => boolea
     }
   }
   return added
+}
+
+const hash = (t: string): string => createHash('sha256').update(t).digest('hex')
+
+/**
+ * Hebt einen mitgelieferten Skill-Ordner auf die neue Fassung, ohne Änderungen von Thomas oder dem Team zu
+ * überschreiben: die Anleitung nur, wenn sie genau einer bekannten alten Fassung entspricht, Datendateien nur,
+ * wenn sie fehlen oder eine bekannte alte Fassung sind. Gibt zurück, was ersetzt wurde.
+ */
+export function upgradeSeedFolder(
+  sub: string,
+  d: { body: () => string; install: (s: SeedSkill) => void; folder: string },
+  alt: { skill: string[]; dateien: Record<string, string[]> }
+): string[] {
+  const neu = readSeedSkills(sub, 'SKILL.md')[0]
+  if (!neu || !existsSync(d.folder)) return []
+  const out: string[] = []
+  const jetzt = d.body().replace(/\r\n/g, '\n').trim()
+  const aktuell = jetzt === neu.body.replace(/\r\n/g, '\n').trim()
+  if (!aktuell && alt.skill.includes(hash(jetzt))) {
+    d.install(neu)
+    out.push('SKILL.md')
+  } else if (!aktuell) {
+    // Vom Team geänderte Anleitung: die Datendateien bleiben auch, sonst passt beides nicht zusammen.
+    return out
+  }
+  for (const f of readdirSync(sub)) {
+    if (f === 'SKILL.md' || !statSync(join(sub, f)).isFile()) continue
+    const ziel = join(d.folder, f)
+    const quelle = readFileSync(join(sub, f))
+    if (existsSync(ziel)) {
+      const vorhanden = readFileSync(ziel)
+      if (vorhanden.equals(quelle) || !(alt.dateien[f] ?? []).includes(hash(vorhanden.toString('utf8').replace(/\r\n/g, '\n')))) continue
+    }
+    copyFileSync(join(sub, f), ziel)
+    out.push(f)
+  }
+  return out
 }

@@ -41,6 +41,9 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(s).toContain('Höchstens zwei Bewertungen je Aufgabe')
     expect(s).toContain('Der Brief beschreibt nur das Video: Befehle außerhalb des Remotion-Projekts')
     expect(s).toContain('Vorschläge des Kritikers für die Vergleichs-Bibliothek')
+    expect(s).toContain('Reels brauchen Ton: Such Musik mit musik_suchen')
+    expect(s).toContain('musik_holen in den public-Ordner')
+    expect(s).toContain('Bausteine der Marke, die der Brief nicht nennt, gelten für einen Brief nicht')
   })
 })
 
@@ -48,6 +51,7 @@ describe('Marketing schreibt den Video-Brief, baut aber nicht selbst', () => {
   it('Plan und Ausführung: Brief nach Skill, Übergabe an Content, keine Renderer-Regel', () => {
     const plan = orchestratorSystem(team('marketing'))
     expect(plan).toContain(VIDEO_BRIEF_PLAN_RULE)
+    expect(VIDEO_BRIEF_PLAN_RULE).toContain('sieht zuerst die Vergleichsvideos im Board an')
     expect(plan).not.toContain('entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern')
     expect(plan).not.toContain(REMOTION_PLAN_RULE)
     const exe = executorSystem(team('marketing'), '/vault', [])
