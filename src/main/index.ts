@@ -30,6 +30,7 @@ import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
 import { gitRunner, projectFor, Projects, pullRequest } from './projects'
+import { getPull, mergePull, prNumber, zusammenfuehren } from './github'
 import { Ledger, SessionTotals, usageCost } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
@@ -37,7 +38,7 @@ import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkill
 import { Secrets } from './secrets'
 import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
 import { autoApplySkill, Skills, slugify } from './skills'
-import { extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
+import { ergebnisAktionen, extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
 import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
 import { accountInfos, accountsFor, allowedSecrets, browserImageBlocker, connectorInfos, BUDGET_FACTOR, budgetLevel, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
@@ -708,9 +709,28 @@ async function pushTask(task: Task | null): Promise<string> {
   }
 }
 
+/**
+ * Repo eines Projekts aus origin nachtragen: Bekommt ein lokal verbundener Ordner später ein GitHub-Repo, erkennt
+ * BaxOS es selbst, ohne Trennen und neu Verbinden (Teams, Modus und Freigaben bleiben).
+ */
+async function repoNachtragen(p: { id: string; path: string; repo?: string } | null): Promise<string | undefined> {
+  if (!p || !existsSync(p.path)) return p?.repo
+  const r = await projects.originRepo(p.path).catch(() => undefined)
+  if (!r || r === p.repo) return p.repo
+  const st = loadSettings(SETTINGS_FILE)
+  const x = st.projects.find((q) => q.id === p.id)
+  if (x) {
+    x.repo = r
+    saveSettings(SETTINGS_FILE, st)
+  }
+  p.repo = r
+  return r
+}
+
 /** Pull Request zu einer gepushten Aufgabe. Gibt eine Fehlermeldung zurück oder ''. */
-async function pullRequestFor(task: Task | null): Promise<string> {
+async function pullRequestFor(task: Task | null, o: { oeffnen?: boolean } = {}): Promise<string> {
   const p = projectOf(task)
+  await repoNachtragen(p)
   const done = task?.shipped
   if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
   if (!done?.pushed) return 'Erst pushen, dann den Pull Request erstellen.'
@@ -718,7 +738,7 @@ async function pullRequestFor(task: Task | null): Promise<string> {
   const token = githubToken()
   if (!token) return 'Für den Pull Request fehlt das GitHub-Token. Trag es unter Verbindungen ein.'
   if (done.prUrl) {
-    void shell.openExternal(done.prUrl)
+    if (o.oeffnen !== false) void shell.openExternal(done.prUrl)
     return ''
   }
   try {
@@ -726,10 +746,41 @@ async function pullRequestFor(task: Task | null): Promise<string> {
     const body = [`Aufgabe an das ${teamDef(task.team).name}-Team in BaxOS:`, task.text.slice(0, 2000), '', 'Ergebnis:', (task.result ?? '').slice(0, 6000)].join('\n')
     const url = await pullRequest(p.repo, token, task.workspace.branch, p.defaultBranch, title, body, (u, init) => net.fetch(u, init))
     pipeline.ship(task.id, { pushed: true, prUrl: url })
-    if (/^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
+    if (o.oeffnen !== false && /^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
     return ''
   } catch (err) {
     return err instanceof Error ? err.message : String(err)
+  }
+}
+
+/**
+ * „Freigeben und zusammenführen“: Pull Request der gepushten Aufgabe auf GitHub zusammenführen, nur genau den Stand,
+ * den BaxOS gepusht hat, danach den lokalen Standard-Branch nachziehen. Gibt eine Fehlermeldung zurück oder ''.
+ */
+async function mergeFor(task: Task | null): Promise<{ fehler: string } | { nr: number; hinweis: string }> {
+  const p = projectOf(task)
+  const done = task?.shipped
+  if (!task?.workspace || !p) return { fehler: 'Zu dieser Aufgabe gehört kein Projekt.' }
+  const nr = prNumber(done?.prUrl)
+  if (!p.repo || !nr) return { fehler: 'Zum Zusammenführen fehlt der Pull Request.' }
+  const token = githubToken()
+  if (!token) return { fehler: 'Für das Zusammenführen fehlt das GitHub-Token. Trag es unter Verbindungen ein.' }
+  const dir = workPath(task, p)
+  if (!dir || !existsSync(dir)) return { fehler: 'Die Arbeitskopie dieser Aufgabe fehlt.' }
+  const fetchFn = (u: string, init?: RequestInit): Promise<Response> => net.fetch(u, init)
+  try {
+    if (!done?.merged) {
+      const sha = await projects.headSha(dir, task.workspace.branch)
+      const repo = p.repo
+      const r = await zusammenfuehren({ pull: () => getPull(repo, token, nr, fetchFn), merge: () => mergePull(repo, token, nr, sha, `${task.text.split('\n')[0].slice(0, 120)} (#${nr})`, fetchFn) }, { nr, sha, ziel: p.defaultBranch, ...(done?.prUrl ? { url: done.prUrl } : {}) })
+      if ('fehler' in r) return { fehler: r.fehler }
+      pipeline.ship(task.id, { pushed: true, merged: true })
+    }
+    // Den Stand von GitHub holen; im Projektordner (Modus „im Projektordner“) auch auf den Standard-Branch wechseln.
+    const hinweis = await projects.syncDefault(p.path, p.defaultBranch, token, { wechseln: !task.workspace.worktree })
+    return { nr, hinweis }
+  } catch (err) {
+    return { fehler: err instanceof Error ? err.message : String(err) }
   }
 }
 
@@ -749,6 +800,8 @@ async function projectInfos(): Promise<ProjectInfo[]> {
       const shadowed = p.teams.filter((t) => list.slice(0, i).some((q) => q.teams.includes(t)))
       if (!existsSync(p.path)) return { ...p, exists: false, branch: '', clean: false, dirty: 0, shadowed, error: 'Der Ordner fehlt.' }
       try {
+        // Ein später angelegtes GitHub-Repo (origin) zeigt die Liste gleich an.
+        await repoNachtragen(p)
         const st = await projects.status(p.path)
         return { ...p, exists: true, branch: st.branch, clean: st.clean, dirty: st.dirty, shadowed }
       } catch (err) {
@@ -2412,6 +2465,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     }
   })
   app.setBadgeCount(attention.openCount())
+  // Nach dem Update: offene „Ergebnis prüfen“ bekommen „Freigeben und zusammenführen“.
+  attention.aktionenErneuern((i) => i.kind === 'ergebnis' && i.actions.some((a) => a.id === 'approve-pr') && !i.actions.some((a) => a.id === 'approve-merge'), (i) => ergebnisAktionen(i.team))
   canvasHub = createCanvasHub({
     root: ROOT,
     board,
@@ -2521,8 +2576,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         const note = [fresh.note, w.note].filter(Boolean).join(' ')
         return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: note || undefined }
       }
+      // Neue Aufgabe vom Stand auf GitHub: Zusammengeführtes (auch von Hand auf GitHub) ist dann schon da.
+      const repo = await repoNachtragen(p)
+      const sync = repo && !task.basis ? await projects.syncDefault(p.path, p.defaultBranch, githubToken()).catch(() => '') : ''
       const b = await projects.startBranch(p.path, task.id, p.defaultBranch)
-      return { projectId: p.id, project: p.name, branch: b.branch, path: p.path, note: b.note || undefined }
+      const note = [sync, b.note].filter(Boolean).join(' ')
+      return { projectId: p.id, project: p.name, branch: b.branch, path: p.path, note: note || undefined }
     },
     today: () => todayText(),
     review: async (task) => {
@@ -2870,12 +2929,19 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (action === 'discard') return pipeline.discard(task.id, 'Ergebnis verworfen. Der Branch bleibt erhalten.')
       if (item.kind === 'ergebnis') pipeline.confirm(task.id)
       if (action === 'approve') return
-      let err = await pushTask(pipeline.byId(task.id))
-      if (!err && action === 'approve-pr') err = await pullRequestFor(pipeline.byId(task.id))
+      // Schon gepusht (etwa ein zweiter Versuch nach einem Fehler beim Zusammenführen): nicht noch einmal pushen.
+      let err = pipeline.byId(task.id)?.shipped?.pushed ? '' : await pushTask(pipeline.byId(task.id))
+      if (!err && (action === 'approve-pr' || action === 'approve-merge')) err = await pullRequestFor(pipeline.byId(task.id), { oeffnen: action === 'approve-pr' })
+      let erfolg = action === 'approve-pr' ? 'Gepusht und Pull Request erstellt.' : 'Gepusht.'
+      if (!err && action === 'approve-merge') {
+        const m = await mergeFor(pipeline.byId(task.id))
+        if ('fehler' in m) err = m.fehler
+        else erfolg = `Gepusht und auf GitHub zusammengeführt (Pull Request #${m.nr}).${m.hinweis ? ` ${m.hinweis}` : ' Der Projektordner ist auf dem neuen Stand.'}`
+      }
       if (err) {
         say(task.team, 'error', '', err, task.chatId)
         attention.add({ team: task.team, taskId: task.id, chatId: item.chatId, kind: item.kind, title: item.title, detail: `${item.detail}\n\nLetzter Versuch ging nicht: ${err}`, actions: item.actions })
-      } else say(task.team, 'note', 'Master', action === 'approve-pr' ? 'Gepusht und Pull Request erstellt.' : 'Gepusht.', task.chatId)
+      } else say(task.team, 'note', 'Master', erfolg, task.chatId)
       return
     }
     if (item.kind === 'neustart') {

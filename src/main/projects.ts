@@ -216,6 +216,46 @@ export class Projects {
    * sonst bleibt alles, wie es ist, und das wird gemeldet. Steht das Projekt noch auf dem
    * Branch einer früheren Aufgabe, startet der neue vom Standard-Branch.
    */
+  /** GitHub-Repo (owner/name) aus origin, oder undefined. So erkennt BaxOS ein Repo, das nach dem Verbinden dazukam. */
+  async originRepo(path: string): Promise<string | undefined> {
+    const origin = await this.git(['config', '--get', 'remote.origin.url'], path)
+    return origin.code === 0 ? (repoFromUrl(origin.stdout) ?? undefined) : undefined
+  }
+
+  /** Letzter Commit eines Arbeits-Branchs von BaxOS (baxos/…), unabhängig davon, was gerade ausgecheckt ist. */
+  async headSha(path: string, branch: string): Promise<string> {
+    if (!WORK_BRANCH.test(branch)) throw new Error(`${branch} ist kein Arbeits-Branch von BaxOS.`)
+    return (await this.must(['rev-parse', '--verify', `refs/heads/${branch}^{commit}`], path)).trim()
+  }
+
+  /**
+   * Zieht den lokalen Standard-Branch auf den Stand von GitHub nach, nur vorwärts (fast-forward), nie erzwungen.
+   * Ist er ausgecheckt, nur bei sauberem Ordner; sonst wird nur der Branch-Zeiger vorgerückt. Mit wechseln wird nach
+   * dem Nachziehen auf den Standard-Branch gewechselt (nach dem Zusammenführen, damit der Ordner den Stand zeigt).
+   * Liefert einen Satz für den Chat, wenn etwas nicht ging, sonst ''.
+   */
+  async syncDefault(path: string, defaultBranch: string, token: string | undefined, o: { wechseln?: boolean } = {}): Promise<string> {
+    if (!TARGET_BRANCH.test(defaultBranch)) return ''
+    const f = await this.git(['fetch', '--quiet', 'origin', `refs/heads/${defaultBranch}:refs/remotes/origin/${defaultBranch}`], path, token, 2 * 60_000)
+    if (f.code !== 0) return `Den Stand von ${defaultBranch} auf GitHub konnte BaxOS nicht holen (${scrub(f.stderr, token).split('\n')[0].slice(0, 160)}).`
+    const remote = `refs/remotes/origin/${defaultBranch}`
+    const st = await this.status(path)
+    if (st.branch !== defaultBranch) {
+      // Nicht ausgecheckt: nur vorrücken, wenn der lokale Stand im GitHub-Stand enthalten ist.
+      const ff = await this.git(['merge-base', '--is-ancestor', `refs/heads/${defaultBranch}`, remote], path)
+      if (ff.code !== 0) return `Dein lokales ${defaultBranch} hat Commits, die nicht auf GitHub sind. BaxOS lässt es, wie es ist.`
+      const b = await this.git(['branch', '-f', defaultBranch, remote], path)
+      if (b.code !== 0) return `${defaultBranch} ließ sich nicht nachziehen (${b.stderr.split('\n')[0].slice(0, 160)}).`
+      if (!o.wechseln) return ''
+      if (!st.clean) return `Im Projektordner gibt es ungespeicherte Änderungen. Er bleibt auf ${st.branch || 'dem aktuellen Stand'}, ${defaultBranch} ist aber nachgezogen.`
+      const sw = await this.git(['switch', defaultBranch], path)
+      return sw.code === 0 ? '' : `Der Wechsel auf ${defaultBranch} ging nicht (${sw.stderr.split('\n')[0].slice(0, 160)}).`
+    }
+    if (!st.clean) return `Im Projektordner gibt es ungespeicherte Änderungen. ${defaultBranch} wurde nicht nachgezogen.`
+    const m = await this.git(['merge', '--ff-only', remote], path)
+    return m.code === 0 ? '' : `${defaultBranch} lässt sich nicht ohne Zusammenführen nachziehen. BaxOS lässt es, wie es ist.`
+  }
+
   async startBranch(path: string, taskId: string, defaultBranch?: string): Promise<{ branch: string; created: boolean; note: string }> {
     const st = await this.status(path)
     const branch = `baxos/${taskId.replace(/[^A-Za-z0-9]/g, '').slice(-8) || id()}`

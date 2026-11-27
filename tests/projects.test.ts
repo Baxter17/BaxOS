@@ -308,3 +308,83 @@ describe('Pull Request', () => {
     await expect(pullRequest('baxter17/app', TOKEN, 'main', 'main', 'x', '', async () => ({ ok: true, status: 201, json: async () => ({}) }))).rejects.toThrow('Arbeits-Branches')
   })
 })
+
+describe('0.49.1: Repo nachtragen und Standard-Branch nachziehen', () => {
+  /** Klon des Bare-Repos als Projektordner, dazu ein zweiter Klon, der auf GitHub (origin) weiterarbeitet. */
+  function zwei(): { bare: string; dir: string; anderer: string; projects: Projects } {
+    const { bare, base } = origin()
+    const dir = join(base, 'projekt')
+    git(base, 'clone', bare, dir)
+    const anderer = join(base, 'anderer')
+    git(base, 'clone', bare, anderer)
+    return { bare, dir, anderer, projects: new Projects({ run: redirected(bare), root: join(base, 'projects') }) }
+  }
+  const neuAufGitHub = (anderer: string, datei: string): void => {
+    writeFileSync(join(anderer, datei), 'neu\n')
+    git(anderer, 'add', '.')
+    git(anderer, 'commit', '-m', `neu ${datei}`)
+    git(anderer, 'push', 'origin', 'main')
+  }
+
+  it('liest das Repo aus origin, auch mit Kontoname in der Adresse', async () => {
+    const { dir, projects } = zwei()
+    git(dir, 'remote', 'set-url', 'origin', 'https://Baxter17@github.com/Baxter17/videos.git')
+    expect(await projects.originRepo(dir)).toBe('Baxter17/videos')
+    git(dir, 'remote', 'remove', 'origin')
+    expect(await projects.originRepo(dir)).toBeUndefined()
+  })
+
+  it('liefert den Stand eines Arbeits-Branchs, egal was ausgecheckt ist, und nur für baxos/…', async () => {
+    const { dir, projects } = zwei()
+    git(dir, 'switch', '-c', 'baxos/abc12345')
+    writeFileSync(join(dir, 'a.txt'), 'a\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-m', 'Arbeit')
+    const sha = git(dir, 'rev-parse', 'HEAD').trim()
+    git(dir, 'switch', 'main')
+    expect(await projects.headSha(dir, 'baxos/abc12345')).toBe(sha)
+    await expect(projects.headSha(dir, 'main')).rejects.toThrow(/kein Arbeits-Branch/)
+    await expect(projects.headSha(dir, '--output=x')).rejects.toThrow(/kein Arbeits-Branch/)
+  })
+
+  it('zieht main vor, wenn es nicht ausgecheckt ist, und wechselt nach dem Zusammenführen darauf', async () => {
+    const { dir, anderer, projects } = zwei()
+    git(dir, 'switch', '-c', 'baxos/abc12345')
+    neuAufGitHub(anderer, 'zusammengefuehrt.txt')
+    expect(await projects.syncDefault(dir, 'main', undefined)).toBe('')
+    expect(git(dir, 'branch', '--show-current').trim()).toBe('baxos/abc12345')
+    expect(git(dir, 'log', '--oneline', '-1', 'main')).toContain('neu zusammengefuehrt.txt')
+    expect(await projects.syncDefault(dir, 'main', undefined, { wechseln: true })).toBe('')
+    expect(git(dir, 'branch', '--show-current').trim()).toBe('main')
+    expect(existsSync(join(dir, 'zusammengefuehrt.txt'))).toBe(true)
+  })
+
+  it('zieht ein ausgechecktes main nur bei sauberem Ordner nach, nie über eigene lokale Commits', async () => {
+    const { dir, anderer, projects } = zwei()
+    neuAufGitHub(anderer, 'eins.txt')
+    writeFileSync(join(dir, 'offen.txt'), 'nicht gespeichert\n')
+    expect(await projects.syncDefault(dir, 'main', undefined)).toMatch(/ungespeicherte Änderungen/)
+    expect(existsSync(join(dir, 'eins.txt'))).toBe(false)
+    rmSync(join(dir, 'offen.txt'))
+    expect(await projects.syncDefault(dir, 'main', undefined)).toBe('')
+    expect(existsSync(join(dir, 'eins.txt'))).toBe(true)
+    // Eigener lokaler Commit auf main und neuer Stand auf GitHub: kein Zusammenführen, nichts erzwungen.
+    writeFileSync(join(dir, 'lokal.txt'), 'lokal\n')
+    git(dir, 'add', '.')
+    git(dir, 'commit', '-m', 'lokal')
+    const vorher = git(dir, 'rev-parse', 'HEAD').trim()
+    neuAufGitHub(anderer, 'zwei.txt')
+    expect(await projects.syncDefault(dir, 'main', undefined)).toMatch(/nicht ohne Zusammenführen/)
+    expect(git(dir, 'rev-parse', 'HEAD').trim()).toBe(vorher)
+    git(dir, 'switch', '-c', 'baxos/x1')
+    expect(await projects.syncDefault(dir, 'main', undefined)).toMatch(/Commits, die nicht auf GitHub sind/)
+    expect(git(dir, 'rev-parse', 'main').trim()).toBe(vorher)
+  })
+
+  it('ohne erreichbares GitHub gibt es einen Satz statt eines Absturzes', async () => {
+    const { dir, projects } = zwei()
+    git(dir, 'remote', 'set-url', 'origin', join(tmp(), 'gibt-es-nicht.git'))
+    expect(await projects.syncDefault(dir, 'main', undefined)).toMatch(/konnte BaxOS nicht holen/)
+    expect(await projects.syncDefault(dir, '--upload-pack=x', undefined)).toBe('')
+  })
+})

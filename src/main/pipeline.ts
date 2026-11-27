@@ -7,6 +7,23 @@ import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngl
 import { parseHandoffs } from './handoverPrompts'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
 
+
+/**
+ * Aktionen für „Ergebnis prüfen“. Vorn steht „Freigeben und zusammenführen“ (Push, Pull Request und Merge auf GitHub,
+ * danach der lokale Standard-Branch nachgezogen). Beim BaxOS-Team bleibt der Pull Request vorn: das sind Änderungen
+ * an der App selbst, die Thomas auf GitHub ansieht.
+ */
+export function ergebnisAktionen(team: TeamId): { id: string; label: string; primary?: boolean }[] {
+  const pr = team === 'baxos'
+  return [
+    { id: 'open', label: 'Änderungen ansehen' },
+    { id: 'approve-merge', label: 'Freigeben und zusammenführen', primary: !pr },
+    { id: 'approve-pr', label: 'Freigeben und Pull Request erstellen', primary: pr },
+    { id: 'approve-push', label: 'Freigeben und pushen' },
+    { id: 'discard', label: 'Verwerfen' }
+  ]
+}
+
 export interface StepRequest {
   role: Role
   model: string
@@ -836,12 +853,7 @@ export class Pipeline {
         kind: 'ergebnis',
         title: manual ? 'Änderungen übernehmen' : 'Ergebnis prüfen',
         detail: `„${task.text.slice(0, 120)}“\n${manual ? 'Von dir freigegeben' : 'Die Prüfung ist bestanden'}. Projekt ${task.workspace.project}, Branch ${task.workspace.branch}. ${manual ? 'Push und Pull Request löst du hier aus.' : 'Sieh dir die Änderungen an und gib sie frei.'}`,
-        actions: [
-          { id: 'open', label: 'Änderungen ansehen' },
-          { id: 'approve-pr', label: 'Freigeben und Pull Request erstellen', primary: true },
-          { id: 'approve-push', label: 'Freigeben und pushen' },
-          { id: 'discard', label: 'Verwerfen' }
-        ]
+        actions: ergebnisAktionen(task.team)
       })
     }
     if (task.team === 'baxos' && task.workspace) this.note(task, 'note', 'Master', BAXOS_DONE_NOTE)

@@ -134,6 +134,31 @@ export async function commitChecks(repo: string, token: string, sha: string, fet
   return judgeChecks(list, st)
 }
 
+/**
+ * Pull Request nach der Freigabe zusammenführen: nur genau den Stand, den BaxOS gepusht hat (sha). GitHub braucht
+ * nach dem Anlegen einen Moment, bis es weiß, ob er sich zusammenführen lässt; so lange wird kurz gewartet.
+ */
+export async function zusammenfuehren(
+  d: { pull: () => Promise<PullInfo>; merge: () => Promise<MergeResult>; warten?: (ms: number) => Promise<void> },
+  o: { nr: number; sha: string; url?: string; ziel: string; versuche?: number }
+): Promise<{ ok: true } | { fehler: string }> {
+  const warten = d.warten ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  for (let i = 0; i < (o.versuche ?? 6); i++) {
+    const pull = await d.pull()
+    if (pull.merged) return { ok: true }
+    if (pull.state === 'closed') return { fehler: `Der Pull Request #${o.nr} ist geschlossen.` }
+    if (pull.headSha && pull.headSha !== o.sha) return { fehler: 'Auf dem Branch liegt auf GitHub ein anderer Stand als hier. BaxOS führt nur zusammen, was es selbst gepusht hat.' }
+    if (pull.mergeable === false) return { fehler: `Der Pull Request #${o.nr} lässt sich nicht automatisch zusammenführen (Konflikt mit ${o.ziel}). Löse ihn auf GitHub${o.url ? `: ${o.url}` : '.'}` }
+    if (pull.mergeable === true) break
+    await warten(1500)
+  }
+  const r = await d.merge()
+  if (r.merged) return { ok: true }
+  // Inzwischen von Hand zusammengeführt: auch gut.
+  const danach = await d.pull().catch(() => null)
+  return danach?.merged ? { ok: true } : { fehler: r.reason }
+}
+
 export type MergeResult = { merged: true; sha: string } | { merged: false; reason: string; status: number }
 
 /** Führt genau diesen Stand zusammen (sha), nie erzwungen. GitHub prüft dabei selbst Schutzregeln. */

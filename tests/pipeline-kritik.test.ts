@@ -303,7 +303,9 @@ describe('Fertige Projekt-Arbeit im Master', () => {
     expect(task).toMatchObject({ status: 'freigegeben', approval: 'pruefung' })
     const item = s.items.find((i) => i.kind === 'ergebnis')!
     expect(item.title).toBe('Ergebnis prüfen')
-    expect(item.actions.map((a) => a.id)).toEqual(['open', 'approve-pr', 'approve-push', 'discard'])
+    // 0.49.1: „Freigeben und zusammenführen“ steht vorn (Push, Pull Request und Merge in einem Schritt).
+    expect(item.actions.map((a) => a.id)).toEqual(['open', 'approve-merge', 'approve-pr', 'approve-push', 'discard'])
+    expect(item.actions.find((a) => a.primary)?.id).toBe('approve-merge')
     expect(s.said.some((x) => x.includes('Die Freigabe liegt bei dir'))).toBe(true)
     expect(s.p.confirm(task.id)).toBe(true)
     expect(s.p.task(team)?.approval).toBe('nutzer')
