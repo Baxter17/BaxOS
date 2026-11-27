@@ -53,7 +53,7 @@ export interface BlenderDeps {
   /** Ordner, aus dem Agenten Bilder mit Read ansehen dürfen (im Board-Asset-Ordner). */
   probeDir: string
   ffmpeg(): string | null
-  addClip(file: string, name: string, opts: { title: string; note: string; team: TeamId; taskId?: string; poster?: Buffer }): Promise<Card | string>
+  addClip(file: string, name: string, opts: { title: string; note: string; team: TeamId; taskId?: string; poster?: Buffer; szene?: string }): Promise<Card | string>
   addModel(file: string, name: string, opts: { title: string; note: string; team: TeamId; taskId?: string }): Promise<Card | string>
   /** PNG als JPEG (Vorschaubild der Clip-Karte). */
   jpeg?(png: string): Buffer | null
@@ -658,7 +658,7 @@ export class BlenderJobs {
     const poster = this.d.jpeg?.(posterPng) ?? undefined
     const sek = (anzahl / fps).toFixed(1).replace('.', ',')
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
-    const card = await this.d.addClip(datei, `${meta.id}.${endung}`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender${endung === 'webm' ? ' mit durchsichtigem Hintergrund' : ''} (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta.polyhaven)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster })
+    const card = await this.d.addClip(datei, `${meta.id}.${endung}`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender${endung === 'webm' ? ' mit durchsichtigem Hintergrund' : ''} (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta.polyhaven)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster, szene: meta.id })
     if (typeof card === 'string') return `Der Clip ist gerendert, ließ sich aber nicht ins Board legen: ${card}`
     // Frisch lesen: eine neue Fassung während des Renders darf nicht überschrieben werden.
     const jetzt = this.meta(meta.id)

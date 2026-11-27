@@ -371,8 +371,10 @@ describe('VERBESSERN: Herkunft einer Video-Karte', () => {
     const b = new Board(root)
     const v = b.addFile('Reel.mp4', MP4, 'generiert') as Card
     expect(b.setHerkunft(v.id, { team: 'content', projekt: 'immomvp-launchfilm', komposition: 'Reel15' })?.herkunft).toEqual({ team: 'content', projekt: 'immomvp-launchfilm', komposition: 'Reel15' })
-    b.setHerkunft(v.id, { brief: 'abc123', bewertung: 'def456', vorgaenger: 'alt789', team: 'niemand' as never, komposition: 'x; rm -rf' })
-    expect(new Board(root).card(v.id)?.herkunft).toEqual({ team: 'content', projekt: 'immomvp-launchfilm', komposition: 'Reel15', brief: 'abc123', bewertung: 'def456', vorgaenger: 'alt789' })
+    b.setHerkunft(v.id, { brief: 'abc123', bewertung: 'def456', vorgaenger: 'alt789', team: 'niemand' as never, komposition: 'x; rm -rf', szene: '../x' })
+    expect(b.setHerkunft(v.id, {})?.herkunft?.szene).toBeUndefined()
+    expect(b.setHerkunft(v.id, { szene: 'smwysaivuiuss' })?.herkunft?.szene).toBe('smwysaivuiuss')
+    expect(new Board(root).card(v.id)?.herkunft).toEqual({ team: 'content', projekt: 'immomvp-launchfilm', komposition: 'Reel15', brief: 'abc123', bewertung: 'def456', vorgaenger: 'alt789', szene: 'smwysaivuiuss' })
     const bild = b.addFile('a.png', png(2, 2), 'drop') as Card
     expect(b.setHerkunft(bild.id, { team: 'content' })).toBeNull()
   })

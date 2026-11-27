@@ -62,6 +62,7 @@ import { registerSkillImport } from './skillImportIpc'
 import { checkEnv, execCheck, runChecks, scanProject } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
+import { kannVerbessern, verbessernAuftrag } from '../shared/verbessern'
 import { faktenAusBrief, pruefeQuelle, quellenGrenzen, quellenMarkdown, quellenPrompt, QuellenStore, STATUS_TEXT, type QuelleEintrag } from './quellen'
 import { openFolderIfFound } from './editor'
 // ZUSCHAUEN: Videos zerlegen und auswerten (watch.ts)
@@ -1856,34 +1857,16 @@ const verbesserungFuer = (task: Task | null | undefined): Verbesserung | undefin
  */
 function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string; team: TeamId } | { fehler: string } {
   const c = typeof karteId === 'string' ? board.card(karteId) : null
-  if (!c || c.kind !== 'video' || !c.asset) return { fehler: 'Das geht nur mit einer Video-Karte.' }
+  if (!c || !kannVerbessern(c)) return { fehler: 'Verbessern geht nur bei selbst gebauten Videos, nicht bei Vergleichsvideos.' }
   const wuensche = typeof wunschRoh === 'string' ? wunschRoh.trim().slice(0, 2000) : ''
   if (wuensche.length < 3) return { fehler: 'Schreib kurz, was besser werden soll.' }
-  const h = c.herkunft ?? {}
-  if (!h.team || c.tags.includes(BENCHMARK_TAG)) return { fehler: 'Verbessern geht nur bei Videos, die ein Team gebaut und bewertet hat.' }
-  const team: TeamId = TEAMS.some((t) => t.id === h.team) ? h.team : 'content'
-  const brief = h.brief && board.cardOrArtifact(h.brief) ? h.brief : undefined
-  // Titel und Ordner können von Agenten stammen: eine Zeile, gekürzt, als Zitat.
-  const zeile = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[„“"]/g, '').trim().slice(0, max)
-  const name = zeile(c.title, 80) || 'Video'
-  const chat = chats.create(team, { title: `Verbessern: ${name}`.slice(0, 80) })
+  const brief = c.herkunft?.brief && board.cardOrArtifact(c.herkunft.brief) ? c.herkunft.brief : undefined
+  const a = verbessernAuftrag(c, wuensche, brief)
+  const chat = chats.create(a.team, { title: a.titel })
   verbesserungMerken(chat.id, { alt: c.id, wuensche, ...(brief ? { brief } : {}), at: new Date().toISOString() })
-  const wo = h.projekt ? `im Remotion-Projekt „${zeile(h.projekt, 120)}“${h.komposition ? `, Komposition „${h.komposition}“` : ''}${h.branch ? ` (Arbeitskopie vom Branch ${h.branch})` : ''}` : 'im Remotion-Projekt, aus dem das Video stammt (steht in der Notiz der Video-Karte; findest du es nicht, frag mich)'
-  const text = [
-    `Verbessern: Video „${name}“ (Karte ${c.id}). Diese Fassung gefällt mir so nicht.`,
-    '',
-    'Meine Wünsche:',
-    wuensche,
-    '',
-    'So gehst du vor:',
-    `1. Ruf video_bewerten mit karte ${c.id}${brief ? ` und brief ${brief}` : ''} auf. Der Kritiker prüft meine Wünsche gegen Brief, Marke und Bibliothek und macht daraus konkrete Änderungen. Das zählt nicht als Bewertungsrunde.`,
-    `2. Setz die Änderungen ${wo} um. Ändere nur, was die Wünsche und die Liste des Kritikers verlangen.`,
-    `3. Rendere mit remotion_rendern und ruf video_bewerten mit der neuen Karte${brief ? ` und brief ${brief}` : ''} auf. Der Kritiker prüft dann, ob meine Wünsche erfüllt sind.`,
-    '4. Nenne mir die neue Video-Karte und je Wunsch: umgesetzt oder nicht, mit Grund.'
-  ].join('\n')
-  void send(team, text, undefined, { cards: [c.id, ...(brief ? [brief] : [])], ...(h.branch ? { basis: h.branch } : {}) }, 'du', chat.id)
+  void send(a.team, a.text, undefined, { cards: a.karten, ...(a.basis ? { basis: a.basis } : {}) }, 'du', chat.id)
   chatsChanged()
-  return { chatId: chat.id, team }
+  return { chatId: chat.id, team: a.team }
 }
 
 /** KRITIKER: Runden und letzte Bewertung je Aufgabe (höchstens MAX_RUNDEN). */
@@ -2371,6 +2354,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const r = await board.addFilePath(file, name, 'generiert', { title: o.title, note: o.note, category: 'Motion', tags: ['3d', 'blender', 'clip', 'generiert'], team: o.team, poster: o.poster, only: 'video' })
       if (typeof r !== 'string') {
         rememberTask(o.taskId, r.id)
+        // VERBESSERN: Team und Szene an der Clip-Karte; in einem Verbessern-Chat auch die Fassung davor.
+        const vorher = verbesserungFuer(o.taskId ? pipeline.byId(o.taskId) : null)
+        board.setHerkunft(r.id, { team: o.team, ...(o.szene ? { szene: o.szene } : {}), ...(vorher ? { vorgaenger: vorher.alt } : {}) })
         boardChanged()
       }
       return r

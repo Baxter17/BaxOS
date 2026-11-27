@@ -368,6 +368,7 @@ export class Board {
     // Projektordner kommt später in eine Nachricht an das Team: eine Zeile, ohne Steuerzeichen.
     if (typeof patch.projekt === 'string' && /^[^\x00-\x1f\x7f]{1,200}$/.test(patch.projekt.trim())) next.projekt = patch.projekt.trim()
     if (typeof patch.komposition === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(patch.komposition)) next.komposition = patch.komposition
+    if (typeof patch.szene === 'string' && /^[a-z0-9]{6,24}$/.test(patch.szene)) next.szene = patch.szene
     if (typeof patch.branch === 'string' && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$/.test(patch.branch) && !patch.branch.includes('..')) next.branch = patch.branch
     c.herkunft = next
     this.save()
