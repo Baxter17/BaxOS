@@ -272,6 +272,11 @@ export class Pipeline {
     return this.tasks.get(id) ?? null
   }
 
+  /** Alle bekannten Aufgaben (laufende und beendete). */
+  all(): Task[] {
+    return [...this.tasks.values()]
+  }
+
   /** Nach einem Neustart: gespeicherte Aufgaben übernehmen, die jüngste je Team ist die aktuelle. */
   restore(list: Task[]): void {
     for (const t of [...list].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {

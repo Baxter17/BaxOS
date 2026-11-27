@@ -381,6 +381,35 @@ describe('0.49.1: Repo nachtragen und Standard-Branch nachziehen', () => {
     expect(git(dir, 'rev-parse', 'main').trim()).toBe(vorher)
   })
 
+  it('wechselt nach dem Zusammenführen nur vom genannten Arbeits-Branch aus', async () => {
+    const { dir, anderer, projects } = zwei()
+    git(dir, 'switch', '-c', 'baxos/eigener')
+    neuAufGitHub(anderer, 'x.txt')
+    expect(await projects.syncDefault(dir, 'main', undefined, { wechseln: true, nurVon: 'baxos/anderer' })).toBe('')
+    expect(git(dir, 'branch', '--show-current').trim()).toBe('baxos/eigener')
+    expect(git(dir, 'log', '--oneline', '-1', 'main')).toContain('neu x.txt')
+  })
+
+  it('legt ein lokal fehlendes main an statt eine falsche Meldung zu geben', async () => {
+    const { dir, projects } = zwei()
+    git(dir, 'switch', '-c', 'baxos/nur')
+    git(dir, 'branch', '-D', 'main')
+    expect(await projects.syncDefault(dir, 'main', undefined)).toBe('')
+    expect(git(dir, 'rev-parse', 'main').trim()).toBe(git(dir, 'rev-parse', 'origin/main').trim())
+  })
+
+  it('überschreibt keine ignorierte lokale Datei, die auf GitHub dazukam', async () => {
+    const { dir, anderer, projects } = zwei()
+    git(dir, 'switch', '-c', 'baxos/ign')
+    writeFileSync(join(dir, '.git', 'info', 'exclude'), 'lokal.cfg\n')
+    writeFileSync(join(dir, 'lokal.cfg'), 'MEIN GEHEIMNIS\n')
+    neuAufGitHub(anderer, 'lokal.cfg')
+    const h = await projects.syncDefault(dir, 'main', undefined, { wechseln: true, nurVon: 'baxos/ign' })
+    expect(h).toMatch(/Wechsel auf main ging nicht/)
+    expect(readFileSync(join(dir, 'lokal.cfg'), 'utf8')).toBe('MEIN GEHEIMNIS\n')
+    expect(git(dir, 'branch', '--show-current').trim()).toBe('baxos/ign')
+  })
+
   it('ohne erreichbares GitHub gibt es einen Satz statt eines Absturzes', async () => {
     const { dir, projects } = zwei()
     git(dir, 'remote', 'set-url', 'origin', join(tmp(), 'gibt-es-nicht.git'))

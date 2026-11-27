@@ -30,7 +30,7 @@ import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
 import { gitRunner, projectFor, Projects, pullRequest } from './projects'
-import { getPull, mergePull, prNumber, zusammenfuehren } from './github'
+import { getPull, mergeArt, mergePull, prNumber, zusammenfuehren } from './github'
 import { Ledger, SessionTotals, usageCost } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
@@ -714,9 +714,10 @@ async function pushTask(task: Task | null): Promise<string> {
  * BaxOS es selbst, ohne Trennen und neu Verbinden (Teams, Modus und Freigaben bleiben).
  */
 async function repoNachtragen(p: { id: string; path: string; repo?: string } | null): Promise<string | undefined> {
-  if (!p || !existsSync(p.path)) return p?.repo
+  // Nur nachtragen, nie ersetzen: ein umgebogenes origin (etwa durch einen Agenten) ändert das verbundene Repo nicht.
+  if (!p || p.repo || !existsSync(p.path)) return p?.repo
   const r = await projects.originRepo(p.path).catch(() => undefined)
-  if (!r || r === p.repo) return p.repo
+  if (!r) return p.repo
   const st = loadSettings(SETTINGS_FILE)
   const x = st.projects.find((q) => q.id === p.id)
   if (x) {
@@ -726,6 +727,26 @@ async function repoNachtragen(p: { id: string; path: string; repo?: string } | n
   p.repo = r
   return r
 }
+
+/** Zeigt origin auf ein anderes Repo als das verbundene? Dann kein Push, kein Pull Request, kein Zusammenführen. */
+async function repoAbweichung(p: { path: string; repo?: string } | null): Promise<string> {
+  if (!p?.repo || !existsSync(p.path)) return ''
+  const r = await projects.originRepo(p.path).catch(() => undefined)
+  return r && r.toLowerCase() !== p.repo.toLowerCase() ? `origin zeigt auf ${r}, verbunden ist aber ${p.repo}. BaxOS pusht und führt nichts zusammen. Prüf die Adresse im Projektordner (git remote -v) oder verbinde das Projekt neu.` : ''
+}
+
+/** Projekte, bei denen der Hinweis „Stand von GitHub nicht geholt“ schon kam (einmal je Sitzung). */
+const syncHinweise = new Set<string>()
+
+/** Arbeitet gerade eine andere Aufgabe im selben Ordner? */
+function ordnerBelegt(path: string, ausser: string): Task | null {
+  for (const lane of busy) {
+    const t = pipeline.task(lane)
+    if (t && t.id !== ausser && t.workspace?.path && samePathText(t.workspace.path, path)) return t
+  }
+  return null
+}
+const samePathText = (a: string, b: string): boolean => (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b))
 
 /** Pull Request zu einer gepushten Aufgabe. Gibt eine Fehlermeldung zurück oder ''. */
 async function pullRequestFor(task: Task | null, o: { oeffnen?: boolean } = {}): Promise<string> {
@@ -761,26 +782,45 @@ async function mergeFor(task: Task | null): Promise<{ fehler: string } | { nr: n
   const p = projectOf(task)
   const done = task?.shipped
   if (!task?.workspace || !p) return { fehler: 'Zu dieser Aufgabe gehört kein Projekt.' }
+  // Umsetzungen haben ihren eigenen Weg mit Zielzweig und Prüfungen; ein Nein zum Zusammenführen gilt auch hier.
+  if (task.implement) return { fehler: 'Diese Umsetzung führt BaxOS über ihren eigenen Ablauf zusammen. Nimm hier „Freigeben und Pull Request erstellen“.' }
+  if (p.implement?.merge === false) return { fehler: 'Zusammenführen ist für dieses Projekt abgeschaltet. Nimm „Freigeben und Pull Request erstellen“.' }
   const nr = prNumber(done?.prUrl)
   if (!p.repo || !nr) return { fehler: 'Zum Zusammenführen fehlt der Pull Request.' }
+  const prRepo = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\//.exec(done?.prUrl ?? '')?.[1]
+  if (!prRepo || prRepo.toLowerCase() !== p.repo.toLowerCase()) return { fehler: `Der Pull Request gehört nicht zum verbundenen Repo ${p.repo}.` }
   const token = githubToken()
   if (!token) return { fehler: 'Für das Zusammenführen fehlt das GitHub-Token. Trag es unter Verbindungen ein.' }
   const dir = workPath(task, p)
   if (!dir || !existsSync(dir)) return { fehler: 'Die Arbeitskopie dieser Aufgabe fehlt.' }
   const fetchFn = (u: string, init?: RequestInit): Promise<Response> => net.fetch(u, init)
-  try {
-    if (!done?.merged) {
+  if (!done?.merged) {
+    try {
+      // Was geprüft wurde, soll auch zusammengeführt werden: keine offenen Änderungen, keine andere Aufgabe auf dem Branch.
+      const st = await projects.status(dir)
+      if (st.branch === task.workspace.branch && !st.clean) return { fehler: `In der Arbeitskopie gibt es ${st.dirty} nicht gespeicherte Änderung${st.dirty === 1 ? '' : 'en'}. Sie wären nicht im Zusammenführten. Lass sie committen oder verwirf sie, dann noch einmal.` }
+      const andere = pipeline.all().find((t) => t.id !== task.id && t.workspace?.branch === task.workspace?.branch && t.workspace?.path && samePathText(t.workspace.path, dir) && ['planung', 'ausfuehrung', 'pruefung', 'nachbessern', 'wartet', 'cloud'].includes(t.status))
+      if (andere) return { fehler: `Auf dem Branch ${task.workspace.branch} arbeitet gerade auch die Aufgabe „${andere.text.slice(0, 60)}“. BaxOS führt ihn nicht zusammen, solange sie läuft.` }
       const sha = await projects.headSha(dir, task.workspace.branch)
       const repo = p.repo
-      const r = await zusammenfuehren({ pull: () => getPull(repo, token, nr, fetchFn), merge: () => mergePull(repo, token, nr, sha, `${task.text.split('\n')[0].slice(0, 120)} (#${nr})`, fetchFn) }, { nr, sha, ziel: p.defaultBranch, ...(done?.prUrl ? { url: done.prUrl } : {}) })
+      const art = await mergeArt(repo, token, fetchFn).catch(() => 'merge' as const)
+      const r = await zusammenfuehren({ pull: () => getPull(repo, token, nr, fetchFn), merge: () => mergePull(repo, token, nr, sha, `${task.text.split('\n')[0].slice(0, 120)} (#${nr})`, fetchFn, art) }, { nr, sha, ziel: p.defaultBranch, ...(done?.prUrl ? { url: done.prUrl } : {}) })
       if ('fehler' in r) return { fehler: r.fehler }
       pipeline.ship(task.id, { pushed: true, merged: true })
+    } catch (err) {
+      return { fehler: err instanceof Error ? err.message : String(err) }
     }
-    // Den Stand von GitHub holen; im Projektordner (Modus „im Projektordner“) auch auf den Standard-Branch wechseln.
-    const hinweis = await projects.syncDefault(p.path, p.defaultBranch, token, { wechseln: !task.workspace.worktree })
-    return { nr, hinweis }
+  }
+  // Zusammengeführt. Den Stand holen; im Projektordner auf den Standard-Branch wechseln, aber nur von genau diesem
+  // Arbeits-Branch aus und nie, solange eine andere Aufgabe in dem Ordner arbeitet.
+  try {
+    const belegt = ordnerBelegt(p.path, task.id)
+    const hinweis = await projects.syncDefault(p.path, p.defaultBranch, token, { wechseln: !task.workspace.worktree && !belegt, nurVon: task.workspace.branch })
+    const st = await projects.status(p.path)
+    const stand = st.branch === p.defaultBranch ? `Der Projektordner steht auf ${p.defaultBranch} mit dem neuen Stand.` : `${p.defaultBranch} ist nachgezogen, der Projektordner bleibt auf ${st.branch || 'seinem Stand'}${belegt ? ', weil dort gerade eine andere Aufgabe arbeitet' : ''}.`
+    return { nr, hinweis: [hinweis, hinweis ? '' : stand].filter(Boolean).join(' ') }
   } catch (err) {
-    return { fehler: err instanceof Error ? err.message : String(err) }
+    return { nr, hinweis: `Den lokalen Stand konnte BaxOS nicht nachziehen (${err instanceof Error ? err.message.slice(0, 160) : 'Fehler'}). Auf GitHub ist alles zusammengeführt.` }
   }
 }
 
@@ -2577,8 +2617,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: note || undefined }
       }
       // Neue Aufgabe vom Stand auf GitHub: Zusammengeführtes (auch von Hand auf GitHub) ist dann schon da.
+      // Kurze Frist; ein Hinweis, dass es nicht ging, kommt je Projekt nur einmal.
       const repo = await repoNachtragen(p)
-      const sync = repo && !task.basis ? await projects.syncDefault(p.path, p.defaultBranch, githubToken()).catch(() => '') : ''
+      const syncRoh = repo && !task.basis && !(await repoAbweichung(p)) ? await projects.syncDefault(p.path, p.defaultBranch, githubToken(), { zeitMs: 30_000 }).catch(() => '') : ''
+      const sync = syncRoh && !syncHinweise.has(p.id) ? syncRoh : ''
+      if (syncRoh) syncHinweise.add(p.id)
+      else syncHinweise.delete(p.id)
       const b = await projects.startBranch(p.path, task.id, p.defaultBranch)
       const note = [sync, b.note].filter(Boolean).join(' ')
       return { projectId: p.id, project: p.name, branch: b.branch, path: p.path, note: note || undefined }
@@ -2929,14 +2973,18 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (action === 'discard') return pipeline.discard(task.id, 'Ergebnis verworfen. Der Branch bleibt erhalten.')
       if (item.kind === 'ergebnis') pipeline.confirm(task.id)
       if (action === 'approve') return
-      // Schon gepusht (etwa ein zweiter Versuch nach einem Fehler beim Zusammenführen): nicht noch einmal pushen.
-      let err = pipeline.byId(task.id)?.shipped?.pushed ? '' : await pushTask(pipeline.byId(task.id))
+      // Push ist wiederholbar: immer pushen, außer die Aufgabe ist schon zusammengeführt (dann ist nichts mehr zu tun).
+      const pr = projectOf(pipeline.byId(task.id))
+      await repoNachtragen(pr)
+      const belegt = pr ? ordnerBelegt(pr.path, task.id) : null
+      let err = (await repoAbweichung(pr)) || (belegt && !task.workspace?.worktree ? `Im Projektordner arbeitet gerade „${belegt.text.slice(0, 60)}“. Warte, bis sie fertig ist, dann noch einmal.` : '')
+      if (!err && !pipeline.byId(task.id)?.shipped?.merged) err = await pushTask(pipeline.byId(task.id))
       if (!err && (action === 'approve-pr' || action === 'approve-merge')) err = await pullRequestFor(pipeline.byId(task.id), { oeffnen: action === 'approve-pr' })
       let erfolg = action === 'approve-pr' ? 'Gepusht und Pull Request erstellt.' : 'Gepusht.'
       if (!err && action === 'approve-merge') {
         const m = await mergeFor(pipeline.byId(task.id))
         if ('fehler' in m) err = m.fehler
-        else erfolg = `Gepusht und auf GitHub zusammengeführt (Pull Request #${m.nr}).${m.hinweis ? ` ${m.hinweis}` : ' Der Projektordner ist auf dem neuen Stand.'}`
+        else erfolg = `Gepusht und auf GitHub zusammengeführt (Pull Request #${m.nr}).${m.hinweis ? ` ${m.hinweis}` : ''}`
       }
       if (err) {
         say(task.team, 'error', '', err, task.chatId)
