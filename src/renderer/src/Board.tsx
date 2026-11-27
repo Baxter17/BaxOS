@@ -14,6 +14,7 @@ import { RebuildButton } from './canvas/Rebuild'
 // ZUSCHAUEN: Teams zeigen, Bildschirm aufnehmen, Video laden
 import { LinkVideoButton, ScreenRecordButton, WatchPanel } from './Watch'
 import { VerbessernPanel } from './VideoVerbessern'
+import { kannVerbessern } from '../../shared/verbessern'
 import { isVideoLink } from '../../shared/watch'
 import { CloudNote } from './Cloud' // Cloud-Eingang
 import './board.css'
@@ -1182,7 +1183,7 @@ function Detail({
           </div>
         )}
 
-        {card.kind === 'video' && card.asset && card.herkunft?.team && !card.tags.includes('benchmark') && <VerbessernPanel card={card} />}
+        {kannVerbessern(card) && <VerbessernPanel card={card} />}
 
         {card.kind === 'video' && <WatchPanel card={card} video={videoRef} />}
 

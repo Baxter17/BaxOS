@@ -323,6 +323,8 @@ export interface VideoHerkunft {
   vorgaenger?: string
   /** Arbeits-Branch der Aufgabe, in der das Video entstand (nur mit eigener Arbeitskopie). */
   branch?: string
+  /** 3D-Clip: Blender-Szene, aus der er gerendert wurde. */
+  szene?: string
 }
 
 export const BLOCK_KINDS = ['figur', 'bewegung', 'stil', 'vorlage'] as const
