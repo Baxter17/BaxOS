@@ -162,7 +162,7 @@ export interface Task {
   /** Wer das Ergebnis freigegeben hat: nur die Prüfung oder Thomas selbst (Klick im Master oder Push). */
   approval?: 'pruefung' | 'nutzer'
   /** Push- und Pull-Request-Stand bei Projekt-Aufgaben. */
-  shipped?: { pushed: boolean; prUrl?: string; removed?: boolean }
+  shipped?: { pushed: boolean; prUrl?: string; removed?: boolean; merged?: boolean }
   /** Nachrichten an dieses Team, die nach dieser Aufgabe starten (sichtbare Warteschlange). */
   queued?: QueuedMessage[]
   // ── Für die rechte Leiste im Chat. Alle optional: ältere gespeicherte Aufgaben haben sie nicht. ──

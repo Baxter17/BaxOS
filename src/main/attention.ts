@@ -73,6 +73,19 @@ export class Attention {
     this.save()
   }
 
+  /** Nach einem Update: offene Einträge, die zum Filter passen, bekommen die neuen Aktionen (etwa ein neuer Knopf). */
+  aktionenErneuern(match: (i: AttentionItem) => boolean, actions: (i: AttentionItem) => AttentionItem['actions']): void {
+    let changed = false
+    for (const i of this.items) {
+      if (i.resolved || !match(i)) continue
+      const neu = actions(i)
+      if (JSON.stringify(neu) === JSON.stringify(i.actions)) continue
+      i.actions = neu
+      changed = true
+    }
+    if (changed) this.save()
+  }
+
   /** Einen Eintrag nachschlagen. */
   get(id: string): AttentionItem | null {
     return this.items.find((i) => i.id === id) ?? null

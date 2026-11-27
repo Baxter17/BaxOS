@@ -57,6 +57,8 @@ export interface PullInfo {
   mergeable: boolean | null
   mergeableState: string
   headSha: string
+  /** Zielzweig des Pull Requests. */
+  baseRef?: string
   url: string
 }
 
@@ -66,6 +68,7 @@ export async function getPull(repo: string, token: string, number: number, fetch
   if (!r.ok || !r.json) throw new GitHubError(r.status, r.status === 404 ? 'GitHub findet den Pull Request nicht. Prüfe, ob dein Token das Repo lesen darf.' : `GitHub meldet Fehler ${r.status}: ${message(r.json, token)}`)
   const j = r.json
   const head = j.head as { sha?: unknown } | undefined
+  const base = j.base as { ref?: unknown } | undefined
   return {
     number,
     state: j.state === 'closed' ? 'closed' : 'open',
@@ -73,6 +76,7 @@ export async function getPull(repo: string, token: string, number: number, fetch
     mergeable: typeof j.mergeable === 'boolean' ? j.mergeable : null,
     mergeableState: typeof j.mergeable_state === 'string' ? j.mergeable_state : 'unknown',
     headSha: typeof head?.sha === 'string' ? head.sha : '',
+    ...(typeof base?.ref === 'string' ? { baseRef: base.ref } : {}),
     url: typeof j.html_url === 'string' ? j.html_url : ''
   }
 }
@@ -134,12 +138,63 @@ export async function commitChecks(repo: string, token: string, sha: string, fet
   return judgeChecks(list, st)
 }
 
+/**
+ * Pull Request nach der Freigabe zusammenführen: nur genau den Stand, den BaxOS gepusht hat (sha), nur in den
+ * erwarteten Zielzweig, nur wenn GitHub „sauber“ meldet. Laufende oder rote Prüfungen, Konflikte, Schutzregeln und
+ * ein Zielzweig, der weiter ist, halten an; BaxOS umgeht nichts. Meldet GitHub nach den Versuchen noch nichts
+ * Eindeutiges, wird nicht zusammengeführt.
+ */
+export async function zusammenfuehren(
+  d: { pull: () => Promise<PullInfo>; merge: () => Promise<MergeResult>; warten?: (ms: number) => Promise<void> },
+  o: { nr: number; sha: string; url?: string; ziel: string; versuche?: number; abstandMs?: number }
+): Promise<{ ok: true } | { fehler: string }> {
+  const warten = d.warten ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const versuche = o.versuche ?? 10
+  const wo = o.url ? `: ${o.url}` : '.'
+  let bereit = false
+  let zuletzt = ''
+  for (let i = 0; i < versuche && !bereit; i++) {
+    if (i) await warten(o.abstandMs ?? 3000)
+    const pull = await d.pull()
+    if (pull.merged) return { ok: true }
+    if (pull.state === 'closed') return { fehler: `Der Pull Request #${o.nr} ist geschlossen.` }
+    if (pull.baseRef && pull.baseRef !== o.ziel) return { fehler: `Der Pull Request #${o.nr} zielt auf ${pull.baseRef}, nicht auf ${o.ziel}. BaxOS führt ihn nicht zusammen.` }
+    if (pull.headSha && pull.headSha !== o.sha) return { fehler: 'Auf dem Branch liegt auf GitHub ein anderer Stand als hier. BaxOS führt nur zusammen, was es selbst gepusht hat.' }
+    if (pull.mergeable === false || pull.mergeableState === 'dirty') return { fehler: `Der Pull Request #${o.nr} hat einen Konflikt mit ${o.ziel}. Löse ihn auf GitHub und führe ihn dort zusammen${wo}` }
+    if (pull.mergeableState === 'blocked') return { fehler: `Das Repo verlangt vor dem Zusammenführen noch etwas, etwa eine Durchsicht oder grüne Pflicht-Prüfungen. BaxOS umgeht Schutzregeln nicht${wo}` }
+    if (pull.mergeableState === 'behind') return { fehler: `${o.ziel} ist inzwischen weiter, und das Repo verlangt einen aktuellen Stand. Bring den Branch auf GitHub auf den neuen Stand${wo}` }
+    if (pull.mergeableState === 'draft') return { fehler: `Der Pull Request #${o.nr} ist ein Entwurf.` }
+    // unstable = Prüfungen laufen noch oder sind rot; unknown/null = GitHub rechnet noch.
+    if (pull.mergeableState === 'unstable') zuletzt = `Prüfungen auf GitHub laufen noch oder sind nicht grün. Versuch es in ein paar Minuten noch einmal${wo}`
+    else if (pull.mergeable === true && pull.headSha && (pull.mergeableState === 'clean' || pull.mergeableState === 'has_hooks')) bereit = true
+    else zuletzt = `GitHub hat noch nicht gemeldet, ob sich der Pull Request #${o.nr} zusammenführen lässt. Versuch es gleich noch einmal.`
+  }
+  if (!bereit) return { fehler: zuletzt || 'GitHub hat noch nicht gemeldet, ob sich der Pull Request zusammenführen lässt.' }
+  const r = await d.merge()
+  if (r.merged) return { ok: true }
+  // Inzwischen von Hand zusammengeführt: auch gut.
+  const danach = await d.pull().catch(() => null)
+  return danach?.merged ? { ok: true } : { fehler: r.reason }
+}
+
+/** Erlaubte Art des Zusammenführens im Repo: merge, sonst squash, sonst rebase (Repo-Einstellung auf GitHub). */
+export async function mergeArt(repo: string, token: string, fetchFn: FetchFn): Promise<'merge' | 'squash' | 'rebase'> {
+  if (!validRepo(repo)) throw new GitHubError(0, 'Ungültiges Repo.')
+  const r = await call(fetchFn, token, 'GET', `/repos/${repo}`)
+  const j = r.ok ? r.json : null
+  if (!j) return 'merge'
+  if (j.allow_merge_commit !== false) return 'merge'
+  if (j.allow_squash_merge === true) return 'squash'
+  if (j.allow_rebase_merge === true) return 'rebase'
+  return 'merge'
+}
+
 export type MergeResult = { merged: true; sha: string } | { merged: false; reason: string; status: number }
 
 /** Führt genau diesen Stand zusammen (sha), nie erzwungen. GitHub prüft dabei selbst Schutzregeln. */
-export async function mergePull(repo: string, token: string, number: number, sha: string, title: string, fetchFn: FetchFn): Promise<MergeResult> {
+export async function mergePull(repo: string, token: string, number: number, sha: string, title: string, fetchFn: FetchFn, method: 'merge' | 'squash' | 'rebase' = 'merge'): Promise<MergeResult> {
   if (!validRepo(repo)) throw new GitHubError(0, 'Ungültiges Repo.')
-  const r = await call(fetchFn, token, 'PUT', `/repos/${repo}/pulls/${number}/merge`, { sha, merge_method: 'merge', commit_title: title.slice(0, 200) })
+  const r = await call(fetchFn, token, 'PUT', `/repos/${repo}/pulls/${number}/merge`, { sha, merge_method: method, ...(method === 'rebase' ? {} : { commit_title: title.slice(0, 200) }) })
   if (r.ok && r.json?.merged === true) return { merged: true, sha: typeof r.json.sha === 'string' ? r.json.sha : '' }
   const why = message(r.json, token)
   if (r.status === 405) return { merged: false, status: 405, reason: `GitHub lässt das Zusammenführen nicht zu: ${why}` }
