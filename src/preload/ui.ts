@@ -21,6 +21,7 @@ export const uiApi: UiApi = {
   userName: () => ipcRenderer.invoke('settings:name'),
   figmaSet: () => ipcRenderer.invoke('settings:figmaSet'),
   videoStatus: () => ipcRenderer.invoke('video:status'),
+  videoVerbessern: (cardId, wuensche) => ipcRenderer.invoke('video:verbessern', cardId, wuensche),
   videoSet: (patch: { voice?: string; ffmpeg?: string }) => ipcRenderer.invoke('video:set', patch),
   videoSkripte: () => ipcRenderer.invoke('video:skripte'),
   videoSkriptSave: (input) => ipcRenderer.invoke('video:skriptSave', input),

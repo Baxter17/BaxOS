@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
 
 /*
  * Rechte der Agent-Läufe. Alles hier ist bewusst streng: ein falsches „ask“ kostet einen Klick,
@@ -56,7 +56,7 @@ export function canonical(p: string, cwd: string, home = homedir()): string {
   let raw = p
   if (raw === '~') raw = home
   else if (raw.startsWith('~/') || raw.startsWith('~\\')) raw = join(home, raw.slice(2))
-  const abs = resolve(cwd, raw)
+  const abs = hasDotDot(raw) && !/^[A-Za-z]:(?![\\/])/.test(raw) ? walkDotDot(isAbsolute(raw) ? raw : `${cwd}${sep}${raw}`) : resolve(cwd, raw)
   let head = abs
   const tail: string[] = []
   for (;;) {
@@ -70,6 +70,32 @@ export function canonical(p: string, cwd: string, home = homedir()): string {
       head = up
     }
   }
+}
+
+/** Enthält der Pfad ein „..“ als eigenen Teil? */
+function hasDotDot(p: string): boolean {
+  return p.split(/[\\/]+/).includes('..')
+}
+
+/**
+ * Löst „..“ wie das Betriebssystem auf: erst die Verknüpfung davor, dann eine Ebene hoch. link/../x führt so aus dem
+ * Ziel des Links heraus und nicht zurück in den Ordner des Links (path.resolve rechnet nur mit dem Text).
+ */
+function walkDotDot(abs: string): string {
+  const { root } = parse(abs)
+  let cur = root
+  for (const part of abs.slice(root.length).split(/[\\/]+/)) {
+    if (!part || part === '.') continue
+    if (part === '..') {
+      try {
+        cur = realpathSync.native(cur)
+      } catch {
+        // Gibt es den Ordner nicht, gibt es auch keine Verknüpfung: mit dem Text weiter.
+      }
+      cur = dirname(cur)
+    } else cur = join(cur, part)
+  }
+  return cur
 }
 
 const realRoot = (r: string): string => {
@@ -738,7 +764,86 @@ function segmentVerdict(words: string[], roots: Roots): Decision {
   if (cmd === 'git') return gitVerdict(args, roots)
   if (RUNS_CODE.has(cmd)) return ask(`${cmd} führt weitere Befehle aus.`)
   if (READERS.has(cmd)) return readerVerdict(cmd, args, roots)
+  if (cmd === 'ffprobe') return ffprobeVerdict(args, roots)
   return ask(`${cmd} wird nachgefragt.`)
+}
+
+// ── ffprobe: Angaben einer Mediendatei lesen ────────────────────────────────
+
+/*
+ * Video-Teams messen mit ffprobe Länge, Größe und Spuren von Musik, Geräuschen und Renderings. Ohne Nachfrage
+ * nur in dieser engen Form: genau eine ausgeschriebene Mediendatei in einem Ordner, den das Team lesen darf, und
+ * nur Optionen, die Angaben ausgeben. Alles, was ffprobe ins Netz, an andere Dateien oder an Rohdaten bringt
+ * (URLs und Protokolle, -f, -o, -report, -show_data, -show_packets, -show_frames, Bildfolgen mit %), bleibt eine
+ * Nachfrage. ffmpeg erkennt das Format am Inhalt, nicht an der Endung: Eine Datei, die wie eine Wiedergabeliste
+ * auf andere Dateien zeigt (ffconcat, HLS, DASH, SDP, IMF), wird deshalb am Inhalt erkannt und nachgefragt.
+ */
+const FFPROBE_FLAGS = new Set(['-hide_banner', '-show_format', '-show_streams', '-count_packets', '-pretty', '-sexagesimal', '-unit', '-prefix', '-byte_binary_prefix'])
+const FFPROBE_VALUES: Record<string, RegExp> = {
+  '-v': /^(quiet|panic|fatal|error|warning|info|verbose|-8|0|8|16|24|32|40)$/,
+  '-loglevel': /^(quiet|panic|fatal|error|warning|info|verbose|-8|0|8|16|24|32|40)$/,
+  '-of': /^(default|csv|flat|ini|json|xml|compact)(=[A-Za-z0-9_=:]*)?$/,
+  '-print_format': /^(default|csv|flat|ini|json|xml|compact)(=[A-Za-z0-9_=:]*)?$/,
+  '-output_format': /^(default|csv|flat|ini|json|xml|compact)(=[A-Za-z0-9_=:]*)?$/,
+  // Nur Abschnitte zu Datei und Spuren, etwa format=duration oder stream=width,height:format=duration.
+  '-show_entries': /^(format|format_tags|stream|streams|stream_tags|stream_disposition)(=[A-Za-z0-9_,]*)?(:(format|format_tags|stream|streams|stream_tags|stream_disposition)(=[A-Za-z0-9_,]*)?)*$/,
+  '-select_streams': /^([avstdV](:\d{1,3})?|\d{1,3})$/
+}
+/** Endungen echter Mediendateien. */
+const FFPROBE_MEDIA = /\.(mp3|wav|ogg|oga|opus|flac|aac|m4a|mp4|m4v|mov|webm|mkv|avi|gif|png|jpe?g|webp)$/i
+/** Kennzeichen von Formaten, die auf weitere Dateien verweisen (ffconcat, HLS, DASH, SDP, IMF). */
+const FFPROBE_VERWEIS = /ffconcat version|#EXTM3U|<MPD|c=IN IP|<CompositionPlaylist/i
+/** So viel liest ffmpeg höchstens, um das Format zu erkennen (PROBE_BUF_MAX, ohne -formatprobesize). */
+const FFPROBE_PROBE = 1 << 20
+
+/** true, wenn die Datei fehlt, keine normale Datei ist oder in ihrem Anfang auf andere Dateien verweist. */
+function verweistWeiter(p: string): boolean {
+  let fd: number | undefined
+  try {
+    if (!statSync(p).isFile()) return true
+    fd = openSync(p, 'r')
+    const buf = Buffer.alloc(FFPROBE_PROBE)
+    const n = readSync(fd, buf, 0, buf.length, 0)
+    return FFPROBE_VERWEIS.test(buf.toString('latin1', 0, n))
+  } catch {
+    return true
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+  }
+}
+
+function ffprobeVerdict(args: string[], roots: Roots): Decision {
+  const inputs: string[] = []
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]
+    if (FFPROBE_FLAGS.has(a)) continue
+    if (Object.hasOwn(FFPROBE_VALUES, a)) {
+      const v = args[i + 1]
+      if (v === undefined || !FFPROBE_VALUES[a].test(v)) return ask(`ffprobe ${a} ${v ?? ''} wird nachgefragt.`.replace(/ +wird/, ' wird'))
+      i++
+      continue
+    }
+    if (a === '-i') {
+      if (args[i + 1] === undefined) return ask('ffprobe -i ohne Datei.')
+      inputs.push(args[++i])
+      continue
+    }
+    if (a.startsWith('-')) return ask(`ffprobe mit ${a} wird nachgefragt.`)
+    inputs.push(a)
+  }
+  if (inputs.length !== 1) return ask('ffprobe ohne genau eine Datei wird nachgefragt.')
+  const input = inputs[0]
+  // Ein Doppelpunkt heißt bei ffmpeg Protokoll (http:, file:, concat:, pipe:). Erlaubt ist nur ein Laufwerk unter Windows.
+  const ohneLaufwerk = process.platform === 'win32' ? input.replace(/^[A-Za-z]:[\\/]/, '') : input
+  if (ohneLaufwerk.includes(':') || input.includes('|')) return ask('ffprobe mit Adresse oder Protokoll wird nachgefragt.')
+  if (!FFPROBE_MEDIA.test(input)) return ask('ffprobe liest ohne Nachfrage nur Audio-, Video- und Bilddateien.')
+  // Ein Platzhalter könnte einen Dateinamen treffen, den ffmpeg als Protokoll liest: nur ausgeschriebene Dateien.
+  if (GLOB_CHARS.test(input)) return ask('ffprobe mit Platzhalter wird nachgefragt.')
+  // %d, %03d …: ffmpeg liest dann eine ganze Bildfolge statt einer Datei.
+  if (input.includes('%')) return ask('ffprobe mit %-Muster (Bildfolge) wird nachgefragt.')
+  const d = checkPath(input, roots, false)
+  if (d.verdict !== 'allow') return d
+  return verweistWeiter(canonical(input, roots.cwd, roots.home)) ? ask('ffprobe: Die Datei fehlt oder verweist auf andere Dateien.') : d
 }
 
 interface Analysis {

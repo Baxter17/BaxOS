@@ -12,7 +12,9 @@ Thomas hat entschieden: In Reels bestimmen die Vergleichs-Bibliothek und die Ref
 - Das Logo ist unverändert (siehe „Logo“), auf der Endcard genau einmal.
 - Schrift ist Inter. Zahlen haben Tabellenziffern.
 - Akzentblau #0A84FF ist die Signatur, etwa beim Faden, bei Hervorhebungen und in der Endcard.
-- Nur freigegebene Sätze, Sprache wie unter „Sätze“.
+- Sätze: Claims, Endcard und Vertrauens-Chips nur wie unter „Sätze“. In Story-Reels darf der Brief Hook- und Problemsätze neu schreiben, wenn sie eine echte Funktion betreffen, im Ton der Marke sind (Du-Form, sachlich, ohne Ausrufezeichen) und keine Zahl außer Demo-Zahlen und belegten Fakten enthalten.
+- Jede Tatsache (Datum, Gesetz, Frist) steht im Brief unter FAKTEN und hat eine geprüfte Quelle.
+- Musik nur unter CC0, CC BY oder gemeinfrei. CC BY-SA und NC nie.
 - Nur echte Funktionen und die Demo-Zahlen. Nichts erfinden.
 - Die Endcard trägt den Master-Claim und `immomvp.de`.
 
@@ -58,7 +60,7 @@ Nichts erfinden: keine Funktion, keine Zahl, keine Bildschirme aus zwei Modi gem
 
 **Sekundär-Claim:** „Weniger verwalten. Mehr vermieten.“
 
-**Hook**, nur in Szene 1 und nie auf der Endcard: „Vermieten ist einfach. Verwalten nicht.“
+**Hook**, nur in Szene 1 und nie auf der Endcard: „Vermieten ist einfach. Verwalten nicht.“ In Story-Reels darf der Hook auch ein neuer Satz nach den Regeln unter „Fest in jedem Video“ sein.
 
 **Weitere freigegebene Sätze:**
 - „In Minuten eingerichtet. Nach 30 Tagen entscheidest du.“
@@ -137,7 +139,7 @@ Text nie kleiner als 20 px.
 - Einblenden: Fade plus translateY 8 bis 12 px, etwa 300 ms. Atmen (Sinus) höchstens 2 % Amplitude.
 
 ## Video-Kanon (ruhige Formate; für Reels gilt davon nur das Format)
-- **Format:** Master 9:16, 1080 × 1920, 30 fps. Fassungen: Bumper 6 s, Paid 15 s, Master 28 bis 30 s. Andere Formate entstehen durch Neu-Anordnen derselben Szenen, nicht durch neues Layout.
+- **Format:** 9:16, 1080 × 1920, 30 fps. Fassungen: Bumper 6 s, Story-Reel 15 s (Standard), Master 30 s, Film 60 s nur auf ausdrücklichen Wunsch. Andere Formate entstehen durch Neu-Anordnen derselben Szenen, nicht durch neues Layout.
 - **Hook:** Sekunde 0 bis 3 trägt die Aussage, nicht das Logo. Kein Logo-Intro, kein Anlauf.
 - **Dynamik:** keine Szene ohne Bewegung, in jeder Szene eine geführte Aufmerksamkeit (Kamerafahrt, Hervorhebung oder Scroll).
 - **Bühne:** #121212 mit zwei driftenden blauen Radials (oben 20 %, unten 10 % Deckkraft).

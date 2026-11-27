@@ -17,7 +17,7 @@ import { blockBrief, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
-import { benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
+import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { exportFigma, parseFigmaUrl } from './figma'
@@ -58,7 +58,10 @@ import { Implementer } from './implement'
 import { Updater, UPDATE_REPO } from './updater'
 import { registerImplement } from './implementIpc'
 import { registerSkillImport } from './skillImportIpc'
-import { execCheck, runChecks, scanProject } from './projectChecks'
+import { checkEnv, execCheck, runChecks, scanProject } from './projectChecks'
+import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
+import { clipHolen } from './clipHolen'
+import { faktenAusBrief, pruefeQuelle, quellenGrenzen, quellenMarkdown, quellenPrompt, QuellenStore, STATUS_TEXT, type QuelleEintrag } from './quellen'
 import { openFolderIfFound } from './editor'
 // ZUSCHAUEN: Videos zerlegen und auswerten (watch.ts)
 import { readsWatchingNote, registerWatch, watchAssetFile, watchRunOptions, type Watcher } from './watch'
@@ -98,14 +101,14 @@ const KRITIK_MS = 10 * 60_000
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
 /** 3D: Fassungen des mitgelieferten Skills „3D-Szene bauen“, die beim Start auf den neuen Stand gehoben werden. */
-const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a', 'f97f1b87cf52e4f876e000c446186275add7598b06742d4a3ec7a45eb3d56c06', 'eb88fd66306600f7bfda546fc86de0348aa736c19d9f1e1fabaf63c2055cf745']
+const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a', 'f97f1b87cf52e4f876e000c446186275add7598b06742d4a3ec7a45eb3d56c06', 'eb88fd66306600f7bfda546fc86de0348aa736c19d9f1e1fabaf63c2055cf745', 'b412fa89af8147f67900be9d12c4be91f60774410290e84c4e41eb109351145f']
 
-/** VIDEO-BRIEF: unveränderte Fassungen aus 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
+/** VIDEO-BRIEF: unveränderte Fassungen aus 0.47.0 und 0.48 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
-  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c'],
+  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609'],
   dateien: {
-    'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb'],
-    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28']
+    'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d'],
+    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e']
   }
 }
 const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e']
@@ -163,6 +166,8 @@ let ledger: Ledger
 let attention: Attention
 let pipeline: Pipeline
 let board: Board
+/** QUELLEN: geprüfte Belege je Video-Brief (quellen.ts). */
+let quellen: QuellenStore
 /** Canvas, Design-Systeme und „erst Entwurf, dann Code“ (canvasHub.ts). */
 let canvasHub: CanvasHub
 let skills: Skills
@@ -207,7 +212,10 @@ const permissions = new Map<string, { team: Lane; permId: string; key: string; t
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
-const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void }>()
+const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void; always?: () => void; forTask?: () => void }>()
+/** REMOTION-RENDER: laufender Render je Spur, endet mit dem Lauf. Belegt schon während der Freigabe. */
+const remotionLaeufe = new Map<Lane, RemotionLauf>()
+const remotionBelegt = new Set<Lane>()
 /** Aufgaben und Warteschlange über einen Neustart hinweg (tasks.json). */
 let store: TaskStore
 let queue: TaskQueue
@@ -278,8 +286,9 @@ function worker(team: WorkerKey): UtilityProcess {
   w.on('message', (ev: WorkerEvent) => onWorkerEvent(team, ev))
   w.on('exit', () => {
     workers.delete(team)
-    // Agent-Prozess weg: sein Blender (laufend oder eingereiht) ebenfalls.
+    // Agent-Prozess weg: sein Blender (laufend oder eingereiht) und sein Remotion-Render ebenfalls.
     blenderJobs?.cancel(team)
+    remotionLaeufe.get(team as Lane)?.stop()
     const run = runs.get(team)
     runs.delete(team)
     if (isTeamKey(team)) closeStalePermissions(team)
@@ -411,6 +420,27 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       void musikHolen(lane, ev.params as Record<string, unknown>).then(reply)
       return
     }
+    // QUELLEN: Marketing belegt die Fakten eines Video-Briefs, BaxOS prüft das Zitat auf der Seite.
+    if (ev.method === 'quellen_belegen') {
+      void quellenBelegen(lane, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht geprüft: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
+    // REMOTION-RENDER: lange Renders im Main-Prozess, danach Video-Karte im Board.
+    if (ev.method === 'remotion_rendern') {
+      void remotionRendern(lane, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Render fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
+    // FIGUREN: Video-Karte aus dem Board in den Ordner eines Remotion-Projekts (etwa 3D-Clips mit Alpha).
+    if (ev.method === 'clip_holen') {
+      void clipHolen({ workspace: pipeline.task(lane)?.workspace?.path, card: (id) => board.card(id), assetPath: (a) => join(board.assets, a) }, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht geholt: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
     if (ev.method === 'canvas_als_bild') {
       void canvasAsCards(lane, ev.params as Record<string, unknown>)
         .catch((e: unknown) => `Nicht aufgenommen: ${e instanceof Error ? e.message : String(e)}`)
@@ -503,6 +533,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     runs.delete(key)
     // Lauf vorbei oder abgebrochen: ein noch laufendes Blender dieser Spur wird beendet.
     blenderJobs?.cancel(key)
+    remotionLaeufe.get(lane)?.stop()
+    remotionLaeufe.delete(lane)
     if (isTeamKey(key)) closeStalePermissions(lane)
     if (ev.type === 'done') {
       const at = new Date().toISOString()
@@ -1389,7 +1421,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'))
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
-    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}) }, chatIdResolved, lane)
+    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.basis ? { basis: options.basis } : {}) }, chatIdResolved, lane)
   } finally {
     // AUFTRAG: Kam keine Aufgabe zustande (BaxOS-Projekt fehlt, Fehler vor dem Start), wartet der Auftraggeber nicht umsonst.
     if (options.auftragVon && !auftragItem(options.auftragVon)?.item.taskId) auftragOhneErgebnis(options.auftragVon, 'Der Auftrag konnte im anderen Team nicht starten.')
@@ -1543,8 +1575,226 @@ async function musikHolen(lane: Lane, p: Record<string, unknown>): Promise<strin
   }
 }
 
+/**
+ * Werkzeug remotion_rendern: rendert eine Komposition im Remotion-Projekt des Arbeitsordners ohne die 10-Minuten-Grenze
+ * eines Bash-Befehls. Freigabe wie „npx remotion render“ im Bash (Regel je Projekt), danach eine Video-Karte im Board.
+ */
+async function remotionRendern(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const team = laneTeam(lane)
+  const task = pipeline.task(lane)
+  const ws = task?.workspace?.path
+  const proj = projectOf(task)
+  const roots = proj ? taskRoots(task, proj) : null
+  if (!task || !ws || !existsSync(ws) || !proj || !roots) return 'Remotion rendern geht nur in einer Aufgabe mit Projekt (Arbeitsordner).'
+  if (remotionBelegt.has(lane)) return 'In dieser Aufgabe läuft schon ein Render. Warte auf sein Ergebnis.'
+  remotionBelegt.add(lane)
+  try {
+    return await remotionRendernIn(lane, team, task, ws, proj, roots, p)
+  } finally {
+    remotionBelegt.delete(lane)
+  }
+}
+
+async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: string, proj: NonNullable<ReturnType<typeof projectOf>>, roots: NonNullable<ReturnType<typeof taskRoots>>, p: Record<string, unknown>): Promise<string> {
+  const root = realpathSync(ws)
+  const dir = remotionProjekt(root, p.projekt)
+  if (typeof dir !== 'string') return dir.fehler
+  const komposition = typeof p.komposition === 'string' ? p.komposition.trim() : ''
+  if (!KOMPOSITION.test(komposition)) return 'komposition fehlt oder enthält Zeichen außer Buchstaben, Ziffern, - und _.'
+  const ganz = (x: unknown): number | undefined => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 1_000_000 ? x : undefined)
+  const von = ganz(p.von)
+  const bis = ganz(p.bis)
+  if (von !== undefined && bis !== undefined && bis < von) return 'bis muss größer oder gleich von sein.'
+  // Für Freigabe und Regeln zählt der Befehl ohne Datum; der Dateiname entsteht erst nach der Freigabe.
+  const befehl = befehlText(renderArgs(komposition, `out/${komposition}.mp4`, von, bis))
+  const rootsProj = { ...roots, cwd: dir }
+  // Schon erlaubt: Regel im Projekt („Immer erlauben“) oder für diese Aufgabe.
+  const regeln = commandRules(befehl, rootsProj)
+  const erlaubt = projectAllows(befehl, proj.allowedCommands, rootsProj) || (!regeln.reason && regeln.rules.length > 0 && regeln.rules.every((r) => grants.has(team, task.id, `regel:${r}`)))
+  if (!erlaubt) {
+    const immer = !regeln.reason && regeln.rules.length > 0
+    const ok = await new Promise<boolean>((done) => {
+      const item = attention.add({
+        team,
+        taskId: task.id,
+        ...(task.chatId ? { chatId: task.chatId } : {}),
+        kind: 'freigabe',
+        title: 'Freigabe für einen Render (Remotion)',
+        detail: `Das ${teamDef(team).name}-Team möchte das Remotion-Projekt ${relative(root, dir) || '.'} rendern:\n${befehl}\n\nRemotion führt dabei den Code des Projekts aus. Der Render kann lange dauern, der Fortschritt steht im Chat.${immer ? `\n\n„Immer erlauben“ gilt in diesem Projekt künftig für: ${regeln.rules.map(ruleEntry).join(', ')}` : ''}`,
+        actions: [{ id: 'approve', label: 'Einmal erlauben', primary: true }, ...(immer ? [{ id: 'allow-project', label: 'Immer erlauben' }, { id: 'allow-task', label: 'Für diese Aufgabe erlauben' }] : []), { id: 'deny', label: 'Ablehnen' }]
+      })
+      approvals.set(item.id, {
+        team: lane,
+        answer: done,
+        ...(immer ? { forTask: () => regeln.rules.forEach((r) => grants.grant(team, task.id, `regel:${r}`)) } : {}),
+        ...(immer
+          ? {
+              always: () => {
+                const st = loadSettings(SETTINGS_FILE)
+                const pr = st.projects.find((x) => x.id === proj.id)
+                if (!pr) return
+                const entries = regeln.rules.map(ruleEntry)
+                pr.allowedCommands = [...new Set([...(pr.allowedCommands ?? []), ...entries])].slice(-80)
+                saveSettings(SETTINGS_FILE, st)
+                say(team, 'note', 'Master', `Im Projekt ${pr.name} ab jetzt ohne Rückfrage: ${entries.join(', ')}`, task.chatId)
+              }
+            }
+          : {})
+      })
+      pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
+    })
+    if (!ok) return 'Von Thomas abgelehnt, nicht gerendert.'
+  }
+  const ausgabe = ausgabeName(komposition, new Date(), (rel) => existsSync(join(dir, rel)))
+  const args = renderArgs(komposition, ausgabe, von, bis)
+  const start = Date.now()
+  let gemeldet = ''
+  const lauf = starteRemotion({
+    cwd: dir,
+    args,
+    // Projektcode bekommt keine Zugangsdaten, auch nicht die von Claude (wie bei den Projekt-Prüfungen).
+    env: checkEnv(agentEnv(process.env)),
+    onLine: (line) => {
+      const f = remotionFortschritt(line)
+      if (!f) return
+      const stufe = `${f.phase}-${Math.floor((f.k / f.n) * 10)}`
+      if (stufe === gemeldet) return
+      gemeldet = stufe
+      const sek = (Date.now() - start) / 1000
+      const rest = f.phase === 'render' && f.k > 0 ? (sek / f.k) * (f.n - f.k) : 0
+      say(team, 'note', 'Remotion', `${f.phase === 'render' ? 'Rendern' : 'Zusammensetzen'}: Bild ${f.k} von ${f.n}${rest > 30 ? `, noch etwa ${Math.max(1, Math.round(rest / 60))} Min.` : ''}`, task.chatId)
+    }
+  })
+  if (typeof lauf === 'string') return lauf
+  remotionLaeufe.set(lane, lauf)
+  say(team, 'note', 'Remotion', `Render gestartet: ${komposition} → ${relative(root, join(dir, ausgabe))}`, task.chatId)
+  let r: Awaited<RemotionLauf['done']>
+  try {
+    r = await lauf.done
+  } finally {
+    if (remotionLaeufe.get(lane) === lauf) remotionLaeufe.delete(lane)
+  }
+  const datei = join(dir, ausgabe)
+  const minuten = Math.max(1, Math.round((Date.now() - start) / 60_000))
+  if (r.timedOut) return `Abgebrochen: Der Render lief länger als 3 Stunden. Verringere Bewegungsunschärfe (samples) oder rendere in Teilen mit von und bis.\nLetzte Ausgabe:\n${r.tail}`
+  if (r.code !== 0 || !existsSync(datei)) return `Render fehlgeschlagen (Code ${r.code}) nach ${minuten} Min. Letzte Ausgabe von Remotion:\n${r.tail}`
+  const titel = (typeof p.titel === 'string' && p.titel.trim().slice(0, 120)) || komposition
+  const card = await board.addFilePath(datei, basename(datei), 'generiert', { title: titel, category: 'Content', tags: ['remotion', 'generiert'], team, only: 'video', note: `Remotion-Render: Komposition ${komposition} im Projekt ${relative(root, dir)}, Datei ${relative(root, datei)}.` })
+  if (typeof card === 'string') return `Gerendert (${relative(root, datei)}), aber nicht im Board: ${card}`
+  const vorher = verbesserungFuer(task)
+  board.setHerkunft(card.id, { team, projekt: relative(root, dir), komposition, ...(task.workspace?.worktree && task.workspace.branch ? { branch: task.workspace.branch } : {}), ...(vorher ? { vorgaenger: vorher.alt } : {}) })
+  remember(lane, card.id)
+  boardChanged()
+  return [
+    `Gerendert in ${minuten} Min.: Video-Karte ${card.id} (${relative(root, datei)}).`,
+    'Nächster Schritt: video_bewerten mit dieser Karte (und der Brief-Karte, falls es einen Brief gibt). clip_import brauchst du dafür nicht.'
+  ].join('\n')
+}
+
+/** Text eines Briefs (Text- oder Artifact-Karte), oder null. */
+function briefText(id: string): { id: string; titel: string; text: string } | null {
+  const c = board.cardOrArtifact(id)
+  if (!c) return null
+  const text = c.kind === 'artifact' && c.artifactId ? (board.artifact(c.artifactId)?.content ?? '') : (c.text ?? '')
+  return { id: c.id, titel: c.title, text }
+}
+
+/**
+ * Werkzeug quellen_belegen: Marketing nennt je Fakt des Briefs Adresse und wörtliches Zitat. BaxOS lädt die Seite,
+ * prüft das Zitat und legt eine Übersicht als Karte ab. Der Kritiker liest den Stand bei jeder Bewertung.
+ */
+async function quellenBelegen(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const team = laneTeam(lane)
+  const brief = briefText(typeof p.brief === 'string' ? p.brief.trim() : '')
+  if (!brief) return 'brief fehlt oder die Karte gibt es nicht: die Karten-ID des Video-Briefs.'
+  const fakten = faktenAusBrief(brief.text)
+  const roh = Array.isArray(p.quellen) ? (p.quellen as Record<string, unknown>[]).slice(0, 12) : []
+  if (!roh.length) return 'quellen fehlt: je Fakt fakt (F1 …), aussage, url und zitat (wörtlich von der Seite).'
+  const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+  const eingaben = roh
+    .map((q) => ({ fakt: str(q.fakt, 4).toUpperCase(), aussage: str(q.aussage, 400), url: str(q.url, 600), zitat: str(q.zitat, 600), ...(str(q.herausgeber, 120) ? { herausgeber: str(q.herausgeber, 120) } : {}) }))
+    .filter((q) => /^F\d{1,2}$/.test(q.fakt) && q.url)
+  if (!eingaben.length) return 'Keine gültigen Einträge: fakt heißt F1, F2 … wie im Brief, url ist die Adresse der Seite.'
+  const unbekannt = fakten.length ? eingaben.filter((q) => !fakten.some((f) => f.id === q.fakt)).map((q) => q.fakt) : []
+  // Eigener Abruf ohne Sitzung der App (safeFetch in quellen.ts): kein eigenes Netz, Weiterleitungen einzeln geprüft.
+  const geprueft = await Promise.all(eingaben.map((q) => pruefeQuelle({}, { ...q, aussage: q.aussage || fakten.find((f) => f.id === q.fakt)?.aussage || '' })))
+  const stand = quellen.get(brief.id)
+  const alle = quellen.set(brief.id, geprueft)
+  const md = quellenMarkdown(brief.titel, fakten, alle)
+  const alt = stand.karte ? board.card(stand.karte) : null
+  let karte = alt?.id ?? ''
+  if (alt?.artifactId && board.addVersion(alt.artifactId, md)) boardChanged()
+  else {
+    karte = board.saveArtifact(`Quellen: ${brief.titel}`, 'markdown', md, { team, category: 'Marketing' }).card.id
+    quellen.set(brief.id, [], karte)
+    boardChanged()
+  }
+  const offen = quellenGrenzen(fakten, alle)
+  return [
+    ...geprueft.map((q: QuelleEintrag) => `${q.fakt}: ${STATUS_TEXT[q.status]}. ${q.grund}`),
+    unbekannt.length ? `Hinweis: ${unbekannt.join(', ')} steht nicht unter FAKTEN im Brief. Der Kritiker prüft nur die Fakten des Briefs.` : '',
+    !fakten.length ? 'Hinweis: Der Brief hat keinen Abschnitt FAKTEN mit F1, F2 …. Ergänze ihn mit artifact_update, sonst prüft der Kritiker keine Fakten.' : '',
+    offen.length ? `Noch offen: ${offen.length} von ${fakten.length} Fakten. Beleg sie oder lass Content den Satz streichen.` : fakten.length ? 'Alle Fakten des Briefs sind belegt.' : '',
+    `Übersicht: Karte ${karte}.`
+  ]
+    .filter(Boolean)
+    .join('\n')
+}
+
+/** VERBESSERN: Wünsche von Thomas je Chat (alte Video-Karte, Wünsche, Brief), auf der Platte, damit ein Neustart sie nicht verliert. */
+type Verbesserung = { alt: string; wuensche: string; brief?: string; at: string }
+const VERBESSERUNGEN_FILE = join(ROOT, 'verbesserungen.json')
+let verbesserungenCache: Record<string, Verbesserung> | null = null
+function verbesserungen(): Record<string, Verbesserung> {
+  verbesserungenCache ??= readJson<Record<string, Verbesserung>>(VERBESSERUNGEN_FILE, {}, { valid: (v): v is Record<string, Verbesserung> => !!v && typeof v === 'object' && !Array.isArray(v) })
+  return verbesserungenCache
+}
+function verbesserungMerken(chatId: string, v: Verbesserung): void {
+  // Höchstens 100 Einträge, die ältesten fallen weg.
+  const alle = Object.entries({ ...verbesserungen(), [chatId]: v }).sort((a, b) => b[1].at.localeCompare(a[1].at)).slice(0, 100)
+  verbesserungenCache = Object.fromEntries(alle)
+  writeJson(VERBESSERUNGEN_FILE, verbesserungenCache)
+}
+const verbesserungFuer = (task: Task | null | undefined): Verbesserung | undefined => (task?.chatId ? verbesserungen()[task.chatId] : undefined)
+
+/**
+ * „Verbessern lassen“ an einer Video-Karte: neuer Chat beim Team des Videos. Der Kritiker macht aus den Wünschen
+ * Änderungen, das Team setzt sie um, rendert neu, und der Kritiker prüft die neue Fassung gegen die Wünsche.
+ */
+function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string; team: TeamId } | { fehler: string } {
+  const c = typeof karteId === 'string' ? board.card(karteId) : null
+  if (!c || c.kind !== 'video' || !c.asset) return { fehler: 'Das geht nur mit einer Video-Karte.' }
+  const wuensche = typeof wunschRoh === 'string' ? wunschRoh.trim().slice(0, 2000) : ''
+  if (wuensche.length < 3) return { fehler: 'Schreib kurz, was besser werden soll.' }
+  const h = c.herkunft ?? {}
+  if (!h.team || c.tags.includes(BENCHMARK_TAG)) return { fehler: 'Verbessern geht nur bei Videos, die ein Team gebaut und bewertet hat.' }
+  const team: TeamId = TEAMS.some((t) => t.id === h.team) ? h.team : 'content'
+  const brief = h.brief && board.cardOrArtifact(h.brief) ? h.brief : undefined
+  // Titel und Ordner können von Agenten stammen: eine Zeile, gekürzt, als Zitat.
+  const zeile = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[„“"]/g, '').trim().slice(0, max)
+  const name = zeile(c.title, 80) || 'Video'
+  const chat = chats.create(team, { title: `Verbessern: ${name}`.slice(0, 80) })
+  verbesserungMerken(chat.id, { alt: c.id, wuensche, ...(brief ? { brief } : {}), at: new Date().toISOString() })
+  const wo = h.projekt ? `im Remotion-Projekt „${zeile(h.projekt, 120)}“${h.komposition ? `, Komposition „${h.komposition}“` : ''}${h.branch ? ` (Arbeitskopie vom Branch ${h.branch})` : ''}` : 'im Remotion-Projekt, aus dem das Video stammt (steht in der Notiz der Video-Karte; findest du es nicht, frag mich)'
+  const text = [
+    `Verbessern: Video „${name}“ (Karte ${c.id}). Diese Fassung gefällt mir so nicht.`,
+    '',
+    'Meine Wünsche:',
+    wuensche,
+    '',
+    'So gehst du vor:',
+    `1. Ruf video_bewerten mit karte ${c.id}${brief ? ` und brief ${brief}` : ''} auf. Der Kritiker prüft meine Wünsche gegen Brief, Marke und Bibliothek und macht daraus konkrete Änderungen. Das zählt nicht als Bewertungsrunde.`,
+    `2. Setz die Änderungen ${wo} um. Ändere nur, was die Wünsche und die Liste des Kritikers verlangen.`,
+    `3. Rendere mit remotion_rendern und ruf video_bewerten mit der neuen Karte${brief ? ` und brief ${brief}` : ''} auf. Der Kritiker prüft dann, ob meine Wünsche erfüllt sind.`,
+    '4. Nenne mir die neue Video-Karte und je Wunsch: umgesetzt oder nicht, mit Grund.'
+  ].join('\n')
+  void send(team, text, undefined, { cards: [c.id, ...(brief ? [brief] : [])], ...(h.branch ? { basis: h.branch } : {}) }, 'du', chat.id)
+  chatsChanged()
+  return { chatId: chat.id, team }
+}
+
 /** KRITIKER: Runden und letzte Bewertung je Aufgabe (höchstens MAX_RUNDEN). */
-const bewertungen = new Map<string, { runde: number; versuche: number; letzte?: Bewertung; briefId?: string; dauer?: number }>()
+const bewertungen = new Map<string, { runde: number; versuche: number; letzte?: Bewertung; briefId?: string; dauer?: number; wunschGeprueft?: boolean }>()
 
 /**
  * Werkzeug video_bewerten: Brief aus dem Board, Vergleichsvideos aus der Bibliothek (Karten mit „benchmark“),
@@ -1558,15 +1808,25 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   // Auch fehlgeschlagene Läufe kosten: höchstens ein zusätzlicher Versuch über die Runden hinaus.
   if (stand.versuche >= MAX_RUNDEN + 1) return 'Grenze erreicht: Der Kritiker ist in dieser Aufgabe schon zu oft gelaufen. Liefere das Video ohne weitere Bewertung und nenne das unter „Offen“.'
   const karte = typeof p.karte === 'string' ? p.karte.trim() : ''
-  if (!karte) return 'karte fehlt: die ID der Video-Karte, die du mit clip_import abgelegt hast.'
+  if (!karte) return 'karte fehlt: die ID der Video-Karte (von remotion_rendern oder clip_import).'
+  // VERBESSERN: In einem Verbessern-Chat sind die Wünsche von Thomas fest; die alte Karte = Wünsche prüfen.
+  const v = verbesserungFuer(task)
+  const modus: 'vorher' | 'nachher' | undefined = v ? (karte === v.alt ? 'vorher' : 'nachher') : undefined
+  if (modus === 'vorher' && stand.wunschGeprueft) return 'Die Wünsche sind schon geprüft. Setz die Änderungen um, rendere neu und ruf video_bewerten mit der neuen Karte auf.'
   let brief: { titel: string; text: string } | undefined
-  const briefId = typeof p.brief === 'string' ? p.brief.trim() : ''
+  let briefId = typeof p.brief === 'string' ? p.brief.trim() : ''
+  if (!briefId && v?.brief) briefId = v.brief
   if (briefId) {
-    const c = board.cardOrArtifact(briefId)
-    if (!c) return `Die Brief-Karte ${briefId} gibt es nicht. Gib die Karte des Video-Briefs an (board_search) oder lass brief weg.`
-    const text = c.kind === 'artifact' && c.artifactId ? (board.artifact(c.artifactId)?.content ?? '') : (c.text ?? '')
-    brief = { titel: c.title, text: text.slice(0, 24000) }
+    const b = briefText(briefId)
+    if (!b) return `Die Brief-Karte ${briefId} gibt es nicht. Gib die Karte des Video-Briefs an (board_search) oder lass brief weg.`
+    // Quellen hängen an der Karte, egal ob Karten- oder Artifact-ID übergeben wurde.
+    briefId = b.id
+    brief = { titel: b.titel, text: b.text.slice(0, 24000) }
   }
+  // QUELLEN: Fakten des Briefs brauchen eine bestätigte Quelle, sonst nachbessern.
+  const fakten = brief ? faktenAusBrief(brief.text) : []
+  const belege = fakten.length ? quellen.get(briefId).eintraege : []
+  const quellenTeil = fakten.length ? { text: quellenPrompt(fakten, belege, material), grenzen: quellenGrenzen(fakten, belege) } : undefined
   const { videos: ids, links } = benchmarkAuswahl(board.cards())
   const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; streifen?: string; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number } }[] = []
   let wartet = 0
@@ -1596,28 +1856,36 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
     wartet ? `${wartet} Vergleichsvideo${wartet === 1 ? ' wird' : 's werden'} gerade angesehen und ${wartet === 1 ? 'ist' : 'sind'} beim nächsten Mal dabei.` : '',
     links.length ? `${links.length} Link-Karte${links.length === 1 ? '' : 'n'} mit „benchmark“ ${links.length === 1 ? 'ist' : 'sind'} noch nicht geladen: im Board öffnen und das Video holen.` : ''
   ].filter(Boolean)
-  const runde = stand.runde + 1
+  // Wünsche prüfen (alte Fassung) zählt nicht als Runde.
+  const runde = modus === 'vorher' ? stand.runde : stand.runde + 1
   // Änderungen der letzten Runde nur zum selben Brief (die Länge prüft der Renderer).
   const vorher = stand.letzte && stand.dauer !== undefined && (stand.briefId ?? '') === briefId ? { aenderungen: stand.letzte.aenderungen, dauer: stand.dauer } : undefined
-  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde, ...(vorher ? { vorher } : {}), hinweise })
+  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}) })
   // Nur Läufe, die den Kritiker erreicht haben, zählen als Versuch (eine falsche Karten-ID nicht).
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
   if (!r.bewertung) return r.text
-  bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer })
-  const kurz = bewertungKurz(r.bewertung, runde, [...(r.grenzen ?? []).map((g) => `Messwert: ${g}`), ...hinweise].slice(0, 2))
+  bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer, ...(modus === 'vorher' || stand.wunschGeprueft ? { wunschGeprueft: true } : {}) })
+  const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise].slice(0, 2), modus ? { wuensche: modus } : {})
   say(team, 'note', 'Kritiker', kurz, task?.chatId)
   // Auch im Chat des Auftraggebers (etwa Marketing): das Ergebnis eines Auftrags ist auf 1500 Zeichen gekürzt.
   if (task?.auftragVon?.chatId) say(task.auftragVon.team, 'note', 'Kritiker', kurz, task.auftragVon.chatId)
   // Die volle Bewertung als eigene Karte (ohne Längengrenze); die Video-Karte nennt sie in einer Zeile.
   const c = board.card(karte)
   let bewertungKarte = ''
-  if (c) {
+  if (c && modus === 'vorher') {
+    // Wünsche prüfen: eigene Karte, die alte Fassung behält Notiz und Bewertung.
+    bewertungKarte = board.saveArtifact(`Wünsche geprüft: ${c.title}`, 'markdown', r.text, { team, category: 'Motion' }).card.id
+    boardChanged()
+  } else if (c) {
     bewertungKarte = board.saveArtifact(`Bewertung: ${c.title}`, 'markdown', r.text, { team, category: 'Motion' }).card.id
     const zeile = `Kritiker Runde ${runde}: ${String(r.bewertung.gesamt).replace('.', ',')} von 10, ${r.bewertung.urteil === 'fertig' ? 'fertig' : 'nachbessern'}. Volle Bewertung: Karte ${bewertungKarte}.`
     // Die eigene Notiz der Karte (Quelle, Lizenz) bleibt, frühere Zeilen des Kritikers fallen weg.
     const eigen = (c.note ?? '').split(/\n*Kritiker,? Runde \d/)[0].trimEnd()
     const neu = eigen ? `${eigen.slice(0, Math.max(0, 2000 - zeile.length - 2))}\n\n${zeile}` : zeile
     if (board.update(karte, { note: neu })) boardChanged()
+    // VERBESSERN: Team, Brief und Bewertung an der Video-Karte. Das Team bleibt das, das sie gebaut hat
+    // (bewertet Marketing nach den Quellen selbst noch einmal, baut trotzdem Content).
+    board.setHerkunft(karte, { team: c.herkunft?.team ?? team, ...(briefId ? { brief: briefId } : {}), bewertung: bewertungKarte, ...(modus === 'nachher' && v ? { vorgaenger: v.alt } : {}) })
   }
   return bewertungKarte ? `${r.text}\nDie volle Bewertung liegt als Karte ${bewertungKarte} im Board, die Video-Karte nennt sie.` : r.text
 }
@@ -1945,6 +2213,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   vault.reload()
   ledger = new Ledger(join(ROOT, 'usage.jsonl'))
   board = new Board(ROOT)
+  quellen = new QuellenStore(ROOT)
   // VIDEO: Drehbuch → MP4 (videoTool.ts). Vorlagen in resources/video, Erzähler über ElevenLabs.
   videos = new VideoRenderer({
     root: ROOT,
@@ -2094,7 +2363,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   // Unveränderte Fassung aus 0.47.0 auf Motion-Design-Reels heben. Vom Team oder Thomas Geändertes bleibt.
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'video-brief'), {
     body: () => skills.body('marketing', 'video-brief'),
-    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Motion-Design-Reels, Stil vor Brandbook.'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Story-Reels in 15 Sekunden, Fakten mit Quellen, Baukasten, Musik nur CC0 oder CC BY.'),
     folder: skills.folder('marketing', 'video-brief')
   }, VIDEO_BRIEF_ALT)
   // 3D: mitgelieferter Skill „3D-Szene bauen“ fürs 3D-Team (resources/blender/SKILL.md).
@@ -2246,7 +2515,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // REMOTE: Cloud-Aufgaben immer mit eigener Arbeitskopie, auch im Modus „Im Projektordner“.
       if ((p.mode ?? 'worktree') === 'worktree' || task.implement || task.remote) {
         // Neue Arbeitskopie vom aktuellen Stand auf GitHub, nicht vom (womöglich alten) Projektordner.
-        const fresh = p.repo && !(await projects.listWorktrees(p.path)).some((x) => x.branch.endsWith(task.id.replace(/[^A-Za-z0-9]/g, '').slice(-8))) ? await projects.freshBase(p.path, p.defaultBranch, githubToken()) : { note: '' }
+        // VERBESSERN: vom Branch des Videos aus, damit Komposition, Musik und Clips da sind (ensureWorktree prüft, ob es ihn gibt).
+        const fresh = task.basis ? { base: task.basis, note: '' } : p.repo && !(await projects.listWorktrees(p.path)).some((x) => x.branch.endsWith(task.id.replace(/[^A-Za-z0-9]/g, '').slice(-8))) ? await projects.freshBase(p.path, p.defaultBranch, githubToken()) : { note: '' }
         const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR, fresh.base)
         const note = [fresh.note, w.note].filter(Boolean).join(' ')
         return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: note || undefined }
@@ -2560,7 +2830,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (item.kind === 'freigabe') {
       const answer = approvals.get(item.id)
       approvals.delete(item.id)
-      answer?.answer(action === 'approve')
+      // „Immer erlauben“ und „Für diese Aufgabe erlauben“ bei Freigaben des Main-Prozesses (remotion_rendern).
+      // Andere Freigaben haben diese Rückrufe nicht: dort bleibt jede andere Aktion als „approve“ ein Nein.
+      if (action === 'allow-project') answer?.always?.()
+      if (action === 'allow-task') answer?.forTask?.()
+      answer?.answer(action === 'approve' || (action === 'allow-project' && !!answer?.always) || (action === 'allow-task' && !!answer?.forTask))
       const p = permissions.get(item.id)
       permissions.delete(item.id)
       if (p) {
@@ -2648,6 +2922,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('settings:figmaSet', () => !!secretOr('FIGMA_TOKEN'))
   ipcMain.handle('video:status', () => videos.status())
+  // VERBESSERN: Video-Karte mit Wünschen zurück an Kritiker und Team.
+  ipcMain.handle('video:verbessern', (_e, karte: unknown, wuensche: unknown) => videoVerbessern(karte, wuensche))
   ipcMain.handle('video:set', (_e, patch: unknown) => {
     if (!isObject(patch)) return 'Ungültig.'
     const r = saveVideoConfig(join(ROOT, 'video.json'), { ...(typeof patch.voice === 'string' ? { voice: patch.voice } : {}), ...(typeof patch.ffmpeg === 'string' ? { ffmpeg: patch.ffmpeg } : {}) })

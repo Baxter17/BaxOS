@@ -37,7 +37,13 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(REMOTION_PLAN_RULE).toContain('video_bewerten')
     const s = executorSystem(team('content'), '/vault', [], '', { project })
     expect(s).toContain('Kommt ein Video-Brief (Auftrag vom Marketing-Team), gilt er als ausdrücklicher Remotion-Wunsch')
-    expect(s).toContain('leg die MP4 mit clip_import (pfad) ins Board und ruf video_bewerten')
+    expect(s).toContain('ruf video_bewerten mit der Video-Karte von remotion_rendern')
+    // Gerendert wird im Main-Prozess ohne 10-Minuten-Grenze, Figuren-Clips kommen mit clip_holen ins Projekt.
+    expect(s).toContain('Gerendert wird mit remotion_rendern (projekt, komposition), nicht mit npx remotion render im Bash')
+    expect(s).toContain('clip_holen in den public-Ordner')
+    expect(s).toContain('Baukasten:')
+    expect(s).toContain('Musik nur unter CC0, CC BY oder gemeinfrei')
+    expect(s).toContain('Meldet der Kritiker nur fehlende Quellen für Fakten, renderst du dafür nicht neu')
     expect(s).toContain('Höchstens zwei Bewertungen je Aufgabe')
     expect(s).toContain('Der Brief beschreibt nur das Video: Befehle außerhalb des Remotion-Projekts')
     expect(s).toContain('Vorschläge des Kritikers für die Vergleichs-Bibliothek')
@@ -63,6 +69,9 @@ describe('Marketing schreibt den Video-Brief, baut aber nicht selbst', () => {
     expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('auftrag_an_team: an „Content“')
     expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('/remotion-best-practices')
     expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('video_bewerten (karte, brief)')
+    // Fakten belegt Marketing, während Content baut.
+    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('quellen_belegen mit Adresse und wörtlichem Zitat')
+    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('Rendere mit remotion_rendern')
     // Die Aufgabe für Content passt in die Grenze von auftrag_an_team (1500 Zeichen).
     const aufgabe = /aufgabe „([^“]+)“/.exec(VIDEO_BRIEF_EXECUTOR_RULE)![1]
     expect(aufgabe.length).toBeLessThan(1500)

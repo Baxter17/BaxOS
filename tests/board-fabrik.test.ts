@@ -10,7 +10,7 @@ import { codexWorkdir, Images, openaiProvider, refLimit, type GenRequest } from 
 import { motionBrief } from '../src/main/library'
 import { checkMedia, fetchLinkPreview, imageSize, isAnimated, linkOrigin, linksIn, parseLinkMeta, ratioOf, sniffMedia } from '../src/main/media'
 import { taskText } from '../src/main/prompts'
-import type { Block, Task } from '../src/shared/types'
+import type { Block, Card, Task } from '../src/shared/types'
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'baxos-fabrik-'))
 
@@ -362,5 +362,18 @@ describe('3D-Datei in Blender öffnen', () => {
     expect(insideAssets(assets, join(assets, 'sub', 'x.glb'))).toBe(false)
     expect(insideAssets(assets, assets)).toBe(false)
     expect(insideAssets(assets, join(tmp(), 'x.glb'))).toBe(false)
+  })
+})
+
+describe('VERBESSERN: Herkunft einer Video-Karte', () => {
+  it('merkt sich Team, Projekt, Brief und Vorgänger, nur gültige Werte, und überlebt den Neustart', () => {
+    const root = tmp()
+    const b = new Board(root)
+    const v = b.addFile('Reel.mp4', MP4, 'generiert') as Card
+    expect(b.setHerkunft(v.id, { team: 'content', projekt: 'immomvp-launchfilm', komposition: 'Reel15' })?.herkunft).toEqual({ team: 'content', projekt: 'immomvp-launchfilm', komposition: 'Reel15' })
+    b.setHerkunft(v.id, { brief: 'abc123', bewertung: 'def456', vorgaenger: 'alt789', team: 'niemand' as never, komposition: 'x; rm -rf' })
+    expect(new Board(root).card(v.id)?.herkunft).toEqual({ team: 'content', projekt: 'immomvp-launchfilm', komposition: 'Reel15', brief: 'abc123', bewertung: 'def456', vorgaenger: 'alt789' })
+    const bild = b.addFile('a.png', png(2, 2), 'drop') as Card
+    expect(b.setHerkunft(bild.id, { team: 'content' })).toBeNull()
   })
 })
