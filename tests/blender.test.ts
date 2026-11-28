@@ -59,10 +59,10 @@ function harness(antwort: (auftrag: Record<string, unknown>) => Record<string, u
     spawnBlender: ((_cmd: string, args: string[], opts: { env: NodeJS.ProcessEnv }) => {
       const call = { args, env: opts.env, signale: [] as (string | undefined)[] }
       calls.push(call)
-      const p = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: (sig?: string) => void; pid: number }
+      const p = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter; kill: (sig?: string) => void }
       p.stdout = new EventEmitter()
       p.stderr = new EventEmitter()
-      p.pid = 4242
+      // Bewusst ohne pid: unter Windows würde taskkill sonst einen echten Prozess mit dieser Nummer beenden.
       const auftrag = JSON.parse(readFileSync(args[args.length - 1], 'utf8')) as Record<string, unknown>
       const v = verhalten(auftrag)
       // Hängt: ignoriert jedes Beenden (Treiber), sonst endet er beim Beenden.

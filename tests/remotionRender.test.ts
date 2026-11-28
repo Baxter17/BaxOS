@@ -67,7 +67,14 @@ describe('REMOTION-RENDER: Projekt, Ausgabe, Befehl', () => {
 })
 
 describe('REMOTION-RENDER: Lauf', () => {
-  const fakeSpawn = (code: number, zeilen: string[], gesehen: { file?: string; args?: string[]; shell?: unknown; cwd?: string } = {}) =>
+  /** PATH-Ordner mit einem npx, das auf diesem System gefunden wird (Suche nach Linux-Regeln scheitert an Pfaden wie C:\…). */
+  const npxOrdner = () => {
+    const bin = mkdtempSync(join(tmpdir(), 'bin-'))
+    const npx = join(bin, process.platform === 'win32' ? 'npx.exe' : 'npx')
+    writeFileSync(npx, '#!/bin/sh\n', { mode: 0o755 })
+    return { bin, npx }
+  }
+  const fakeSpawn =(code: number, zeilen: string[], gesehen: { file?: string; args?: string[]; shell?: unknown; cwd?: string } = {}) =>
     ((file: string, args: string[], opts: { shell?: unknown; cwd?: string }) => {
       Object.assign(gesehen, { file, args, shell: opts.shell, cwd: opts.cwd })
       const c = new EventEmitter() as EventEmitter & { stdout: PassThrough; stderr: PassThrough; exitCode: number | null; killed: boolean; pid: number; kill: () => boolean }
@@ -93,22 +100,20 @@ describe('REMOTION-RENDER: Lauf', () => {
     }) as never
 
   it('startet npx im Projektordner ohne Shell, meldet jede Zeile und am Ende die letzten', async () => {
-    const bin = mkdtempSync(join(tmpdir(), 'bin-'))
-    writeFileSync(join(bin, 'npx'), '#!/bin/sh\n', { mode: 0o755 })
+    const { bin, npx } = npxOrdner()
     const gesehen: { file?: string; args?: string[]; shell?: unknown; cwd?: string } = {}
     const zeilen: string[] = []
-    const lauf = starteRemotion({ cwd: '/projekt', args: ['remotion', 'render', 'A', 'out/a.mp4'], env: { PATH: bin }, platform: 'linux', spawnFn: fakeSpawn(0, ['Rendered 1/2', 'Rendered 2/2', 'Encoded 2/2'], gesehen), onLine: (l) => zeilen.push(l) })
+    const lauf = starteRemotion({ cwd: '/projekt', args: ['remotion', 'render', 'A', 'out/a.mp4'], env: { PATH: bin }, spawnFn: fakeSpawn(0, ['Rendered 1/2', 'Rendered 2/2', 'Encoded 2/2'], gesehen), onLine: (l) => zeilen.push(l) })
     if (typeof lauf === 'string') throw new Error(lauf)
     const r = await lauf.done
     expect(r).toMatchObject({ code: 0, timedOut: false })
     expect(r.tail).toContain('Encoded 2/2')
     expect(zeilen).toEqual(['Rendered 1/2', 'Rendered 2/2', 'Encoded 2/2'])
-    expect(gesehen).toMatchObject({ file: join(bin, 'npx'), args: ['remotion', 'render', 'A', 'out/a.mp4'], shell: false, cwd: '/projekt' })
+    expect(gesehen).toMatchObject({ file: npx, args: ['remotion', 'render', 'A', 'out/a.mp4'], shell: false, cwd: '/projekt' })
   })
   it('bricht nach der Frist ab und sagt es', async () => {
-    const bin = mkdtempSync(join(tmpdir(), 'bin-'))
-    writeFileSync(join(bin, 'npx'), '#!/bin/sh\n', { mode: 0o755 })
-    const lauf = starteRemotion({ cwd: '/p', args: ['remotion'], env: { PATH: bin }, platform: 'linux', timeoutMs: 20, spawnFn: fakeSpawn(-1, []) })
+    const { bin } = npxOrdner()
+    const lauf = starteRemotion({ cwd: '/p', args: ['remotion'], env: { PATH: bin }, timeoutMs: 20, spawnFn: fakeSpawn(-1, []) })
     if (typeof lauf === 'string') throw new Error(lauf)
     expect((await lauf.done).timedOut).toBe(true)
   })

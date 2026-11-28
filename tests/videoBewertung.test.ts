@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   BENCHMARK_TAG,
@@ -215,13 +215,15 @@ describe('Kritiker: Messwerte statt Eindruck', () => {
   })
 
   it('musik_holen schreibt nur in den Arbeitsordner', () => {
-    expect(musikZiel('/w/projekt', 'reel/public')).toBe(join('/w/projekt', 'reel', 'public'))
-    expect(musikZiel('/w/projekt', undefined)).toBe('/w/projekt')
-    for (const bad of ['../anderes', '/etc', 'reel/../../x', '.git/hooks', '.GIT/hooks', 'Node_Modules/x']) expect(musikZiel('/w/projekt', bad)).toHaveProperty('fehler')
+    // Wie in BaxOS ein echter Pfad des Systems (realpathSync), unter Windows also mit Laufwerk.
+    const root = resolve('/w/projekt')
+    expect(musikZiel(root, 'reel/public')).toBe(join(root, 'reel', 'public'))
+    expect(musikZiel(root, undefined)).toBe(root)
+    for (const bad of ['../anderes', '/etc', 'reel/../../x', '.git/hooks', '.GIT/hooks', 'Node_Modules/x']) expect(musikZiel(root, bad)).toHaveProperty('fehler')
     // Nach dem Auflösen von Verknüpfungen: echter Pfad muss im Arbeitsordner und nicht in .git liegen.
-    expect(musikErlaubt('/w/projekt', '/w/projekt/reel/public')).toBe(true)
-    expect(musikErlaubt('/w/projekt', '/w/anderes/public')).toBe(false)
-    expect(musikErlaubt('/w/projekt', join('/w/projekt', '.Git', 'x'))).toBe(false)
+    expect(musikErlaubt(root, join(root, 'reel', 'public'))).toBe(true)
+    expect(musikErlaubt(root, resolve('/w/anderes/public'))).toBe(false)
+    expect(musikErlaubt(root, join(root, '.Git', 'x'))).toBe(false)
   })
 })
 
@@ -388,8 +390,9 @@ describe.skipIf(!ffmpegDa)('Kritiker mit echtem ffmpeg', () => {
     for (const n of [2, 3]) execFileSync(ff, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=red:s=270x480', '-frames:v', '1', join(root, 'watch', `f${n}.jpg`)])
     const vorher = { aenderungen: [{ zeit: '1 s', was: 'Titel größer', warum: '' }], dauer: 30 }
     await r.bewerten({ karte: 'v1', vergleich: [{ id: 'b1', titel: 'Reel', notiz: '', bilder: [1, 2, 3].map((n) => join(root, 'watch', `f${n}.jpg`)) }], runde: 2, vorher })
-    const groesse = execFileSync(ff.replace(/ffmpeg(\.exe)?$/, (_m, e: string | undefined) => `ffprobe${e ?? ''}`), ['-v', 'error', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', join(lauf.ordner, 'vergleich-1.jpg')], { encoding: 'utf8' }).trim()
-    expect(groesse).toBe('606,360')
+    // Maße aus ffmpeg selbst: neben ffmpeg-static liegt kein ffprobe. Ohne Ausgabedatei endet es mit Code 1.
+    const angaben = spawnSync(ff, ['-hide_banner', '-i', join(lauf.ordner, 'vergleich-1.jpg')], { encoding: 'utf8' }).stderr
+    expect(/Video:.*?, (\d+x\d+)/.exec(angaben)?.[1]).toBe('606x360')
     // 30 s alt, 9 s neu: anderes Video, die alten Änderungen gehören nicht hierher.
     expect(lauf.prompt).not.toContain('Titel größer')
     await r.bewerten({ karte: 'v1', vergleich: [], runde: 2, vorher: { ...vorher, dauer: 9 } })

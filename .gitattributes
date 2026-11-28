@@ -1,0 +1,3 @@
+# Textdateien überall mit LF, auch unter Windows: Vorlagen und Skills werden wörtlich gelesen,
+# verglichen und in den Windows-Installer gepackt.
+* text=auto eol=lf
