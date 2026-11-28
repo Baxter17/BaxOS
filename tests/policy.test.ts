@@ -282,7 +282,8 @@ describe('ffprobe: Angaben von Mediendateien lesen', () => {
     ['ffprobe __proto__ film/public/musik.mp3', 'ask'],
     ['ffprobe film/public/notiz.txt', 'ask'],
     ['ffprobe film/public/ohne', 'ask'],
-    ['ffprobe C:/film/public/musik.mp3', 'ask'],
+    // Unter Windows ein Laufwerkspfad außerhalb des Projekts (gesperrt), sonst ein Name mit Doppelpunkt (Rückfrage).
+    ['ffprobe C:/film/public/musik.mp3', process.platform === 'win32' ? 'deny' : 'ask'],
     ['ffprobe film/public/musik.mp3:ads.mp3', 'ask'],
     // Bildfolgen und Dateien, die selbst auf andere Dateien zeigen
     ['ffprobe film/public/frame%03d.png', 'ask'],
@@ -437,7 +438,9 @@ describe('Befunde der Sicherheitsprüfung (nie ohne Rückfrage)', () => {
     for (const c of ['date --file=.env', 'date -f src/a.ts', 'rg --hostname-bin=./evil.sh --hyperlink-format=default x src', 'sort --files0-from=liste', 'tree -o .git/config src', 'tree -R -H x src']) expect(b(c), c).not.toBe('allow')
   })
   it('Git in fremden oder nur lesbaren Ordnern', () => {
-    for (const c of [`git -C ${w.vault} add -A`, `git -C ${w.vault} commit -m x`, `cd ${w.vault} && git add -A && git commit -m x`]) expect(b(c), c).not.toBe('allow')
+    // Die Bash liest einen Rückstrich ohne Anführungszeichen als Maskierung: Windows-Pfade wie in Git Bash mit / schreiben.
+    const vault = w.vault.replace(/\\/g, '/')
+    for (const c of [`git -C ${vault} add -A`, `git -C '${w.vault}' add -A`, `git -C ${vault} commit -m x`, `cd ${vault} && git add -A && git commit -m x`]) expect(b(c), c).not.toBe('allow')
     expect(b('git -C lib status')).toBe('allow')
   })
   it('keine Regel und keine Automatik für Umgehungen', () => {
