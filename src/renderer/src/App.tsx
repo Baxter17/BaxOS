@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, Clapperboard, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
+import logoUrl from '../../../resources/logo/baxos-logo.png'
 import { Board } from './Board'
 import { Chat } from './Chat'
 import { ChatLampDot, ChatsScreen, useChats } from './Chats'
@@ -421,9 +422,7 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
   return (
     <div className="identity">
       <button ref={trigger} className="identity-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => e.key === 'ArrowDown' && (e.preventDefault(), setOpen(true))}>
-        <span className="brand-mark" aria-hidden="true">
-          B
-        </span>
+        <img className="brand-logo" src={logoUrl} alt="" aria-hidden="true" />
         <span className="grow">BaxOS</span>
         <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
       </button>

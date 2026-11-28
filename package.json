@@ -1,6 +1,6 @@
 {
   "name": "baxos",
-  "version": "0.49.2",
+  "version": "0.50.0",
   "description": "BaxOS – agentisches Arbeits-OS",
   "private": true,
   "type": "module",
@@ -26,6 +26,7 @@
       "package.json"
     ],
     "mac": {
+      "icon": "resources/logo/baxos-logo.png",
       "target": "dmg",
       "hardenedRuntime": true,
       "entitlements": "build/entitlements.mac.plist",
@@ -35,6 +36,7 @@
       }
     },
     "win": {
+      "icon": "resources/logo/baxos-logo.png",
       "target": "nsis"
     },
     "linux": {
