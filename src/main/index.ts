@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { logoPfad } from './logo'
 import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
@@ -2231,6 +2232,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#0b0b0e',
+    icon: logoPfad(app.getAppPath()),
     // Keine eigene Titelleiste: die Tab-Leiste der App ersetzt sie, die Fensterknöpfe zeichnet das System darüber.
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     ...(process.platform === 'darwin' ? {} : { titleBarOverlay: { color: '#0e0e12', symbolColor: '#d8d8de', height: 44 } }),
