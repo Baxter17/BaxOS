@@ -1,6 +1,6 @@
 // Service Worker: hält die Seite offline bereit und nimmt „Teilen → BaxOS“ (Android) entgegen.
 // Schnittstellen (/api/) gehen nie in den Speicher.
-const VERSION = 'baxos-cloud-2'
+const VERSION = 'baxos-cloud-3'
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png']
 const SHARE_CACHE = 'baxos-share'
 

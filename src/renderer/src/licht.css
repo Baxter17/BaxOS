@@ -12,7 +12,6 @@
 .nav-icon { width: 20px; }
 .nav-item { gap: var(--space-2); }
 .nav-head { font-size: var(--text-12); font-weight: var(--weight-strong); letter-spacing: 0.02em; color: var(--text-muted); }
-.brand-mark { background: linear-gradient(180deg, var(--accent-top), var(--accent-bottom)); border-color: transparent; color: var(--on-accent); font-weight: var(--weight-strong); box-shadow: var(--accent-glow); border-radius: var(--radius-m); }
 .nav-pill { display: inline-flex; flex: none; }
 
 /* ── Kopfleiste: dieselben Formen, Flächen mit Lichtkante ── */

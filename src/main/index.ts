@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { logoPfad } from './logo'
+import { APP_ID, fensterIcon, logoPfad, taskleiste } from './logo'
 import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
@@ -2232,7 +2232,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 600,
     backgroundColor: '#0b0b0e',
-    icon: logoPfad(app.getAppPath()),
+    icon: fensterIcon(app.getAppPath(), process.platform),
     // Keine eigene Titelleiste: die Tab-Leiste der App ersetzt sie, die Fensterknöpfe zeichnet das System darüber.
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     ...(process.platform === 'darwin' ? {} : { titleBarOverlay: { color: '#0e0e12', symbolColor: '#d8d8de', height: 44 } }),
@@ -2245,6 +2245,13 @@ function createWindow(): void {
       webviewTag: true
     }
   })
+  // Das Icon gilt auch nach einem Update aus der App (das die .exe und die .app nicht ändert).
+  const leiste = taskleiste(app.getAppPath(), process.platform, app.isPackaged, process.execPath)
+  if (leiste) {
+    app.setAppUserModelId(APP_ID)
+    win.setAppDetails(leiste)
+  }
+  if (process.platform === 'darwin') app.dock?.setIcon(logoPfad(app.getAppPath()))
   // Der eingebettete Claude-Tab darf nur claude.ai laden und bekommt keine BaxOS-Rechte.
   win.webContents.on('will-attach-webview', (event, prefs, params) => {
     delete prefs.preload

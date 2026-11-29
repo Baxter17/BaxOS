@@ -43,7 +43,6 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 .identity-btn:hover, .identity-btn[aria-expanded='true'] { background: var(--surface-raised); }
 .identity-btn svg { color: var(--text-muted); transition: transform var(--fast) var(--ease); }
 .identity-btn[aria-expanded='true'] svg { transform: rotate(180deg); }
-.brand-mark { width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--surface-active); border: 1px solid var(--border-strong); color: var(--text); display: grid; place-items: center; font-size: var(--text-12); font-weight: 500; }
 .identity-menu { top: calc(100% + var(--space-1)); left: var(--space-2); width: 272px; }
 .nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-1) var(--space-2) var(--space-2); display: flex; flex-direction: column; }
 .nav-group { display: flex; flex-direction: column; gap: var(--space-0); }
