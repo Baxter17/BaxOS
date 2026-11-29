@@ -248,7 +248,7 @@ interface Lexed {
  * Teil. Alles, was Code nachlädt, sich nicht sicher auflösen lässt oder die Shell anders sieht als BaxOS
  * (Ersetzung, Klammer-Erweiterung, Here-Dokumente), wird als Grund zur Nachfrage gesammelt.
  */
-function lex(cmd: string): Lexed {
+export function lex(cmd: string): Lexed {
   const segments: string[][] = [[]]
   const joins: string[] = ['']
   const asks: string[] = []
@@ -407,7 +407,7 @@ function lex(cmd: string): Lexed {
 }
 
 /** Ausgabe-Umleitung ohne Wirkung auf Dateien: /dev/null, ein Kanal (&1, &-), unter Windows NUL. */
-const harmlessRedirect = (t: string): boolean => t === '/dev/null' || /^&(\d+|-)$/.test(t) || (process.platform === 'win32' && /^nul$/i.test(t))
+export const harmlessRedirect =(t: string): boolean => t === '/dev/null' || /^&(\d+|-)$/.test(t) || (process.platform === 'win32' && /^nul$/i.test(t))
 
 const ASSIGN = /^[A-Za-z_][A-Za-z0-9_]*=/
 const GLOB_CHARS = /[*?[\]{}]/
@@ -740,7 +740,7 @@ function rmVerdict(args: string[], roots: Roots): Decision {
   return ask('rm löscht Dateien.')
 }
 
-function segmentVerdict(words: string[], roots: Roots): Decision {
+export function segmentVerdict(words: string[], roots: Roots): Decision {
   if (ASSIGN.test(words[0])) {
     // Umgebungsvariablen vor dem Befehl (GIT_SSH_COMMAND=…, LD_PRELOAD=…) können alles umlenken.
     const rest = words.slice(words.findIndex((w) => !ASSIGN.test(w)))
