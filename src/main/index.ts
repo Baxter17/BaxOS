@@ -26,6 +26,7 @@ import { ArtifactLinks, frameKeys, isArtifactFrameUrl, parseSnapshot, scopeOf, S
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage, fetchVideo } from './imports'
+import { internerBefehl, internesWerkzeug } from './interneFreigaben'
 import { agentEnv, autoApproves, commandRules, isDeploy, isLightRule, projectAllows, ruleEntry, TaskGrants } from './policy'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
@@ -493,6 +494,11 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     const rules = command && roots ? commandRules(command, roots) : null
     if (rules && !rules.reason && rules.rules.every((r) => grants.has(team, taskId, `regel:${r}`))) return reply(true)
     if (command && proj && roots && projectAllows(command, proj.allowedCommands, roots)) return reply(true)
+    // Interne Schritte (Rendern, explainroo, Lesen) laufen immer ohne Freigabe, alles nach außen fragt weiter.
+    if (command && roots && internerBefehl(command, roots)) {
+      say(team, 'note', 'Master', `Intern, ohne Freigabe: ${command}`, pipeline.task(lane)?.chatId)
+      return reply(true)
+    }
     // Automatik-Modus: leichte Werkzeuge (Test, Typprüfung, Analyse, Bauen) gibt BaxOS selbst frei und schreibt es in den Chat.
     if (command && roots && loadSettings(SETTINGS_FILE).autoApprove === true && autoApproves(command, roots)) {
       say(team, 'note', 'Master', `Automatisch freigegeben: ${command}`, pipeline.task(lane)?.chatId)
@@ -1672,7 +1678,7 @@ async function musikHolen(lane: Lane, p: Record<string, unknown>): Promise<strin
 
 /**
  * Werkzeug remotion_rendern: rendert eine Komposition im Remotion-Projekt des Arbeitsordners ohne die 10-Minuten-Grenze
- * eines Bash-Befehls. Freigabe wie „npx remotion render“ im Bash (Regel je Projekt), danach eine Video-Karte im Board.
+ * eines Bash-Befehls. Intern, ohne Freigabe (interneFreigaben.ts), danach eine Video-Karte im Board.
  */
 async function remotionRendern(lane: Lane, p: Record<string, unknown>): Promise<string> {
   const team = laneTeam(lane)
@@ -1703,9 +1709,9 @@ async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: strin
   // Für Freigabe und Regeln zählt der Befehl ohne Datum; der Dateiname entsteht erst nach der Freigabe.
   const befehl = befehlText(renderArgs(komposition, `out/${komposition}.mp4`, von, bis))
   const rootsProj = { ...roots, cwd: dir }
-  // Schon erlaubt: Regel im Projekt („Immer erlauben“) oder für diese Aufgabe.
+  // Schon erlaubt: Rendern ist intern (interneFreigaben.ts). Sonst Regel im Projekt („Immer erlauben“) oder für diese Aufgabe.
   const regeln = commandRules(befehl, rootsProj)
-  const erlaubt = projectAllows(befehl, proj.allowedCommands, rootsProj) || (!regeln.reason && regeln.rules.length > 0 && regeln.rules.every((r) => grants.has(team, task.id, `regel:${r}`)))
+  const erlaubt = internesWerkzeug('remotion_rendern') || projectAllows(befehl, proj.allowedCommands, rootsProj) || (!regeln.reason && regeln.rules.length > 0 && regeln.rules.every((r) => grants.has(team, task.id, `regel:${r}`)))
   if (!erlaubt) {
     const immer = !regeln.reason && regeln.rules.length > 0
     const ok = await new Promise<boolean>((done) => {

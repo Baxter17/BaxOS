@@ -5,8 +5,8 @@ import { resolveProgram } from './projectChecks'
 
 /*
  * REMOTION-RENDER: Lange Remotion-Videos rendert der Main-Prozess, nicht der Agent über Bash. Ein Bash-Befehl darf
- * höchstens 10 Minuten laufen, ein 60-Sekunden-Film mit Bewegungsunschärfe braucht oft deutlich länger. Freigabe wie
- * bei „npx remotion render“ im Bash (Regel je Projekt), Fortschritt im Chat, danach eine Video-Karte im Board.
+ * höchstens 10 Minuten laufen, ein 60-Sekunden-Film mit Bewegungsunschärfe braucht oft deutlich länger. Rendern ist
+ * intern und läuft ohne Freigabe (interneFreigaben.ts), Fortschritt im Chat, danach eine Video-Karte im Board.
  */
 
 /** Höchstens so lange darf ein Render laufen. */
