@@ -4,8 +4,9 @@ import { createHash } from 'node:crypto'
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, posix, relative, sep } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import { packRoot } from './pack-root.mjs'
 
-const root = process.cwd()
+const root = packRoot(import.meta.url)
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const electron = JSON.parse(readFileSync(join(root, 'node_modules/electron/package.json'), 'utf8')).version
 const files = []
