@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { DEFAULT_TITLE, executionStarted, isChatId, lastUsed, titleFrom } from '../shared/chats'
 import type { ChatInfo, ChatMessage, SendOptions, Task, TeamId } from '../shared/types'
+import { ownText, parseAttachmentSection } from '../shared/attachments'
 import type { QueueEntry } from './tasks'
 import { isObject, readJson, writeJson } from './store'
 
@@ -197,8 +198,7 @@ export interface MovePlan {
   texts: { text: string; options: SendOptions }[]
 }
 
-/** Auftragstext ohne die angehängten Abschnitte für Karten und Skills. */
-export const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board:|Verbindliche Skills für diese Aufgabe:|Bausteine der Marke \()/)[0]
+export { ownText }
 
 /**
  * „Anderes Team“ für einen Chat: task ist die jüngste Aufgabe des Chats, waiting das Eingereihte des Chats,
@@ -212,7 +212,9 @@ export function planMove(task: Task | null, waiting: QueueEntry[], running: bool
     if (running) plan.abort = task.id
     else plan.discard = task.id
   }
-  if (live) plan.texts.push({ text: ownText(task.text), options: {} })
+  // Datei-Anhänge gehen mit: sie liegen beim Chat, nicht beim Team.
+  const files = live ? parseAttachmentSection(task.text) : []
+  if (live) plan.texts.push({ text: ownText(task.text), options: files.length ? { files } : {} })
   for (const q of waiting) plan.texts.push({ text: q.text, options: q.options ?? {} })
   return plan
 }
