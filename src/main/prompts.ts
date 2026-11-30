@@ -4,6 +4,8 @@ import { SUMMARY_RULE } from '../shared/facts'
 import { HANDOVER_CONSOLIDATOR_RULES, HANDOVER_EXECUTOR_RULE, HANDOVER_PLAN_RULES } from './handoverPrompts'
 import { IMPLEMENT_RULES } from './implementPrompt'
 import { canvasRule, uiPlanRule } from './draftGate'
+import { attachmentSection, type SavedFile } from '../shared/attachments'
+import { REFERENCE_RULE, referenceSection } from '../shared/referenz'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
 // Wechselnde Inhalte (Aufgabe, Gedächtnis-Index, Mängel) stehen immer in der Nutzernachricht.
@@ -12,7 +14,7 @@ import { canvasRule, uiPlanRule } from './draftGate'
 export const DREI_D_RULES = [
   '- Du baust 3D-Szenen in Blender, meist im Auftrag eines anderen Teams. Lies zuerst den Skill „3D-Szene bauen“ und halte dich daran.',
   '- Werkzeuge: blender_szene (Skript → Szene und Vorschau), blender_probe (mehrere Bilder als Kachel), blender_render (Clip als Video-Karte), blender_modell (.glb), blender_polyhaven (echte Materialien, HDRIs und Requisiten von Poly Haven suchen). Sieh dir jede Vorschau und Kachel mit Read an, bevor du weitermachst.',
-  '- Referenzen bestimmen den Look: lies sie mit board_get und video_ansehen. Bilder und Modelle aus dem Board gibst du bei blender_szene unter bilder bzw. modelle an und lädst sie im Skript mit baxos.bild bzw. baxos.modell.',
+  '- Referenzen geben den Stil vor (Licht, Material, Kamera, Stimmung), Farben und Figuren kommen aus der Marke: lies sie mit board_get und video_ansehen. Bilder und Modelle aus dem Board gibst du bei blender_szene unter bilder bzw. modelle an und lädst sie im Skript mit baxos.bild bzw. baxos.modell.',
   '- Rendere den ganzen Clip erst, wenn die Probe stimmt. Liefere am Ende die Karten-ID, die Länge, was wann zu sehen ist und wo Platz für Text bleibt. Kam der Auftrag von einem anderen Team, geht dein Ergebnis automatisch dorthin zurück.'
 ].join('\n')
 
@@ -71,7 +73,8 @@ export function orchestratorSystem(team: TeamDef): string {
       ? '- Das 3D-Team baut Szenen, Kamerafahrten und Modelle in Blender mit blender_szene, blender_probe, blender_render und blender_modell nach dem Skill „3D-Szene bauen“. Nenne Skill und Werkzeuge im auftrag, dazu Referenz-Karten, gewünschte Länge in Sekunden, Format (meist 9:16) und wo Platz für Text bleiben soll.'
       : '- Braucht ein Video echten 3D-Look (Licht, Materialien, Tiefe, Kamerafahrt durch einen Raum wie in einer Blender-Referenz), baut das 3D-Team den Clip. Schreib in den auftrag: den 3D-Clip mit auftrag_an_team beim 3D-Team anfordern (Länge, Inhalt, Referenzen), dann als clip-Szene mit "vollbild": true einbauen.',
     '- Wer nur Skripte für Reels oder Videos will („schreib mir Reel-Skripte“), bekommt sie mit skript_speichern im Reiter „Skripte“ des Video-Editors, nicht im Referenz-Board. Thomas baut daraus selbst das Video. Für Instagram-Texte gibt es die Skills ig-reel, ig-caption, ig-carousel und weitere (ig-…).',
-    '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get.',
+    '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get. Verlange nie, eine Referenz nachzubauen: sie ist Inspiration für den Stil, das Design kommt aus dem Design-System und den Bausteinen der Marke.',
+    '- Stehen angehängte Dateien in der Aufgabe, nenne sie mit vollständigem Pfad im auftrag.',
     '- Stehen Bausteine der Marke in der Aufgabe, nenne die passenden mit ID im auftrag, Standard-Bausteine immer. Ausnahme Video-Brief: dort gelten nur die Bausteine, die der Brief nennt. Der Agent liest sie mit baustein_get.',
     '- kritiker: nur bei komplexitaet "L", zwei bis drei verschiedene Blickwinkel, aus denen Kritiker das Ergebnis streng prüfen (zum Beispiel „Sicherheit“, „Nutzen für Thomas“). Sonst null.',
     HANDOVER_PLAN_RULES,
@@ -127,6 +130,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     '- Ergebnisse, die Thomas ansehen oder weiterverwenden soll (Entwürfe, HTML-Seiten, längere Texte), speicherst du mit artifact_save und nennst in der Antwort nur Titel und Kernaussage. Überarbeitungen gehen mit artifact_update in dasselbe Artifact.',
     '- Verlangt der Auftrag Bilder, erzeugst du sie mit image_generate (höchstens 4 pro Aufruf) und nennst in der Antwort die Karten-IDs.',
     '- Die Marke hat Bausteine im Board (Erzähler-Figur, wiederkehrende Bewegungen, Stil, Vorlagen). Benutze sie, wenn sie passen, statt Neues zu erfinden: Einzelheiten mit baustein_get, für Bilder image_generate mit bausteine.',
+    `- ${REFERENCE_RULE}`,
     connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort brauchen die Freigabe von Thomas und können abgelehnt werden.` : '',
     accounts.length
       ? [
@@ -240,15 +244,17 @@ export function slashNames(text: string): string[] {
 }
 
 /**
- * Aufgabentext für die Pipeline: der Text von Thomas, dazu die angehängten Board-Karten,
+ * Aufgabentext für die Pipeline: der Text von Thomas, dazu die angehängten Board-Karten mit der Referenz-Regel, die Datei-Anhänge,
  * die mit /name gewählten Skills des Teams und die Bausteine der Marke (blockBrief), damit Fable und der Agent sie sicher sehen.
  */
-export function taskText(text: string, cards: { id: string; title: string }[], skills: { slug: string; name: string }[], blocks = ''): string {
+export function taskText(text: string, cards: { id: string; title: string }[], skills: { slug: string; name: string }[], blocks = '', files: SavedFile[] = []): string {
   const named = slashNames(text)
   const chosen = named.map((n) => skills.find((s) => s.slug === n)).filter((s): s is { slug: string; name: string } => !!s)
   return [
     text,
-    cards.length ? `Referenz-Karten im Board: ${cards.map((c) => `${c.id} (${c.title || 'ohne Titel'})`).join(', ')}. Lies sie mit board_get.` : '',
+    // Karten immer mit der festen Regel: Stil ja, Design aus der Marke, nichts kopieren.
+    referenceSection(cards),
+    attachmentSection(files),
     chosen.length ? `Verbindliche Skills für diese Aufgabe: ${chosen.map((s) => `${s.name} (/${s.slug})`).join(', ')}.` : '',
     // Liste der Bausteine (blockBrief), nur Name, Art, wofür. Steht hier und nicht im Systemprompt, damit der Cache greift.
     blocks
@@ -257,7 +263,7 @@ export function taskText(text: string, cards: { id: string; title: string }[], s
     .join('\n\n')
 }
 
-/** Optionen aus dem Renderer prüfen: nur bekannte Modelle, höchstens sechs Karten-IDs. */
+/** Optionen aus dem Renderer prüfen: nur bekannte Modelle, höchstens MAX_SEND_CARDS Karten-IDs. Datei-Anhänge prüft attachments.ts. */
 export function parseSendOptions(v: unknown): SendOptions {
   const o = v as { model?: unknown; cards?: unknown; where?: unknown } | null
   if (!o || typeof o !== 'object') return {}

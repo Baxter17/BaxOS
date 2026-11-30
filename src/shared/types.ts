@@ -10,6 +10,7 @@ import type { CanvasApi } from './canvasTypes'
 // ── REMOTE: Cloud-Coding (remoteTypes.ts) ──
 import type { RemoteApi, RemoteTaskState } from './remoteTypes'
 import type { SkillImportApi } from './skillImportTypes'
+import type { OutgoingFile, SavedFile } from './attachments'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos' | '3d'
 /**
@@ -710,6 +711,8 @@ export interface Note extends NoteMeta {
 export interface SendOptions {
   model?: Plan['modell']
   cards?: string[]
+  /** Beim Chat abgelegte Datei-Anhänge. Nur der Main setzt das (chat:send), nie die Oberfläche (parseSendOptions lässt es weg). */
+  files?: SavedFile[]
   // REMOTE: Umschalter „Lokal | Cloud“ im Eingabefeld des Coding-Chats.
   where?: 'lokal' | 'cloud'
   /** AUFTRAG: nur BaxOS selbst setzt das (auftrag_an_team), nie die Oberfläche (parseSendOptions lässt es weg). */
@@ -732,15 +735,19 @@ export const slugify = (s: string): string =>
     .replace(/^-+|-+$/g, '')
     .slice(0, 48)
 
-/** Höchstzahl angehängter Board-Karten je Auftrag. */
-export const MAX_SEND_CARDS = 6
+/** Höchstzahl angehängter Board-Karten je Auftrag (reicht für 8 bis 10 Video-Referenzen). */
+export const MAX_SEND_CARDS = 10
 
 export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi, SkillImportApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>
-  /** Ohne chatId: in den zuletzt benutzten Chat des Teams. */
-  send(team: TeamId, text: string, options?: SendOptions, chatId?: string): Promise<void>
+  /** Ohne chatId: in den zuletzt benutzten Chat des Teams. files sind Datei-Anhänge. Fehlersatz, wenn die Anhänge nicht passen, sonst ''. */
+  send(team: TeamId, text: string, options?: Omit<SendOptions, 'files'> & { files?: OutgoingFile[] }, chatId?: string): Promise<string>
+  /** Pfad einer gewählten oder gezogenen Datei, '' bei eingefügten Daten. */
+  filePath(file: File): string
+  /** „Zum Board hinzufügen“ an einer gesendeten Nachricht: legt den Anhang als Karte in den Eingang. Fehlersatz oder ''. */
+  attachmentToBoard(path: string): Promise<string>
   /** Mit chatId bricht nur ab, wenn gerade die Aufgabe dieses Chats läuft. */
   cancel(team: TeamId, chatId?: string): Promise<void>
   chats(): Promise<ChatView[]>

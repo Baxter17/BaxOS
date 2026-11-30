@@ -359,7 +359,7 @@ describe('Sende-Optionen aus dem Eingabefeld', () => {
     const { parseSendOptions } = await import('../src/main/prompts')
     expect(parseSendOptions(null)).toEqual({})
     expect(parseSendOptions({ model: 'riesig', cards: 'a' })).toEqual({ model: undefined, cards: [] })
-    expect(parseSendOptions({ model: 'stark', cards: ['a', 'a', 3, 'b', 'c', 'd', 'e', 'f', 'g'] })).toEqual({ model: 'stark', cards: ['a', 'b', 'c', 'd', 'e', 'f'] })
+    expect(parseSendOptions({ model: 'stark', cards: ['a', 'a', 3, 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k'] })).toEqual({ model: 'stark', cards: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j'] })
   })
   it('hängt Karten und mit /name gewählte Skills an den Aufgabentext', async () => {
     const { taskText, slashNames } = await import('../src/main/prompts')

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleCheck, CircleSlash, CircleX, FileText, Hourglass, Image as ImageIcon, Layers, Link2, Plug, Puzzle, type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type SkillInfo, type Suggestion, type Task, type TeamDef } from '../../shared/types'
+import { ownText } from '../../shared/attachments'
 import type { RoleModels } from '../../shared/uiTypes'
 import { connectorName, openItems, parseSummary, restingAgents, teamAgents, type AgentView, type OpenItem } from '../../shared/facts'
 import { Disclosure, ProgressBar, StatePill, STATUS_LABEL, Tip, type PillTone } from './ui'
@@ -49,7 +50,6 @@ const STEP_ICON = { done: Check, failed: CircleX, stopped: CircleSlash, wait: Ho
 const STEP_STATE: Record<string, string> = { done: 'erledigt', now: 'läuft', wait: 'wartet', failed: 'gescheitert', stopped: 'beendet' }
 const SOURCE: Record<OpenItem['source'], string> = { ausfuehrung: 'Aus der Antwort', pruefung: 'Prüfung', kritik: 'Kritik', rueckfrage: 'Rückfrage', verbindung: 'Verbindung', wartet: 'Wartet auf dich' }
 const teamName = (id: string): string => TEAMS.find((t) => t.id === id)?.name ?? id
-const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board:|Verbindliche Skills für diese Aufgabe:|Bausteine der Marke \()/)[0]
 
 /** Fragen zu Skills anderer Teams für dieses Team (A2): übernehmen oder neue Fassung einer Kopie. */
 export const teamQuestions = (list: Suggestion[], team: string): Suggestion[] => list.filter((s) => s.status === 'offen' && s.toTeam === team && s.fromTeam !== team && (s.kind === 'skill' || s.kind === 'skill-update'))

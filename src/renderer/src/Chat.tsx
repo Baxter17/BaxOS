@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, LayoutGrid, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Upload, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
+import { acceptFiles, MAX_ATTACHMENTS, ownText, parseAttachmentSection, tooMany, type OutgoingFile } from '../../shared/attachments'
+import { referenceSection } from '../../shared/referenz'
+import { FileChip, readChatFile, SentFiles, type ChatFile } from './ChatFiles'
 import { Markdown } from './Markdown'
 import { asset } from './boardMedia'
 import { ChatApprovals } from './Master'
@@ -67,11 +70,10 @@ const withCommands = (text: string): React.ReactNode[] => {
   out.push(text.slice(last))
   return out
 }
-/** Aufgabentext ohne die angehängten Abschnitte für Karten und Skills. */
-const ownText = (text: string): string => text.split(/\n\n(?:Referenz-Karten im Board:|Verbindliche Skills für diese Aufgabe:|Bausteine der Marke \()/)[0]
 
-/** Entwürfe je Chat, damit ein Wechsel nichts verliert. */
+/** Entwürfe je Chat, damit ein Wechsel nichts verliert. Datei-Anhänge gehören dazu. */
 const drafts = new Map<string, string>()
+const fileDrafts = new Map<string, ChatFile[]>()
 
 /**
  * Vorausgefüllter Auftrag für den nächsten Chat eines Teams, etwa aus „Einem Team geben“ im Board. Er wird beim
@@ -132,6 +134,17 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
   const [flows, setFlows] = useState<Workflow[]>([])
   const [links, setLinks] = useState<{ id: string; label: string }[]>([])
   const [attached, setAttached] = useState<Card[]>([])
+  const draftKey = chatId ?? `neu-${team.id}`
+  const [files, setFilesState] = useState<ChatFile[]>(() => fileDrafts.get(draftKey) ?? [])
+  const setFiles = useCallback(
+    (f: (x: ChatFile[]) => ChatFile[]): void => {
+      const next = f(fileDrafts.get(draftKey) ?? [])
+      fileDrafts.set(draftKey, next)
+      setFilesState(next)
+    },
+    [draftKey]
+  )
+  const [fileError, setFileError] = useState('')
   const [model, setModel] = useState<Model>('auto')
   // REMOTE: „Lokal | Cloud“, gemerkt je Chat.
   const [where, setWhereState] = useState<Where>(() => loadWhere(chatId))
@@ -224,20 +237,55 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
 
   if (hidden) return null
 
-  const send = (text: string, options?: Parameters<typeof window.bax.send>[2]): void => {
+  const send = (text: string, options?: Parameters<typeof window.bax.send>[2]): Promise<string> => {
     onSend(team.id)
-    void window.bax.send(team.id, text, options, chatId)
+    return window.bax.send(team.id, text, options, chatId)
+  }
+  /** Gewählte, gezogene oder eingefügte Dateien. Sie warten hier als Anhang, eine Board-Karte entsteht nicht. */
+  const addFiles = (list: File[]): void => {
+    const { accepted, error: why } = acceptFiles(files.length, list)
+    setFileError(why)
+    void Promise.all(accepted.map(readChatFile)).then((read) => {
+      const ok = read.filter((r): r is ChatFile => typeof r !== 'string')
+      const bad = read.filter((r): r is string => typeof r === 'string')
+      // Beim Lesen können schon weitere dazugekommen sein: die Grenze gilt für alle zusammen.
+      if ((fileDrafts.get(draftKey) ?? []).length + ok.length > MAX_ATTACHMENTS) bad.push(tooMany)
+      setFiles((f) => [...f, ...ok].slice(0, MAX_ATTACHMENTS))
+      if (bad.length) setFileError([why, ...bad].filter(Boolean).join(' '))
+    })
   }
   const submit = (): void => {
     const text = draft.trim()
     if (!text) return
     setError('')
+    setFileError('')
     const flow = flows.find((w) => named(text).includes(flowSlug(w)))
     const cards = attached.map((c) => c.id)
+    if (flow && files.length) return setFileError('Datei-Anhänge gehen mit einer Aufgabe, nicht mit einem Workflow.')
+    if (files.length) {
+      if (where === 'cloud' && project) return setFileError('Datei-Anhänge gehen nur lokal. Stell auf „Lokal“ um.')
+      // Der Main legt die Dateien beim Chat ab. Klappt das nicht, kommen Text und Anhänge zurück ins Feld.
+      const kept = files
+      const keptCards = attached
+      const failed = (err: string): void => {
+        if (!err) return
+        setFileError(err)
+        const typed = drafts.get(draftKey)?.trim()
+        setDraft(typed ? `${text}\n${typed}` : text)
+        setFiles((f) => [...kept, ...f].slice(0, MAX_ATTACHMENTS))
+        setAttached((c) => (c.length ? c : keptCards))
+      }
+      void send(text, { model: model === 'auto' ? undefined : model, cards, files: kept.map((f) => f.out) }).then(failed, () => failed('Die Anhänge ließen sich nicht ablegen.'))
+      setDraft('')
+      setAttached([])
+      setFiles(() => [])
+      input.current?.focus()
+      return
+    }
     if (flow) {
       // Ein Workflow läuft mit dem übrigen Text als Eingabe, angehängte Karten gehen mit.
       const rest = text.replace(new RegExp(`(^|\\s)/${flowSlug(flow)}(?=\\s|$)`, 'i'), ' ').trim()
-      const refs = attached.length ? `\n\nReferenz-Karten im Board: ${attached.map((c) => `${c.id} (${c.title || 'ohne Titel'})`).join(', ')}. Lies sie mit board_get.` : ''
+      const refs = attached.length ? `\n\n${referenceSection(attached)}` : ''
       const fields = flowFields(flow)
       if (fields.length > 1) {
         // Mehrere Platzhalter: Werte einzeln abfragen, der übrige Text füllt {{eingabe}}.
@@ -246,7 +294,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
       }
       if (busy) return setError('Das Team arbeitet gerade. Workflows starten, wenn es frei ist.')
       void window.bax.runWorkflow(flow.id, team.id, { [fields[0]]: rest + refs }).then((err) => (err ? setError(err) : onSend(team.id)))
-    } else send(text, { model: model === 'auto' ? undefined : model, cards, ...(where === 'cloud' && project ? { where } : {}) })
+    } else void send(text, { model: model === 'auto' ? undefined : model, cards, ...(where === 'cloud' && project ? { where } : {}) })
     setDraft('')
     setAttached([])
     input.current?.focus()
@@ -257,7 +305,11 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
   // „Erneut versuchen“ nach einem Fehler: die letzte eigene Nachricht noch einmal senden, ohne Neustart.
   const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user')
   const lastError = [...(messages ?? [])].reverse().find((m) => m.role === 'error')
-  const retry = lastUser && !busy ? (): void => send(ownText(lastUser.text)) : undefined
+  const retryFiles = (text: string): { files: OutgoingFile[] } | undefined => {
+    const list = parseAttachmentSection(text)
+    return list.length ? { files: list.map((f) => ({ name: f.name, path: f.path })) } : undefined
+  }
+  const retry = lastUser && !busy ? (): void => void send(ownText(lastUser.text), retryFiles(lastUser.text)).then(setError) : undefined
   const insert = (slug: string): void => {
     const el = input.current
     const at = el ? el.selectionStart : draft.length
@@ -358,6 +410,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
                     <span className="sr-only">Du: </span>
                     <div className="msg-text">{withCommands(ownText(m.text))}</div>
                     <AttachedCards text={m.text} />
+                    <SentFiles text={m.text} />
                   </div>
                 ) : (
                   <Message
@@ -435,6 +488,10 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
             skills={skills}
             attached={attached}
             setAttached={setAttached}
+            files={files}
+            fileError={fileError}
+            onAddFiles={addFiles}
+            onRemoveFile={(id) => (setFiles((f) => f.filter((x) => x.id !== id)), setFileError(''))}
             model={model}
             setModel={setModel}
             where={where}
@@ -451,7 +508,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
         </section>
         <div id="chat-side" className={panel ? 'chat-side open' : 'chat-side'}>
           {panel ? (
-            <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} chatId={chatId} busy={busy} onWorkTodos={() => send(TODO_WORK_TEXT)} />
+            <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} chatId={chatId} busy={busy} onWorkTodos={() => void send(TODO_WORK_TEXT)} />
           ) : (
             <FactsRail team={team} task={task} running={running} todos={chat?.todos ?? 0} onOpen={() => togglePanel(true)} />
           )}
@@ -644,7 +701,7 @@ function ChatStart({ team, flows, skills, project, onCommand, onDebug, onExample
   )
 }
 
-type Open = null | 'cards' | 'skills' | 'mode' | 'model' | 'links' | 'where'
+type Open = null | 'plus' | 'cards' | 'skills' | 'mode' | 'model' | 'links' | 'where'
 
 interface ComposerProps {
   team: TeamDef
@@ -658,6 +715,11 @@ interface ComposerProps {
   skills: SkillInfo[]
   attached: Card[]
   setAttached: (f: (c: Card[]) => Card[]) => void
+  /** Datei-Anhänge, noch nicht abgeschickt. */
+  files: ChatFile[]
+  fileError: string
+  onAddFiles: (files: File[]) => void
+  onRemoveFile: (id: string) => void
   model: Model
   setModel: (m: Model) => void
   /** REMOTE: Ausführung lokal oder in der Cloud. */
@@ -678,6 +740,10 @@ function Composer(p: ComposerProps): React.JSX.Element {
   const [open, setOpen] = useState<Open>(null)
   const [slash, setSlash] = useState<{ start: number; query: string } | null>(null)
   const [pick, setPick] = useState(0)
+  // Wird gerade eine Datei über das Eingabefeld gezogen? Dann zeigt es die Ablagefläche.
+  const [dropping, setDropping] = useState(false)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const hasFiles = (e: React.DragEvent): boolean => e.dataTransfer.types.includes('Files')
   const mirror = useRef<HTMLDivElement>(null)
   const triggers = useRef<Partial<Record<Exclude<Open, null>, HTMLButtonElement | null>>>({})
   const close = (restore: boolean): void => {
@@ -723,7 +789,23 @@ function Composer(p: ComposerProps): React.JSX.Element {
   const current = MODELS.find((m) => m.id === p.model)!
   return (
     <form
-      className="composer"
+      className={dropping ? 'composer dropping' : 'composer'}
+      onDragOver={(e) => {
+        if (!hasFiles(e)) return
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'copy'
+        setDropping(true)
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropping(false)
+      }}
+      onDrop={(e) => {
+        if (!hasFiles(e)) return
+        e.preventDefault()
+        setDropping(false)
+        p.onAddFiles([...e.dataTransfer.files])
+        p.inputRef.current?.focus()
+      }}
       onSubmit={(e) => {
         e.preventDefault()
         p.onSubmit()
@@ -751,8 +833,16 @@ function Composer(p: ComposerProps): React.JSX.Element {
           ))}
         </div>
       )}
-      {p.attached.length > 0 && (
-        <ul className="attach-row" aria-label="Angehängte Karten">
+      {dropping && (
+        <div className="drop-zone" aria-hidden="true">
+          <Upload size={20} strokeWidth={1.5} />
+          <span>Dateien hier ablegen</span>
+          <span className="drop-sub">Alle Dateitypen, höchstens {MAX_ATTACHMENTS}, je bis 500 MB</span>
+        </div>
+      )}
+      {p.attached.length > 0 && <p className="attach-note">Referenz-Karten sind Inspiration: Der Stil wird übernommen, das Design kommt aus ImmoMVP.</p>}
+      {(p.attached.length > 0 || p.files.length > 0) && (
+        <ul className="attach-row" aria-label="Anhänge">
           {p.attached.map((c) => (
             <li key={c.id} className={c.kind === 'image' && c.asset ? 'attach thumb' : 'attach'} title={c.title}>
               {c.kind === 'image' && c.asset ? (
@@ -781,6 +871,16 @@ function Composer(p: ComposerProps): React.JSX.Element {
               </Tip>
             </li>
           ))}
+          {p.files.map((f) => (
+            <FileChip
+              key={f.id}
+              file={f}
+              onRemove={() => {
+                p.onRemoveFile(f.id)
+                p.inputRef.current?.focus()
+              }}
+            />
+          ))}
         </ul>
       )}
       <div className="composer-field">
@@ -804,6 +904,13 @@ function Composer(p: ComposerProps): React.JSX.Element {
           }}
           onSelect={(e) => track(e.currentTarget)}
           onBlur={() => setSlash(null)}
+          onPaste={(e) => {
+            // Bildschirmfoto oder kopierte Datei: als Anhang. Mit Text daneben fügt das Feld wie gewohnt Text ein.
+            const pasted = [...e.clipboardData.files]
+            if (!pasted.length || e.clipboardData.getData('text/plain')) return
+            e.preventDefault()
+            p.onAddFiles(pasted)
+          }}
           onScroll={(e) => {
             if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop
           }}
@@ -823,14 +930,60 @@ function Composer(p: ComposerProps): React.JSX.Element {
           onEnter={p.onSubmit}
         />
       </div>
+      {p.fileError && (
+        <p className="error-text attach-error" role="alert">
+          {p.fileError}
+        </p>
+      )}
       {mic.status}
       <div className="composer-bar">
         <div className="chip-wrap">
-          <Tip text="Karten aus dem Board anhängen">
-            <button ref={(el) => void (triggers.current.cards = el)} type="button" className="round-btn" aria-label="Karten aus dem Board anhängen" aria-haspopup="dialog" aria-expanded={open === 'cards'} onClick={() => toggle('cards')}>
+          <Tip text="Dateien oder Karten anhängen">
+            <button
+              ref={(el) => {
+                triggers.current.plus = el
+                triggers.current.cards = el
+              }}
+              type="button"
+              className="round-btn"
+              aria-label="Dateien oder Karten anhängen"
+              aria-haspopup="menu"
+              aria-expanded={open === 'plus' || open === 'cards'}
+              onClick={() => (open === 'cards' ? setOpen(null) : toggle('plus'))}
+            >
               <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </Tip>
+          <input
+            ref={fileInput}
+            type="file"
+            multiple
+            hidden
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              p.onAddFiles([...(e.target.files ?? [])])
+              // Dieselbe Datei lässt sich nach dem Entfernen noch einmal wählen.
+              e.target.value = ''
+              p.inputRef.current?.focus()
+            }}
+          />
+          {open === 'plus' && (
+            <Menu
+              label="Anhängen"
+              className="up"
+              items={[
+                { id: 'files', label: 'Dateien wählen', icon: FileText },
+                { id: 'cards', label: 'Karten aus dem Board', icon: LayoutGrid }
+              ]}
+              onClose={close}
+              onSelect={(id) => {
+                if (id === 'cards') return setOpen('cards')
+                close(true)
+                fileInput.current?.click()
+              }}
+            />
+          )}
           {open === 'cards' && <CardPicker attached={p.attached} onToggle={(c) => p.setAttached((a) => (a.some((x) => x.id === c.id) ? a.filter((x) => x.id !== c.id) : a.length >= MAX_SEND_CARDS ? a : [...a, c]))} onClose={close} />}
         </div>
         <div className="chip-wrap">
@@ -1402,7 +1555,8 @@ function Message({ who, text, color, error, rich, login, onKeep, team, at, live 
 /** Angehängte Karten an der eigenen Nachricht: kleine Vorschau, Klick öffnet die Karte im Board. */
 function AttachedCards({ text }: { text: string }): React.JSX.Element | null {
   const ids = useMemo(() => {
-    const part = text.split('\n\nReferenz-Karten im Board: ')[1]
+    // Nur die Zeile mit den IDs: danach folgen die Referenz-Regel oder Datei-Anhänge.
+    const part = text.split('\n\nReferenz-Karten im Board: ')[1]?.split('\n')[0]
     return part ? [...part.matchAll(/\b([a-z0-9]{10,16}) \(/g)].map((x) => x[1]) : []
   }, [text])
   const [cards, setCards] = useState<Card[]>([])

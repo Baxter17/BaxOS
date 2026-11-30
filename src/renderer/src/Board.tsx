@@ -39,7 +39,7 @@ const KIND_FILTERS: { id: string; label: string }[] = [
 ]
 const isEditable = (t: EventTarget | null): boolean => t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
 const STYLE_TASK =
-  'Leite aus den angehängten Referenz-Karten einen Baustein der Art Stil für unsere Marke ab: Bildsprache, Farben (mit Hex-Werten, wenn erkennbar), Schrift, Komposition und was wir vermeiden. Sieh dir jede Karte mit board_get an. Lege das Ergebnis mit baustein_vorschlag als Entwurf ab (art stil, karten = die angehängten Karten) und nenne in der Antwort Name und Kernaussage.'
+  'Leite aus den angehängten Referenz-Karten einen Baustein der Art Stil für unsere Marke ab: Bildsprache, Licht, Bewegung, Komposition und was wir vermeiden. Farben und Schrift kommen aus unserem Design-System (design_get), nicht aus den Referenzen. Sieh dir jede Karte mit board_get an. Lege das Ergebnis mit baustein_vorschlag als Entwurf ab (art stil, karten = die angehängten Karten) und nenne in der Antwort Name und Kernaussage.'
 const giveTask = (c: Card): string =>
   `Sieh dir die Referenz-Karte „${c.title || 'ohne Titel'}“ an und sag kurz, was du davon für deine Arbeit übernimmst.${c.note.trim() ? ` Meine Notiz dazu: ${c.note.trim()}` : ''}`
 const n = (k: number, one: string, many: string): string => (k === 1 ? `1 ${one}` : `${k} ${many}`)
@@ -180,12 +180,20 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
 
   const say = (text: string, error = false): void => setHint(text ? { text, error } : null)
 
-  const addFiles = useCallback(async (files: File[], source: Card['source']): Promise<void> => {
+  // Abgelegte und eingefügte Dateien warten, bis Thomas „Zum Board hinzufügen“ drückt. Vorher ist nichts gespeichert.
+  const [pending, setPending] = useState<{ file: File; source: Card['source'] }[]>([])
+  const collect = useCallback((files: File[], source: Card['source']): void => {
     if (!files.length) return
+    setHint(null)
+    setPending((p) => [...p, ...files.map((file) => ({ file, source }))])
+  }, [])
+  const addFiles = useCallback(async (files: { file: File; source: Card['source'] }[]): Promise<void> => {
+    if (!files.length) return
+    setPending([])
     say(files.length > 1 ? `${files.length} Dateien werden hinzugefügt` : 'Datei wird hinzugefügt')
     const errors: string[] = []
     for (const f of files) {
-      const err = await addBoardFile(f, source).catch(() => 'Die Datei ließ sich nicht lesen.')
+      const err = await addBoardFile(f.file, f.source).catch(() => 'Die Datei ließ sich nicht lesen.')
       if (err) errors.push(err)
     }
     const ok = files.length - errors.length
@@ -231,7 +239,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
       const files = [...data.files]
       if (files.length) {
         e.preventDefault()
-        void addFiles(files, 'paste')
+        collect(files, 'paste')
         return
       }
       if (isEditable(e.target)) return
@@ -244,7 +252,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
-  }, [active, editing, addFiles, addLinks])
+  }, [active, editing, collect, addLinks])
 
   const toggle = (id: string): void => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
   const close = (id: string): void => {
@@ -354,6 +362,20 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
           )}
         </div>
       )}
+      {!current && pending.length > 0 && (
+        <div className="bo-pending" role="status">
+          <span className="bo-pending-text">
+            <span className="bo-pending-title">{pending.length === 1 ? 'Eine Datei bereit' : `${pending.length} Dateien bereit`}</span>
+            <span className="bo-pending-names ellipsis">{pending.map((p) => p.file.name || 'Eingefügtes Bild').join(', ')}</span>
+          </span>
+          <button type="button" className="btn" onClick={() => setPending([])}>
+            Verwerfen
+          </button>
+          <button type="button" className="bo-btn-main" onClick={() => void addFiles(pending)}>
+            Zum Board hinzufügen
+          </button>
+        </div>
+      )}
       {current ? (
         <Detail
           key={current.id}
@@ -387,7 +409,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
             e.preventDefault()
             setOver(false)
             const files = [...e.dataTransfer.files]
-            if (files.length) return void addFiles(files, 'drop')
+            if (files.length) return collect(files, 'drop')
             const links = linksIn(`${e.dataTransfer.getData('text/uri-list')}\n${e.dataTransfer.getData('text/plain')}`)
             if (links.length) void addLinks(links)
           }}
@@ -413,7 +435,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
                 {adding ? 'Fügt hinzu' : 'Hinzufügen'}
               </button>
               <ScreenRecordButton onMessage={say} />
-              <InfoTip label="So kommt etwas ins Board" text="Bilder, Videos und 3D-Dateien ziehst du auf diese Fläche oder fügst sie überall mit Einfügen ein, auch mehrere Links auf einmal. Neues landet im Eingang. Ein Klick öffnet eine Karte; im Eingang wählt er aus, Doppelklick oder Enter öffnet die große Ansicht. Leertaste wählt aus, Alt und Klick zeigt jede Karte groß." />
+              <InfoTip label="So kommt etwas ins Board" text="Bilder, Videos und 3D-Dateien ziehst du auf diese Fläche oder fügst sie überall mit Einfügen ein, auch mehrere Links auf einmal. Dateien kommen erst mit „Zum Board hinzufügen“ in den Eingang. Referenzen sind Inspiration: Teams übernehmen den Stil, das Design kommt aus ImmoMVP. Ein Klick öffnet eine Karte; im Eingang wählt er aus, Doppelklick oder Enter öffnet die große Ansicht. Leertaste wählt aus, Alt und Klick zeigt jede Karte groß." />
             </form>
           )}
           {view === 'eingang' && <CloudNote />} {/* Cloud-Eingang */}

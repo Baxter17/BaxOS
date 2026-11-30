@@ -32,6 +32,14 @@ const api: BaxApi = {
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),
+  filePath: (file) => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  },
+  attachmentToBoard: (path) => ipcRenderer.invoke('chat:attachmentToBoard', path),
   cancel: (team, chatId) => ipcRenderer.invoke('chat:cancel', team, chatId),
   chats: () => ipcRenderer.invoke('chats:list'),
   chatHistory: (chatId) => ipcRenderer.invoke('chats:history', chatId),

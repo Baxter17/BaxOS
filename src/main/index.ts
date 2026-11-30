@@ -52,7 +52,9 @@ import { registerUi } from './uiIpc'
 import { registerCloud, type CloudHandle } from './cloudIpc' // Cloud-Eingang
 import { askAfterSkillChange, askForTask, type CrossDeps } from './crossSkills'
 import { connectionNames, connectorName, neededConnections } from '../shared/facts'
-import { ChatStore, migrateTasks, planMove } from './chats'
+import { ChatStore, migrateTasks, ownText, planMove } from './chats'
+import { insideAttachments, parseAttachments, saveAttachments } from './attachments'
+import { attachmentSection } from '../shared/attachments'
 import { chatViews, isChatId } from '../shared/chats'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
 import { Handover } from './handover'
@@ -644,7 +646,7 @@ const cross = (): CrossDeps => ({
       .filter((t) => t.team === team)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
       .slice(0, 10)
-      .map((t) => t.text.split(/\n\n(?:Referenz-Karten im Board:|Verbindliche Skills für diese Aufgabe:|Bausteine der Marke \()/)[0].slice(0, 300))
+      .map((t) => ownText(t.text).slice(0, 300))
 })
 
 /** Verbindungen, die ein Team gerade hat, mit denselben Namen wie in der Leiste. */
@@ -1449,6 +1451,9 @@ function transcribe(file: string): Promise<string> {
   })
 }
 
+/** Ordner der Datei-Anhänge aus dem Chat. Agents lesen board.assets schon, darum liegt er dort. */
+const attachmentRoot = (): string => join(board.assets, 'anhaenge')
+
 /**
  * Auftrag an ein Team in einem Chat. Ohne chatId: der zuletzt benutzte Chat des Teams.
  * origin: du = neue Nachricht, queue = aus der Warteschlange, move = nach „Anderes Team“ (die Nachricht steht schon im Chat).
@@ -1463,6 +1468,15 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     say(team, 'note', 'Master', `Auftrag ${options.auftragVon.nr} entfällt: das ${teamDef(options.auftragVon.team).name}-Team wartet nicht mehr darauf.`, chatIdResolved)
     return
   }
+  // Angehängte Karten und Dateien sichtbar an der eigenen Nachricht.
+  const attachedCards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
+  const shown = [
+    text,
+    attachedCards.length ? `Referenz-Karten im Board: ${attachedCards.map((c) => `${c.id} (${(c.title || 'ohne Titel').replace(/[(),]/g, ' ').trim()})`).join(', ')}` : '',
+    attachmentSection(options.files ?? [])
+  ]
+    .filter(Boolean)
+    .join('\n\n')
   // AUFTRAG: Wartet die letzte Aufgabe dieses Chats auf ein anderes Team, reiht sich die Nachricht dahinter ein.
   if (chatWaits(chatIdResolved)) {
     // Workflows reihen sich nicht ein: sie starten nur auf Knopfdruck.
@@ -1470,14 +1484,11 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
       say(team, 'note', 'Master', 'Der Chat wartet gerade auf das Ergebnis eines anderen Teams. Starte den Workflow danach oder in einem neuen Chat.', chatIdResolved)
       return
     }
-    if (origin !== 'move' && origin !== 'queue') sayIncoming(text)
+    if (origin !== 'move' && origin !== 'queue') sayIncoming(shown)
     queue.add(team, text, options, chatIdResolved)
     if (origin !== 'queue') say(team, 'note', 'Master', 'In der Warteschlange: der Chat wartet gerade auf das Ergebnis eines anderen Teams.', chatIdResolved)
     return
   }
-  // Angehängte Karten sichtbar an der eigenen Nachricht (der Chat zeigt sie als Vorschaubilder).
-  const attachedCards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
-  const shown = attachedCards.length ? `${text}\n\nReferenz-Karten im Board: ${attachedCards.map((c) => `${c.id} (${(c.title || 'ohne Titel').replace(/[(),]/g, ' ').trim()})`).join(', ')}` : text
   // PARALLEL: Läuft in diesem Chat schon eine Aufgabe, reiht sich die Nachricht dahinter ein (der Chat baut aufeinander
   // auf). Sonst bekommt sie eine freie Spur des Teams; sind alle belegt, wartet sie in der Schlange.
   // AUFTRAG: Spuren mit einer wartenden Aufgabe nur, wenn keine andere frei ist (sie setzt dort mit ihrer Sitzung fort).
@@ -1519,7 +1530,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     }
     // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
     const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
-    const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'))
+    const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'), options.files)
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
     await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.basis ? { basis: options.basis } : {}) }, chatIdResolved, lane)
@@ -2838,7 +2849,34 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return c ? chats.messages(c.id) : []
   })
   ipcMain.handle('chat:send', (_e, team: unknown, text: unknown, options: unknown, chatId: unknown) => {
-    if (isTeam(team) && typeof text === 'string' && text.trim()) void send(team, text.trim(), undefined, parseSendOptions(options), 'du', isChatId(chatId) ? chatId : undefined)
+    if (!isTeam(team) || typeof text !== 'string' || !text.trim()) return ''
+    const opts = parseSendOptions(options)
+    // Datei-Anhänge liegen beim Chat, die Aufgabe bekommt nur Pfade. Eine Board-Karte entsteht nicht.
+    const incoming = parseAttachments((options as { files?: unknown } | null | undefined)?.files)
+    if (incoming.error) return incoming.error
+    const id = isChatId(chatId) ? chatId : undefined
+    if (!incoming.files.length) {
+      void send(team, text.trim(), undefined, opts, 'du', id)
+      return ''
+    }
+    if (opts.where === 'cloud') return 'Datei-Anhänge gehen nur lokal. Stell auf „Lokal“ um.'
+    const chat = chats.resolve(team, id).id
+    return saveAttachments(attachmentRoot(), chat, incoming.files).then(
+      (files) => {
+        void send(team, text.trim(), undefined, { ...opts, files }, 'du', chat)
+        return ''
+      },
+      () => 'Die Anhänge ließen sich nicht ablegen. Prüf, ob genug Platz frei ist.'
+    )
+  })
+  // „Zum Board hinzufügen“: nur Dateien aus dem Ordner der Anhänge, das Board prüft Art und Größe.
+  ipcMain.handle('chat:attachmentToBoard', async (_e, path: unknown) => {
+    const file = insideAttachments(attachmentRoot(), path)
+    if (!file) return 'Die Datei liegt nicht mehr bei den Anhängen.'
+    const r = await board.addFilePath(file, basename(file), 'drop')
+    if (typeof r === 'string') return r
+    boardChanged()
+    return ''
   })
   ipcMain.handle('chat:cancel', (_e, team: unknown, chatId: unknown) => {
     if (!isTeam(team)) return

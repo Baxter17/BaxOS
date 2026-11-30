@@ -1,6 +1,7 @@
 import { isObject, readJson, writeJson } from './store'
 import { chatIdFromUrl, chatUrl, isMarkColor, type ChatMark } from '../shared/chatmarks'
 import type { MotionBoard, Plan, Suggestion, TeamId, Workflow } from '../shared/types'
+import { REFERENCE_RULE } from '../shared/referenz'
 import { fillPlaceholders, placeholdersOf, type Generalized } from '../shared/placeholders'
 
 interface Store {
@@ -231,7 +232,8 @@ export function motionBrief(board: MotionBoard, cardTitle: (id: string) => strin
     text: [
       `Motion-Board „${board.name}“ ausführen.`,
       ...jobs,
-      'Vorgehen: Lies die Referenz-Karten mit board_get und die Bausteine mit baustein_get, ihre Figur, Bewegung und ihr Stil gelten für das Ergebnis. Nenne vor jeder Generierung die erwarteten Kosten des Dienstes. Erzeuge dann jedes Ergebnis mit dem verbundenen Generierungsdienst und lege den Link zu jedem Ergebnis mit board_add in der Kategorie Motion ab.'
+      ...(jobs.some((j) => j.includes('Referenz-Karten im Board:')) ? [REFERENCE_RULE] : []),
+      'Vorgehen: Lies die Referenz-Karten mit board_get und die Bausteine mit baustein_get, Figur, Bewegung und Stil der Bausteine gelten für das Ergebnis. Nenne vor jeder Generierung die erwarteten Kosten des Dienstes. Erzeuge dann jedes Ergebnis mit dem verbundenen Generierungsdienst und lege den Link zu jedem Ergebnis mit board_add in der Kategorie Motion ab.'
     ].join('\n\n')
   }
 }
