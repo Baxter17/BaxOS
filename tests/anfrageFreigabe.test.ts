@@ -159,6 +159,13 @@ describe('Verdrahtung', () => {
     const ask = index.slice(index.indexOf('function askApproval('))
     expect(ask.slice(0, ask.indexOf('\n}\n'))).not.toContain('anfragen')
   })
+  it('Stopp trifft die Spuren des Chats und schließt dort eine offene Token-Freigabe', () => {
+    const ab = index.slice(index.indexOf("ipcMain.handle('chat:cancel'"))
+    const stopp = ab.slice(0, ab.indexOf('\n  })\n'))
+    expect(stopp).toContain('busy.of(team).filter((l) => chatOfLane(l) === chatId) : busy.of(team)')
+    const schleife = stopp.slice(stopp.indexOf('for (const lane of targets) {'))
+    expect(schleife.slice(0, schleife.indexOf('\n    }\n'))).toMatch(/type: 'cancel'[\s\S]*tokenFrageSchliessen\(lane\)/)
+  })
   it('der Agent-Prozess ordnet Browser und Dienste mit vollständiger Eingabe ein', () => {
     const worker = src('agentWorker.ts')
     expect(worker).toContain('sonder: sonderBrowser(name, input)')

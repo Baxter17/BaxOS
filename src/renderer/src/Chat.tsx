@@ -25,8 +25,6 @@ interface Props {
   team: TeamDef | null
   /** null = noch kein Chat in diesem Team: die erste Nachricht legt ihn an. */
   chat: ChatView | null
-  /** Das Team arbeitet (an diesem oder einem anderen Chat). */
-  busy: boolean
   onSend: (team: TeamId) => void
   onOpenConnections: (focus?: string) => void
 }
@@ -91,9 +89,9 @@ const loadRail = (): boolean | null => {
   return v === 'offen' ? true : v === 'schlank' ? false : null
 }
 
-export function Chat({ team, chat, busy, onSend, onOpenConnections }: Props): React.JSX.Element | null {
+export function Chat({ team, chat, onSend, onOpenConnections }: Props): React.JSX.Element | null {
   if (!team) return chat ? <MasterChat chat={chat} /> : null
-  return <TeamChat team={team} chat={chat} busy={busy} onSend={onSend} onOpenConnections={onOpenConnections} />
+  return <TeamChat team={team} chat={chat} onSend={onSend} onOpenConnections={onOpenConnections} />
 }
 
 /** AUFTRAG: Zeile, solange die Aufgabe auf Aufträge an andere Teams wartet. */
@@ -102,7 +100,7 @@ function waitsFor(task: Task): string {
   return names.length ? `Wartet auf das ${names.join('- und das ')}-Team` : 'Wartet auf ein anderes Team'
 }
 
-function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { team: TeamDef }): React.JSX.Element | null {
+function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: TeamDef }): React.JSX.Element | null {
   const chatId = chat?.id
   const hidden = false
   const [messages, setMessages] = useState<ChatMessage[] | null>(null)
@@ -118,8 +116,10 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
   const menuBtn = useRef<HTMLButtonElement>(null)
-  // Läuft gerade die Aufgabe dieses Chats? Arbeitet das Team an einem anderen Chat, wird nur eingereiht.
+  // Läuft gerade die Aufgabe dieses Chats? Aufgaben anderer Chats laufen parallel und halten hier nichts auf.
   const running = chat?.state === 'arbeitet'
+  // Auch eine pausierte Aufgabe (wartet auf deine Freigabe) läuft noch: neue Nachrichten reihen sich dahinter ein.
+  const occupied = running || !!task?.paused
   const [live, setLive] = useState('')
   // In schmalen Fenstern bekommt der Chat den Platz, der Ablauf ist einen Klick entfernt.
   const narrow = useMedia('(max-width: 1099px)')
@@ -292,7 +292,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
         setFlowAsk({ flow, values: { [fields[0]]: rest + refs } })
         return
       }
-      if (busy) return setError('Das Team arbeitet gerade. Workflows starten, wenn es frei ist.')
+      if (occupied) return setError('In diesem Chat läuft gerade eine Aufgabe. Workflows starten danach.')
       void window.bax.runWorkflow(flow.id, team.id, { [fields[0]]: rest + refs }).then((err) => (err ? setError(err) : onSend(team.id)))
     } else void send(text, { model: model === 'auto' ? undefined : model, cards, ...(where === 'cloud' && project ? { where } : {}) })
     setDraft('')
@@ -309,7 +309,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
     const list = parseAttachmentSection(text)
     return list.length ? { files: list.map((f) => ({ name: f.name, path: f.path })) } : undefined
   }
-  const retry = lastUser && !busy ? (): void => void send(ownText(lastUser.text), retryFiles(lastUser.text)).then(setError) : undefined
+  const retry = lastUser && !occupied ? (): void => void send(ownText(lastUser.text), retryFiles(lastUser.text)).then(setError) : undefined
   const insert = (slug: string): void => {
     const el = input.current
     const at = el ? el.selectionStart : draft.length
@@ -455,11 +455,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
           {chat && chat.queued.length > 0 && (
             <section className="queue" aria-label="Warteschlange">
               <div className="muted">
-                {chat.behind
-                  ? `${chat.queued.length === 1 ? 'Wartet' : `${chat.queued.length} Nachrichten warten`}, ${team.name} arbeitet erst an „${chat.behind}“`
-                  : chat.queued.length === 1
-                    ? 'Wartet, startet nach der laufenden Aufgabe'
-                    : `${chat.queued.length} Nachrichten warten, sie starten nacheinander`}
+                {chat.queued.length === 1 ? 'Wartet, startet nach der laufenden Aufgabe' : `${chat.queued.length} Nachrichten warten, sie starten nacheinander`}
               </div>
               <ul>
                 {chat.queued.map((q) => (
@@ -482,7 +478,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
             inputRef={input}
             draft={draft}
             setDraft={setDraft}
-            busy={busy || running}
+            busy={occupied}
             canCancel={running}
             commands={commands}
             skills={skills}
@@ -508,7 +504,7 @@ function TeamChat({ team, chat, busy, onSend, onOpenConnections }: Props & { tea
         </section>
         <div id="chat-side" className={panel ? 'chat-side open' : 'chat-side'}>
           {panel ? (
-            <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} chatId={chatId} busy={busy} onWorkTodos={() => void send(TODO_WORK_TEXT)} />
+            <Facts team={team} task={task} links={links} changes={task?.workspace ? <Changes task={task} /> : undefined} chatId={chatId} busy={occupied} onWorkTodos={() => void send(TODO_WORK_TEXT)} />
           ) : (
             <FactsRail team={team} task={task} running={running} todos={chat?.todos ?? 0} onOpen={() => togglePanel(true)} />
           )}

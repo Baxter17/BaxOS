@@ -270,7 +270,7 @@ export interface RemoteDeps {
   /** Umgebung für ssh und git: ohne Zugangsdaten, Git-Hooks aus (agentEnv). */
   env(): NodeJS.ProcessEnv
   /** Auftrag des Teams einreihen (busy/Warteschlange), nie parallel zu einem lokalen Lauf. */
-  enqueue(team: TeamId, job: () => Promise<void>): void
+  enqueue(task: Task, job: () => Promise<void>): void
   resume(taskId: string, r: StepResult): Promise<void>
   failed(taskId: string, message: string, state: 'fehler' | 'abgebrochen', partial?: { costUsd: number; tokens: number }): void
   setRemote(taskId: string, patch: Partial<RemoteTaskState>): void
@@ -789,7 +789,7 @@ export class RemoteHub {
         else if (!this.collecting.has(jobId)) {
           this.collecting.add(jobId)
           this.d.setRemote(t.id, { lines: ['Fertig, wird abgeholt.'], error: undefined })
-          this.d.enqueue(t.team, () => this.collect(t.id, jobId, a.result).finally(() => this.collecting.delete(jobId)))
+          this.d.enqueue(t, () => this.collect(t.id, jobId, a.result).finally(() => this.collecting.delete(jobId)))
         }
       }
     } finally {

@@ -255,7 +255,7 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
               <IconButton icon={ArrowLeft} label="Zurück" tip="Zurück (Esc)" tabIndex={-1} onClick={back} />
               {subTeam && <span className="dot" aria-hidden="true" style={{ background: teamColor(subTeam) }} />}
               <span className="grow">{subTitle}</span>
-              {subTeam && busy[subTeam] && <span className="muted">{mode.kind === 'task' ? 'arbeitet, wird eingereiht' : 'arbeitet gerade'}</span>}
+              {subTeam && busy[subTeam] && <span className="muted">arbeitet gerade</span>}
             </div>
             {multi ? (
               <form

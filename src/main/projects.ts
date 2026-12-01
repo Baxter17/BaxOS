@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Project, TeamId } from '../shared/types'
 import { isSensitive } from './policy'
+import { Serial } from './serial'
 
 /*
  * Projekte: GitHub-Repos, in denen das Coding-Team arbeitet. Git läuft immer über execFile ohne
@@ -106,6 +107,7 @@ export interface Changes {
 export const DIFF_LIMIT = 200_000
 
 const id = (): string => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
+const folder = (path: string): string => (process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path))
 
 export class Projects {
   constructor(
@@ -117,6 +119,16 @@ export class Projects {
       cloneUrl?: (repo: string) => string
     }
   ) {}
+
+  /** PARALLEL: Schritte, die das gemeinsame .git eines Projekts anfassen, laufen je Projekt nacheinander. */
+  private readonly serial = new Serial()
+  /** Arbeitskopie → Projektordner, damit beide dieselbe Schlange benutzen. */
+  private readonly mainOf = new Map<string, string>()
+
+  private exclusive<T>(path: string, job: () => Promise<T>): Promise<T> {
+    const key = folder(path)
+    return this.serial.run(this.mainOf.get(key) ?? key, job)
+  }
 
   private async git(args: string[], cwd?: string, token?: string, timeoutMs?: number): Promise<RunResult> {
     return this.d.run(args, { cwd, env: authEnv(token), timeoutMs })
@@ -230,7 +242,11 @@ export class Projects {
    * Standard-Branch, aber nur, wenn er gerade auf nurVon steht (dem zusammengeführten Arbeits-Branch).
    * Liefert einen Satz für den Chat, wenn etwas nicht ging, sonst ''.
    */
-  async syncDefault(path: string, defaultBranch: string, token: string | undefined, o: { wechseln?: boolean; nurVon?: string; zeitMs?: number } = {}): Promise<string> {
+  syncDefault(path: string, defaultBranch: string, token: string | undefined, o: { wechseln?: boolean; nurVon?: string; zeitMs?: number } = {}): Promise<string> {
+    return this.exclusive(path, () => this.syncDefaultNow(path, defaultBranch, token, o))
+  }
+
+  private async syncDefaultNow(path: string, defaultBranch: string, token: string | undefined, o: { wechseln?: boolean; nurVon?: string; zeitMs?: number }): Promise<string> {
     if (!TARGET_BRANCH.test(defaultBranch)) return ''
     const remote = `refs/remotes/origin/${defaultBranch}`
     const f = await this.git(['fetch', '--quiet', 'origin', `+refs/heads/${defaultBranch}:${remote}`], path, token, o.zeitMs ?? 60_000)
@@ -263,7 +279,11 @@ export class Projects {
    * sonst bleibt alles, wie es ist, und das wird gemeldet. Steht das Projekt noch auf dem
    * Branch einer früheren Aufgabe, startet der neue vom Standard-Branch.
    */
-  async startBranch(path: string, taskId: string, defaultBranch?: string): Promise<{ branch: string; created: boolean; note: string }> {
+  startBranch(path: string, taskId: string, defaultBranch?: string): Promise<{ branch: string; created: boolean; note: string }> {
+    return this.exclusive(path, () => this.startBranchNow(path, taskId, defaultBranch))
+  }
+
+  private async startBranchNow(path: string, taskId: string, defaultBranch?: string): Promise<{ branch: string; created: boolean; note: string }> {
     const st = await this.status(path)
     const branch = `baxos/${taskId.replace(/[^A-Za-z0-9]/g, '').slice(-8) || id()}`
     if (st.branch === branch) return { branch, created: false, note: '' }
@@ -284,7 +304,14 @@ export class Projects {
    * origin/main, siehe freshBase), sonst vom letzten Commit des Hauptordners. Eine vorhandene Kopie
    * derselben Aufgabe wird wiederverwendet.
    */
-  async ensureWorktree(projectPath: string, taskId: string, root: string, base?: string): Promise<{ path: string; branch: string; created: boolean; note: string }> {
+  ensureWorktree(projectPath: string, taskId: string, root: string, base?: string): Promise<{ path: string; branch: string; created: boolean; note: string }> {
+    return this.exclusive(projectPath, () => this.ensureWorktreeNow(projectPath, taskId, root, base)).then((w) => {
+      this.mainOf.set(folder(w.path), folder(projectPath))
+      return w
+    })
+  }
+
+  private async ensureWorktreeNow(projectPath: string, taskId: string, root: string, base?: string): Promise<{ path: string; branch: string; created: boolean; note: string }> {
     const short = taskId.replace(/[^A-Za-z0-9]/g, '').slice(-8) || id()
     const branch = `baxos/${short}`
     const name = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? 'projekt'
@@ -347,7 +374,11 @@ export class Projects {
    * Entfernt eine Arbeitskopie. Nicht gepushte Commits oder offene Änderungen verhindern das,
    * außer es ist ausdrücklich bestätigt. Der Branch bleibt im Repo, es geht kein Commit verloren.
    */
-  async removeWorktree(projectPath: string, path: string, defaultBranch: string, confirmed = false): Promise<void> {
+  removeWorktree(projectPath: string, path: string, defaultBranch: string, confirmed = false): Promise<void> {
+    return this.exclusive(projectPath, () => this.removeWorktreeNow(projectPath, path, defaultBranch, confirmed))
+  }
+
+  private async removeWorktreeNow(projectPath: string, path: string, defaultBranch: string, confirmed: boolean): Promise<void> {
     const known = (await this.listWorktrees(projectPath)).find((w) => samePath(w.path, path))
     if (!known || samePath(known.path, projectPath)) throw new Error('Das ist keine Arbeitskopie dieses Projekts.')
     if (!confirmed && existsSync(path)) {
@@ -406,7 +437,7 @@ export class Projects {
   /** Holt den Zielzweig von GitHub (nur den Verweis origin/<ziel>, nichts am Arbeitsstand). */
   async fetchTarget(path: string, target: string, token: string | undefined): Promise<void> {
     if (!TARGET_BRANCH.test(target)) throw new Error('Ungültiger Zielzweig.')
-    const r = await this.git(['fetch', '--no-tags', 'origin', `+refs/heads/${target}:refs/remotes/origin/${target}`], path, token, 5 * 60_000)
+    const r = await this.exclusive(path, () => this.git(['fetch', '--no-tags', 'origin', `+refs/heads/${target}:refs/remotes/origin/${target}`], path, token, 5 * 60_000))
     if (r.code !== 0) {
       const msg = scrub(r.stderr, token)
       if (/couldn't find remote ref|no such ref/i.test(msg)) throw new Error(`Den Zielzweig ${target} gibt es auf GitHub nicht.`)
