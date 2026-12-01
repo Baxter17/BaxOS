@@ -43,7 +43,7 @@ Der Blick soll das Wichtige in einer Sekunde finden, und der Raum soll eine Stim
 
 | Stärke | Token | Wofür | Beispiele |
 |---|---|---|---|
-| 1. Volles Weinrot | Verlauf `--accent-top` zu `--accent-bottom` mit Schein `--accent-glow`, Schrift `--on-accent` 600 | die eine Hauptaktion je Ansicht | Senden, „Einmal erlauben“ im obersten Master-Eintrag, „Übernehmen“ der obersten Frage in der Leiste, eingeschalteter Schalter (ohne Schein), aktueller Schritt (Ziffer) |
+| 1. Volles Weinrot | Verlauf `--accent-top` zu `--accent-bottom` mit Schein `--accent-glow`, Schrift `--on-accent` 600 | die eine Hauptaktion je Ansicht | Senden, „Für diese Anfrage freigeben“ im obersten Master-Eintrag, „Übernehmen“ der obersten Frage in der Leiste, eingeschalteter Schalter (ohne Schein), aktueller Schritt (Ziffer) |
 | 2. Weinroter Schimmer | Fläche `--accent-soft` (16 %), Haarlinie `--accent-line` (40 %) | das, was jetzt zählt | Ergebnis einer Aufgabe nach bestandener Prüfung, der gerade arbeitende Agent, der oberste offene Master-Eintrag, „Braucht dich“ größer null (Block und Kennzahl), Pille „arbeitet“, offene Skill-Vorschläge, ein Zähler größer null in der Kopfleiste, ein wiederverwendbarer Baustein im Board |
 | 3. Weinrote Schrift oder Marke | `--accent` als Text oder Symbol auf dunkler Fläche, auf Schimmer und erhöhten Flächen `--accent-text` | einzelne Schlüsselwerte und Zähler | Name in der Begrüßung, Zähler neben einem Titel, Lampe „arbeitet“, Zustand eines arbeitenden Agenten, Symbole der Beispiel-Chips |
 

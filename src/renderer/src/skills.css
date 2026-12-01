@@ -8,6 +8,13 @@
 .skill-warn strong { font-weight: 500; color: var(--text); }
 .skill-warn .grow { min-width: 200px; }
 
+/* Entfernen: Knopf in den Details, Bestätigung in derselben Karte, danach die Meldung. */
+.skill-meta { display: flex; align-items: center; gap: var(--space-3); }
+.skill-remove { display: flex; gap: var(--space-3); align-items: center; flex-wrap: wrap; padding: var(--space-3) var(--space-4); border-radius: var(--radius-m); background: var(--error-soft); border: 1px solid var(--error-line); }
+.skill-remove strong { font-weight: 500; color: var(--text); }
+.skill-remove .grow { min-width: 200px; }
+.sk-removed { margin: 0; color: var(--ok); }
+
 .guide.skill-details { border-top: 0; padding-top: 0; }
 .skill-details[open] { display: flex; flex-direction: column; gap: var(--space-2); }
 .skill-versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }

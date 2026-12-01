@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { TOKEN_SCHWELLE_STANDARD, tokenSchwelle } from './anfrageFreigabe'
 import { isObject, readJson, writeJson } from './store'
 import { ACCOUNT_IDS, type Account, type AccountId, type AccountInfo, type ConnectorInfo, type ImageProviderId, type Project, type TeamId } from '../shared/types'
 
@@ -32,6 +33,8 @@ export interface Settings {
   autoApprove?: boolean
   /** Ergebnisse von Prüfung und Kritik bewerten lassen (mit Nachbesserung). Standard: aus, das Ergebnis kommt direkt. */
   review?: boolean
+  /** Ab so vielen Token braucht eine Aufgabe eine eigene Freigabe (anfrageFreigabe.ts). Fehlt: Standard. */
+  tokenSchwelle?: number
 }
 
 export type BudgetLevel = 'knapp' | 'normal' | 'gross'
@@ -108,7 +111,7 @@ export function loadSettings(file: string): Settings {
   const accounts = Object.fromEntries(ACCOUNT_IDS.map((id) => [id, { ...DEFAULT_SETTINGS.accounts[id], ...stored.accounts?.[id], label: DEFAULT_SETTINGS.accounts[id].label }])) as Settings['accounts']
   const projects = Array.isArray(stored.projects) ? stored.projects.filter((p) => p && typeof p.id === 'string' && typeof p.path === 'string' && Array.isArray(p.teams)) : []
   const name = cleanName(stored.name)
-  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}), ...(budgetLevel(stored.budget) !== 'normal' ? { budget: budgetLevel(stored.budget) } : {}), ...(stored.autoApprove === true ? { autoApprove: true } : {}), ...(stored.review === true ? { review: true } : {}) }
+  const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}), ...(budgetLevel(stored.budget) !== 'normal' ? { budget: budgetLevel(stored.budget) } : {}), ...(stored.autoApprove === true ? { autoApprove: true } : {}), ...(stored.review === true ? { review: true } : {}), ...(tokenSchwelle(stored.tokenSchwelle) !== TOKEN_SCHWELLE_STANDARD ? { tokenSchwelle: tokenSchwelle(stored.tokenSchwelle) } : {}) }
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
   for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.

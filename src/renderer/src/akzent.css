@@ -25,6 +25,8 @@
   background: linear-gradient(var(--accent-soft, rgba(205, 60, 95, 0.16)), var(--accent-soft, rgba(205, 60, 95, 0.16))) var(--surface);
   border-color: var(--accent-line, rgba(217, 80, 110, 0.4));
 }
+/* Eigene Freigabe (Veröffentlichen, Löschen, Token): abgesetzt, die Bedeutung steht im Titel. */
+.attention.card.eigen { background: linear-gradient(var(--warn-soft), var(--warn-soft)) var(--surface); border-color: var(--warn-line); }
 .attention.lead .card-text { color: var(--text); }
 .attention.lead .btn:not(.primary):not(.ghost) { background: var(--btn-on-shimmer); }
 .attention.lead .btn:not(.primary):not(.ghost):hover:not(:disabled) { background: var(--surface-raised); }

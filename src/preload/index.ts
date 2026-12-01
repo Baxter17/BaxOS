@@ -143,6 +143,7 @@ const api: BaxApi = {
   skills: () => ipcRenderer.invoke('skills:list'),
   skillBody: (team, slug, version) => ipcRenderer.invoke('skills:body', team, slug, version),
   skillRollback: (team, slug, version) => ipcRenderer.invoke('skills:rollback', team, slug, version),
+  skillRemove: (team, slug) => ipcRenderer.invoke('skills:remove', team, slug),
   workflows: () => ipcRenderer.invoke('workflows:list'),
   saveWorkflow: (team, name, taskId) => ipcRenderer.invoke('workflows:save', team, name, taskId),
   runWorkflow: (id, team, input) => ipcRenderer.invoke('workflows:run', id, team, input),

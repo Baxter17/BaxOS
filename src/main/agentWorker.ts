@@ -2,6 +2,7 @@ import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/cla
 import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
 import { agentEnv, draftLockVerdict, mcpReadOnly, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
+import { sonderBrowser, sonderDienst, type Sonder } from './anfrageFreigabe'
 import { canvasTools } from './canvasTools'
 import { mdPaths, skillRead, toolText } from '../shared/facts'
 import { chatTools } from './chatTools'
@@ -91,14 +92,14 @@ function boardServer(runId: string, extra: { blender?: boolean } = {}): Options[
         tool('artifact_update', 'Speichert eine neue Version eines vorhandenen Artifacts. Frühere Versionen bleiben erhalten.', { id: z.string(), inhalt: z.string() }, call('artifact_update')),
         // Dies ist eine Regel für den Agenten, keine Schranke: ein Agent, der sie übergeht, wird hier
         // nicht aufgehalten. Die harte Schranke für Browser-Aktionen ist die Chrome-Freigabe in canUseTool.
-        tool('ask_approval', 'Fragt Thomas vor dem Veröffentlichen, Senden, Löschen oder Kaufen um Freigabe und wartet auf seine Antwort. Führe die Aktion nur aus, wenn „Freigegeben“ zurückkommt.', { aktion: z.string().max(200).describe('Was genau passieren soll, z. B. „Reel auf Instagram veröffentlichen“'), inhalt: z.string().max(8000).describe('Der vollständige Inhalt im Klartext: Text, Ziel, Konto, Betrag') }, call('ask_approval')),
+        tool('ask_approval', 'Fragt Thomas vor dem Veröffentlichen, Senden, Löschen oder Kaufen um Freigabe und wartet auf seine Antwort. Führe die Aktion nur aus, wenn „Freigegeben“ zurückkommt. Nur dafür und für Entwürfe auf dem Canvas, nicht für einzelne Arbeitsschritte.', { aktion: z.string().max(200).describe('Was genau passieren soll, z. B. „Reel auf Instagram veröffentlichen“'), inhalt: z.string().max(8000).describe('Der vollständige Inhalt im Klartext: Text, Ziel, Konto, Betrag') }, call('ask_approval')),
         tool('calendar_list', 'Liest Termine aus dem Google Kalender von Thomas. Liefert Titel, Datum, Uhrzeit, Ort und die id zum Ändern.', { von: z.string().describe('Erster Tag JJJJ-MM-TT'), bis: z.string().describe('Letzter Tag JJJJ-MM-TT') }, call('calendar_list')),
         ...(() => {
           // Schreibende Kalender-Werkzeuge: der Main-Prozess legt jede Änderung im Master vor und führt sie erst nach der Freigabe aus.
           const termin = { titel: z.string().max(300), datum: z.string().describe('JJJJ-MM-TT'), bisDatum: z.string().optional().describe('Letzter Tag bei mehrtägigen Terminen'), start: z.string().optional().describe('HH:MM, leer bei ganztägig'), ende: z.string().optional().describe('HH:MM'), ganztaegig: z.boolean().optional(), ort: z.string().max(300).optional(), beschreibung: z.string().max(4000).optional() }
           return [
-            tool('calendar_create', 'Legt einen Termin an. Thomas gibt ihn im Master frei, erst dann wird er angelegt. Wartet auf die Antwort.', termin, call('calendar_create')),
-            tool('calendar_update', 'Ändert einen Termin (id aus calendar_list). Nur geänderte Felder angeben. Thomas gibt die Änderung im Master frei.', { id: z.string(), ...termin, titel: termin.titel.optional(), datum: termin.datum.optional() }, call('calendar_update')),
+            tool('calendar_create', 'Legt einen Termin an. Hat Thomas die Anfrage noch nicht freigegeben, fragt BaxOS ihn vorher und wartet auf die Antwort.', termin, call('calendar_create')),
+            tool('calendar_update', 'Ändert einen Termin (id aus calendar_list). Nur geänderte Felder angeben. Hat Thomas die Anfrage noch nicht freigegeben, fragt BaxOS ihn vorher.', { id: z.string(), ...termin, titel: termin.titel.optional(), datum: termin.datum.optional() }, call('calendar_update')),
             tool('calendar_delete', 'Löscht einen Termin (id aus calendar_list). Thomas gibt das Löschen im Master frei.', { id: z.string() }, call('calendar_delete'))
           ]
         })(),
@@ -137,7 +138,7 @@ function boardServer(runId: string, extra: { blender?: boolean } = {}): Options[
 }
 
 /** Fragt den Main-Prozess. Er führt die Freigaben für die laufende Aufgabe und den Master. */
-function askMain(runId: string, ev: { tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string }): Promise<boolean> {
+function askMain(runId: string, ev: { tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: Sonder | null }): Promise<boolean> {
   const permId = `${runId}-${pending.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   return new Promise<boolean>((resolve) => {
     pending.set(permId, resolve)
@@ -227,13 +228,13 @@ async function run(req: RunRequest): Promise<void> {
         // Chrome: nur die Lese-Liste läuft durch. Alles andere kann für die Aufgabe freigegeben werden.
         if (server.toLowerCase().includes('chrome')) {
           if (chromeAllow?.test(name)) return allowed
-          const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'chrome', key: `chrome:${server}` })
+          const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'chrome', key: `chrome:${server}`, sonder: sonderBrowser(name, input) })
           return ok ? allowed : denied('Von Thomas abgelehnt.')
         }
         if (byServer[server]?.test(name)) return allowed
         // Lese-Aufrufe (get_, list_, show_ …) brauchen keine Freigabe, siehe mcpReadOnly in policy.ts.
         if (mcpReadOnly(name)) return allowed
-        const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'mcp', key: `mcp:${toolName}` })
+        const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'mcp', key: `mcp:${toolName}`, sonder: sonderDienst(server, name, input) })
         return ok ? allowed : denied('Von Thomas abgelehnt.')
       }
     }

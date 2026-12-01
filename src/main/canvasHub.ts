@@ -24,6 +24,8 @@ export interface HubDeps {
   pause(team: Lane, reason: string): void
   /** Lässt die Aufgabe weiterlaufen, wenn keine andere Freigabe des Teams mehr offen ist. */
   unpauseIfIdle(team: Lane): void
+  /** Thomas hat einen Entwurf freigegeben: gilt als Freigabe der Anfrage. */
+  freigegeben?(taskId: string): void
   say(team: TeamId, role: 'note' | 'error', who: string, text: string, chatId?: string): void
   /** Nachricht ans Fenster. */
   emit(channel: string, ...args: unknown[]): void
@@ -211,6 +213,7 @@ export function createCanvasHub(d: HubDeps) {
     if (input.action === 'approve' || input.action === 'skip') {
       if (pending.taskId) gate.approve(pending.taskId, pending.team, pending.elements)
       if (input.action === 'skip' && pending.taskId) gate.exempt(pending.taskId, pending.team)
+      if (input.action === 'approve' && pending.taskId) d.freigegeben?.(pending.taskId)
       canvas.setState(pending.elements, 'freigegeben')
       pending.reply(`Freigegeben. Setze jetzt die Fassung um, die auf dem Canvas liegt: lies jedes Element (${ids}) mit canvas_get, es kann Handänderungen von Thomas enthalten. Oberflächen-Dateien sind ab jetzt freigegeben.`)
       d.say(pending.team, 'note', 'Master', 'Entwurf freigegeben. Das Team setzt ihn jetzt um.', chatId)

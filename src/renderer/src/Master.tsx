@@ -68,7 +68,7 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false, inChat 
   const when = today ? clock.format(new Date(item.at)) : time.format(new Date(item.at))
   // Der oberste offene Eintrag im Master ist die hervorgehobene Karte (Schimmer); in der Übersicht trägt der Block den Schimmer.
   return (
-    <article className={compact ? 'attention compact' : lead ? 'panel card attention lead' : 'panel card attention'} aria-label={`${KIND[item.kind]}: ${item.title}`}>
+    <article className={`${compact ? 'attention compact' : lead ? 'panel card attention lead' : 'panel card attention'}${item.kind === 'freigabe' && item.title.startsWith('Eigene Freigabe') ? ' eigen' : ''}`} aria-label={`${KIND[item.kind]}: ${item.title}`}>
       <div className="card-head">
         <TeamTile team={unassigned ? 'master' : item.team} />
         <div className="att-title">

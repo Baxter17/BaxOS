@@ -28,6 +28,7 @@ export const SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon; i
 /** Bereich jeder bekannten Zeile. Alles andere (weitere Dienste) steht unter „Erweitert“. */
 const ROW_SECTION: Record<string, SettingsSection> = {
   automatik: 'allgemein',
+  'token-schwelle': 'allgemein',
   pruefung: 'allgemein',
   diktat: 'allgemein',
   updates: 'allgemein',
@@ -48,7 +49,8 @@ export const sectionOf = (id: string | undefined): SettingsSection => (!id ? 'al
 
 /** Ein Satz je Einstellung: was sie bewirkt. Einzelheiten stehen im Hinweis daneben. */
 const DESC: Record<string, string> = {
-  automatik: 'Tests, Analysen und Installationen gibt BaxOS selbst frei. Alles andere fragt dich vorher.',
+  automatik: 'Tests, Analysen und Installationen gibt BaxOS selbst frei. Alles andere fragt einmal pro Anfrage.',
+  'token-schwelle': 'Gilt je Aufgabe, ohne zwischengespeicherte Token.',
   pruefung: 'Aus: Das Ergebnis kommt direkt. An: Prüfung und Kritik mit Nachbesserung, kostet mehr.',
   diktat: 'Wandelt Gesprochenes im Eingabefeld in Text um, wenn du auf das Mikrofon klickst.',
   updates: 'Neue Fassungen von BaxOS laden ohne Installer. Danach reicht ein Neustart.',
@@ -266,6 +268,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
           {section === 'allgemein' && (
             <div className="panel conn-list">
               <AutoApproveRow />
+              <TokenRow />
               <ReviewRow />
               <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
               <UpdatesRow />
@@ -332,8 +335,25 @@ function AutoApproveRow(): React.JSX.Element {
     <ConnRow
       id="automatik"
       title="Unriskantes automatisch freigeben"
-      tip="BaxOS gibt leichte Werkzeuge selbst frei, auch verkettet: Tests, Typprüfung, Analyse, Bauen, Installieren aus der Projektdatei (zum Beispiel npx tsc, npx vitest, npm run build, flutter analyze). Lesebefehle im Projekt laufen ohne Rückfrage. Alles andere fragt weiter bei dir nach, mit „Immer erlauben“ für gleichartige Befehle. Push, Deploy und Löschen fragen immer. Gesperrte Befehle bleiben gesperrt."
+      tip="BaxOS gibt leichte Werkzeuge selbst frei, auch verkettet: Tests, Typprüfung, Analyse, Bauen, Installieren aus der Projektdatei (zum Beispiel npx tsc, npx vitest, npm run build, flutter analyze). Lesebefehle im Projekt laufen ohne Rückfrage. Alles andere fragt einmal pro Anfrage, danach arbeitet das Team durch. Veröffentlichen, Löschen, sehr token-intensive Aufgaben und Unklares fragen immer einzeln. Gesperrte Befehle bleiben gesperrt."
       action={<Switch checked={auto} label="Unriskantes automatisch freigeben" onChange={(v) => void window.bax.setAutoApprove(v).then(setAuto)} />}
+    />
+  )
+}
+
+/** Wie TOKEN_SCHWELLEN in anfrageFreigabe.ts; der Main-Prozess prüft den Wert. */
+const SCHWELLEN = [200_000, 500_000, 1_000_000, 2_000_000]
+
+/** Schwelle für sehr token-intensive Aufgaben. */
+function TokenRow(): React.JSX.Element {
+  const [n, setN] = useState(500_000)
+  useEffect(() => void window.bax.tokenSchwelle().then(setN), [])
+  return (
+    <ConnRow
+      id="token-schwelle"
+      title="Freigabe ab so vielen Token"
+      tip="Erreicht eine Aufgabe diese Schwelle, fragt BaxOS dich einzeln: vor dem Start nach der Schätzung (klein 60.000, mittel 200.000, groß 500.000), später nach dem echten Verbrauch. Nach deinem Ja fragt BaxOS erst wieder, wenn noch einmal so viel verbraucht ist."
+      action={<Select label="Freigabe ab so vielen Token" value={String(n)} onChange={(v) => void window.bax.setTokenSchwelle(Number(v)).then(setN)} options={SCHWELLEN.map((x) => ({ value: String(x), label: `${x.toLocaleString('de-DE')} Token${x === 500_000 ? ' (Standard)' : ''}` }))} />}
     />
   )
 }
