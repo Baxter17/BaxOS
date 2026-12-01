@@ -3,7 +3,6 @@
 // Ablauf: Arbeitskopie prüfen -> auf main wechseln -> origin/main per Fast-Forward holen -> npm ci -> release:lokal.
 // Pusht nie, verwirft keine lokalen Änderungen, lädt nichts hoch.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { packRoot, packVersion } from './pack-root.mjs'
 import { aktualisiereMain } from './main-aktualisieren.mjs'
@@ -44,8 +43,4 @@ console.log('\n==== ERGEBNIS ====')
 console.log(`Version: ${version}`)
 console.log(`Commit:  ${erg.kurz} (main, Stand von GitHub)`)
 console.log(`Dateien: ${dist}`)
-if (existsSync(join(dist, 'update.json'))) {
-  const u = JSON.parse(readFileSync(join(dist, 'update.json'), 'utf8'))
-  if (u.version !== version) console.warn(`Hinweis: dist/update.json nennt ${u.version}. Für das Code-Update „node scripts/pack-update.mjs“ ausführen.`)
-}
 console.log('Nichts wurde hochgeladen oder gepusht.')
