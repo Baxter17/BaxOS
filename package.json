@@ -1,6 +1,6 @@
 {
   "name": "baxos",
-  "version": "0.56.1",
+  "version": "0.57.0",
   "description": "BaxOS – agentisches Arbeits-OS",
   "private": true,
   "type": "module",
@@ -12,6 +12,7 @@
     "test": "vitest run",
     "dist": "electron-vite build && electron-builder --publish never",
     "release:lokal": "node scripts/lokaler-release.mjs",
+    "release:main": "node scripts/release-von-main.mjs",
     "vendor:three": "rolldown ./scripts/three-entry.js --format iife --minify -o resources/video/three.min.js",
     "vendor:motive": "node scripts/build-motive.mjs"
   },
