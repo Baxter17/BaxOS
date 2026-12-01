@@ -50,6 +50,8 @@ export interface ChatMessage {
   images?: { asset: string; label: string }[]
   /** 3D: Szene, zu der die Bilder gehören („In Blender öffnen“, „Im Board unter 3D“). */
   scene?: string
+  /** ZWISCHENFRAGE: Frage an den Master während einer laufenden Aufgabe, kein Auftrag an das Team. */
+  frage?: boolean
 }
 
 /** 3D: Szene aus Blender im Board (Reiter 3D). karte = aktuelle .glb-Karte der Szene. */
@@ -752,6 +754,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   attachmentToBoard(path: string): Promise<string>
   /** Mit chatId bricht nur ab, wenn gerade die Aufgabe dieses Chats läuft. */
   cancel(team: TeamId, chatId?: string): Promise<void>
+  /** ZWISCHENFRAGE: Frage an den Master zur laufenden Aufgabe des Chats. Die Antwort kommt als Zeile im Chat. Fehlersatz oder ''. */
+  ask(team: TeamId, text: string, chatId: string): Promise<string>
   chats(): Promise<ChatView[]>
   chatHistory(chatId: string): Promise<ChatMessage[]>
   /** Jüngste Aufgabe des Chats. */
@@ -912,6 +916,8 @@ export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permissio
 
 export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
+  /** ZWISCHENFRAGE: ein Werkzeugaufruf mit kurzem Hinweis (Datei, Befehl), für das Lagebild des Masters. */
+  | { type: 'tool'; runId: string; name: string; hint: string }
   | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' | 'turns'; skills?: string[]; reads?: string[] }

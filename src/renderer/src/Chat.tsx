@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, LayoutGrid, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Upload, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, LayoutGrid, Link2, Megaphone, MessageCircleQuestion, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Upload, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { acceptFiles, MAX_ATTACHMENTS, ownText, parseAttachmentSection, tooMany, type OutgoingFile } from '../../shared/attachments'
 import { referenceSection } from '../../shared/referenz'
@@ -19,6 +19,7 @@ import { BlenderShots } from './BlenderShots'
 import { TODO_WORK_TEXT } from '../../shared/todos'
 // REMOTE: Cloud-Coding (Umschalter, Stand im Verlauf)
 import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote'
+import { frageMoeglich } from '../../shared/zwischenfrage'
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -120,6 +121,13 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const running = chat?.state === 'arbeitet'
   // Auch eine pausierte Aufgabe (wartet auf deine Freigabe) läuft noch: neue Nachrichten reihen sich dahinter ein.
   const occupied = running || !!task?.paused
+  // ZWISCHENFRAGE: Läuft, pausiert oder wartet die Aufgabe dieses Chats, geht eine Nachricht als Frage an den
+  // Master (die Aufgabe läuft weiter). Mit „Auftrag“ im Modus-Menü reiht sie sich wie bisher ein.
+  const canAsk = !!chatId && (occupied || frageMoeglich(task))
+  const [askChoice, setAskChoice] = useState<boolean | null>(null)
+  // Neue Aufgabe oder Aufgabe vorbei: der Modus fällt auf den Standard zurück (Frage, solange sie läuft).
+  useEffect(() => setAskChoice(null), [canAsk, task?.id])
+  const asking = canAsk && (askChoice ?? true)
   const [live, setLive] = useState('')
   // In schmalen Fenstern bekommt der Chat den Platz, der Ablauf ist einen Klick entfernt.
   const narrow = useMedia('(max-width: 1099px)')
@@ -259,6 +267,13 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     if (!text) return
     setError('')
     setFileError('')
+    if (asking && chatId) {
+      if (files.length || attached.length) return setFileError('Anhänge und Karten gehen mit einem Auftrag, nicht mit einer Frage.')
+      void window.bax.ask(team.id, text, chatId).then((err) => err && setError(err))
+      setDraft('')
+      input.current?.focus()
+      return
+    }
     const flow = flows.find((w) => named(text).includes(flowSlug(w)))
     const cards = attached.map((c) => c.id)
     if (flow && files.length) return setFileError('Datei-Anhänge gehen mit einer Aufgabe, nicht mit einem Workflow.')
@@ -303,7 +318,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const color = `var(${team.colorVar})`
   const who = (m: ChatMessage): string => roleName(m.role, m.who)
   // „Erneut versuchen“ nach einem Fehler: die letzte eigene Nachricht noch einmal senden, ohne Neustart.
-  const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user')
+  const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user' && !m.frage)
   const lastError = [...(messages ?? [])].reverse().find((m) => m.role === 'error')
   const retryFiles = (text: string): { files: OutgoingFile[] } | undefined => {
     const list = parseAttachmentSection(text)
@@ -406,8 +421,9 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                 ) : m.role === 'note' ? (
                   <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} at={m.at} />
                 ) : m.role === 'user' ? (
-                  <div key={m.id} className="msg mine">
+                  <div key={m.id} className={m.frage ? 'msg mine frage' : 'msg mine'}>
                     <span className="sr-only">Du: </span>
+                    {m.frage && <span className="msg-frage">Frage an den Master</span>}
                     <div className="msg-text">{withCommands(ownText(m.text))}</div>
                     <AttachedCards text={m.text} />
                     <SentFiles text={m.text} />
@@ -480,6 +496,9 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
             setDraft={setDraft}
             busy={occupied}
             canCancel={running}
+            canAsk={canAsk}
+            asking={asking}
+            setAsking={setAskChoice}
             commands={commands}
             skills={skills}
             attached={attached}
@@ -707,6 +726,11 @@ interface ComposerProps {
   busy: boolean
   /** Die Aufgabe dieses Chats läuft und lässt sich abbrechen. */
   canCancel: boolean
+  /** ZWISCHENFRAGE: Fragen an den Master sind möglich (Aufgabe läuft, pausiert oder wartet). */
+  canAsk: boolean
+  /** Modus „Frage“ ist gewählt. */
+  asking: boolean
+  setAsking: (v: boolean) => void
   commands: Command[]
   skills: SkillInfo[]
   attached: Card[]
@@ -781,7 +805,8 @@ function Composer(p: ComposerProps): React.JSX.Element {
   }
   parts.push(p.draft.slice(last), '​')
 
-  const mode = 'Auftrag'
+  const mode = p.asking ? 'Frage' : 'Auftrag'
+  const ModeIcon = p.asking ? MessageCircleQuestion : MessageSquareText
   const current = MODELS.find((m) => m.id === p.model)!
   return (
     <form
@@ -890,7 +915,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           aria-autocomplete="list"
           aria-controls={suggest ? `slash-${p.team.id}` : undefined}
           aria-activedescendant={suggest ? `slash-${p.team.id}-${pick}` : undefined}
-          placeholder={p.busy ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
+          placeholder={p.asking ? 'Frage an den Master, z. B. Wie weit bist du?' : p.busy ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
           rows={1}
           spellCheck={false}
           value={p.draft}
@@ -1044,23 +1069,26 @@ function Composer(p: ComposerProps): React.JSX.Element {
             )}
           </div>
         )}
-        {p.project && (
+        {(p.project || p.canAsk) && (
           <div className="chip-wrap">
             <button ref={(el) => void (triggers.current.mode = el)} type="button" className="chip-btn on" aria-haspopup="menu" aria-expanded={open === 'mode'} aria-label={`Modus ${mode}`} onClick={() => toggle('mode')}>
-              <MessageSquareText size={16} strokeWidth={1.5} aria-hidden="true" />
+              <ModeIcon size={16} strokeWidth={1.5} aria-hidden="true" />
               {mode}
             </button>
             {open === 'mode' && (
               <Menu
                 label="Modus"
-                className="up"
+                className="up wide"
                 items={[
-                  { id: 'auftrag', label: 'Auftrag', icon: MessageSquareText, checked: true },
-                  { id: 'debug', label: 'Fehler untersuchen', icon: Bug, checked: false, hint: p.project }
+                  ...(p.canAsk ? [{ id: 'frage', label: 'Frage', icon: MessageCircleQuestion, checked: p.asking, hint: 'an den Master, Aufgabe läuft weiter' }] : []),
+                  { id: 'auftrag', label: 'Auftrag', icon: MessageSquareText, checked: !p.asking, ...(p.canAsk ? { hint: 'startet nach der laufenden Aufgabe' } : {}) },
+                  ...(p.project ? [{ id: 'debug', label: 'Fehler untersuchen', icon: Bug, checked: false, hint: p.project }] : [])
                 ]}
                 onClose={close}
                 onSelect={(id) => {
-                  close(id === 'auftrag')
+                  close(id !== 'debug')
+                  if (id === 'frage') p.setAsking(true)
+                  if (id === 'auftrag') p.setAsking(false)
                   if (id === 'debug') p.onDebug()
                 }}
               />
@@ -1101,8 +1129,8 @@ function Composer(p: ComposerProps): React.JSX.Element {
           </Tip>
         )}
         {(!p.busy || p.draft.trim()) && (
-          <Tip text={p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
-            <button type="submit" className="send" aria-label={p.busy ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
+          <Tip text={p.asking ? 'Fragen (Enter), die Aufgabe läuft weiter' : p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
+            <button type="submit" className="send" aria-label={p.asking ? 'Fragen' : p.busy ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
               <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
             </button>
           </Tip>

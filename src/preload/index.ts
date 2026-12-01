@@ -41,6 +41,7 @@ const api: BaxApi = {
   },
   attachmentToBoard: (path) => ipcRenderer.invoke('chat:attachmentToBoard', path),
   cancel: (team, chatId) => ipcRenderer.invoke('chat:cancel', team, chatId),
+  ask: (team, text, chatId) => ipcRenderer.invoke('chat:ask', team, text, chatId),
   chats: () => ipcRenderer.invoke('chats:list'),
   chatHistory: (chatId) => ipcRenderer.invoke('chats:history', chatId),
   chatTask: (chatId) => ipcRenderer.invoke('chats:task', chatId),

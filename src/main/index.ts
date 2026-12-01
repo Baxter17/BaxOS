@@ -58,6 +58,7 @@ import { ChatStore, migrateTasks, ownText, planMove } from './chats'
 import { insideAttachments, parseAttachments, saveAttachments } from './attachments'
 import { attachmentSection } from '../shared/attachments'
 import { chatViews, isChatId } from '../shared/chats'
+import { Aktivitaeten, ANTWORT_MS, antwortText, FRAGE_MAX, FRAGE_SYSTEM, fragePrompt, lagebild, statusZeile } from '../shared/zwischenfrage'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
 import { Handover } from './handover'
 import { isStandKey } from '../shared/chatStand'
@@ -102,8 +103,9 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'
 
 // ZUSCHAUEN: 'watch' ist der eigene Worker für die Video-Auswertung, nie der eines Teams.
 // ART DIRECTOR: 'artdirektor' prüft Standbilder eines Videos (video_kritik), ebenso nur mit Read auf den Bildordner.
-type WorkerKey = Lane | 'system' | 'watch' | 'artdirektor'
-const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && k !== 'artdirektor'
+// ZWISCHENFRAGE: 'frage' beantwortet Fragen an den Master in eigenem Prozess, damit sie nicht hinter Hintergrundjobs warten.
+type WorkerKey = Lane | 'system' | 'watch' | 'artdirektor' | 'frage'
+const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && k !== 'artdirektor' && k !== 'frage'
 /** Höchstdauer einer Kritik des Art Directors. */
 const KRITIK_MS = 10 * 60_000
 
@@ -205,6 +207,8 @@ function hasCodex(): boolean {
 }
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
+/** ZWISCHENFRAGE: letzte Werkzeuge und Texte je Aufgabe, nur im Speicher. */
+const aktivitaet = new Aktivitaeten()
 /** PARALLEL: belegte Spuren (Team oder Team~n). Ohne Begrenzung: jede Aufgabe hat Agent-Prozess und Arbeitskopie für sich. */
 const busy = new LaneBook()
 /** Wer gerade direkt im Projektordner arbeitet (Modus „Im Projektordner“). Weitere Aufgaben bekommen eine Arbeitskopie. */
@@ -280,7 +284,7 @@ function say(team: TeamId, role: ChatMessage['role'], who: string, text: string,
 }
 
 /** Zeile in einem bestimmten Chat, auch in einem ohne Team (Rückfrage des Masters). */
-function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene'> = {}): ChatMessage {
+function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene' | 'frage'> = {}): ChatMessage {
   const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString(), ...extra }
   chats.push(chatId, message)
   const team = chats.get(chatId)?.team
@@ -320,6 +324,12 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
   if (!run || run.runId !== ev.runId) return
   if (ev.type === 'delta') {
     if (run.stream && isTeamKey(key)) emit({ team, chatId: pipeline.task(lane)?.chatId, type: 'delta', text: ev.text })
+    // ZWISCHENFRAGE: was die Agenten zuletzt geschrieben haben, für das Lagebild des Masters.
+    const t = isTeamKey(key) ? pipeline.task(lane) : null
+    if (t) aktivitaet.text(t.id, ev.runId, run.role, ev.text)
+  } else if (ev.type === 'tool') {
+    const t = isTeamKey(key) ? pipeline.task(lane) : null
+    if (t) aktivitaet.werkzeug(t.id, run.role, ev.name, ev.hint)
   } else if (ev.type === 'rpc') {
     const reply = (result: string): void => void workers.get(key)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
     if (!isTeamKey(key)) return reply('Nicht verfügbar.')
@@ -2176,6 +2186,49 @@ function systemAsk(role: 'categorizer', system: string, prompt: string): Promise
   return run.then((r) => r.text)
 }
 
+// ── ZWISCHENFRAGE: Fragen an den Master, während eine Aufgabe läuft ─────────────
+
+/** Fragen laufen nacheinander im eigenen Prozess „frage“, nie hinter Lern- oder Ordnungsjobs. */
+let frageQueue: Promise<void> = Promise.resolve()
+
+/**
+ * Frage an den Master zur jüngsten Aufgabe eines Chats. Die Frage steht sofort im Chat, die Antwort folgt als
+ * Zeile des Masters mit der Statuszeile darunter. Die Aufgabe läuft ungestört weiter: nichts wird eingereiht,
+ * keine Rückfrage beantwortet, der Ausführer bekommt die Frage nicht. Rückgabe: Fehlersatz oder ''.
+ */
+function zwischenfrage(chatId: string, text: string): string {
+  const frage = text.trim().slice(0, FRAGE_MAX)
+  if (!frage) return ''
+  const task = pipeline.byChat(chatId)
+  if (!task) return 'In diesem Chat läuft noch keine Aufgabe. Schick die Nachricht als Auftrag.'
+  const gestellt = sayTo(chatId, 'user', '', frage, { frage: true })
+  const antworten = async (): Promise<void> => {
+    // Lagebild zum Zeitpunkt der Antwort, ohne die eigene Frage (die steht im Prompt).
+    const t = pipeline.byId(task.id) ?? task
+    const bild = lagebild(t, aktivitaet.get(t.id), chats.messages(chatId).filter((m) => m.id !== gestellt.id))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const frist = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        workers.get('frage')?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+        reject(new Error('Die Antwort hat zu lange gedauert.'))
+      }, ANTWORT_MS)
+    })
+    try {
+      const r = await Promise.race([runStep('frage', { role: 'orchestrator', model: loadSettings(SETTINGS_FILE).models.analyzer, system: FRAGE_SYSTEM, prompt: fragePrompt(frage, bild), tools: false, stream: false }), frist])
+      const antwort = antwortText(r.text)
+      sayTo(chatId, 'assistant', 'Master', `${antwort || 'Dazu kann ich aus dem Stand der Aufgabe nichts sagen.'}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      sayTo(chatId, 'assistant', 'Master', `Ich konnte gerade nicht antworten (${why.slice(0, 160)}). Die Aufgabe läuft davon unberührt weiter.\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const run = frageQueue.then(antworten)
+  frageQueue = run.catch(() => undefined)
+  return ''
+}
+
 /** Erste Zeile im verteilten Chat: wer verteilt hat und warum. */
 function routedLine(chatId: string, team: TeamId, r: { by: 'regel' | 'modell' | 'du'; reason: string }): void {
   const m = sayTo(chatId, 'note', 'Master', `${teamDef(team).name}, ${r.reason}`)
@@ -2955,6 +3008,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // Was im Chat eingereiht wartete, startet jetzt.
       startQueued(team)
     }
+  })
+  // ZWISCHENFRAGE: Frage an den Master, die laufende Aufgabe bleibt unberührt.
+  ipcMain.handle('chat:ask', (_e, team: unknown, text: unknown, chatId: unknown) => {
+    if (!isTeam(team) || typeof text !== 'string' || !isChatId(chatId) || chats.get(chatId)?.team !== team) return 'Unbekannter Chat.'
+    return zwischenfrage(chatId, text)
   })
   ipcMain.handle('chats:list', () => {
     const running = new Map<TeamId, (string | undefined)[]>()

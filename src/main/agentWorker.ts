@@ -5,6 +5,7 @@ import { agentEnv, draftLockVerdict, mcpReadOnly, toolVerdict, uiWriteTargets, t
 import { sonderBrowser, sonderDienst, type Sonder } from './anfrageFreigabe'
 import { canvasTools } from './canvasTools'
 import { mdPaths, skillRead, toolText } from '../shared/facts'
+import { werkzeugHinweis } from '../shared/zwischenfrage'
 import { chatTools } from './chatTools'
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
@@ -252,6 +253,8 @@ async function run(req: RunRequest): Promise<void> {
         for (const b of msg.message.content) {
           if (b.type !== 'tool_use') continue
           used.add(b.name)
+          // ZWISCHENFRAGE: nur Name und kurzer Hinweis, nie Dateiinhalte.
+          port.postMessage({ type: 'tool', runId, name: b.name, hint: werkzeugHinweis(b.name, b.input) })
           const read = skillRead(b.name, b.input)
           if (read) skillReads.add(read)
           const file = (b.input as { file_path?: unknown } | null)?.file_path
