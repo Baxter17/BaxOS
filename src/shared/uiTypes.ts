@@ -57,6 +57,9 @@ export interface UiApi {
   /** Budget je Aufgabe: knapp, normal oder großzügig. */
   budgetLevel(): Promise<'knapp' | 'normal' | 'gross'>
   setBudgetLevel(level: 'knapp' | 'normal' | 'gross'): Promise<'knapp' | 'normal' | 'gross'>
+  /** Ab so vielen Token braucht eine Aufgabe eine eigene Freigabe. */
+  tokenSchwelle(): Promise<number>
+  setTokenSchwelle(n: number): Promise<number>
   autoApprove(): Promise<boolean>
   /** Prüfung und Kritik nach jeder Aufgabe (Standard aus). */
   review(): Promise<boolean>

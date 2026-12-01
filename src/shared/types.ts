@@ -135,6 +135,8 @@ export interface Task {
   costUsd?: number
   /** Budget der Aufgabe in US-Dollar (Stufe S, M, L). */
   budgetUsd?: number
+  /** Bis zu so vielen Token hat Thomas die Aufgabe freigegeben (Schwelle für sehr token-intensive Aufgaben). */
+  tokenFreigabe?: number
   /** Sitzung des Ausführers. Fortgesetzt wird nur innerhalb der Nachbesserungen dieser Aufgabe. */
   sessionId?: string
   /** Urteile der Kritiker aus der letzten Runde. */
@@ -378,6 +380,8 @@ export interface SkillInfo {
   updated: string
   versions: string[]
   derivedFrom?: string
+  /** Lässt sich aus dem Team entfernen (alle außer den mitgelieferten). */
+  removable?: boolean
   /** Aufgaben und bestandene Prüfungen je Version. */
   outcomes?: Record<string, SkillOutcome>
   /** Die aktuelle Version besteht deutlich seltener als die vorherige (genug Läufe vorausgesetzt). */
@@ -824,6 +828,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   skills(): Promise<SkillInfo[]>
   skillBody(team: TeamId, slug: string, version?: string): Promise<string>
   skillRollback(team: TeamId, slug: string, version: string): Promise<void>
+  /** Entfernt einen Skill aus genau diesem Team (Papierkorb). '' oder ein Fehlertext. */
+  skillRemove(team: TeamId, slug: string): Promise<string>
   workflows(): Promise<Workflow[]>
   saveWorkflow(team: TeamId, name: string, taskId?: string): Promise<Workflow | null>
   /** input: Text für {{eingabe}} oder Werte je Platzhalter. */
@@ -908,7 +914,7 @@ export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permissio
 
 export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
-  | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string }
+  | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' | 'turns'; skills?: string[]; reads?: string[] }
   | { type: 'error'; runId: string; message: string }

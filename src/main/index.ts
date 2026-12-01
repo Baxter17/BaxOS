@@ -27,7 +27,9 @@ import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs,
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage, fetchVideo } from './imports'
 import { internerBefehl, internesWerkzeug } from './interneFreigaben'
-import { agentEnv, autoApproves, commandRules, isDeploy, isLightRule, projectAllows, ruleEntry, TaskGrants } from './policy'
+import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants } from './policy'
+import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, type TokenStand } from './anfrageFreigabe'
+import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
@@ -214,11 +216,13 @@ const teamBusy = (team: TeamId): boolean => lanesOf(team).some((l) => busy.has(l
 /** Spur, in der gerade die Aufgabe dieses Chats läuft. Ein Chat arbeitet immer nur eine Aufgabe zur Zeit ab. */
 const laneOfChat = (team: TeamId, chatId: string): Lane | undefined => lanesOf(team).find((l) => busy.has(l) && pipeline.task(l)?.chatId === chatId)
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
-const permissions = new Map<string, { team: Lane; permId: string; key: string; taskId?: string; command?: string; projectId?: string; rules?: string[] }>()
+const permissions = new Map<string, { team: Lane; permId: string; taskId?: string }>()
+/** Eine Freigabe pro Anfrage: gilt für alle weiteren Schritte der Aufgabe und ihrer Aufträge (anfrageFreigabe.ts). */
+const anfragen = new AnfrageFreigaben((id) => pipeline.byId(id)?.auftragVon?.taskId)
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
-const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void; always?: () => void; forTask?: () => void }>()
+const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void; always?: () => void; forTask?: () => void; /** Bietet „Für diese Anfrage freigeben“ an. */ anfrage?: boolean; /** Token-Freigabe, dabei läuft kein Agent. */ token?: boolean }>()
 /** REMOTION-RENDER: laufender Render je Spur, endet mit dem Lauf. Belegt schon während der Freigabe. */
 const remotionLaeufe = new Map<Lane, RemotionLauf>()
 const remotionBelegt = new Set<Lane>()
@@ -488,7 +492,6 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     if (ev.kind !== 'mcp' && grants.has(team, taskId, ev.key)) return reply(true)
     const name = teamDef(team).name
     const bash = ev.kind === 'bash'
-    const chrome = ev.kind === 'chrome'
     const command = bash && ev.key.startsWith('bash:') && !ev.key.endsWith(' &') ? ev.key.slice(5) : ''
     const proj = bash ? projectOf(pipeline.task(lane)) : null
     const roots = proj ? taskRoots(pipeline.task(lane), proj) : null
@@ -506,39 +509,33 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       say(team, 'note', 'Master', `Automatisch freigegeben: ${command}`, pipeline.task(lane)?.chatId)
       return reply(true)
     }
-    const ruleList = rules && !rules.reason && !isDeploy(command) ? rules.rules : []
-    // Immer erlauben nur noch als Regel („npx vitest run …“). Ältere Einträge mit exaktem Text gelten weiter (projectAllows).
-    const persist = !!(command && proj && roots && ruleList.length)
-    // Hauptknopf „Immer erlauben“ nur für leichte Werkzeuge (Test, Typprüfung, Bauen), sonst „Einmal erlauben“.
-    const light = persist && ruleList.length > 0 && ruleList.every(isLightRule)
+    // Eine Freigabe pro Anfrage: alles Weitere läuft, außer Veröffentlichen, Löschen, Token-Intensives und Unklares.
+    const befehl = ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input
+    const sonder = bash ? sonderBefehl(befehl, roots) : ev.sonder === undefined ? 'unklar' : ev.sonder
+    const was = bash ? ev.input : `${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`
+    if (!sonder && anfragen.gilt(taskId)) {
+      say(team, 'note', 'Master', `Mit der Anfrage freigegeben: ${was.replace(/\s+/g, ' ').slice(0, 200)}`, pipeline.task(lane)?.chatId)
+      return reply(true)
+    }
     const item = attention.add({
       team,
       taskId,
       ...(pipeline.task(lane)?.chatId ? { chatId: pipeline.task(lane)?.chatId } : {}),
       kind: 'freigabe',
-      title: bash && isDeploy(ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input) ? 'Freigabe für einen Deploy (live)' : bash ? 'Freigabe für einen Befehl' : chrome ? 'Freigabe im Browser' : 'Freigabe für eine Aktion',
-      detail: bash
-        ? `Das ${name}-Team möchte im Projekt ausführen:\n${ev.input}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}${persist && ruleList.length ? `\n\n„Immer erlauben“ gilt in diesem Projekt künftig für: ${ruleList.map(ruleEntry).join(', ')}` : ''}`
-        : `Das ${name}-Team möchte ${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`,
-      actions:
-        bash && isDeploy(ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input)
-          ? [
-              { id: 'allow', label: 'Deploy freigeben', primary: true },
-              { id: 'deny', label: 'Ablehnen' }
-            ]
-          : bash || chrome
-          ? [
-              { id: 'allow', label: 'Einmal erlauben', primary: !light },
-              ...(persist ? [{ id: 'allow-project', label: 'Immer erlauben', primary: light }] : []),
-              { id: 'allow-task', label: bash ? 'Für diese Aufgabe erlauben' : 'Browser für diese Aufgabe erlauben' },
-              { id: 'deny', label: 'Ablehnen' }
-            ]
-          : [
-              { id: 'allow', label: 'Erlauben', primary: true },
-              { id: 'deny', label: 'Ablehnen' }
-            ]
+      title: sonder ? `Eigene Freigabe: ${SONDER_LABEL[sonder]}` : 'Freigabe für diese Anfrage',
+      detail: `Das ${name}-Team möchte ${bash ? 'im Projekt ausführen:\n' : ''}${was}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}${sonder ? '' : `\n\n${ANFRAGE_HINWEIS}`}`,
+      actions: sonder
+        ? [
+            { id: 'allow', label: 'Freigeben', primary: true },
+            { id: 'deny', label: 'Ablehnen' }
+          ]
+        : [
+            { id: 'allow-request', label: 'Für diese Anfrage freigeben', primary: true },
+            { id: 'allow', label: 'Nur dieser Schritt' },
+            { id: 'deny', label: 'Ablehnen' }
+          ]
     })
-    permissions.set(item.id, { team: lane, permId: ev.permId, key: ev.kind === 'mcp' ? '' : ev.key, taskId, command: persist ? command : undefined, projectId: persist ? proj?.id : undefined, rules: ruleList.length ? ruleList : undefined })
+    permissions.set(item.id, { team: lane, permId: ev.permId, taskId })
     pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
   } else if (ev.type === 'done' || ev.type === 'error') {
     runs.delete(key)
@@ -993,12 +990,32 @@ async function calendarTool(lane: Lane, method: string, p: Record<string, unknow
         }
       }
     } else return 'Unbekanntes Kalender-Werkzeug.'
-    // Immer einzeln freigeben, keine Freigabe für die ganze Aufgabe.
-    const approved = await new Promise<boolean>((resolve) => {
-      const item = attention.add({ team, taskId: pipeline.task(lane)?.id, ...(pipeline.task(lane)?.chatId ? { chatId: pipeline.task(lane)?.chatId } : {}), kind: 'freigabe', title, detail, actions: [{ id: 'approve', label: 'Freigeben', primary: true }, { id: 'deny', label: 'Ablehnen' }] })
-      approvals.set(item.id, { team: lane, answer: resolve })
-      pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
-    })
+    // Anlegen und Ändern deckt die Freigabe der Anfrage, Löschen fragt immer einzeln.
+    const einzeln = method === 'calendar_delete'
+    const approved =
+      (!einzeln && anfragen.gilt(pipeline.task(lane)?.id)) ||
+      (await new Promise<boolean>((resolve) => {
+        const item = attention.add({
+          team,
+          taskId: pipeline.task(lane)?.id,
+          ...(pipeline.task(lane)?.chatId ? { chatId: pipeline.task(lane)?.chatId } : {}),
+          kind: 'freigabe',
+          title: einzeln ? `Eigene Freigabe: ${title}` : title,
+          detail: einzeln ? detail : `${detail}\n\n${ANFRAGE_HINWEIS}`,
+          actions: einzeln
+            ? [
+                { id: 'approve', label: 'Freigeben', primary: true },
+                { id: 'deny', label: 'Ablehnen' }
+              ]
+            : [
+                { id: 'allow-request', label: 'Für diese Anfrage freigeben', primary: true },
+                { id: 'approve', label: 'Nur dieser Schritt' },
+                { id: 'deny', label: 'Ablehnen' }
+              ]
+        })
+        approvals.set(item.id, { team: lane, answer: resolve, ...(einzeln ? {} : { anfrage: true }) })
+        pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
+      }))
     if (!approved) return 'Von Thomas abgelehnt, nichts geändert.'
     const result = await run()
     calendarChanged()
@@ -1029,6 +1046,39 @@ async function connectGoogle(): Promise<string> {
   } catch (err) {
     lb.close()
     return err instanceof Error ? err.message : String(err)
+  }
+}
+
+/** Eigene Freigabe für eine sehr token-intensive Aufgabe. Dabei läuft kein Agent; Stopp beantwortet sie mit Nein. */
+function askToken(task: Task, s: TokenStand): Promise<boolean> {
+  const lane = laneOf(task)
+  const zahl = (n: number): string => n.toLocaleString('de-DE')
+  return new Promise<boolean>((resolve) => {
+    const item = attention.add({
+      team: task.team,
+      taskId: task.id,
+      ...(task.chatId ? { chatId: task.chatId } : {}),
+      kind: 'freigabe',
+      title: `Eigene Freigabe: ${SONDER_LABEL.token}`,
+      detail: `„${task.text.slice(0, 120)}“\nDie Aufgabe braucht geschätzt ${zahl(Math.max(s.schaetzung, s.verbraucht))} Token oder mehr. Deine Schwelle: ${zahl(s.schwelle)}. Bisher verbraucht: ${zahl(s.verbraucht)}.`,
+      actions: [
+        { id: 'approve', label: 'Weiterarbeiten', primary: true },
+        { id: 'deny', label: 'Aufgabe verwerfen' }
+      ]
+    })
+    approvals.set(item.id, { team: lane, answer: resolve, token: true })
+    pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
+  })
+}
+
+/** Stopp, während die Token-Freigabe offen ist: als Nein beantworten, sonst wartet die Aufgabe für immer. */
+function tokenFrageSchliessen(lane: Lane): void {
+  for (const [id, a] of approvals) {
+    if (a.team !== lane || !a.token) continue
+    approvals.delete(id)
+    attention.close(id, 'abgelaufen')
+    pipeline.unpause(lane)
+    a.answer(false)
   }
 }
 
@@ -1637,6 +1687,7 @@ function kindBeenden(parentId: string, item: TeamAuftrag, grund: string): void {
     pipeline.abort(child.id, `Abgebrochen: ${grund}`)
     workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
     blenderJobs?.cancel(lane)
+    tokenFrageSchliessen(lane)
     say(child.team, 'note', 'Master', `Wird abgebrochen: ${grund}`, child.chatId)
   } else pipeline.discard(child.id, `Verworfen: ${grund}`)
 }
@@ -2198,6 +2249,7 @@ function moveChat(chatId: string, team: TeamId): string {
   if (plan.abort) {
     pipeline.abort(plan.abort)
     workers.get(task ? laneOf(task) : from)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    tokenFrageSchliessen(task ? laneOf(task) : from)
   }
   if (plan.discard) pipeline.discard(plan.discard, plan.started ? 'Abgebrochen, startet im anderen Team neu.' : 'Ins andere Team verschoben.')
   chats.update(chatId, { team, routed: undefined })
@@ -2521,6 +2573,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   attention.aktionenErneuern((i) => i.kind === 'ergebnis' && i.actions.some((a) => a.id === 'approve-pr') && !i.actions.some((a) => a.id === 'approve-merge'), (i) => ergebnisAktionen(i.team))
   canvasHub = createCanvasHub({
     root: ROOT,
+    freigegeben: (taskId) => anfragen.erteilen(taskId),
     board,
     attention,
     task: (team) => pipeline.task(team),
@@ -2640,6 +2693,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       return { projectId: p.id, project: p.name, branch: b.branch, path: p.path, note: note || undefined }
     },
     today: () => todayText(),
+    tokenSchwelle: () => tokenSchwelle(loadSettings(SETTINGS_FILE).tokenSchwelle),
+    tokenFreigabe: askToken,
     review: async (task) => {
       const p = projectOf(task)
       const dir = workPath(task, p)
@@ -2698,7 +2753,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         queueMicrotask(() => startQueued(team))
       }
       // Mit dem Ende der Aufgabe verfallen ihre Freigaben.
-      if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') grants.end(task.team, task.id)
+      if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') {
+        grants.end(task.team, task.id)
+        anfragen.beenden(task.id)
+      }
       canvasHub.onTask(task)
       store.put(task)
       if (task.status === 'verworfen') outputs.delete(task.id)
@@ -2883,7 +2941,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Aus einem Chat: nur, wenn gerade dessen Aufgabe läuft.
     // PARALLEL: die Spur, in der die Aufgabe dieses Chats läuft; ohne Chat die erste Spur des Teams.
     const targets = isChatId(chatId) ? [...busy].filter((l) => laneTeam(l) === team && pipeline.task(l)?.chatId === chatId) : lanesOf(team).filter((l) => busy.has(l))
-    for (const lane of targets) workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    for (const lane of targets) {
+      workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+      tokenFrageSchliessen(lane)
+    }
     // AUFTRAG: Wartet der Chat auf andere Teams, ist Stopp das Ende der Aufgabe (die Aufträge enden mit ihr).
     const waiting = isChatId(chatId) && !targets.length ? pipeline.byChat(chatId) : null
     if (waiting && chatWaits(chatId as string)) {
@@ -2976,27 +3037,14 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // Andere Freigaben haben diese Rückrufe nicht: dort bleibt jede andere Aktion als „approve“ ein Nein.
       if (action === 'allow-project') answer?.always?.()
       if (action === 'allow-task') answer?.forTask?.()
-      answer?.answer(action === 'approve' || (action === 'allow-project' && !!answer?.always) || (action === 'allow-task' && !!answer?.forTask))
+      if (action === 'allow-request' && answer?.anfrage && pipeline.task(answer.team)?.id === item.taskId) anfragen.erteilen(item.taskId)
+      answer?.answer(action === 'approve' || (action === 'allow-request' && !!answer.anfrage) || (action === 'allow-project' && !!answer?.always) || (action === 'allow-task' && !!answer?.forTask))
       const p = permissions.get(item.id)
       permissions.delete(item.id)
       if (p) {
-        // Die Aufgaben-Freigabe gilt nur, solange dieselbe Aufgabe läuft: der Befehl und seine Regeln (gleiches Werkzeug, andere Argumente).
-        if (action === 'allow-task' && p.key && p.taskId && pipeline.task(p.team)?.id === p.taskId) {
-          grants.grant(laneTeam(p.team), p.taskId, p.key)
-          for (const r of p.rules ?? []) grants.grant(laneTeam(p.team), p.taskId, `regel:${r}`)
-        }
-        // Immer erlauben: Regeln („npx vitest …“), bei älteren Befehlen ohne Regel der exakte Text. In den Projekteinstellungen widerrufbar.
-        if (action === 'allow-project' && p.command && p.projectId) {
-          const st = loadSettings(SETTINGS_FILE)
-          const proj = st.projects.find((x) => x.id === p.projectId)
-          if (proj) {
-            const entries = p.rules?.length ? p.rules.map(ruleEntry) : [p.command]
-            proj.allowedCommands = [...new Set([...(proj.allowedCommands ?? []), ...entries])].slice(-80)
-            saveSettings(SETTINGS_FILE, st)
-            say(laneTeam(p.team), 'note', 'Master', `Im Projekt ${proj.name} ab jetzt ohne Rückfrage: ${entries.join(', ')}`, pipeline.task(p.team)?.chatId)
-          }
-        }
-        const allow = action === 'allow' || ((action === 'allow-task' || action === 'allow-project') && !!p.key)
+        // Die Freigabe der Anfrage gilt nur, solange dieselbe Aufgabe läuft.
+        if (action === 'allow-request' && pipeline.task(p.team)?.id === p.taskId) anfragen.erteilen(p.taskId)
+        const allow = action === 'allow' || (action === 'allow-request' && item.actions.some((a) => a.id === 'allow-request'))
         workers.get(p.team)?.postMessage({ type: 'permission-reply', permId: p.permId, allow } satisfies WorkerRequest)
       }
       // Gibt es keine weitere offene Freigabe des Teams, läuft die Aufgabe sichtbar weiter.
@@ -3329,7 +3377,17 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     boardChanged()
   })
   ipcMain.handle('artifact:get', (_e, id: unknown, version: unknown) => (typeof id === 'string' ? board.artifact(id, typeof version === 'number' ? version : undefined) : null))
-  ipcMain.handle('skills:list', () => skills.list())
+  const mitgeliefert = mitgelieferteSkills(app.getAppPath())
+  ipcMain.handle('skills:list', () => skills.list().map((s) => ({ ...s, removable: !mitgeliefert.has(`${s.team}/${s.slug}`) })))
+  ipcMain.handle('skills:remove', async (_e, team: unknown, slug: unknown) => {
+    if (!isTeam(team) || typeof slug !== 'string') return 'Diesen Skill gibt es im Team nicht mehr.'
+    const fehler = await entferneSkill({ skills, mitgeliefert, papierkorb: (p) => shell.trashItem(p) }, team, slug)
+    if (fehler) return fehler
+    library.zurueckziehen(team, slug)
+    vault.reload()
+    libraryChanged()
+    return ''
+  })
   ipcMain.handle('skills:body', (_e, team: unknown, slug: unknown, version: unknown) => (isTeam(team) && typeof slug === 'string' ? skills.body(team, slugify(slug), typeof version === 'string' ? version : undefined) : ''))
   ipcMain.handle('skills:rollback', (_e, team: unknown, slug: unknown, version: unknown) => {
     const s = isTeam(team) && typeof slug === 'string' && typeof version === 'string' ? skills.rollback(team, slugify(slug), version) : null

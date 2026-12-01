@@ -1,6 +1,7 @@
 import type { AgentRole, AttentionItem, ChatMessage, Critique, Lane, Plan, Role, Task, TaskAgent, TaskOutput, TaskStep, TeamId, Verdict } from '../shared/types'
 import { laneOf } from '../shared/types'
 import type { RemoteTaskState } from '../shared/remoteTypes'
+import { tokenBis, tokenFragt, type TokenStand } from './anfrageFreigabe'
 import { BAXOS_DONE_NOTE } from './baxosTeam'
 import { UI_CRITERION, uiPlanField } from './draftGate'
 import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritique } from './critic'
@@ -112,6 +113,10 @@ export interface PipelineDeps {
   reviewOn?: () => boolean
   /** Faktor auf das Budget je Aufgabe aus den Einstellungen (knapp 0,5, normal 1, großzügig 3). */
   budgetFactor?: () => number
+  /** Schwelle, ab der eine Aufgabe als sehr token-intensiv gilt. Fehlt: keine Nachfrage. */
+  tokenSchwelle?: () => number
+  /** Fragt Thomas, ob eine sehr token-intensive Aufgabe weiterarbeiten darf. */
+  tokenFreigabe?(task: Task, stand: TokenStand): Promise<boolean>
   /** Verbindungen, die die Aufgabe dem Text nach braucht und die dem Team fehlen. */
   missing?(team: TeamId, text: string): string[]
   // ── Stand-Datei und Todos je Chat (handover.ts) ──
@@ -552,10 +557,28 @@ export class Pipeline {
     return exec
   }
 
+  /**
+   * Eigene Freigabe für sehr token-intensive Aufgaben: vor der Ausführung (Schätzung der Stufe) und vor jedem
+   * weiteren Lauf (echter Verbrauch). Ohne Zustimmung endet die Aufgabe als verworfen.
+   */
+  private async tokenPruefen(task: Task): Promise<void> {
+    if (!this.d.tokenSchwelle || !this.d.tokenFreigabe) return
+    const stand: TokenStand = { schwelle: this.d.tokenSchwelle(), schaetzung: task.plan?.art === 'frage' ? BUDGET.S : BUDGET[task.plan?.komplexitaet ?? 'M'], verbraucht: task.tokens }
+    if (!tokenFragt(stand, task.tokenFreigabe)) return
+    const ok = await this.d.tokenFreigabe(task, stand)
+    if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
+    if (!ok) {
+      this.aborted.set(task.id, 'Verworfen: ohne Freigabe für die sehr token-intensive Aufgabe.')
+      throw new Error('Abgebrochen.')
+    }
+    this.update(task, { tokenFreigabe: tokenBis(stand) })
+  }
+
   /** Ausführung in derselben Sitzung mit einer neuen Nachricht (Ergebnisse der Aufträge). Zählt nicht als Nachbesserung. */
   private async continueRun(task: Task, prev: StepResult, prompt: string): Promise<StepResult> {
     const sessionId = prev.sessionId ?? task.sessionId
     this.update(task, { status: 'ausfuehrung', ...(sessionId ? { sessionId } : {}) })
+    await this.tokenPruefen(task)
     // Ohne Sitzung (neuer Versuch in einer anderen Spur) kennt der Ausführer den Auftrag nicht: ganzer Auftrag vorweg.
     const full = sessionId ? prompt : [executorPrompt(task.plan!, undefined, task.workspace, undefined, task.text), this.safe(() => this.d.executorContext?.(task)), prompt].filter(Boolean).join('\n\n')
     return this.stepContinued(task, { role: 'executor', model: task.model!, system: this.d.executorSystem(task.team), prompt: full, tools: true, resume: sessionId, stream: true })
@@ -625,6 +648,7 @@ export class Pipeline {
     const plan = task.plan!
     const remote = this.remoteFor(task)
     this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1, failedStep: undefined })
+    await this.tokenPruefen(task)
     // In der Cloud nennt der Auftrag den Aufgabenordner auf dem Server, nicht den lokalen.
     const workspace = remote && task.workspace ? { ...task.workspace, path: remote.dir, worktree: false } : task.workspace
     const req: StepRequest = {
@@ -668,6 +692,7 @@ export class Pipeline {
     for (let n = 1; r.stopped === 'turns'; n++) {
       if (n > max) throw new Error(`Die Aufgabe brauchte auch nach ${max} Fortsetzung${max === 1 ? '' : 'en'} noch mehr Schritte. Teile sie in kleinere Aufträge auf oder versuch es erneut.`)
       if (r.sessionId) this.update(task, { sessionId: r.sessionId })
+      await this.tokenPruefen(task)
       this.note(task, 'note', 'Master', `Viele Arbeitsschritte: die Ausführung macht automatisch weiter (${n} von ${max}).`)
       r = await this.step(task, { ...req, resume: r.sessionId ?? req.resume, prompt: CONTINUE_PROMPT })
     }

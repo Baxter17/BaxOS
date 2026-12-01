@@ -131,7 +131,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     '- Verlangt der Auftrag Bilder, erzeugst du sie mit image_generate (höchstens 4 pro Aufruf) und nennst in der Antwort die Karten-IDs.',
     '- Die Marke hat Bausteine im Board (Erzähler-Figur, wiederkehrende Bewegungen, Stil, Vorlagen). Benutze sie, wenn sie passen, statt Neues zu erfinden: Einzelheiten mit baustein_get, für Bilder image_generate mit bausteine.',
     `- ${REFERENCE_RULE}`,
-    connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort brauchen die Freigabe von Thomas und können abgelehnt werden.` : '',
+    connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort können die Freigabe von Thomas brauchen und abgelehnt werden. BaxOS fragt selbst: einmal pro Anfrage, einzeln bei Veröffentlichen, Löschen und Unklarem.` : '',
     accounts.length
       ? [
           `- Konten von Thomas, die du über die Chrome-Erweiterung in seinem angemeldeten Browser bedienst: ${accounts.map((a) => `${a.label}${a.handle ? ` (${a.handle})` : ''}`).join(', ')}.`,
@@ -143,7 +143,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     extras.today ? `- Heute ist ${extras.today}. Rechne relative Angaben wie „morgen“ oder „nächste Woche“ von diesem Tag aus.` : '',
     extras.calendar
       ? extras.calendar.read
-        ? `- Termine liest du mit calendar_list (Datum JJJJ-MM-TT).${extras.calendar.write ? ' Anlegen, Ändern und Löschen gehen mit calendar_create, calendar_update und calendar_delete. Jede Änderung legt Thomas im Master zur Freigabe vor, ausgeführt wird erst danach. Nenne in der Antwort, was zur Freigabe liegt.' : ' Schreiben ist nicht verbunden: schlag Änderungen vor und sag, dass Thomas dafür unter Verbindungen Google Kalender anmelden muss.'}`
+        ? `- Termine liest du mit calendar_list (Datum JJJJ-MM-TT).${extras.calendar.write ? ' Anlegen, Ändern und Löschen gehen mit calendar_create, calendar_update und calendar_delete. Löschen legt BaxOS Thomas immer im Master zur Freigabe vor, Anlegen und Ändern nur, solange er die Anfrage noch nicht freigegeben hat. Nenne in der Antwort, was du geändert hast.' : ' Schreiben ist nicht verbunden: schlag Änderungen vor und sag, dass Thomas dafür unter Verbindungen Google Kalender anmelden muss.'}`
         : '- Kein Kalender verbunden. Sag Thomas, dass er unter Verbindungen Google Kalender einrichten muss.'
       : '',
     team.id === 'baxos' ? BAXOS_EXECUTOR_RULES : '',

@@ -7,6 +7,7 @@ import { checkHealth, claudeBinary, findOnPath, LOGIN_ARGS, LOGIN_TIMEOUT, readL
 import { budgetLevel, cleanName, loadSettings, saveSettings } from './settings'
 import type { RoleModels } from '../shared/uiTypes'
 import { validModel } from '../shared/models'
+import { TOKEN_SCHWELLE_STANDARD, tokenSchwelle } from './anfrageFreigabe'
 import { agentEnv } from './policy'
 import { accessHint, loadVoiceConfig, permissionDecision, saveVoiceConfig, transcribeVoice, voiceStatus } from './voice'
 
@@ -88,6 +89,16 @@ export function registerUi(deps: UiDeps): void {
     const clean = budgetLevel(level)
     if (clean === 'normal') delete st.budget
     else st.budget = clean
+    saveSettings(settingsFile, st)
+    return clean
+  })
+  // Schwelle für sehr token-intensive Aufgaben.
+  ipcMain.handle('settings:tokenSchwelle', () => tokenSchwelle(loadSettings(settingsFile).tokenSchwelle))
+  ipcMain.handle('settings:setTokenSchwelle', (_e, n: unknown) => {
+    const st = loadSettings(settingsFile)
+    const clean = tokenSchwelle(n)
+    if (clean === TOKEN_SCHWELLE_STANDARD) delete st.tokenSchwelle
+    else st.tokenSchwelle = clean
     saveSettings(settingsFile, st)
     return clean
   })
