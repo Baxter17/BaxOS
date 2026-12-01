@@ -6,6 +6,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { packRoot, packVersion } from './pack-root.mjs'
 import { erwarteteDateien, groesseText, pruefeRelease } from './release-pruefung.mjs'
+import { gitIn, korrigiereZeilenenden } from './zeilenenden.mjs'
 
 const wurzel = resolve(packRoot(import.meta.url))
 const version = packVersion(wurzel)
@@ -32,6 +33,13 @@ console.log(`BaxOS ${version}: lokaler Release aus ${wurzel}`)
 // Alte Dateien dieser Version entfernen, damit nur frisch gebaute die Prüfung bestehen.
 const soll = erwarteteDateien(version)
 for (const name of Object.values(soll)) rmSync(join(ordner, name), { force: true })
+
+// CRLF-Altbestand aus der Zeit vor der .gitattributes auf LF bringen, sonst scheitert der Zeilenenden-Test und der Installer
+// bekäme Skills mit CRLF. Fasst nur Dateien ohne lokale Änderung an.
+console.log('\n[0/5] Zeilenenden prüfen')
+const zeilen = korrigiereZeilenenden(gitIn(wurzel), (t) => console.log(`  ${t}`))
+if (!zeilen.ok) abbruch(zeilen.meldung)
+if (zeilen.korrigiert.length === 0) console.log('  Nichts zu korrigieren')
 
 schritt(1, 'Typecheck', npm, ['run', 'typecheck'])
 schritt(2, 'Tests', npm, ['test'])

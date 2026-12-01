@@ -11,6 +11,6 @@ describe('Zeilenenden', () => {
   it('Skills und Vorlagen in resources haben LF', () => {
     const md = readdirSync(join(wurzel, 'resources'), { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.md'))
     expect(md.length).toBeGreaterThan(2)
-    for (const f of md) expect(readFileSync(join(wurzel, 'resources', f), 'utf8').includes('\r\n'), `${f} hat CRLF: Arbeitskopie neu auschecken (git rm --cached -r . dann git reset --hard)`).toBe(false)
+    for (const f of md) expect(readFileSync(join(wurzel, 'resources', f), 'utf8').includes('\r\n'), `${f} hat CRLF: im Projektordner „npm run zeilenenden“ ausführen (npm run release:lokal macht das selbst)`).toBe(false)
   })
 })
