@@ -20,6 +20,7 @@ npm run dev        # App im Entwicklungsmodus
 npm test
 npm run typecheck
 npm run dist       # Installer für das eigene System
+npm run release:lokal  # Windows: Typecheck, Tests, Build, Installer + latest.yml + Blockmap in dist/, mit Prüfung (kein Upload)
 ```
 
 ## Stand
