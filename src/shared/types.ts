@@ -675,8 +675,6 @@ export interface ChatView extends ChatInfo {
   state: ChatLamp
   /** Nachrichten dieses Chats in der Warteschlange seines Teams. */
   queued: QueuedMessage[]
-  /** Titel des Chats, hinter dem die Warteschlange wartet. */
-  behind?: string
   /** Die Ausführung hat begonnen: „Anderes Team“ heißt dann abbrechen und neu starten. */
   started: boolean
   /** Neue, noch nicht begonnene Todos von anderen Chats. */
