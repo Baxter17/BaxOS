@@ -15,6 +15,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
   const [skills, setSkills] = useState<SkillInfo[] | null>(null)
   const [flows, setFlows] = useState<Workflow[] | null>(null)
   const [sugs, setSugs] = useState<Suggestion[] | null>(null)
+  const [removed, setRemoved] = useState('')
   const load = useCallback(() => {
     void window.bax.skills().then(setSkills)
     void window.bax.workflows().then(setFlows)
@@ -75,6 +76,11 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
           </h2>
           {!skills && loading}
           {skills?.length === 0 && <p className="sk-empty">Noch keine Skills. Sie entstehen, wenn du ein Team darum bittest.</p>}
+          {removed && (
+            <p className="sk-removed" role="status">
+              {removed}
+            </p>
+          )}
           {groups.map((g) => (
             <Disclosure
               key={g.team}
@@ -89,7 +95,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
             >
               <div className="sk-team-body">
                 {g.list.map((x) => (
-                  <SkillRow key={`${x.team}/${x.slug}`} skill={x} onDone={load} />
+                  <SkillRow key={`${x.team}/${x.slug}`} skill={x} onDone={load} onRemoved={setRemoved} />
                 ))}
               </div>
             </Disclosure>
@@ -219,10 +225,12 @@ function Rate({ o }: { o: { runs: number; passed: number } | undefined }): React
   )
 }
 
-function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): React.JSX.Element {
+function SkillRow({ skill, onDone, onRemoved }: { skill: SkillInfo; onDone: () => void; onRemoved: (text: string) => void }): React.JSX.Element {
   const [shown, setShown] = useState<string | null>(null)
   const [body, setBody] = useState('')
   const [busy, setBusy] = useState(false)
+  const [confirm, setConfirm] = useState(false)
+  const [error, setError] = useState('')
   useEffect(() => {
     setBody('')
     if (shown) void window.bax.skillBody(skill.team, skill.slug, shown).then(setBody)
@@ -236,6 +244,18 @@ function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): 
       setShown(null)
       onDone()
     })
+  }
+  const remove = (): void => {
+    setBusy(true)
+    setError('')
+    void window.bax
+      .skillRemove(skill.team, skill.slug)
+      .then((e) => {
+        if (e) return setError(e)
+        onRemoved(`„${skill.name}“ ist aus ${teamName(skill.team)} entfernt.`)
+        onDone()
+      })
+      .finally(() => setBusy(false))
   }
   const older = [...skill.versions].reverse().filter((v) => v !== skill.version)
   return (
@@ -290,10 +310,17 @@ function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): 
         </>
       )}
       <Disclosure small className="skill-details" summary="Details">
-        <div className="muted">
-          Version {skill.version}
-          {skill.updated ? ` · geändert am ${niceDate(skill.updated)}` : ''}
-          {skill.derivedFrom ? ` · übernommen von ${skill.derivedFrom}` : ''}
+        <div className="skill-meta">
+          <span className="muted grow">
+            Version {skill.version}
+            {skill.updated ? ` · geändert am ${niceDate(skill.updated)}` : ''}
+            {skill.derivedFrom ? ` · übernommen von ${skill.derivedFrom}` : ''}
+          </span>
+          {skill.removable && !confirm && (
+            <button className="btn ghost compact" onClick={() => setConfirm(true)}>
+              Aus Team entfernen
+            </button>
+          )}
         </div>
         {older.length > 0 && (
           <ul className="skill-versions">
@@ -310,6 +337,34 @@ function SkillRow({ skill, onDone }: { skill: SkillInfo; onDone: () => void }): 
           </ul>
         )}
       </Disclosure>
+      {confirm && (
+        <div className="skill-remove" role="group" aria-label={`${skill.name} entfernen`}>
+          <div className="grow">
+            <strong>
+              „{skill.name}“ aus {teamName(skill.team)} entfernen?
+            </strong>
+            <div className="muted">Das Team benutzt den Skill ab der nächsten Aufgabe nicht mehr. Skills anderer Teams bleiben, auch gleichnamige. Der Ordner liegt danach im Papierkorb deines Rechners.</div>
+            {error && (
+              <div className="error-text" role="alert">
+                {error}
+              </div>
+            )}
+          </div>
+          <button className="btn danger" disabled={busy} onClick={remove}>
+            Entfernen
+          </button>
+          <button
+            className="btn ghost"
+            disabled={busy}
+            onClick={() => {
+              setConfirm(false)
+              setError('')
+            }}
+          >
+            Behalten
+          </button>
+        </div>
+      )}
     </div>
   )
 }
