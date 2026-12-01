@@ -68,8 +68,8 @@ export interface ImplementDeps {
   createChat(title: string): string
   /** Startet die Aufgabe im Chat (send mit festem Plan). */
   start(chatId: string, text: string, preset: { plan: Plan; workflowId: string; name: string; implement: ImplementState }): Promise<void>
-  /** Coding-Team arbeitet gerade. */
-  busy(): boolean
+  /** Arbeitet dieser Chat gerade? Andere Aufgaben des Teams laufen parallel und halten nichts auf. */
+  busy(chatId: string): boolean
   now?(): number
   sleep?(ms: number): Promise<void>
   defer?(fn: () => void): void
@@ -187,7 +187,7 @@ export class Implementer {
     const chatId = this.d.createChat(title)
     const text = `${title}\nProjekt ${p.name}${merge ? `, danach zusammenführen in ${target}` : ', zusammenführen machst du selbst'}.`
     const preset = { plan, workflowId: WORKFLOW_ID, name: 'Umsetzung', implement }
-    if (this.d.busy()) {
+    if (this.d.busy(chatId)) {
       this.d.say({ team: 'coding', chatId }, 'note', 'Master', 'Das Coding-Team arbeitet gerade. Die Umsetzung startet, sobald es frei ist.')
       void this.whenFree(chatId, text, preset)
     } else void this.d.start(chatId, text, preset)
@@ -206,14 +206,14 @@ export class Implementer {
     const plan = implementPlan({ project: p.name, flutter: pubspec !== undefined && isFlutter(pubspec), elements: im.elements, checks: this.checksFor(p), target: this.target(p), merge: im.merge })
     const implement: ImplementState = { elements: im.elements, projectId: p.id, merge: im.merge, target: this.target(p) }
     const preset = { plan, workflowId: WORKFLOW_ID, name: 'Umsetzung', implement }
-    if (this.d.busy()) void this.whenFree(task.chatId, task.text, preset)
+    if (this.d.busy(task.chatId)) void this.whenFree(task.chatId, task.text, preset)
     else void this.d.start(task.chatId, task.text, preset)
     return true
   }
 
   private async whenFree(chatId: string, text: string, preset: Parameters<ImplementDeps['start']>[2]): Promise<void> {
     const until = this.now() + BUSY_MAX_MS
-    while (this.d.busy()) {
+    while (this.d.busy(chatId)) {
       if (this.now() > until) {
         this.d.say({ team: 'coding', chatId }, 'note', 'Master', 'Das Coding-Team war zu lange beschäftigt. Starte die Umsetzung im Canvas noch einmal.')
         return

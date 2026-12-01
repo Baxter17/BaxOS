@@ -77,7 +77,8 @@ import { remoteExecutorSystem } from './prompts'
 import { claudeBinary } from './health'
 import { saveVideoConfig, VideoRenderer } from './videoTool' // VIDEO
 import { VideoScripts } from './videoScripts'
-import { lanesFor, pickLane } from './lanes'
+import { FolderHolder, freeLane, LaneBook, LaneJobs, pickLane } from './lanes'
+import { Serial } from './serial'
 import { parseDrehbuch } from '../shared/video'
 import { STANDARD_STIL } from '../shared/videoEditor'
 import type { VideoVorlage } from '../shared/uiTypes'
@@ -202,17 +203,17 @@ function hasCodex(): boolean {
 }
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
-/** PARALLEL: belegte Spuren (Team oder Team~n). */
-const busy = new Set<Lane>()
-/** PARALLEL: so viele Aufgaben arbeitet ein Team ohne Projekt gleichzeitig ab, jede in eigenem Agent-Prozess. */
-const MAX_LANES = 3
-const lanesOf = (team: TeamId): Lane[] => lanesFor(team, MAX_LANES)
-/** Teams mit Projekt (Code im selben Ordner) bleiben bei einer Aufgabe zur Zeit, sonst kämen sich Änderungen in die Quere. */
-const maxLanes = (team: TeamId): number => (team === BAXOS_TEAM || activeProject(team) ? 1 : MAX_LANES)
-const freeLane = (team: TeamId): Lane | undefined => lanesOf(team).slice(0, maxLanes(team)).find((l) => !busy.has(l))
-const teamBusy = (team: TeamId): boolean => lanesOf(team).some((l) => busy.has(l))
+/** PARALLEL: belegte Spuren (Team oder Team~n). Ohne Begrenzung: jede Aufgabe hat Agent-Prozess und Arbeitskopie für sich. */
+const busy = new LaneBook()
+/** Wer gerade direkt im Projektordner arbeitet (Modus „Im Projektordner“). Weitere Aufgaben bekommen eine Arbeitskopie. */
+const folders = new FolderHolder()
+const teamBusy = (team: TeamId): boolean => busy.of(team).length > 0
+/** Chat, für den eine Spur arbeitet. Beim Start schon vor der Aufgabe bekannt. */
+const chatOfLane = (lane: Lane): string | undefined => busy.chat(lane) ?? pipeline.task(lane)?.chatId
 /** Spur, in der gerade die Aufgabe dieses Chats läuft. Ein Chat arbeitet immer nur eine Aufgabe zur Zeit ab. */
-const laneOfChat = (team: TeamId, chatId: string): Lane | undefined => lanesOf(team).find((l) => busy.has(l) && pipeline.task(l)?.chatId === chatId)
+const laneOfChat = (team: TeamId, chatId: string): Lane | undefined => busy.of(team).find((l) => chatOfLane(l) === chatId)
+/** Läuft diese Aufgabe gerade in einer Spur? */
+const taskRuns = (taskId: string): boolean => [...busy].some((l) => pipeline.task(l)?.id === taskId)
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
 const permissions = new Map<string, { team: Lane; permId: string; key: string; taskId?: string; command?: string; projectId?: string; rules?: string[] }>()
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
@@ -290,7 +291,10 @@ function worker(team: WorkerKey): UtilityProcess {
   // Der Agent-Prozess bekommt keine Zugangsdaten: die Umgebung ist bereinigt (policy.ts).
   w = utilityProcess.fork(join(import.meta.dirname, 'agentWorker.js'), [], { serviceName: `baxos-${team}`, env: { ...agentEnv(process.env), ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? 'true' } })
   w.on('message', (ev: WorkerEvent) => onWorkerEvent(team, ev))
+  const own = w
   w.on('exit', () => {
+    // PARALLEL: nach Feierabend einer Spur beendet (retireWorker), eventuell läuft dort schon ein neuer Prozess.
+    if (workers.get(team) !== own) return
     workers.delete(team)
     // Agent-Prozess weg: sein Blender (laufend oder eingereiht) und sein Remotion-Render ebenfalls.
     blenderJobs?.cancel(team)
@@ -756,7 +760,8 @@ function ordnerBelegt(path: string, ausser: string): Task | null {
   }
   return null
 }
-const samePathText = (a: string, b: string): boolean => (process.platform === 'win32' ? resolve(a).toLowerCase() === resolve(b).toLowerCase() : resolve(a) === resolve(b))
+const folderKey = (p: string): string => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p))
+const samePathText = (a: string, b: string): boolean => folderKey(a) === folderKey(b)
 
 /** Pull Request zu einer gepushten Aufgabe. Gibt eine Fehlermeldung zurück oder ''. */
 async function pullRequestFor(task: Task | null, o: { oeffnen?: boolean } = {}): Promise<string> {
@@ -1490,23 +1495,20 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     return
   }
   // PARALLEL: Läuft in diesem Chat schon eine Aufgabe, reiht sich die Nachricht dahinter ein (der Chat baut aufeinander
-  // auf). Sonst bekommt sie eine freie Spur des Teams; sind alle belegt, wartet sie in der Schlange.
-  // AUFTRAG: Spuren mit einer wartenden Aufgabe nur, wenn keine andere frei ist (sie setzt dort mit ihrer Sitzung fort).
+  // auf). Sonst bekommt sie eine eigene Spur und startet sofort, egal wie viele Aufgaben das Team schon hat.
+  // AUFTRAG: Spuren mit einer wartenden Aufgabe bleiben frei (sie setzt dort mit ihrer Sitzung fort).
   const waitingLanes = new Set(pipeline.waitingForOrders().map((t) => laneOf(t)))
-  const pick = pickLane({ team, chatId: chatIdResolved, max: maxLanes(team), all: MAX_LANES, busy: (l) => busy.has(l), chatOf: (l) => pipeline.task(l)?.chatId, avoid: (l) => waitingLanes.has(l) })
-  const sameChat = 'wait' in pick && pick.wait === 'chat'
+  const pick = pickLane({ team, chatId: chatIdResolved, busy, chatOf: chatOfLane, avoid: waitingLanes })
   const lane = pick.lane
   if (!lane) {
-    // Beschäftigt: Nachricht sichtbar in die Warteschlange, sie startet danach von selbst. Workflows starten nicht hier.
+    // Der Chat arbeitet schon: Nachricht sichtbar in die Warteschlange, sie startet danach von selbst. Workflows starten nicht hier.
     if (preset) return
     if (origin !== 'move') sayIncoming(shown)
     queue.add(team, text, options, chatIdResolved)
-    const running = sameChat ? chatIdResolved : pipeline.task(team)?.chatId
-    const behind = running && running !== chatIdResolved ? chats.get(running)?.title : undefined
-    say(team, 'note', 'Master', sameChat ? 'In der Warteschlange, startet nach der laufenden Aufgabe dieses Chats.' : maxLanes(team) > 1 ? 'In der Warteschlange, startet, sobald das Team eine Aufgabe abgeschlossen hat.' : behind ? `In der Warteschlange, startet nach „${behind}“.` : 'In der Warteschlange, startet danach.', chatIdResolved)
+    say(team, 'note', 'Master', 'In der Warteschlange, startet nach der laufenden Aufgabe dieses Chats.', chatIdResolved)
     return
   }
-  busy.add(lane)
+  busy.add(lane, chatIdResolved)
   // Eine neue Nachricht beantwortet offene Rückfragen dieses Chats.
   attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage' && (i.chatId ?? chatOf(team)) === chatIdResolved, 'ok')
   if (origin === 'du' || origin === 'auftrag') sayIncoming(shown)
@@ -1515,13 +1517,16 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     // Das BaxOS-Team braucht seinen Klon. Fehlt er, sagt der Chat in einem Satz, was fehlt.
     if (team === BAXOS_TEAM) {
       if (!baxosProject(loadSettings(SETTINGS_FILE).projects)) say(team, 'note', 'Master', `BaxOS holt den Quelltext von ${BAXOS_REPO}, das dauert einen Moment.`, chatIdResolved)
-      const missing = await ensureBaxosProject({
-        projects: () => loadSettings(SETTINGS_FILE).projects,
-        save: (list) => saveSettings(SETTINGS_FILE, { ...loadSettings(SETTINGS_FILE), projects: list }),
-        exists: (path) => existsSync(path),
-        clone: (repo) => projects.connectRepo(repo, githubToken()),
-        hasToken: !!githubToken()
-      })
+      // PARALLEL: zwei erste Aufgaben zugleich holen den Klon nicht doppelt, die zweite findet den fertigen vor.
+      const missing = await baxosSetup.run('klon', () =>
+        ensureBaxosProject({
+          projects: () => loadSettings(SETTINGS_FILE).projects,
+          save: (list) => saveSettings(SETTINGS_FILE, { ...loadSettings(SETTINGS_FILE), projects: list }),
+          exists: (path) => existsSync(path),
+          clone: (repo) => projects.connectRepo(repo, githubToken()),
+          hasToken: !!githubToken()
+        })
+      )
       if (missing) {
         say(team, 'note', 'Master', missing, chatIdResolved)
         attention.add({ team, chatId: chatIdResolved, kind: 'rueckfrage', title: 'BaxOS-Projekt fehlt', detail: missing, actions: [{ id: 'open-connections', label: 'Zu Verbindungen', primary: true }, { id: 'ok', label: 'Später' }] })
@@ -1544,24 +1549,28 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
 function release(lane: Lane): void {
   busy.delete(lane)
   const team = laneTeam(lane)
-  // AUFTRAG: eine wartende Aufgabe dieser Spur setzt mit den Ergebnissen fort, vor allem anderen. Andere freie
-  // Spuren des Teams nehmen trotzdem eingereihte Nachrichten.
-  if (runLaneJob(lane)) {
-    startQueued(team)
-    return
-  }
+  // AUFTRAG/REMOTE: Fortsetzungen mit Ergebnissen gehen vor, jede in ihrer Spur.
+  runLaneJobs(team)
   // Die Oberfläche kennt nur Teams: „frei“ erst, wenn keine Spur des Teams mehr arbeitet.
   if (!teamBusy(team)) emit({ team, type: 'idle' })
-  // REMOTE: eingereihte Team-Aufträge (Cloud-Ergebnis übernehmen) vor der nächsten Nachricht.
-  if (!teamBusy(team) && runTeamJob(team)) return
   // Nächste Nachricht aus der Warteschlange, deren Chat gerade nicht arbeitet. Wartet die Aufgabe auf eine
   // Entscheidung, geht es trotzdem weiter: die neue Nachricht ist eine neue Aufgabe, die alte bleibt im Master bedienbar.
   startQueued(team)
+  retireWorker(lane)
 }
 
-/** PARALLEL: so viele eingereihte Nachrichten starten, wie Spuren frei sind (je Chat höchstens eine). */
+/** PARALLEL: Agent-Prozesse zusätzlicher Spuren enden, wenn dort nichts mehr läuft. Der erste des Teams bleibt. */
+function retireWorker(lane: Lane): void {
+  if (lane === laneTeam(lane) || busy.has(lane) || runs.has(lane)) return
+  const w = workers.get(lane)
+  if (!w) return
+  workers.delete(lane)
+  w.kill()
+}
+
+/** PARALLEL: alle eingereihten Nachrichten starten, deren Chat gerade nicht arbeitet (je Chat höchstens eine). */
 function startQueued(team: TeamId): void {
-  while (freeLane(team)) {
+  for (;;) {
     // Den Chat so auflösen wie send, sonst würde send die Nachricht sofort wieder einreihen (Endlosschleife).
     const next = queue.next(team, (e) => {
       const c = chats.resolve(team, e.chatId).id
@@ -1575,21 +1584,24 @@ function startQueued(team: TeamId): void {
 // ── AUFTRAG: Aufträge an andere Teams mit Rückweg (auftraege.ts) ─────────────
 
 /** Fortsetzungen wartender Aufgaben je Spur: dieselbe Spur, damit die Sitzung des Ausführers fortgesetzt werden kann. */
-const laneJobs = new Map<Lane, (() => Promise<void>)[]>()
+const laneJobs = new LaneJobs()
 
-function enqueueLaneJob(lane: Lane, job: () => Promise<void>): void {
-  laneJobs.set(lane, [...(laneJobs.get(lane) ?? []), job])
-  if (!busy.has(lane)) runLaneJob(lane)
+function enqueueLaneJob(task: Task, job: () => Promise<void>): void {
+  laneJobs.add(laneOf(task), job, task.chatId)
+  runLaneJobs(task.team)
 }
 
-function runLaneJob(lane: Lane): boolean {
-  const job = laneJobs.get(lane)?.shift()
-  if (!job) return false
-  busy.add(lane)
-  void job()
-    .catch(() => {})
-    .finally(() => release(lane))
-  return true
+/** Startet alle Fortsetzungen, deren Spur frei ist und deren Chat gerade nicht arbeitet. */
+function runLaneJobs(team: TeamId): void {
+  for (;;) {
+    const next = laneJobs.take(team, (l) => busy.has(l), (c) => !!laneOfChat(team, c))
+    if (!next) return
+    busy.add(next.lane, next.chatId)
+    void next
+      .run()
+      .catch(() => {})
+      .finally(() => release(next.lane))
+  }
 }
 
 /** true = die jüngste Aufgabe des Chats wartet auf Aufträge an andere Teams. */
@@ -2052,7 +2064,7 @@ function continueIfReady(taskId: string): void {
   const t = pipeline.byId(taskId)
   if (!t?.auftragWarten || naechsterSchritt(t.auftraege) === 'warten' || continuePending.has(t.id)) return
   continuePending.add(t.id)
-  enqueueLaneJob(laneOf(t), () => {
+  enqueueLaneJob(t, () => {
     continuePending.delete(t.id)
     return pipeline.continueOrders(t.id)
   })
@@ -2083,29 +2095,10 @@ function checkWaiting(): void {
   }
 }
 
-// ── REMOTE: Team-Aufträge ohne Nachricht ────────────────────────────────────
-/** Cloud-Coding (remote.ts): Arbeit, die wie eine Nachricht auf das Team wartet, aber keinen Chattext hat. */
-const teamJobs = new Map<TeamId, (() => Promise<void>)[]>()
+// REMOTE: Cloud-Ergebnisse (remote.ts) laufen als Fortsetzung in der Spur ihrer Aufgabe (enqueueLaneJob).
 let remoteHub: RemoteHub | null = null
-
-/** Reiht einen Auftrag ein. Ist das Team frei, startet er sofort, sonst nach dem laufenden Schritt (release). */
-function enqueueTeamJob(team: TeamId, job: () => Promise<void>): void {
-  teamJobs.set(team, [...(teamJobs.get(team) ?? []), job])
-  if (!teamBusy(team)) runTeamJob(team)
-}
-
-/** Nächsten Team-Auftrag starten. false = keiner da. */
-function runTeamJob(team: TeamId): boolean {
-  const list = teamJobs.get(team)
-  const job = list?.shift()
-  if (!job) return false
-  busy.add(team)
-  void job()
-    .catch(() => {})
-    .finally(() => release(team))
-  return true
-}
-// ── Ende REMOTE ──
+/** PARALLEL: Einrichtung des BaxOS-Klons, immer nur einmal zur Zeit. */
+const baxosSetup = new Serial()
 
 /** Profile der Teams für die Verteilung: Schwerpunkt, Skills, Titel der jüngsten Chats. */
 function teamProfiles(): TeamProfile[] {
@@ -2620,12 +2613,15 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (!p) return undefined
       if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
       // REMOTE: Cloud-Aufgaben immer mit eigener Arbeitskopie, auch im Modus „Im Projektordner“.
-      if ((p.mode ?? 'worktree') === 'worktree' || task.implement || task.remote) {
+      // PARALLEL: Arbeitet schon eine andere Aufgabe direkt im Projektordner, bekommt diese eine eigene Arbeitskopie.
+      const kopie = (p.mode ?? 'worktree') === 'worktree' || !!task.implement || !!task.remote
+      const ordnerBesetzt = !kopie && !folders.claim(folderKey(p.path), task.id, taskRuns)
+      if (kopie || ordnerBesetzt) {
         // Neue Arbeitskopie vom aktuellen Stand auf GitHub, nicht vom (womöglich alten) Projektordner.
         // VERBESSERN: vom Branch des Videos aus, damit Komposition, Musik und Clips da sind (ensureWorktree prüft, ob es ihn gibt).
         const fresh = task.basis ? { base: task.basis, note: '' } : p.repo && !(await projects.listWorktrees(p.path)).some((x) => x.branch.endsWith(task.id.replace(/[^A-Za-z0-9]/g, '').slice(-8))) ? await projects.freshBase(p.path, p.defaultBranch, githubToken()) : { note: '' }
         const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR, fresh.base)
-        const note = [fresh.note, w.note].filter(Boolean).join(' ')
+        const note = [ordnerBesetzt ? 'Im Projektordner arbeitet gerade eine andere Aufgabe. Diese läuft in einer eigenen Arbeitskopie.' : '', fresh.note, w.note].filter(Boolean).join(' ')
         return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: note || undefined }
       }
       // Neue Aufgabe vom Stand auf GitHub: Zusammengeführtes (auch von Hand auf GitHub) ist dann schon da.
@@ -2664,6 +2660,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const p = projectOf(task)
       const dir = p ? workPath(task, p) : null
       return !p || !dir || !existsSync(dir) ? true : projects.hasChanges(dir, p.defaultBranch)
+    },
+    // Nicht committete Dateien in der Arbeitskopie, nur solange dort der Branch der Aufgabe ausgecheckt ist.
+    uncommitted: async (task) => {
+      const dir = workPath(task, projectOf(task))
+      if (!dir || !existsSync(dir)) return 0
+      const st = await projects.status(dir)
+      return st.branch === task.workspace?.branch ? st.dirty : 0
     },
     // AUFTRAG: nach jedem Ausführungslauf warten, mit Ergebnissen fortsetzen oder weiter zur Prüfung.
     delegation: (task) => {
@@ -2786,7 +2789,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     exists: existsSync,
     createChat: (title) => chats.create('coding', { title }).id,
     start: (chatId, text, preset) => send('coding', text, preset, {}, 'du', chatId),
-    busy: () => teamBusy('coding')
+    busy: (chatId) => !!laneOfChat('coding', chatId)
   })
   registerImplement(implementer, () => {})
   implementer.resume()
@@ -2813,7 +2816,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     projectOf: (task) => projectOf(task),
     workPath: (task) => workPath(task, projectOf(task)),
     env: () => agentEnv(process.env),
-    enqueue: enqueueTeamJob,
+    enqueue: enqueueLaneJob,
     resume: (id, r) => pipeline.resumeRemote(id, r),
     failed: (id, message, state, partial) => pipeline.remoteFailed(id, message, state, partial),
     setRemote: (id, patch) => pipeline.setRemote(id, patch),
@@ -2882,7 +2885,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!isTeam(team)) return
     // Aus einem Chat: nur, wenn gerade dessen Aufgabe läuft.
     // PARALLEL: die Spur, in der die Aufgabe dieses Chats läuft; ohne Chat die erste Spur des Teams.
-    const targets = isChatId(chatId) ? [...busy].filter((l) => laneTeam(l) === team && pipeline.task(l)?.chatId === chatId) : lanesOf(team).filter((l) => busy.has(l))
+    const targets = isChatId(chatId) ? busy.of(team).filter((l) => chatOfLane(l) === chatId) : busy.of(team)
     for (const lane of targets) workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
     // AUFTRAG: Wartet der Chat auf andere Teams, ist Stopp das Ende der Aufgabe (die Aufträge enden mit ihr).
     const waiting = isChatId(chatId) && !targets.length ? pipeline.byChat(chatId) : null
@@ -2894,7 +2897,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('chats:list', () => {
     const running = new Map<TeamId, (string | undefined)[]>()
-    for (const l of busy) running.set(laneTeam(l), [...(running.get(laneTeam(l)) ?? []), pipeline.task(l)?.chatId])
+    for (const l of busy) running.set(laneTeam(l), [...(running.get(laneTeam(l)) ?? []), chatOfLane(l)])
     const needs = new Set(attention.list().filter((i) => !i.resolved && i.chatId && i.kind !== 'fehler' && i.kind !== 'neustart').map((i) => i.chatId!))
     return chatViews(chats.all(), { running, taskOf: (id) => pipeline.byChat(id), needs, queue: queue.all() }).map((c) => {
       const n = handover?.newCount(c.id) ?? 0
@@ -2933,7 +2936,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('chats:view', (_e, id: unknown) => chats.view(isChatId(id) ? id : null))
   ipcMain.handle('chats:move', (_e, id: unknown, team: unknown) => (isChatId(id) && isTeam(team) ? moveChat(id, team) : 'Unbekanntes Team.'))
-  ipcMain.handle('chat:busy', () => [...busy])
+  ipcMain.handle('chat:busy', () => [...new Set([...busy].map(laneTeam))])
   ipcMain.handle('chat:unqueue', (_e, team: unknown, id: unknown) => {
     const entry = isTeam(team) && typeof id === 'string' ? queue.all().find((q) => q.team === team && q.id === id) : undefined
     if (entry && queue.remove(entry.team, entry.id)) {
@@ -3043,21 +3046,23 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     }
     if (item.kind === 'eskalation' || item.kind === 'budget' || item.kind === 'fehler') {
       if (action === 'discard') return void pipeline.resolve(item.taskId, action)
-      // PARALLEL: die Aufgabe läuft in ihrer Spur weiter; ist die belegt, in einer freien Spur des Teams.
+      // PARALLEL: die Aufgabe läuft in ihrer Spur weiter; ist die belegt, in einer anderen freien Spur des Teams.
       const t0 = pipeline.byId(item.taskId)
       const own = t0 ? laneOf(t0) : item.team
       // Ein Chat, eine laufende Aufgabe: arbeitet sein Chat schon an etwas Neuem, bleibt der Eintrag offen.
       const chatRuns = item.chatId ? laneOfChat(item.team, item.chatId) || (chatWaits(item.chatId) && pipeline.byChat(item.chatId)?.id !== item.taskId ? 'wartet' : undefined) : undefined
-      const lane = chatRuns ? undefined : !busy.has(own) ? own : freeLane(item.team)
-      if (!lane) {
-        // Alle Spuren arbeiten: der Eintrag bleibt offen.
+      // Arbeitet die Aufgabe direkt im Projektordner, darf dort nicht gleichzeitig eine andere arbeiten.
+      const ordner = t0?.workspace?.path && !t0.workspace.worktree ? t0.workspace.path : undefined
+      const folderRuns = ordner && !chatRuns ? !folders.claim(folderKey(ordner), t0!.id, taskRuns) : false
+      if (chatRuns || folderRuns) {
         const { id: _id, at: _at, resolved: _r, ...rest } = item
         attention.add(rest)
-        say(item.team, 'note', 'Master', chatRuns ? 'In diesem Chat läuft gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.' : 'Das Team arbeitet gerade an mehreren Aufgaben. Der Eintrag bleibt im Master offen.', item.chatId)
+        say(item.team, 'note', 'Master', chatRuns ? 'In diesem Chat läuft gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.' : 'Im Projektordner arbeitet gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.', item.chatId)
         return
       }
+      const lane = !busy.has(own) ? own : freeLane(item.team, (l) => busy.has(l), new Set(pipeline.waitingForOrders().map((t) => laneOf(t))))
       if (lane !== own) pipeline.setLane(item.taskId, lane)
-      busy.add(lane)
+      busy.add(lane, t0?.chatId)
       void pipeline.resolve(item.taskId, action).finally(() => release(lane))
     }
   })
@@ -3350,7 +3355,6 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('workflows:run', (_e, id: unknown, team: unknown, input: unknown) => {
     if (typeof id !== 'string' || !isTeam(team)) return 'Workflow nicht gefunden.'
-    if (!freeLane(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an anderen Aufgaben.`
     if (laneOfChat(team, chats.resolve(team).id)) return 'Im zuletzt benutzten Chat des Teams läuft gerade eine Aufgabe. Starte den Workflow aus einem neuen Chat.'
     const values = typeof input === 'string' ? input : isObject(input) ? Object.fromEntries(Object.entries(input).filter((e): e is [string, string] => typeof e[1] === 'string').map(([k, v]) => [k.slice(0, 40), v.slice(0, 4000)])) : ''
     const p = library.planFor(id, values)
@@ -3443,7 +3447,6 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!b || !isTeam(team)) return 'Board nicht gefunden.'
     const c = connectorsFor(loadSettings(SETTINGS_FILE), team, env())
     if (!c.labels.includes('Bild- und Videogenerierung')) return `Für das ${teamDef(team).name}-Team ist keine Bild- und Videogenerierung verbunden. Richte sie unter Verbindungen ein.`
-    if (!freeLane(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an anderen Aufgaben.`
     if (laneOfChat(team, chats.resolve(team).id)) return 'Im zuletzt benutzten Chat des Teams läuft gerade eine Aufgabe. Starte das Board aus einem neuen Chat.'
     const brief = motionBrief(b, (cid) => board.card(cid)?.title ?? null, (bid) => board.block(bid))
     if ('error' in brief) return brief.error
@@ -3711,7 +3714,6 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (provider === 'chatgpt-browser' || provider === 'gemini-browser') {
       const blocker = browserImageBlocker(st, provider === 'chatgpt-browser' ? 'chatgpt' : 'gemini')
       if (blocker) return blocker
-      if (!freeLane('design')) return 'Das Design-Team arbeitet gerade an anderen Aufgaben. Versuch es gleich noch einmal.'
       const refCards = Array.isArray(r.refCards) ? r.refCards.filter((x): x is string => typeof x === 'string' && !!board.card(x)).slice(0, 4) : []
       const count = typeof r.count === 'number' ? Math.min(4, Math.max(1, Math.round(r.count))) : 1
       void send('design', browserImageTask(provider, { prompt: r.prompt.trim().slice(0, 4000), ratio: typeof r.ratio === 'string' && r.ratio in RATIOS ? r.ratio : '1:1', count, refCards, category: CATEGORIES.find((c) => c === r.category) ?? 'Content', blocks: blockIds }))
@@ -3888,11 +3890,14 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!isTeam(team)) return 'Unbekanntes Team.'
     const p = activeProject(team)
     if (!p) return 'Für dieses Team ist kein Projekt verbunden.'
-    if (!freeLane(team)) return `Das ${teamDef(team).name}-Team arbeitet gerade an einer anderen Aufgabe.`
     const fehler = typeof r?.fehler === 'string' ? r.fehler.trim().slice(0, 12000) : ''
     if (!fehler) return 'Beschreib den Fehler oder füg die Fehlermeldung ein.'
     const plan = debugPlan(p.name, fehler, typeof r?.schritte === 'string' ? r.schritte.trim().slice(0, 4000) : '', typeof r?.erwartet === 'string' ? r.erwartet.trim().slice(0, 2000) : '')
-    void send(team, `Fehler untersuchen: ${fehler.split('\n')[0].slice(0, 160)}`, { plan, workflowId: 'fehler-untersuchen', name: 'Fehler untersuchen' })
+    // Arbeitet der zuletzt benutzte Chat noch, läuft die Untersuchung parallel in einem neuen.
+    const titel = `Fehler untersuchen: ${fehler.split('\n')[0].slice(0, 160)}`
+    const zuletzt = chats.resolve(team).id
+    const chatId = laneOfChat(team, zuletzt) || chatWaits(zuletzt) ? chats.create(team, { title: titel }).id : zuletzt
+    void send(team, titel, { plan, workflowId: 'fehler-untersuchen', name: 'Fehler untersuchen' }, {}, 'du', chatId)
     return ''
   })
   ipcMain.handle('accounts:list', () => accountInfos(loadSettings(SETTINGS_FILE)))

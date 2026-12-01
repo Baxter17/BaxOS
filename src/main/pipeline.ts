@@ -131,6 +131,8 @@ export interface PipelineDeps {
   handOff?(task: Task): boolean
   /** Hat die Aufgabe etwas im Projekt verändert? Ohne Änderung gibt es nichts zu pushen und keine Freigabe. */
   hasChanges?(task: Task): Promise<boolean>
+  /** Anzahl nicht committeter Dateien in der Arbeitskopie der Aufgabe. */
+  uncommitted?(task: Task): Promise<number>
   /** Oberflächen-Aufgaben: Design-System, Handänderungen und feste Schritte für den Ausführer. */
   uiBrief?(task: Task): string
   // ── AUFTRAG: Aufträge an andere Teams mit Rückweg (auftraege.ts) ──
@@ -168,6 +170,9 @@ export const MAX_TURN_CONTINUES = 4
 /** AUFTRAG: Fortsetzungen mit Ergebnissen je Ausführung (höchstens 3 Aufträge, also 3 Ergebnis-Runden plus Reserve). */
 const MAX_ORDER_ROUNDS = 4
 export const CONTINUE_PROMPT = 'Du hast die Höchstzahl an Arbeitsschritten für einen Lauf erreicht. Mach genau dort weiter, wo du aufgehört hast, ohne Erledigtes zu wiederholen. Liefere am Ende das vollständige Ergebnis des Auftrags.'
+
+/** Vor der Prüfung: Nicht Committetes fehlte sonst im Ergebnis und blockierte später das Zusammenführen. */
+export const COMMIT_PROMPT = 'In deiner Arbeitskopie gibt es noch nicht committete Änderungen. Sieh sie mit git status an und committe lokal, was zu deinem Auftrag gehört (git add, git commit -m "…"), mit kurzer deutscher Nachricht. Was nicht dazugehört, lässt du unverändert liegen. Füge keine .env-Dateien oder Schlüssel hinzu. Verwirf nichts, lösch nichts, pushe nicht und vergib keine Aufträge an andere Teams. Antworte mit einem Satz, dein Ergebnis steht schon.'
 
 /** Holt das erste JSON-Objekt aus einer Modellantwort, auch wenn Text oder ein Codeblock darum steht. */
 export function extractJson<T>(text: string): T | null {
@@ -675,11 +680,31 @@ export class Pipeline {
   }
 
   /**
+   * Bleibt nach der Ausführung etwas in der Arbeitskopie uncommittet, erinnert BaxOS das Team genau einmal in derselben
+   * Sitzung. So scheitert „Freigeben und zusammenführen“ nicht erst nach der Entscheidung von Thomas. BaxOS committet
+   * und verwirft selbst nichts; bleibt etwas übrig, steht es im Chat. Das Ergebnis des Laufs bleibt unverändert.
+   */
+  private async remindCommit(task: Task, exec: StepResult): Promise<StepResult> {
+    if (!this.d.uncommitted || !task.workspace?.worktree || task.remote || task.plan?.art === 'frage' || exec.stopped === 'budget' || !(exec.sessionId ?? task.sessionId)) return exec
+    const count = (): Promise<number> => this.d.uncommitted!(task).catch(() => 0)
+    const n = await count()
+    if (!n) return exec
+    // Das Ergebnis schon merken: scheitert die Erinnerung, geht es nicht verloren.
+    this.update(task, { result: exec.text || task.result })
+    this.note(task, 'note', 'Master', n === 1 ? 'In der Arbeitskopie ist noch 1 Änderung nicht committet. Das Team sichert sie jetzt.' : `In der Arbeitskopie sind noch ${n} Änderungen nicht committet. Das Team sichert sie jetzt.`)
+    const r = await this.continueRun(task, exec, COMMIT_PROMPT)
+    const rest = await count()
+    if (rest) this.note(task, 'note', 'Master', rest === 1 ? '1 Änderung ist nicht committet geblieben. Zusammenführen geht erst, wenn sie committet oder verworfen ist.' : `${rest} Änderungen sind nicht committet geblieben. Zusammenführen geht erst, wenn sie committet oder verworfen sind.`)
+    return { ...exec, sessionId: r.sessionId ?? exec.sessionId }
+  }
+
+  /**
    * Nach der Ausführung: Prüfung, Kritik, dann Freigabe, Eskalation oder Pause. true = nachbessern, also
    * ein weiterer Versuch der Ausführung.
    */
-  private async afterExecute(task: Task, exec: StepResult): Promise<boolean> {
+  private async afterExecute(task: Task, ran: StepResult): Promise<boolean> {
     const plan = task.plan!
+    const exec = await this.remindCommit(task, ran)
     this.update(task, { result: exec.text || task.result, sessionId: exec.sessionId ?? task.sessionId, status: 'pruefung' })
     // Frage: die Antwort geht direkt an Thomas, ohne Kriterien, Prüfung und Kritik.
     if (plan.art === 'frage' && exec.stopped !== 'budget') {

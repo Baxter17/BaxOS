@@ -175,7 +175,9 @@ describe('Zustand je Chat', () => {
     expect(chatLamp(a, d)).toBe('arbeitet')
     expect(chatLamp(b, d)).toBe('eingereiht')
     const views = chatViews([a, b], d)
-    expect(views[1]).toMatchObject({ state: 'eingereiht', behind: 'T', queued: [{ id: 'q', text: 'zweites', at: '' }] })
+    expect(views[1]).toMatchObject({ state: 'eingereiht', queued: [{ id: 'q', text: 'zweites', at: '' }] })
+    // Aufgaben anderer Chats desselben Teams halten nichts auf: kein „wartet hinter“.
+    expect(views[1]).not.toHaveProperty('behind')
     expect(views[0].queued).toEqual([])
   })
   it('wartet auf dich vor allem anderen, neu nach Eingereiht', () => {

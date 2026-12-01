@@ -221,6 +221,38 @@ describe('Arbeitskopien', () => {
     expect(git(p.path, 'branch', '--list', 'baxos/*')).toContain('baxos/000abcde')
     await expect(projects.removeWorktree(p.path, p.path, 'main', true)).rejects.toThrow('keine Arbeitskopie')
   })
+  it('PARALLEL: mehrere Aufgaben zugleich bekommen getrennte Arbeitskopien vom selben Stand, Git-Schritte nacheinander', async () => {
+    const { bare, base } = origin()
+    const real = redirected(bare)
+    let open = 0
+    let most = 0
+    const run: Runner = async (args, opts) => {
+      const shared = args[0] === 'fetch' || (args[0] === 'worktree' && args[1] === 'add')
+      if (shared) most = Math.max(most, ++open)
+      try {
+        return await real(args, opts)
+      } finally {
+        if (shared) open--
+      }
+    }
+    const projects = new Projects({ run, root: join(base, 'projects') })
+    const p = await projects.connectRepo('baxter17/app', TOKEN)
+    const ids = ['aaaaaaa1', 'aaaaaaa2', 'aaaaaaa3', 'aaaaaaa4']
+    const copies = await Promise.all(
+      ids.map(async (t) => {
+        const fresh = await projects.freshBase(p.path, 'main', TOKEN)
+        expect(fresh.base).toBe('refs/remotes/origin/main')
+        return projects.ensureWorktree(p.path, t, join(base, 'wt'), fresh.base)
+      })
+    )
+    expect(most).toBe(1)
+    expect(new Set(copies.map((c) => c.path)).size).toBe(4)
+    expect(copies.map((c) => c.branch)).toEqual(ids.map((t) => `baxos/${t}`))
+    // Was eine Aufgabe schreibt, sieht keine andere und auch nicht der Projektordner.
+    writeFileSync(join(copies[0].path, 'nur-hier.txt'), 'x')
+    expect((await projects.status(copies[0].path)).dirty).toBe(1)
+    for (const dir of [copies[1].path, copies[2].path, copies[3].path, p.path]) expect((await projects.status(dir)).clean).toBe(true)
+  })
   it('entfernt eine Arbeitskopie mit offenen Änderungen nur ausdrücklich bestätigt', async () => {
     const { bare, base } = origin()
     const projects = new Projects({ run: redirected(bare), root: join(base, 'projects') })
