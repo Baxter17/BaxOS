@@ -106,4 +106,40 @@ describe('aktualisiereMain', () => {
     const f = fake(basis())
     expect(aktualisiereMain(f.git).neu).toBe(false)
   })
+
+  it('bereits auf aktuellem main: schreibt CRLF-Dateien mit LF neu, ohne reset', () => {
+    const f = fake(
+      basis({
+        'ls-files --eol': {
+          status: 0,
+          stdout: 'i/lf    w/crlf  attr/text=auto eol=lf \tresources/baxos-team/baxos-architektur.md\ni/lf    w/lf    attr/text=auto eol=lf \tREADME.md\n'
+        }
+      })
+    )
+    const r = aktualisiereMain(f.git)
+    expect(r.ok).toBe(true)
+    expect(r.neu).toBe(false)
+    expect(r.zeilenendenKorrigiert).toBe(1)
+    expect(f.aufrufe).toContain('checkout-index --force --all')
+    expect(f.aufrufe.filter((a) => ['reset', 'stash', 'clean', 'push'].includes(a.split(' ')[0]) || a.includes('--hard'))).toEqual([])
+  })
+
+  it('fasst die Arbeitskopie nicht an, wenn alle Dateien LF haben', () => {
+    const f = fake(basis({ 'ls-files --eol': { status: 0, stdout: 'i/lf    w/lf    attr/text=auto eol=lf \ta.md\n' } }))
+    const r = aktualisiereMain(f.git)
+    expect(r.zeilenendenKorrigiert).toBe(0)
+    expect(f.aufrufe.some((a) => a.startsWith('checkout-index'))).toBe(false)
+  })
+
+  it('meldet Abbruch, wenn das Neuschreiben der Zeilenenden scheitert', () => {
+    const f = fake(
+      basis({
+        'ls-files --eol': { status: 0, stdout: 'i/lf    w/crlf  attr/text=auto eol=lf \ta.md\n' },
+        'checkout-index --force --all': { status: 1, stderr: 'boom' }
+      })
+    )
+    const r = aktualisiereMain(f.git)
+    expect(r.ok).toBe(false)
+    expect(r.meldung).toContain('boom')
+  })
 })

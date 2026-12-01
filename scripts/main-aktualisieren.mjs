@@ -1,6 +1,6 @@
 // Logik für „main von GitHub holen“: prüft die Arbeitskopie, wechselt auf main und zieht origin/main nur per Fast-Forward.
 // Reine Logik: `git` ist eine Funktion (args) => { status, stdout, stderr }, damit sie ohne echtes Repo testbar ist.
-// Verwirft nie lokale Änderungen und pusht nie: kein reset, kein stash, kein push, kein --force.
+// Verwirft nie lokale Änderungen und pusht nie: kein reset, kein stash, kein push, kein --force. Einzige Ausnahme bei sauberem Baum: CRLF-Dateien per checkout-index auf LF neu schreiben.
 
 const aus = (r) => String(r?.stdout ?? '').trim()
 const fehlerText = (r) => String(r?.stderr ?? r?.stdout ?? '').trim()
@@ -10,7 +10,7 @@ const stopp = (meldung) => ({ ok: false, meldung })
 /**
  * @param {(args: string[]) => { status: number | null, stdout?: string, stderr?: string }} git
  * @param {(text: string) => void} [log]
- * @returns {{ ok: true, commit: string, kurz: string, vorher: string, zuvor: string, neu: boolean } | { ok: false, meldung: string }}
+ * @returns {{ ok: true, commit: string, kurz: string, vorher: string, zuvor: string, neu: boolean, zeilenendenKorrigiert: number } | { ok: false, meldung: string }}
  */
 export const aktualisiereMain = (git, log = () => {}) => {
   const inRepo = git(['rev-parse', '--is-inside-work-tree'])
@@ -55,7 +55,18 @@ export const aktualisiereMain = (git, log = () => {}) => {
   const merge = git(['merge', '--ff-only', 'origin/main'])
   if (merge.status !== 0) return stopp(`Fast-Forward ist fehlgeschlagen: ${fehlerText(merge)}`)
 
+  // 5. Zeilenenden: Dateien, die vor der .gitattributes mit CRLF ausgecheckt wurden, bleiben bei „schon aktuell“ unverändert
+  // liegen (git fasst unveränderte Dateien nicht an) und lassen den Zeilenenden-Test scheitern. Der Baum ist hier sauber,
+  // darum schreibt checkout-index nur diese Dateien nach der .gitattributes (LF) neu. Kein reset, nichts geht verloren.
+  const eol = git(['ls-files', '--eol'])
+  const crlf = eol.status === 0 ? aus(eol).split('\n').filter((z) => /^i\/\S+\s+w\/crlf\s+attr\/[^\t]*eol=lf/.test(z)).length : 0
+  if (crlf > 0) {
+    log(`${crlf} Datei(en) haben noch Windows-Zeilenenden (CRLF), schreibe sie mit LF neu`)
+    const neu = git(['checkout-index', '--force', '--all'])
+    if (neu.status !== 0) return stopp(`Zeilenenden konnten nicht korrigiert werden: ${fehlerText(neu)}`)
+  }
+
   const commit = aus(git(['rev-parse', 'HEAD']))
   const kurz = aus(git(['rev-parse', '--short', 'HEAD'])) || commit.slice(0, 7)
-  return { ok: true, commit, kurz, vorher, zuvor, neu: commit !== vorher }
+  return { ok: true, commit, kurz, vorher, zuvor, neu: commit !== vorher, zeilenendenKorrigiert: crlf }
 }
