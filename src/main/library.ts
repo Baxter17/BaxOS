@@ -154,6 +154,15 @@ export class Library {
     return full
   }
 
+  /** Offene Vorschläge zu einem entfernten Skill fallen weg, ohne als Ablehnung zu zählen. */
+  zurueckziehen(team: TeamId, slug: string): void {
+    const ref = `${team}/${slug}`
+    const weg = (x: Suggestion): boolean => x.status === 'offen' && x.ref === ref && x.kind !== 'skill-neu'
+    if (!this.s.suggestions.some(weg)) return
+    this.s.suggestions = this.s.suggestions.filter((x) => !weg(x))
+    this.save()
+  }
+
   decide(id: string, accept: boolean): Suggestion | null {
     const x = this.s.suggestions.find((y) => y.id === id)
     if (!x || x.status !== 'offen') return null
