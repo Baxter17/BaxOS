@@ -207,11 +207,10 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
     const t = text.trim()
     if (!t) return
     if (team !== 'master') onSent(team)
-    const queued = team !== 'master' && busy[team]
     void window.bax.newChat(t, team).then((r) => {
       if (r.error || !r.chatId) return setSent({ text: r.error || 'Der Chat ließ sich nicht anlegen.', error: true })
       if (r.team) onSent(r.team)
-      setSent({ text: r.routing ? 'Neuer Chat, der Master wählt das Team' : `Neuer Chat bei ${teamName(r.team)}${queued || (r.team && busy[r.team]) ? ', eingereiht' : ''}`, chatId: r.chatId })
+      setSent({ text: r.routing ? 'Neuer Chat, der Master wählt das Team' : `Neuer Chat bei ${teamName(r.team)}`, chatId: r.chatId })
     })
     setText('')
     area.current?.focus()
@@ -267,7 +266,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
           )}
         </div>
         <span className={sent.error ? 'error-text grow ov-quick-hint' : 'muted grow ov-quick-hint'} role="status">
-          {sent.text || (team !== 'master' && busy[team] ? `${teamName(team)} arbeitet, wird eingereiht` : '')}
+          {sent.text}
         </span>
         {sent.chatId && onOpenChat && (
           <button type="button" className="btn compact" onClick={() => onOpenChat(sent.chatId!)}>
@@ -275,8 +274,8 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
           </button>
         )}
         {mic.button}
-        <Tip text={team !== 'master' && busy[team] ? 'Neuer Chat, eingereiht (Enter)' : 'Neuer Chat (Enter)'}>
-          <button className="send" type="submit" aria-label={team !== 'master' && busy[team] ? 'Einreihen' : 'Senden'} disabled={!text.trim() || mic.recording}>
+        <Tip text="Neuer Chat (Enter)">
+          <button className="send" type="submit" aria-label="Senden" disabled={!text.trim() || mic.recording}>
             <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
           </button>
         </Tip>

@@ -84,15 +84,11 @@ export function chatLamp(chat: ChatInfo, d: LampInput): ChatLamp {
   return 'ruhig'
 }
 
-/** Chats mit Zustand, Warteschlange und „wartet hinter“ für die Oberfläche. */
+/** Chats mit Zustand und Warteschlange für die Oberfläche. Eingereihtes wartet nur auf den eigenen Chat. */
 export function chatViews(list: ChatInfo[], d: LampInput): ChatView[] {
-  const title = (id?: string): string | undefined => (id ? list.find((c) => c.id === id)?.title : undefined)
   return list.map((c) => {
     const queued = d.queue.filter((q) => q.chatId === c.id).map(({ id, text, at }) => ({ id, text, at }))
-    // Läuft gerade die eigene Aufgabe, wartet die Nachricht nur hinter ihr: dann kein Titel.
-    const runs = (c.team && d.running.get(c.team)) || []
-    const behind = queued.length && runs.length && !runs.includes(c.id) ? title(runs.find(Boolean)) : undefined
-    return { ...c, state: chatLamp(c, d), queued, ...(behind ? { behind } : {}), started: executionStarted(d.taskOf(c.id)) }
+    return { ...c, state: chatLamp(c, d), queued, started: executionStarted(d.taskOf(c.id)) }
   })
 }
 
