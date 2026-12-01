@@ -20,7 +20,7 @@ npm run dev        # App im Entwicklungsmodus
 npm test
 npm run typecheck
 npm run dist       # Installer für das eigene System
-npm run release:lokal  # Windows: Typecheck, Tests, Build, Installer + latest.yml + Blockmap in dist/, mit Prüfung (kein Upload)
+npm run release:lokal  # Windows: Typecheck, Tests, Build, Update-Paket + Installer in dist/, mit Prüfung (kein Upload, nennt den gh-Befehl fürs Release)
 ```
 
 ## Stand
