@@ -45,18 +45,33 @@
             <label class="btn" for="camera-input">Kamera</label>
             <input id="camera-input" type="file" accept="image/*,video/*" capture="environment" class="visually-hidden" />
           </div>
-          <p id="file-sum" class="muted small" hidden></p>
-          <ul id="file-list" class="files" aria-label="Gewählte Dateien"></ul>
-          <label for="link-input">Link</label>
-          <input id="link-input" type="url" inputmode="url" autocomplete="off" placeholder="https://…" />
-          <label id="title-label" for="title-input">Titel</label>
-          <input id="title-input" maxlength="120" autocomplete="off" />
-          <label for="cat-input">Kategorie</label>
-          <select id="cat-input"></select>
-          <label for="note-input">Notiz</label>
-          <textarea id="note-input" rows="3" maxlength="2000"></textarea>
+          <div id="batch" class="batch" hidden>
+            <div class="batch-head">
+              <strong id="batch-count" aria-live="polite"></strong>
+              <span id="batch-detail" class="muted"></span>
+            </div>
+            <progress id="batch-bar" max="1000" value="0" aria-label="Fortschritt aller Dateien" hidden></progress>
+            <p id="batch-note" class="muted hint" hidden></p>
+            <div class="batch-act">
+              <button id="batch-send" class="btn primary" type="submit" hidden>Senden</button>
+              <button id="retry-btn" class="btn compact" type="button" hidden>Fehlgeschlagene erneut senden</button>
+              <button id="clear-btn" class="btn compact" type="button" hidden>Liste leeren</button>
+            </div>
+          </div>
+          <fieldset id="fields" class="stack">
+            <label for="link-input">Link (optional)</label>
+            <input id="link-input" type="url" inputmode="url" autocomplete="off" placeholder="https://…" />
+            <label id="title-label" for="title-input">Titel (optional)</label>
+            <input id="title-input" maxlength="120" autocomplete="off" />
+            <label for="cat-input">Kategorie</label>
+            <select id="cat-input"></select>
+            <label for="note-input">Notiz (optional)</label>
+            <textarea id="note-input" rows="3" maxlength="2000"></textarea>
+            <p id="fields-hint" class="muted hint" hidden>Gilt für alle Dateien. Ohne Titel heißt jede Karte wie ihre Datei.</p>
+          </fieldset>
           <button id="send-btn" class="btn primary" type="submit" disabled>Senden</button>
           <p id="send-msg" class="msg" role="status"></p>
+          <ul id="file-list" class="files" aria-label="Gewählte Dateien"></ul>
         </form>
         <p id="waiting" class="muted small" role="status"></p>
       </section>

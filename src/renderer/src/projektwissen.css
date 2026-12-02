@@ -1,0 +1,10 @@
+/* PROJEKTWISSEN: Block beim Projekt unter Verbindungen. Nur Tokens aus tokens.css. */
+.pw-block { display: flex; flex-direction: column; gap: var(--space-3); }
+.pw-block .secret.top { align-items: flex-start; }
+.pw-block .secret.top .field-label { padding-top: var(--space-1); }
+.pw-main { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: var(--space-1); }
+.pw-line { margin: 0; color: var(--text); font-size: var(--text-13); }
+.pw-meta { margin: 0; font-size: var(--text-12); overflow-wrap: anywhere; }
+.pw-warn { margin: 0; display: flex; gap: var(--space-2); align-items: flex-start; font-size: var(--text-12); color: var(--text-soft); }
+.pw-warn > svg { flex: none; margin-top: 1px; color: var(--warn); }
+.pw-block .secret label.switch-field { width: auto; flex: none; }

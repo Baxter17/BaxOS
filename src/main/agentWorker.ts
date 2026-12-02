@@ -1,11 +1,13 @@
-import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, getSessionInfo, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
 import { agentEnv, draftLockVerdict, mcpReadOnly, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
 import { sonderBrowser, sonderDienst, type Sonder } from './anfrageFreigabe'
 import { canvasTools } from './canvasTools'
 import { mdPaths, skillRead, toolText } from '../shared/facts'
+import { werkzeugHinweis } from '../shared/zwischenfrage'
 import { chatTools } from './chatTools'
+import { fremdesWerkzeug, projektSdkOptions, skillAufruf, type HookUrteil } from './projektwissen' // PROJEKTWISSEN
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
 const port = (process as unknown as { parentPort: { on(e: 'message', cb: (m: { data: WorkerRequest }) => void): void; postMessage(m: WorkerEvent): void } }).parentPort
@@ -164,7 +166,19 @@ async function run(req: RunRequest): Promise<void> {
   const chromeAllow = req.chromeAllow ? new RegExp(req.chromeAllow, 'i') : null
   // Ohne Angaben darf ein Lauf nur in seinem Arbeitsordner und im Vault lesen.
   const roots: Roots = { cwd: req.cwd, read: req.roots?.read ?? [req.cwd, req.vaultDir], write: req.roots?.write ?? [] }
+  // PROJEKTWISSEN: Werkzeuge außerhalb von policy.ts (Skill, Subagenten, MCP) entscheidet BaxOS selbst, im Hook und in canUseTool.
+  const fremd = (toolName: string, input: Record<string, unknown>): HookUrteil => fremdesWerkzeug(toolName, input, { tools: req.tools, chromeAllow, byServer, readOnly: mcpReadOnly })
   try {
+    // ANHALTEN: Fehlt die Sitzung im Arbeitsordner (gelöscht, anderer Ordner), läuft der Lauf frisch mit dem Ersatz-Prompt.
+    let resume = req.sessionId
+    let prompt = req.prompt
+    if (resume && req.fallbackPrompt) {
+      const found = await getSessionInfo(resume, { dir: req.cwd }).catch(() => 'unklar' as const)
+      if (!found) {
+        resume = undefined
+        prompt = req.fallbackPrompt
+      }
+    }
     const options: Options = {
       model: req.model,
       systemPrompt: req.systemPrompt,
@@ -174,13 +188,14 @@ async function run(req: RunRequest): Promise<void> {
       // Eingebaute Werkzeuge stehen bewusst nicht hier: jeder Aufruf geht durch policy.ts.
       allowedTools: req.boardTools ? ['mcp__baxos'] : [],
       permissionMode: 'default',
-      settingSources: [],
+      // PROJEKTWISSEN: im Projekt CLAUDE.md, Regeln, Skills, Agenten und Befehle; Projekt-Hooks nur mit Einwilligung.
+      ...projektSdkOptions(req.projekt),
       maxTurns: req.maxTurns,
       // Kostengrenze je Lauf: das SDK bricht mit error_max_budget_usd ab, bevor das Budget der Aufgabe überläuft.
       ...(req.maxBudgetUsd && req.maxBudgetUsd > 0 ? { maxBudgetUsd: req.maxBudgetUsd } : {}),
       includePartialMessages: req.stream,
       abortController: own,
-      resume: req.sessionId,
+      resume,
       mcpServers: { ...(req.mcpServers as Options['mcpServers']), ...(req.boardTools ? boardServer(runId, { blender: req.blender }) : {}) },
       extraArgs: req.extraArgs,
       // Ersetzt die Umgebung des Claude-Code-Prozesses vollständig: ohne Zugangsdaten anderer Dienste.
@@ -193,7 +208,13 @@ async function run(req: RunRequest): Promise<void> {
             onFailure: 'block',
             hooks: [
               async (input) => {
-                if (input.hook_event_name !== 'PreToolUse' || !BUILTIN.has(input.tool_name)) return {}
+                if (input.hook_event_name !== 'PreToolUse') return {}
+                // PROJEKTWISSEN: auch alle anderen Werkzeuge bekommen hier ein Urteil, damit keine Erlaubnis-Regel
+                // des Projekts an BaxOS vorbeiführt. „ask“ landet in canUseTool und damit im Master.
+                if (!BUILTIN.has(input.tool_name)) {
+                  const f = fremd(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>)
+                  return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: f.verdict, ...(f.reason ? { permissionDecisionReason: f.verdict === 'deny' ? `BaxOS: ${f.reason}` : f.reason } : {}), ...(f.updatedInput ? { updatedInput: f.updatedInput } : {}) } }
+                }
                 const d = toolVerdict(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, roots)
                 const lock = d.verdict === 'deny' ? null : await draftLock(runId, input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, roots)
                 if (lock?.verdict === 'deny') return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `BaxOS: ${lock.reason}` } }
@@ -222,7 +243,10 @@ async function run(req: RunRequest): Promise<void> {
           const ok = await askMain(runId, { tool: toolName, input: command.slice(0, 4000), kind: 'bash', key: `bash:${command}${input.run_in_background === true ? ' &' : ''}`, reason: d.reason })
           return ok ? allowed : denied('Von Thomas abgelehnt.')
         }
-        if (!toolName.startsWith('mcp__')) return denied('In BaxOS nicht freigegeben.')
+        // PROJEKTWISSEN: Skill und Subagenten nach derselben Regel wie im Hook.
+        const f = fremd(toolName, input)
+        if (f.verdict === 'deny') return denied(`BaxOS: ${f.reason ?? 'In BaxOS nicht freigegeben.'}`)
+        if (!toolName.startsWith('mcp__')) return f.verdict === 'allow' ? { behavior: 'allow' as const, updatedInput: f.updatedInput ?? input } : denied('In BaxOS nicht freigegeben.')
         const [, server = '', ...rest] = toolName.split('__')
         const name = rest.join('__')
         // Chrome: nur die Lese-Liste läuft durch. Alles andere kann für die Aufgabe freigegeben werden.
@@ -247,12 +271,19 @@ async function run(req: RunRequest): Promise<void> {
         cacheWriteTokens: u.cacheCreationInputTokens,
         costUsd: u.costUSD
       }))
-    for await (const msg of query({ prompt: req.prompt, options })) {
-      if (msg.type === 'assistant') {
+    for await (const msg of query({ prompt, options })) {
+      if (msg.type === 'system' && msg.subtype === 'init') {
+        // ANHALTEN: Die Sitzung ist ab jetzt bekannt, nicht erst am Ende des Laufs.
+        port.postMessage({ type: 'session', runId, sessionId: msg.session_id, resumed: !!resume && msg.session_id === resume })
+        // PROJEKTWISSEN: was das SDK im Projekt geladen hat, für die Anzeige in Verbindungen.
+        if (req.projekt) port.postMessage({ type: 'wissen', runId, skills: msg.skills ?? [], agents: msg.agents ?? [], commands: msg.slash_commands ?? [], mcp: (msg.mcp_servers ?? []).map((s) => s.name) })
+      } else if (msg.type === 'assistant') {
         for (const b of msg.message.content) {
           if (b.type !== 'tool_use') continue
           used.add(b.name)
-          const read = skillRead(b.name, b.input)
+          // ZWISCHENFRAGE: nur Name und kurzer Hinweis, nie Dateiinhalte.
+          port.postMessage({ type: 'tool', runId, name: b.name, hint: werkzeugHinweis(b.name, b.input) })
+          const read = skillRead(b.name, b.input) ?? skillAufruf(b.name, b.input)
           if (read) skillReads.add(read)
           const file = (b.input as { file_path?: unknown } | null)?.file_path
           if (b.name === 'Read' && typeof file === 'string' && reads.size < 500) reads.add(file)
@@ -308,9 +339,14 @@ async function run(req: RunRequest): Promise<void> {
   }
 }
 
+/** Zähler der Abbrüche: ein Lauf, der vor einem Abbruch eingereiht war und noch wartet, startet nicht mehr. */
+let cancels = 0
+
 port.on('message', ({ data }) => {
-  if (data.type === 'cancel') abort?.abort()
-  else if (data.type === 'permission-reply') {
+  if (data.type === 'cancel') {
+    cancels++
+    abort?.abort()
+  } else if (data.type === 'permission-reply') {
     pending.get(data.permId)?.(data.allow)
     pending.delete(data.permId)
   } else if (data.type === 'rpc-reply') {
@@ -329,10 +365,13 @@ const CLEANUP_WAIT_MS = 15_000
 let last: Promise<void> = Promise.resolve()
 function enqueue(req: RunRequest): void {
   const before = last
+  const seq = cancels
   last = (async () => {
     let timer: NodeJS.Timeout | undefined
     await Promise.race([before, new Promise<void>((r) => (timer = setTimeout(r, CLEANUP_WAIT_MS)))])
     clearTimeout(timer)
+    // Abbrechen oder Anhalten kam, während dieser Lauf noch auf das Aufräumen des vorigen wartete.
+    if (cancels !== seq) return port.postMessage({ type: 'error', runId: req.runId, message: 'Abgebrochen.' })
     await run(req)
   })().catch((err) => {
     port.postMessage({ type: 'error', runId: req.runId, message: err instanceof Error ? err.message : String(err) })

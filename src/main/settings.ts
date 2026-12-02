@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { TOKEN_SCHWELLE_STANDARD, tokenSchwelle } from './anfrageFreigabe'
 import { isObject, readJson, writeJson } from './store'
-import { ACCOUNT_IDS, type Account, type AccountId, type AccountInfo, type ConnectorInfo, type ImageProviderId, type Project, type TeamId } from '../shared/types'
+import { ACCOUNT_IDS, TEAMS, type Account, type AccountId, type AccountInfo, type ConnectorInfo, type ImageProviderId, type Project, type TeamId } from '../shared/types'
 
 export interface ConnectorConfig {
   label: string
@@ -35,6 +35,8 @@ export interface Settings {
   review?: boolean
   /** Ab so vielen Token braucht eine Aufgabe eine eigene Freigabe (anfrageFreigabe.ts). Fehlt: Standard. */
   tokenSchwelle?: number
+  /** PROJEKTWISSEN: Standard-Skills je Team (Kurznamen), gelten bei jeder Aufgabe ohne /name. */
+  standardSkills?: Partial<Record<TeamId, string[]>>
 }
 
 export type BudgetLevel = 'knapp' | 'normal' | 'gross'
@@ -112,6 +114,9 @@ export function loadSettings(file: string): Settings {
   const projects = Array.isArray(stored.projects) ? stored.projects.filter((p) => p && typeof p.id === 'string' && typeof p.path === 'string' && Array.isArray(p.teams)) : []
   const name = cleanName(stored.name)
   const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}), ...(budgetLevel(stored.budget) !== 'normal' ? { budget: budgetLevel(stored.budget) } : {}), ...(stored.autoApprove === true ? { autoApprove: true } : {}), ...(stored.review === true ? { review: true } : {}), ...(tokenSchwelle(stored.tokenSchwelle) !== TOKEN_SCHWELLE_STANDARD ? { tokenSchwelle: tokenSchwelle(stored.tokenSchwelle) } : {}) }
+  // PROJEKTWISSEN: Standard-Skills je Team, nur bekannte Teams und gültige Kurznamen.
+  const std = standardSkillsOf(stored.standardSkills)
+  if (std) merged.standardSkills = std
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
   for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.
@@ -169,6 +174,18 @@ export function connectorsFor(settings: Settings, team: TeamId, env: NodeJS.Proc
   }
   out.autoAllow = patterns.join('|')
   return out
+}
+
+/** PROJEKTWISSEN: Standard-Skills aus der Datei prüfen. */
+function standardSkillsOf(v: unknown): Settings['standardSkills'] {
+  if (!isObject(v)) return undefined
+  const out: Partial<Record<TeamId, string[]>> = {}
+  for (const [team, list] of Object.entries(v)) {
+    if (!TEAMS.some((t) => t.id === team) || !Array.isArray(list)) continue
+    const slugs = [...new Set(list.filter((x): x is string => typeof x === 'string' && /^[a-z0-9][a-z0-9-]{0,63}$/.test(x)))].slice(0, 20)
+    if (slugs.length) out[team as TeamId] = slugs
+  }
+  return Object.keys(out).length ? out : undefined
 }
 
 export function saveSettings(file: string, settings: Settings): void {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { connectionName, connectionNames, firstSentences, neededConnections, openItems, parseSummary, restingAgents, skillRead, SUMMARY_RULE, teamAgents } from '../src/shared/facts'
+import { agentGroups, budgetLine, connectionName, connectionNames, firstSentences, groupLabel, groupState, neededConnections, openItems, parseSummary, restingAgents, sectionOpen, sinceLabel, skillRead, splitAngle, SUMMARY_RULE, teamAgents, toggleSection, usedSummary } from '../src/shared/facts'
 import type { Task } from '../src/shared/types'
 import { executorSystem } from '../src/main/prompts'
 import { TEAMS } from '../src/shared/types'
@@ -129,6 +129,98 @@ describe('Agenten des Teams', () => {
     expect(v.map((a) => a.state)).toEqual(['fertig', 'fertig', 'fertig', 'nicht gebraucht', 'nicht gebraucht'])
     expect(openItems(base())).toEqual([])
     expect(restingAgents({ orchestrator: 'fable', executorDefault: 'sonnet', analyzer: 'haiku', critic: 'opus' }).map((a) => `${a.label}:${a.model}`)).toEqual(['Plan:fable', 'Ausführung:sonnet', 'Prüfung:haiku', 'Kritik:opus'])
+  })
+})
+
+describe('Ruhige Leiste', () => {
+  const HOOK = 'Hook und Viralität: Trägt jedes Reel in den ersten zwei Sekunden, ist das Thema für Vermieter und Mieter relevant?'
+  const BRAND = 'Markentreue: Passen Ton, Farben und Claim zu ImmoMVP?'
+  const TECH = 'Technik und Lesbarkeit: Sind Untertitel auf dem Handy lesbar?'
+  const critics = (states: ('geplant' | 'arbeitet' | 'fertig')[]): Task['agents'] => [
+    { role: 'plan', model: 'fable', state: 'fertig', runs: 1, costUsd: 0.2 },
+    { role: 'ausfuehrung', model: 'sonnet', state: 'arbeitet', runs: 1, costUsd: 1 },
+    { role: 'pruefung', model: 'haiku', state: 'geplant', runs: 0, costUsd: 0 },
+    ...[HOOK, BRAND, TECH].map((angle, i) => ({ role: 'kritik' as const, angle, model: 'sonnet', state: states[i], runs: 0, costUsd: 0 }))
+  ]
+
+  it('fasst die Kritiker zu einer Zeile zusammen und behält jeden Blickwinkel', () => {
+    const groups = agentGroups(teamAgents(base({ status: 'ausfuehrung', agents: critics(['geplant', 'geplant', 'geplant']) })))
+    expect(groups.map((g) => [groupLabel(g), g.state])).toEqual([
+      ['Plan', 'fertig'],
+      ['Ausführung', 'arbeitet'],
+      ['Prüfung', 'kommt noch'],
+      ['Kritik · 3 Blickwinkel', 'kommt noch'],
+      ['Gedächtnis', 'kommt noch']
+    ])
+    expect(groups[3].members.map((m) => m.angle)).toEqual([HOOK, BRAND, TECH])
+    // Ein einzelner Blickwinkel steht mit seinem Kurznamen in der Zeile.
+    const one = agentGroups(teamAgents(base({ status: 'ausfuehrung', agents: critics(['geplant', 'geplant', 'geplant'])!.slice(0, 4) })))
+    expect(groupLabel(one[3])).toBe('Kritik · Hook und Viralität')
+    // Stufe S: Prüfung mit Blickwinkel bleibt eine Zeile mit Blickwinkel.
+    const s = agentGroups(teamAgents(base({ agents: [{ role: 'pruefung', angle: 'Nutzen', model: 'haiku', state: 'fertig', runs: 1, costUsd: 0 }] })))
+    expect(s.map(groupLabel)).toEqual(['Plan', 'Ausführung', 'Prüfung und Kritik · Nutzen', 'Gedächtnis'])
+  })
+
+  it('nimmt für die Gruppe den wichtigsten Zustand', () => {
+    expect(groupState(['fertig', 'arbeitet', 'kommt noch'])).toBe('arbeitet')
+    expect(groupState(['fertig', 'fehler', 'arbeitet'])).toBe('fehler')
+    expect(groupState(['fertig', 'nicht gebraucht'])).toBe('fertig')
+    expect(groupState(['kommt noch', 'wartet auf dich'])).toBe('wartet auf dich')
+    const g = agentGroups(teamAgents(base({ status: 'pruefung', agents: critics(['fertig', 'arbeitet', 'fertig']) })))
+    expect(g.find((x) => x.role === 'kritik')?.state).toBe('arbeitet')
+  })
+
+  it('teilt Blickwinkel in Kurzname und Frage', () => {
+    expect(splitAngle(HOOK)).toEqual({ name: 'Hook und Viralität', question: 'Trägt jedes Reel in den ersten zwei Sekunden, ist das Thema für Vermieter und Mieter relevant?' })
+    expect(splitAngle('Nutzen für Thomas')).toEqual({ name: 'Nutzen für Thomas', question: '' })
+    expect(splitAngle(': ohne Namen')).toEqual({ name: ': ohne Namen', question: '' })
+  })
+
+  it('fasst Benutztes im Kopf zusammen und lässt Leeres weg', () => {
+    expect(usedSummary({ skills: 4, connections: 0 })).toBe('4 Skills, keine Verbindung')
+    expect(usedSummary({ skills: 1, connections: 2 })).toBe('1 Skill, 2 Verbindungen')
+    expect(usedSummary({ skills: 0, connections: 1, blocks: 2, chats: 1 })).toBe('keine Skills, 1 Verbindung, 2 Bausteine, 1 Chat')
+    expect(usedSummary({ skills: 0, connections: 0, canvas: 0 })).toBe('')
+  })
+
+  it('zeigt Kosten gegen das Budget als Balken, ältere Aufgaben in Token', () => {
+    const sp = (s: string): string => s.replace(/ /g, ' ')
+    const usd = budgetLine({ costUsd: 1.2, budgetUsd: 5, tokens: 120000, budget: 500000 })
+    expect({ ...usd, text: sp(usd.text) }).toEqual({ label: 'Kosten', share: 0.24, text: '1,20 $ von 5 $', level: 'ok' })
+    expect(sp(budgetLine({ costUsd: 4.1, budgetUsd: 4.5, tokens: 0, budget: 1 }).text)).toBe('4,10 $ von 4,50 $')
+    expect(budgetLine({ costUsd: 4.1, budgetUsd: 5, tokens: 0, budget: 1 }).level).toBe('knapp')
+    expect(budgetLine({ costUsd: 6, budgetUsd: 5, tokens: 0, budget: 1 })).toMatchObject({ share: 1, level: 'voll' })
+    expect(budgetLine({ tokens: 120000, budget: 500000 })).toEqual({ label: 'Token', share: 0.24, text: '120.000 von 500.000', level: 'ok' })
+  })
+
+  it('nennt die Laufzeit kurz', () => {
+    const t0 = Date.parse('2026-12-02T10:00:00Z')
+    expect(sinceLabel('2026-12-02T10:00:00Z', t0 + 20_000)).toBe('gerade eben')
+    expect(sinceLabel('2026-12-02T10:00:00Z', t0 + 14 * 60_000)).toBe('seit 14 Min.')
+    expect(sinceLabel('2026-12-02T10:00:00Z', t0 + 65 * 60_000)).toBe('seit 1 Std. 5 Min.')
+    expect(sinceLabel('2026-12-02T10:00:00Z', t0 + 3 * 3_600_000)).toBe('seit 3 Std.')
+    expect(sinceLabel('2026-12-02T10:00:00Z', t0 + 50 * 3_600_000)).toBe('seit 2 Tagen')
+    expect(sinceLabel('kein Datum', t0)).toBe('')
+    expect(sinceLabel(undefined, t0)).toBe('')
+  })
+
+  it('merkt sich je Abschnitt nur die Abweichung vom Standard', () => {
+    // Bisher gespeicherte Listen (zugeklappte Abschnitte) gelten weiter.
+    const old = new Set(['team'])
+    expect(sectionOpen(old, 'team')).toBe(false)
+    expect(sectionOpen(old, 'ergebnis')).toBe(true)
+    // „Benutzt“ ist standardmäßig zu; Aufklappen merkt „+benutzt“, Zuklappen nimmt es wieder weg.
+    expect(sectionOpen(old, 'benutzt', false)).toBe(false)
+    const opened = toggleSection(old, 'benutzt', false)
+    expect([...opened].sort()).toEqual(['+benutzt', 'team'])
+    expect(sectionOpen(opened, 'benutzt', false)).toBe(true)
+    expect(sectionOpen(toggleSection(opened, 'benutzt', false), 'benutzt', false)).toBe(false)
+    // Ein alter Eintrag „benutzt“ (früher zugeklappt) bleibt zu.
+    expect(sectionOpen(new Set(['benutzt']), 'benutzt', false)).toBe(false)
+    // Standard offen: Zuklappen merkt die Kennung, Aufklappen nimmt sie weg.
+    const closed = toggleSection(new Set(), 'team')
+    expect([...closed]).toEqual(['team'])
+    expect([...toggleSection(closed, 'team')]).toEqual([])
   })
 })
 

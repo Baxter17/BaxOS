@@ -4,6 +4,7 @@ import { uiApi } from './ui'
 import { handoverApi } from './handover'
 import { implementApi } from './implement'
 import { skillImportApi } from './skillImport'
+import { projektwissenApi } from './projektwissen' // PROJEKTWISSEN
 import { canvasApi } from './canvas'
 // ZUSCHAUEN
 import { watchApi } from './watch'
@@ -24,6 +25,7 @@ const api: BaxApi = {
   ...handoverApi,
   ...implementApi,
   ...skillImportApi,
+  ...projektwissenApi, // PROJEKTWISSEN
   ...canvasApi,
   ...remoteApi,
   ...updateApi,
@@ -41,6 +43,10 @@ const api: BaxApi = {
   },
   attachmentToBoard: (path) => ipcRenderer.invoke('chat:attachmentToBoard', path),
   cancel: (team, chatId) => ipcRenderer.invoke('chat:cancel', team, chatId),
+  ask: (team, text, chatId) => ipcRenderer.invoke('chat:ask', team, text, chatId),
+  // ANHALTEN: laufende Aufgabe anhalten und später fortsetzen.
+  halt: (team, chatId) => ipcRenderer.invoke('chat:halt', team, chatId),
+  resume: (team, chatId) => ipcRenderer.invoke('chat:resume', team, chatId),
   chats: () => ipcRenderer.invoke('chats:list'),
   chatHistory: (chatId) => ipcRenderer.invoke('chats:history', chatId),
   chatTask: (chatId) => ipcRenderer.invoke('chats:task', chatId),
@@ -194,6 +200,8 @@ const api: BaxApi = {
   openTaskInEditor: (team, file, line, taskId) => ipcRenderer.invoke('editor:openTask', team, file, line, taskId),
   removeWorktree: (team, confirmed, taskId) => ipcRenderer.invoke('task:removeWorktree', team, confirmed, taskId),
   teamProject: (team) => ipcRenderer.invoke('projects:teamProject', team),
+  // LIEFERN: alte Arbeitskopien aufräumen
+  cleanupProject: (id) => ipcRenderer.invoke('projects:aufraeumen', id),
   startDebug: (team, report) => ipcRenderer.invoke('debug:start', team, report),
   unqueue: (team, id) => ipcRenderer.invoke('chat:unqueue', team, id),
   revokeCommand: (projectId, command) => ipcRenderer.invoke('projects:revokeCommand', projectId, command)

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BookOpen, Check, History, Minus, TriangleAlert } from 'lucide-react'
+import { BookOpen, Bot, Check, FolderGit2, History, Minus, SquareSlash, TriangleAlert } from 'lucide-react'
 import { TEAMS, type SkillInfo, type Suggestion, type TeamId, type Workflow } from '../../shared/types'
+import type { ProjektEintrag, ProjektWissen } from '../../shared/projektwissenTypes'
 import { lineDiff, outcomeText } from '../../shared/diff'
 import { placeholderLabel } from '../../shared/placeholders'
 import { Markdown, stripFrontmatter } from './Markdown'
-import { AutoTextarea, Disclosure, InfoTip, niceDate, PageHeader, Select, TeamTile, teamName as nameOf } from './ui'
+import { AutoTextarea, Disclosure, InfoTip, niceDate, PageHeader, Select, Switch, TeamTile, teamName as nameOf } from './ui'
 import { rateLevel } from './accent'
 import { SkillImport } from './SkillImport'
 import './skills.css'
@@ -16,14 +17,22 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
   const [flows, setFlows] = useState<Workflow[] | null>(null)
   const [sugs, setSugs] = useState<Suggestion[] | null>(null)
   const [removed, setRemoved] = useState('')
+  // PROJEKTWISSEN: was in .claude der verbundenen Projekte liegt (nur lesen, Standard umschaltbar).
+  const [wissen, setWissen] = useState<ProjektWissen[]>([])
   const load = useCallback(() => {
     void window.bax.skills().then(setSkills)
     void window.bax.workflows().then(setFlows)
     void window.bax.suggestions().then(setSugs)
+    void window.bax.projektWissen().then(setWissen)
   }, [])
   useEffect(() => {
     load()
-    return window.bax.onLibraryChanged(load)
+    const off = window.bax.onLibraryChanged(load)
+    const offWissen = window.bax.onProjektWissenChanged(load)
+    return () => {
+      off()
+      offWissen()
+    }
   }, [load])
 
   const open = sugs?.filter((s) => s.status === 'offen') ?? []
@@ -81,6 +90,11 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
               {removed}
             </p>
           )}
+          {wissen
+            .filter((w) => w.skills.length + w.commands.length + w.agents.length > 0)
+            .map((w) => (
+              <ProjektGruppe key={w.projectId} w={w} />
+            ))}
           {groups.map((g) => (
             <Disclosure
               key={g.team}
@@ -267,6 +281,12 @@ function SkillRow({ skill, onDone, onRemoved }: { skill: SkillInfo; onDone: () =
             <span className="chip">{teamName(skill.team)}</span>
           </div>
           <div className="card-text">{skill.description}</div>
+          {/* PROJEKTWISSEN: Standard-Skills gelten bei jeder Aufgabe des Teams ohne /name. */}
+          <div className="skill-standard">
+            <Switch checked={!!skill.standard} onChange={(v) => void window.bax.setStandardSkill({ team: skill.team, slug: skill.slug }, v)}>
+              Standard für dieses Team
+            </Switch>
+          </div>
           <div className="muted skill-rate">
             <Rate o={current} />
             {outcomeText(current)}
@@ -365,6 +385,72 @@ function SkillRow({ skill, onDone, onRemoved }: { skill: SkillInfo; onDone: () =
           </button>
         </div>
       )}
+    </div>
+  )
+}
+
+/**
+ * PROJEKTWISSEN: Skills, Befehle und Agenten aus .claude eines Projekts. Nur lesen: BaxOS ändert die Dateien nie.
+ * Skills lassen sich als Standard für das Projekt markieren, dann gelten sie bei jeder Aufgabe darin.
+ */
+function ProjektGruppe({ w }: { w: ProjektWissen }): React.JSX.Element {
+  const total = w.skills.length + w.commands.length + w.agents.length
+  return (
+    <Disclosure
+      className="panel sk-team sk-projekt"
+      summary={
+        <>
+          <span className="sk-projekt-tile" aria-hidden="true">
+            <FolderGit2 size={16} strokeWidth={1.5} />
+          </span>
+          <span>Aus dem Projekt {w.name}</span>
+          <span className="count quiet">{total}</span>
+        </>
+      }
+    >
+      <div className="sk-team-body">
+        <p className="sk-projekt-note muted">
+          Aus {w.path}/.claude, nur zum Lesen. Mit /name im Chat wird ein Skill für die Aufgabe verbindlich, das Team ruft ihn dann selbst auf.
+        </p>
+        {w.skills.map((s) => (
+          <ProjektZeile key={`s-${s.name}`} e={s} kind="Skill" projectId={w.projectId} />
+        ))}
+        {w.commands.length > 0 && <h3 className="sk-projekt-h">Befehle</h3>}
+        {w.commands.map((c) => (
+          <ProjektZeile key={`c-${c.name}`} e={c} kind="Befehl" />
+        ))}
+        {w.agents.length > 0 && <h3 className="sk-projekt-h">Agenten</h3>}
+        {w.agents.map((a) => (
+          <ProjektZeile key={`a-${a.name}`} e={a} kind="Agent" />
+        ))}
+      </div>
+    </Disclosure>
+  )
+}
+
+const KIND_ICON = { Skill: SquareSlash, Befehl: SquareSlash, Agent: Bot } as const
+
+function ProjektZeile({ e, kind, projectId }: { e: ProjektEintrag; kind: 'Skill' | 'Befehl' | 'Agent'; projectId?: string }): React.JSX.Element {
+  const Icon = KIND_ICON[kind]
+  return (
+    <div className="row col">
+      <div className="row-head">
+        <div className="grow">
+          <div className="inline">
+            <Icon size={16} strokeWidth={1.5} aria-hidden="true" className="sk-projekt-icon" />
+            <strong>{e.name}</strong>
+            <span className="chip">{kind === 'Agent' ? 'Agent' : e.hidden ? 'nur für den Agenten' : `/${e.name}`}</span>
+          </div>
+          {e.description && <div className="card-text">{e.description}</div>}
+          {kind === 'Skill' && projectId && (
+            <div className="skill-standard">
+              <Switch checked={!!e.standard} onChange={(v) => void window.bax.setStandardSkill({ projectId, name: e.name }, v)}>
+                Standard für dieses Projekt
+              </Switch>
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   )
 }

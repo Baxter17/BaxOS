@@ -121,62 +121,585 @@ cat.append(new Option('Später einordnen', ''))
 for (const c of CATEGORIES) cat.append(new Option(c, c))
 
 const MB = 1024 * 1024
-/** Grenzen wie in BaxOS (cloud/api/_lib.js LIMITS): Bilder 50 MB, Videos 2 GB. */
+/** Grenzen wie in BaxOS (cloud/api/_lib.js LIMITS): Bilder 50 MB, Videos 2 GB. Die Anzahl der Dateien ist nicht begrenzt. */
 const MAX = { image: 50 * MB, video: 2048 * MB }
-/** Höchstens so viele Dateien auf einmal, gleichzeitig laufen höchstens zwei Uploads. */
-const MAX_FILES = 30
-const PARALLEL = 2
-const IMAGE_EXT = /\.(png|jpe?g|webp|gif|heic|heif)$/i
-const VIDEO_EXT = /\.(mp4|m4v|webm|mov)$/i
+/** Höchstens drei Uploads gleichzeitig, der Rest wartet in der Schlange. */
+const PARALLEL = 3
+/** Neue Versuche je Datei nach Netz- oder Serverfehlern: Wartezeiten (etwas gestreut), danach „fehlgeschlagen“. */
+const RETRY_MS = [2000, 6000, 15000, 30000]
+/** Fertige Uploads gesammelt eintragen (spart Speicher-Operationen bei Vercel): bis 25 je Eintrag, spätestens nach 4 s. */
+const COMMIT_MAX = 25
+const COMMIT_WAIT = 4000
+/** So lange ohne Fortschritt: die Verbindung hängt, neu versuchen. */
+const STALL_MS = 60000
+/** Dateitypen wie in cloud/api/_lib.js (fileKind): erst die Endung, sonst der Typ. */
+const TYPES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime' }
+const STATUS = { bereit: 'bereit', wartet: 'wartet', lädt: 'lädt hoch', eintragen: 'wird eingetragen', pause: 'wartet', fertig: 'angekommen', fehler: 'fehlgeschlagen', abgelehnt: 'nicht möglich' }
+/** Diese Zeilen sind noch unterwegs: die Seite muss offen bleiben. */
+const BUSY = new Set(['wartet', 'lädt', 'eintragen', 'pause'])
 
 /**
  * Gewählte Dateien. Jede Zeile hält nur einen Verweis auf die Datei (File oder Eintrag im Teilen-Speicher), nie
- * ihren Inhalt: hochgeladen wird in Stücken direkt von der Platte (File.slice), Vorschauen sind kleine Canvas.
+ * ihren Inhalt: hochgeladen wird direkt von der Platte (XHR, große Videos in Teilen per File.slice), Vorschauen sind
+ * kleine Canvas und entstehen erst, wenn die Zeile in Sicht kommt.
  */
 let items = []
-let sending = false
 let nextId = 1
+/** Laufende Uploads */
+let active = 0
+/** Hochgeladen, aber noch nicht eingetragen */
+const commitQueue = []
+let committing = false
+let commitTimer = null
+/** Eintragen erst wieder ab dieser Zeit (nach einem Fehler), Infinity = erst wenn Netz und Seite wieder da sind */
+let commitAfter = 0
+let wasBusy = false
+
+class UploadError extends Error {
+  /** kind: retry (später noch mal), stop (hat keinen Sinn), auth (Schlüssel), expired (Upload-Adresse abgelaufen) */
+  constructor(message, kind = 'retry') {
+    super(message)
+    this.kind = kind
+  }
+}
 
 const fmtSize = (n) => (n >= 1024 * MB ? `${(n / 1024 / MB).toLocaleString('de-DE', { maximumFractionDigits: 1 })} GB` : n >= MB ? `${(n / MB).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1024))} KB`)
-const kindOf = (name, type) => (String(type).startsWith('video/') || VIDEO_EXT.test(name) ? 'video' : String(type).startsWith('image/') || IMAGE_EXT.test(name) ? 'image' : '')
+const count = (n, one, many) => (n === 1 ? `Eine ${one}` : `${n} ${many}`)
+const busy = () => committing || commitQueue.length > 0 || items.some((x) => BUSY.has(x.status))
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+function kindOf(name, type) {
+  const ext = String(name ?? '').includes('.') ? String(name).split('.').pop().toLowerCase() : ''
+  const t = TYPES[ext] ?? (Object.values(TYPES).includes(type) ? type : '')
+  return t ? t.split('/')[0] : ''
+}
+
+function rejectReason(name, type, size, kind) {
+  if (!kind) return /\.hei[cf]$/i.test(name) || /hei[cf]/i.test(type ?? '') ? 'HEIC kann BaxOS nicht lesen. Als JPG teilen.' : 'Nur Fotos (JPG, PNG, WebP, GIF) und Videos (MP4, WebM, MOV).'
+  if (!size) return 'Die Datei ist leer.'
+  if (size > MAX[kind]) return kind === 'image' ? 'Bilder höchstens 50 MB.' : 'Videos höchstens 2 GB.'
+  return ''
+}
 
 /** Neue Zeile. getBlob liefert die Datei erst, wenn sie gebraucht wird; release gibt den Teilen-Speicher frei. */
 function addItem({ name, size, type, getBlob, release }) {
   const kind = kindOf(name, type)
-  const it = { id: nextId++, name: name || (kind === 'video' ? 'Video' : 'Foto'), size, type, kind, getBlob, release, status: 'bereit', progress: 0, error: '' }
-  if (!kind) Object.assign(it, { status: 'abgelehnt', error: 'Nur Bilder und Videos.' })
-  else if (!size) Object.assign(it, { status: 'abgelehnt', error: 'Die Datei ist leer.' })
-  else if (size > MAX[kind]) Object.assign(it, { status: 'abgelehnt', error: kind === 'image' ? 'Bilder höchstens 50 MB.' : 'Videos höchstens 2 GB.' })
+  const it = { id: nextId++, name: name || (kind === 'video' ? 'Video' : 'Foto'), size, type, kind, getBlob, release, status: 'bereit', loaded: 0, error: '', tries: 0, batch: null, uploaded: null, mpu: null, timer: null }
+  const why = rejectReason(it.name, type, size, kind)
+  if (why) Object.assign(it, { status: 'abgelehnt', error: why })
   items.push(it)
+  touch(it)
   return it
 }
 
+function readFields() {
+  return { title: $('title-input').value.trim(), category: cat.value, note: $('note-input').value, link: $('link-input').value.trim() }
+}
+
+/** Eine Runde: Dateien, die zusammen gesendet wurden, mit gemeinsamem Titel, Kategorie, Notiz und Link. */
+function newBatch() {
+  return { fields: readFields(), items: [], commit: null }
+}
+let current = null
+
 function addFiles(list) {
-  // Nach einer fertigen Runde beginnt die Auswahl neu.
-  if (!sending && items.length && items.every((x) => x.status === 'fertig' || x.status === 'abgelehnt')) clearItems()
-  const room = MAX_FILES - items.length
   const files = [...list]
-  for (const f of files.slice(0, Math.max(0, room))) addItem({ name: f.name, size: f.size, type: f.type, getBlob: async () => f })
-  if (files.length > room) setMsg($('send-msg'), `Höchstens ${MAX_FILES} Dateien auf einmal. ${files.length - Math.max(0, room)} nicht übernommen.`, true)
-  else setMsg($('send-msg'), '')
-  renderItems()
-  void makePreviews()
+  if (!files.length) return
+  // Nach einer fertigen Runde beginnt die Auswahl neu.
+  if (!busy() && items.length && items.every((x) => x.status === 'fertig' || x.status === 'abgelehnt')) clearItems()
+  const added = files.map((f) => addItem({ name: f.name, size: f.size, type: f.type, getBlob: async () => f }))
+  const ok = added.filter((x) => x.status !== 'abgelehnt')
+  const no = added.length - ok.length
+  const skipped = no ? ` ${count(no, 'Datei geht', 'Dateien gehen')} nicht, der Grund steht in der Liste.` : ''
+  if (busy()) {
+    // Während des Hochladens: neue Dateien reihen sich hinten an, mit Titel, Kategorie und Notiz der laufenden Runde.
+    if (!current) current = newBatch()
+    for (const it of ok) join(it, current)
+    setMsg($('send-msg'), `${ok.length ? `${count(ok.length, 'Datei', 'Dateien')} dazu.` : ''}${skipped}`.trim(), !ok.length)
+    pump()
+  } else setMsg($('send-msg'), skipped.trim(), !!no)
+}
+
+function join(it, batch) {
+  it.batch = batch
+  if (!batch.items.includes(it)) batch.items.push(it)
+  enqueue(it)
+}
+
+/** In die Schlange. Schon Hochgeladenes muss nur noch eingetragen werden. */
+function enqueue(it) {
+  clearTimeout(it.timer)
+  Object.assign(it, { error: '', tries: 0, timer: null })
+  if (it.uploaded) {
+    it.status = 'eintragen'
+    it.readyAt = Date.now()
+    if (!commitQueue.includes(it)) commitQueue.push(it)
+  } else Object.assign(it, { status: 'wartet', loaded: 0 })
+  touch(it)
 }
 
 function removeItem(it) {
+  clearTimeout(it.timer)
   items = items.filter((x) => x !== it)
+  if (it.batch) it.batch.items = it.batch.items.filter((x) => x !== it)
   void it.release?.()
   it.el?.remove()
-  renderItems()
+  touch()
+  pump()
 }
 
 function clearItems() {
-  for (const it of items) void it.release?.()
+  for (const it of items) {
+    clearTimeout(it.timer)
+    void it.release?.()
+  }
   items = []
+  current = null
   $('file-list').replaceChildren()
+  touch()
 }
 
-const STATUS = { bereit: 'bereit', wartet: 'wartet', lädt: 'lädt hoch', fertig: 'angekommen', fehler: 'fehlgeschlagen', abgelehnt: 'nicht möglich' }
+/** Startet Uploads, bis drei laufen, und trägt Fertiges ein. Nach jeder Änderung aufrufen. */
+function pump() {
+  while (active < PARALLEL) {
+    const it = items.find((x) => x.status === 'wartet')
+    if (!it) break
+    void run(it)
+  }
+  scheduleCommit()
+  checkDone()
+  touch()
+}
+
+async function run(it) {
+  active++
+  it.status = 'lädt'
+  touch(it)
+  try {
+    await upload(it)
+    // Inzwischen gestoppt (Schlüssel abgelehnt): hochgeladen bleibt es, eingetragen wird beim nächsten Senden.
+    if (it.status === 'lädt') {
+      Object.assign(it, { status: 'eintragen', error: '', readyAt: Date.now() })
+      commitQueue.push(it)
+    }
+  } catch (err) {
+    if (it.status === 'lädt') failed(it, err)
+  } finally {
+    active--
+    touch(it)
+    pump()
+  }
+}
+
+/** Fehler einer Datei: neu versuchen mit wachsendem Abstand, ohne Netz oder bei gesperrtem Bildschirm warten. */
+function failed(it, err) {
+  const kind = err instanceof UploadError ? err.kind : 'retry'
+  if (kind === 'auth') return stopAll()
+  if (kind === 'stop') return Object.assign(it, { status: 'fehler', error: err.message })
+  // Kein Netz oder Seite im Hintergrund (Bildschirm gesperrt): kein Versuch verbraucht, weiter, sobald es wieder geht.
+  if (!navigator.onLine || document.visibilityState === 'hidden') return Object.assign(it, { status: 'pause', error: 'wartet auf Verbindung' })
+  it.tries++
+  if (it.tries > RETRY_MS.length) return Object.assign(it, { status: 'fehler', error: err?.message || 'Keine Verbindung.' })
+  const wait = Math.round(RETRY_MS[it.tries - 1] * (0.8 + Math.random() * 0.4))
+  Object.assign(it, { status: 'pause', error: `neuer Versuch in ${Math.max(1, Math.round(wait / 1000))} s` })
+  it.timer = setTimeout(() => {
+    it.timer = null
+    if (it.status !== 'pause') return
+    Object.assign(it, { status: 'wartet', error: '' })
+    touch(it)
+    pump()
+  }, wait)
+}
+
+/** Netz wieder da oder Seite wieder sichtbar: Wartende sofort weiter. */
+function wakeUp() {
+  if (!navigator.onLine || document.visibilityState === 'hidden') return
+  for (const it of items) {
+    if (it.status !== 'pause') continue
+    clearTimeout(it.timer)
+    Object.assign(it, { status: 'wartet', error: '', timer: null })
+    touch(it)
+  }
+  if (commitAfter > Date.now()) commitAfter = 0
+  pump()
+}
+
+/** Schlüssel abgelehnt: alles anhalten. Hochgeladenes bleibt gemerkt, „Erneut“ trägt es nach dem Koppeln ein. */
+function stopAll() {
+  for (const it of items) {
+    if (!BUSY.has(it.status)) continue
+    clearTimeout(it.timer)
+    Object.assign(it, { status: 'fehler', error: 'Schlüssel abgelehnt.', timer: null })
+    touch(it)
+  }
+  commitQueue.length = 0
+  checkDone()
+  showPairing('Der Schlüssel wurde abgelehnt. Erneuere ihn in BaxOS oder kopiere den Link dort noch einmal.')
+}
+
+/** Anfrage an die eigene Schnittstelle. Wirft UploadError: kein Netz → retry, 401 → auth. */
+async function call(path, init = {}) {
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), 30000)
+  try {
+    const res = await fetch(path, { ...init, signal: ctl.signal, headers: { ...(init.headers ?? {}), Authorization: `Bearer ${key}` } })
+    if (res.status === 401) throw new UploadError('Schlüssel abgelehnt.', 'auth')
+    return res
+  } catch (err) {
+    throw err instanceof UploadError ? err : new UploadError('Keine Verbindung.')
+  } finally {
+    clearTimeout(t)
+  }
+}
+
+/** Fehler aus einer Antwort: Überlastung und Serverfehler kommen wieder, der Rest nicht. */
+async function failure(res, fallback) {
+  let body = {}
+  try {
+    body = await res.json()
+  } catch {
+    /* kein JSON */
+  }
+  const err = new UploadError(body.error || fallback, res.status === 408 || res.status === 429 || res.status >= 500 ? 'retry' : 'stop')
+  err.missing = Array.isArray(body.missing) ? body.missing : null
+  return err
+}
+
+/** Anfrage mit Upload-Fortschritt (XHR liest den Inhalt selbst von der Platte). Hängt sie 60 s, wird abgebrochen. */
+function xhrSend(method, url, headers, body, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    let last = Date.now()
+    const watch = setInterval(() => Date.now() - last > STALL_MS && xhr.abort(), 5000)
+    const end = (fn) => () => {
+      clearInterval(watch)
+      fn()
+    }
+    xhr.open(method, url)
+    for (const [k, v] of Object.entries(headers ?? {})) xhr.setRequestHeader(k, v)
+    xhr.upload.onprogress = (e) => {
+      last = Date.now()
+      if (onProgress && e.lengthComputable) onProgress(e.loaded)
+    }
+    xhr.onload = end(() => {
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(xhr.responseText)
+      const big = /too_large|too large/i.test(xhr.responseText)
+      // 403: Signatur abgelaufen. 400 sonst etwa „gibt es schon“ nach einem verlorenen Erfolg: neue Adresse holen.
+      const kind = big ? 'stop' : xhr.status === 403 ? 'expired' : xhr.status === 400 || xhr.status === 408 || xhr.status === 429 || xhr.status >= 500 ? 'retry' : 'stop'
+      const text = big ? 'Zu groß für die Cloud.' : xhr.status === 429 || xhr.status >= 500 ? 'Die Cloud ist gerade überlastet.' : xhr.status === 403 ? 'Die Upload-Adresse ist abgelaufen.' : `Der Speicher hat abgelehnt (${xhr.status}).`
+      reject(new UploadError(text, kind))
+    })
+    xhr.onerror = end(() => reject(new UploadError('Upload abgebrochen.')))
+    xhr.onabort = end(() => reject(new UploadError('Die Verbindung hing.')))
+    xhr.send(body)
+  })
+}
+
+/**
+ * Große Dateien in Teilen (Multipart über die vorab signierte Adresse, wie im SDK von Vercel Blob): anlegen, jeden
+ * Teil per File.slice hochladen (bis zu dreimal), abschließen. Im Speicher liegt höchstens ein Teil. Bricht es ab,
+ * macht der nächste Versuch beim ersten fehlenden Teil weiter.
+ */
+async function uploadParts(it, blob, onProgress) {
+  const m = it.mpu
+  const { url, partSize } = m.slot.multipart
+  const post = async (headers, body, progress) => JSON.parse(await xhrSend('POST', url, { ...m.slot.headers, ...headers }, body, progress))
+  if (!m.uploadId) Object.assign(m, await post({ 'x-mpu-action': 'create' }))
+  const ids = { 'x-mpu-upload-id': m.uploadId, 'x-mpu-key': encodeURIComponent(m.key) }
+  const doneBytes = () => m.parts.reduce((s, p) => s + p.size, 0)
+  for (let n = 1, at = 0; at < blob.size; n++, at += partSize) {
+    if (m.parts.some((p) => p.partNumber === n)) continue
+    const part = blob.slice(at, Math.min(blob.size, at + partSize))
+    const base = doneBytes()
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const r = await post({ 'x-mpu-action': 'upload', 'x-mpu-part-number': String(n), ...ids }, part, (loaded) => onProgress(base + loaded))
+        m.parts.push({ etag: r.etag, partNumber: n, size: part.size })
+        break
+      } catch (err) {
+        if (attempt >= 3 || err.kind !== 'retry' || !navigator.onLine) throw err
+        await sleep(1500 * attempt)
+      }
+    }
+    onProgress(doneBytes())
+  }
+  const list = [...m.parts].sort((a, b) => a.partNumber - b.partNumber).map(({ etag, partNumber }) => ({ etag, partNumber }))
+  await post({ 'x-mpu-action': 'complete', 'content-type': 'application/json', ...ids }, JSON.stringify(list))
+}
+
+/** Eine Datei hochladen: Upload-Adresse holen (bei jedem Versuch eine frische), ganz oder in Teilen hochladen. */
+async function upload(it) {
+  if (it.uploaded) return
+  const blob = await it.getBlob()
+  if (!blob) throw new UploadError('Die Datei ist nicht mehr da. Bitte neu wählen.', 'stop')
+  const progress = (loaded) => {
+    it.loaded = Math.min(blob.size, loaded)
+    touch(it)
+  }
+  if (it.mpu) {
+    // Großes Video, schon teilweise oben: dort weitermachen. Klappt das zweimal nicht, von vorn.
+    try {
+      await uploadParts(it, blob, progress)
+      it.uploaded = { pathname: it.mpu.slot.pathname, name: it.name }
+      it.mpu = null
+      return
+    } catch (err) {
+      if (err.kind !== 'expired' && ++it.mpu.fails < 2) throw err
+      it.mpu = null
+    }
+  }
+  const res = await call('/api/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: it.name, size: blob.size, type: blob.type || it.type }) })
+  if (!res.ok) throw await failure(res, 'Die Datei wurde nicht angenommen.')
+  const slot = await res.json()
+  if (slot.multipart) {
+    it.mpu = { slot, parts: [], fails: 0 }
+    await uploadParts(it, blob, progress)
+    it.mpu = null
+  } else await xhrSend('PUT', slot.url, slot.headers, blob, progress)
+  it.uploaded = { pathname: slot.pathname, name: it.name }
+}
+
+/** Neue Eintrags-ID (wie auf dem Server: Zeit, dann 16 Hex-Zeichen). Mit ihr ist das Eintragen wiederholbar. */
+function entryId() {
+  const r = crypto.getRandomValues(new Uint8Array(8))
+  return `${Date.now().toString(36)}-${[...r].map((b) => b.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** Die nächste Gruppe zum Eintragen: gleiche Runde, höchstens 25. Bleibt sie gleich, bleibt auch ihre ID. */
+function nextGroup() {
+  const b = commitQueue[0]?.batch
+  if (!b) return null
+  const group = commitQueue.filter((x) => x.batch === b).slice(0, COMMIT_MAX)
+  const sig = group.map((x) => x.id).join(',')
+  if (b.commit?.sig !== sig) b.commit = { sig, id: entryId(), tries: 0 }
+  return { b, group }
+}
+
+/** Ohne Titel: leer, BaxOS nimmt den Dateinamen. Mit Titel und mehreren Dateien: „Titel 1“, „Titel 2“ … */
+function entryBody(b, group) {
+  const { title, category, note, link } = b.fields
+  const many = b.items.length > 1
+  return { id: b.commit.id, category, note, link, title: '', files: group.map((it) => ({ pathname: it.uploaded.pathname, name: it.name, ...(title ? { title: many ? `${title} ${b.items.indexOf(it) + 1}` : title } : {}) })) }
+}
+
+/**
+ * Wann die nächste Gruppe eingetragen wird: sofort, wenn genug beisammen ist, nichts mehr hochlädt oder die Seite
+ * gleich angehalten werden könnte, sonst 4 s nach dem ältesten fertigen Upload. Nach einem Fehler nicht vor
+ * commitAfter. Der Zeitgeber ruft immer pump() auf, das hier neu entscheidet.
+ */
+function scheduleCommit() {
+  clearTimeout(commitTimer)
+  commitTimer = null
+  if (!commitQueue.length || committing) return
+  const now = Date.now()
+  const idle = active === 0 && !items.some((x) => x.status === 'wartet')
+  const due = commitQueue.length >= COMMIT_MAX || idle || document.visibilityState === 'hidden' ? now : commitQueue[0].readyAt + COMMIT_WAIT
+  const at = Math.max(due, commitAfter)
+  if (at <= now) return void commitNow()
+  if (Number.isFinite(at)) commitTimer = setTimeout(pump, at - now)
+}
+
+const take = (it) => commitQueue.splice(commitQueue.indexOf(it), 1)
+
+/** Trägt eine Gruppe fertiger Uploads ein. Erst danach gelten sie als angekommen. */
+async function commitNow() {
+  if (committing || !commitQueue.length || commitAfter > Date.now()) return
+  const { b, group } = nextGroup()
+  committing = true
+  try {
+    const res = await call('/api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entryBody(b, group)) })
+    if (!res.ok) throw await failure(res, 'Nicht eingetragen.')
+    b.commit = null
+    for (const it of group) {
+      take(it)
+      Object.assign(it, { status: 'fertig', error: '' })
+      // Datei aus dem Teilen-Speicher sofort freigeben.
+      void it.release?.()
+      touch(it)
+    }
+  } catch (err) {
+    if (err.kind === 'auth') {
+      committing = false
+      return stopAll()
+    }
+    if (err.missing?.length) {
+      // Diese Dateien sind nicht (mehr) in der Cloud: noch einmal hochladen. Der Rest wird gleich eingetragen.
+      for (const it of group) {
+        if (!err.missing.includes(it.uploaded.pathname)) continue
+        take(it)
+        it.uploaded = null
+        failed(it, new UploadError('Nicht angekommen.'))
+        touch(it)
+      }
+      b.commit = null
+    } else if (err.kind === 'stop') {
+      for (const it of group) {
+        take(it)
+        Object.assign(it, { status: 'fehler', error: err.message, uploaded: null })
+        touch(it)
+      }
+      b.commit = null
+    } else if (!navigator.onLine || document.visibilityState === 'hidden') commitAfter = Infinity
+    else if (++b.commit.tries > RETRY_MS.length) {
+      // Hochgeladen bleibt es: „Erneut“ trägt nur noch ein.
+      for (const it of group) {
+        take(it)
+        Object.assign(it, { status: 'fehler', error: `Nicht eingetragen: ${err.message}` })
+        touch(it)
+      }
+      b.commit = null
+    } else commitAfter = Date.now() + RETRY_MS[b.commit.tries - 1]
+  } finally {
+    committing = false
+    pump()
+  }
+}
+
+/** Seite wird verlassen oder eingefroren: Fertiges noch eintragen (keepalive, dieselbe ID wie ein späterer Versuch). */
+function flushCommits() {
+  if (committing || !commitQueue.length) return
+  const { b, group } = nextGroup()
+  try {
+    void fetch('/api/inbox', { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify(entryBody(b, group)) }).catch(() => {})
+  } catch {
+    /* zu groß für keepalive: der nächste Versuch kommt beim Zurückkehren */
+  }
+}
+
+/** Fehlgeschlagene noch einmal, mit Titel, Kategorie und Notiz ihrer Runde. */
+function retryFailed(list = items.filter((x) => x.status === 'fehler')) {
+  for (const it of list) enqueue(it)
+  pump()
+}
+
+/** „Senden“: Gewähltes als neue Runde, Fehlgeschlagene noch einmal, oder nur der Link. */
+function sendAll() {
+  const ready = items.filter((x) => x.status === 'bereit')
+  if (ready.length) {
+    current = newBatch()
+    for (const it of ready) join(it, current)
+  }
+  const failedOnes = items.filter((x) => x.status === 'fehler')
+  if (ready.length || failedOnes.length) {
+    setMsg($('send-msg'), '')
+    return retryFailed(failedOnes)
+  }
+  if (!items.some((x) => x.status !== 'abgelehnt') && $('link-input').value.trim()) void sendLink()
+}
+
+async function sendLink() {
+  const msg = $('send-msg')
+  const { title, category, note, link } = readFields()
+  const btn = $('send-btn')
+  btn.disabled = true
+  try {
+    const res = await api('/api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title, category, note, link }) })
+    if (!res.ok) throw new Error(await errorText(res, 'Nicht gespeichert.'))
+    $('send-form').reset()
+    setMsg(msg, 'Gesendet. Landet im Eingang, sobald BaxOS läuft.')
+    void refreshWaiting()
+  } catch (err) {
+    if (err.message !== '401') setMsg(msg, err.message || 'Keine Verbindung.', true)
+  } finally {
+    touch()
+  }
+}
+
+/** Beim Wechsel zwischen „läuft“ und „fertig“: Bildschirm wach halten, Felder sperren, Ergebnis melden. */
+function checkDone() {
+  const now = busy()
+  $('fields').disabled = now
+  if (now && !wasBusy) {
+    wasBusy = true
+    void holdWake(true)
+  } else if (!now && wasBusy) {
+    wasBusy = false
+    void holdWake(false)
+    const list = items.filter((x) => x.status !== 'abgelehnt')
+    const ok = list.filter((x) => x.status === 'fertig').length
+    const bad = list.filter((x) => x.status === 'fehler').length
+    if (!list.length) return
+    if (!bad) {
+      $('send-form').reset()
+      setMsg($('send-msg'), `${ok} von ${list.length} angekommen. ${ok === 1 ? 'Landet' : 'Landen'} im Eingang, sobald BaxOS läuft.`)
+    } else setMsg($('send-msg'), `${ok} von ${list.length} angekommen. ${count(bad, 'Datei ist', 'Dateien sind')} fehlgeschlagen: „Erneut senden“ versucht es noch einmal.`, true)
+    void refreshWaiting()
+  }
+}
+
+// ── Bildschirm wach halten, nichts verlieren ──
+
+let wake = null
+const canWake = 'wakeLock' in navigator
+async function holdWake(on) {
+  if (!canWake) return
+  if (on) {
+    if (wake || document.visibilityState !== 'visible') return
+    try {
+      const w = await navigator.wakeLock.request('screen')
+      // Inzwischen fertig geworden: gleich wieder freigeben.
+      if (!busy()) return void w.release().catch(() => {})
+      wake = w
+      w.addEventListener('release', () => {
+        if (wake === w) wake = null
+      })
+    } catch {
+      wake = null
+    }
+  } else if (wake) {
+    const w = wake
+    wake = null
+    await w.release().catch(() => {})
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    // Die Sperre endet mit dem Ausblenden: neu holen. Was beim Sperren abbrach, läuft gleich weiter.
+    if (busy()) void holdWake(true)
+    wakeUp()
+    void checkUpdate()
+  } else scheduleCommit() // Fertiges gleich eintragen, bevor das Handy die Seite anhält.
+})
+window.addEventListener('online', wakeUp)
+window.addEventListener('offline', () => touch())
+window.addEventListener('beforeunload', (e) => {
+  if (!busy()) return
+  e.preventDefault()
+  e.returnValue = ''
+})
+window.addEventListener('pagehide', flushCommits)
+
+// ── Anzeige ──
+
+const dirty = new Set()
+let frameQueued = false
+/** Zeile (oder nur den Stand oben) beim nächsten Bild neu zeichnen. Viele Fortschrittsmeldungen ergeben ein Zeichnen. */
+function touch(it) {
+  if (it) dirty.add(it)
+  if (frameQueued) return
+  frameQueued = true
+  requestAnimationFrame(() => {
+    frameQueued = false
+    for (const x of dirty) if (items.includes(x)) renderRow(x)
+    dirty.clear()
+    renderSummary()
+    updateSend()
+  })
+}
+
+const near = new IntersectionObserver(
+  (entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue
+      near.unobserve(e.target)
+      const it = items.find((x) => x.el === e.target)
+      if (it) previewQueue.push(it)
+    }
+    void makePreviews()
+  },
+  { rootMargin: '300px' }
+)
 
 /** Zeile anlegen oder aktualisieren (Vorschau bleibt stehen). */
 function renderRow(it) {
@@ -201,18 +724,21 @@ function renderRow(it) {
     li.append(prev, info, act)
     it.el = li
     $('file-list').append(li)
+    if (it.status !== 'abgelehnt') near.observe(li)
   }
   const [, info, act] = it.el.children
   it.el.dataset.status = it.status
+  const pct = it.size ? Math.round((it.loaded / it.size) * 100) : 0
+  const state = it.status === 'lädt' ? `${STATUS.lädt} · ${pct} %` : it.status === 'pause' ? it.error : STATUS[it.status]
   const meta = info.children[1]
-  meta.textContent = `${fmtSize(it.size)} · ${it.status === 'lädt' ? `${it.progress} %` : STATUS[it.status]}${it.error ? ` · ${it.error}` : ''}`
-  meta.className = `file-meta ${it.status === 'fehler' || it.status === 'abgelehnt' ? 'err' : it.status === 'fertig' ? 'ok' : ''}`
+  meta.textContent = `${fmtSize(it.size)} · ${state}${it.error && it.status !== 'pause' ? ` · ${it.error}` : ''}`
+  meta.className = `file-meta ${it.status === 'fehler' || it.status === 'abgelehnt' ? 'err' : it.status === 'fertig' ? 'ok' : it.status === 'pause' ? 'wait' : ''}`
   const bar = info.children[2]
   bar.hidden = it.status !== 'lädt'
-  bar.value = it.progress
+  bar.value = pct
   act.replaceChildren()
-  if (it.status === 'fehler' && !sending) act.append(button('Erneut', () => void sendAll([it])))
-  if (['bereit', 'fehler', 'abgelehnt'].includes(it.status) && !sending) act.append(button('Entfernen', () => removeItem(it), `${it.name} entfernen`))
+  if (it.status === 'fehler') act.append(button('Erneut', () => retryFailed([it]), `${it.name} erneut senden`))
+  if (['bereit', 'wartet', 'pause', 'fehler', 'abgelehnt'].includes(it.status)) act.append(button('Entfernen', () => removeItem(it), `${it.name} entfernen`))
   if (it.status === 'fertig') {
     const ok = document.createElement('span')
     ok.className = 'file-ok'
@@ -232,37 +758,70 @@ function button(text, onClick, label) {
   return b
 }
 
-function renderItems() {
-  for (const it of items) renderRow(it)
-  const n = items.filter((x) => x.status !== 'abgelehnt').length
-  const sum = $('file-sum')
-  sum.hidden = !items.length
-  const total = items.reduce((s, x) => s + (x.status === 'abgelehnt' ? 0 : x.size), 0)
-  sum.textContent = items.length ? `${n === 1 ? 'Eine Datei' : `${n} Dateien`}, zusammen ${fmtSize(total)}` : ''
-  $('title-label').textContent = n > 1 ? 'Titel-Präfix (optional, wird durchnummeriert)' : 'Titel'
-  updateSend()
+/** Stand aller Dateien: „37 von 120 hochgeladen“, Rest, Fehler, Gesamtfortschritt nach Bytes. */
+function renderSummary() {
+  const list = items.filter((x) => x.status !== 'abgelehnt')
+  const rejected = items.length - list.length
+  const n = (s) => list.filter((x) => x.status === s).length
+  const done = n('fertig')
+  const bad = n('fehler')
+  const running = busy()
+  const total = list.reduce((s, x) => s + x.size, 0)
+  const sent = list.reduce((s, x) => s + (x.status === 'fertig' || x.uploaded ? x.size : BUSY.has(x.status) ? x.loaded : 0), 0)
+  const started = list.some((x) => x.status !== 'bereit')
+  $('batch').hidden = !items.length
+  $('batch').dataset.running = String(running)
+  $('batch-count').textContent = !list.length ? '' : started ? `${done} von ${list.length} hochgeladen` : `${count(list.length, 'Datei', 'Dateien')}, zusammen ${fmtSize(total)}`
+  const detail = []
+  if (running) {
+    const now = n('lädt')
+    if (now) detail.push(`${now} ${now === 1 ? 'lädt' : 'laden'} gerade`)
+    if (total > sent) detail.push(`noch ${fmtSize(total - sent)}`)
+    if (!navigator.onLine) detail.push('kein Netz')
+  }
+  if (bad) detail.push(`${bad} fehlgeschlagen`)
+  if (rejected) detail.push(`${rejected} nicht möglich`)
+  $('batch-detail').textContent = detail.join(' · ')
+  const bar = $('batch-bar')
+  bar.hidden = !started || !list.length
+  bar.value = total ? Math.round((sent / total) * 1000) : 0
+  const note = $('batch-note')
+  note.hidden = !running
+  note.textContent = canWake ? 'Seite bitte offen lassen, bis alles oben ist. Der Bildschirm bleibt so lange an.' : 'Seite bitte offen lassen und das Handy nicht sperren, bis alles oben ist.'
+  const again = bad === 1 ? 'Fehlgeschlagene erneut senden' : `${bad} fehlgeschlagene erneut senden`
+  // Die Hauptaktion steht im Stand oben (bleibt beim Blättern sichtbar), während des Hochladens nur „erneut“.
+  const ready = n('bereit')
+  const send = $('batch-send')
+  send.hidden = running || (!ready && !bad)
+  send.textContent = ready > 1 ? `${ready} Dateien senden` : ready ? 'Senden' : again
+  const retry = $('retry-btn')
+  retry.hidden = !running || !bad
+  retry.textContent = again
+  $('clear-btn').hidden = running || !items.length
+  $('fields-hint').hidden = list.length < 2
+  $('title-label').textContent = list.length > 1 ? 'Titel (optional, wird durchnummeriert)' : 'Titel (optional)'
 }
 
+/** Unten nur noch „Senden“ für einen Link ohne Dateien; mit Dateien sendet der Knopf im Stand oben. */
 function updateSend() {
-  const open = items.filter((x) => x.status === 'bereit' || x.status === 'fehler')
-  const failed = items.some((x) => x.status === 'fehler')
+  const files = items.some((x) => x.status !== 'abgelehnt')
   const btn = $('send-btn')
-  btn.disabled = sending || (!open.length && !(items.length === 0 && $('link-input').value.trim()))
-  btn.textContent = sending ? 'Sendet' : failed && open.every((x) => x.status === 'fehler') ? 'Fehlgeschlagene erneut senden' : open.length > 1 ? `${open.length} Dateien senden` : 'Senden'
+  btn.hidden = files
+  btn.disabled = files || !$('link-input').value.trim()
 }
 
-/** Kleine Vorschauen, eine nach der anderen: das Bild wird verkleinert gelesen und gleich wieder freigegeben. */
+/** Kleine Vorschauen, eine nach der anderen, nur für Zeilen in Sicht: das Bild wird verkleinert gelesen und gleich wieder freigegeben. */
+const previewQueue = []
 let previewing = false
 async function makePreviews() {
   if (previewing) return
   previewing = true
   try {
-    for (;;) {
-      const it = items.find((x) => x.kind && !x.preview && x.status !== 'abgelehnt')
-      if (!it) break
-      it.preview = true
+    for (let it = previewQueue.shift(); it; it = previewQueue.shift()) {
+      if (!items.includes(it)) continue
       try {
         const blob = await it.getBlob()
+        if (!blob) continue
         const canvas = it.kind === 'video' ? await videoCanvas(blob) : await thumbCanvas(blob)
         if (canvas && it.el) it.el.firstElementChild.replaceChildren(canvas)
       } catch {
@@ -344,146 +903,24 @@ $('camera-input').addEventListener('change', (e) => {
   addFiles([...(e.target.files ?? [])].slice(0, 1))
   e.target.value = ''
 })
-$('link-input').addEventListener('input', updateSend)
-
-/** Anfrage mit Upload-Fortschritt (XHR liest den Inhalt selbst von der Platte). Gibt den Antworttext zurück. */
-function xhrSend(method, url, headers, body, onProgress) {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest()
-    xhr.open(method, url)
-    for (const [k, v] of Object.entries(headers ?? {})) xhr.setRequestHeader(k, v)
-    if (onProgress) xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded)
-    xhr.onload = () => (xhr.status >= 200 && xhr.status < 300 ? resolve(xhr.responseText) : reject(new Error(`Upload abgelehnt (${xhr.status}).`)))
-    xhr.onerror = () => reject(new Error('Upload abgebrochen. Prüf die Verbindung.'))
-    xhr.send(body)
-  })
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-
-/**
- * Große Dateien in Teilen (Multipart über die vorab signierte Adresse, wie im SDK von Vercel Blob): anlegen, jeden
- * Teil per File.slice hochladen (bis zu dreimal), abschließen. Im Speicher liegt höchstens ein Teil.
- */
-async function uploadParts(slot, blob, onProgress) {
-  const { url, partSize } = slot.multipart
-  const post = async (headers, body, progress) => JSON.parse(await xhrSend('POST', url, { ...slot.headers, ...headers }, body, progress))
-  const { key, uploadId } = await post({ 'x-mpu-action': 'create' })
-  const ids = { 'x-mpu-upload-id': uploadId, 'x-mpu-key': encodeURIComponent(key) }
-  const parts = []
-  let done = 0
-  for (let i = 0, n = 1; i < blob.size; i += partSize, n++) {
-    const part = blob.slice(i, Math.min(blob.size, i + partSize))
-    for (let attempt = 1; ; attempt++) {
-      try {
-        const r = await post({ 'x-mpu-action': 'upload', 'x-mpu-part-number': String(n), ...ids }, part, (loaded) => onProgress(done + loaded))
-        parts.push({ etag: r.etag, partNumber: n })
-        break
-      } catch (err) {
-        if (attempt >= 3) throw err
-        await sleep(1500 * attempt)
-      }
-    }
-    done += part.size
-    onProgress(done)
-  }
-  await post({ 'x-mpu-action': 'complete', 'content-type': 'application/json', ...ids }, JSON.stringify(parts))
-}
-
-/** Eine Datei: Upload-Adresse holen, hochladen (ganz oder in Teilen), Eintrag anlegen. Wirft bei Fehlern. */
-async function sendItem(it, common, title) {
-  if (!it.uploaded) {
-    const blob = await it.getBlob()
-    if (!blob) throw new Error('Die Datei ist nicht mehr da. Bitte neu wählen.')
-    const res = await api('/api/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: it.name, size: blob.size, type: blob.type || it.type }) })
-    if (!res.ok) throw new Error(await errorText(res, 'Die Datei wurde nicht angenommen.'))
-    const slot = await res.json()
-    const progress = (loaded) => {
-      it.progress = Math.min(100, Math.round((loaded / blob.size) * 100))
-      renderRow(it)
-    }
-    if (slot.multipart) await uploadParts(slot, blob, progress)
-    else await xhrSend('PUT', slot.url, slot.headers, blob, progress)
-    it.uploaded = { pathname: slot.pathname, name: it.name }
-  }
-  const res = await api('/api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...common, title, file: it.uploaded }) })
-  if (!res.ok) throw new Error(await errorText(res, 'Nicht gespeichert.'))
-}
-
-/** Sendet die offenen Dateien, höchstens zwei gleichzeitig. Ein Fehler hält die anderen nicht auf. */
-async function sendAll(only) {
-  if (sending) return
-  const msg = $('send-msg')
-  const common = { category: cat.value, note: $('note-input').value, link: $('link-input').value.trim() }
-  const prefix = $('title-input').value.trim()
-  const sendable = items.filter((x) => x.status !== 'abgelehnt')
-  const todo = (only ?? sendable).filter((x) => x.status === 'bereit' || x.status === 'fehler')
-  if (!sendable.length) {
-    // Nur ein Link
-    if (!common.link) return
-    sending = true
-    updateSend()
-    try {
-      const res = await api('/api/inbox', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...common, title: prefix }) })
-      if (!res.ok) throw new Error(await errorText(res, 'Nicht gespeichert.'))
-      $('send-form').reset()
-      setMsg(msg, 'Gesendet. Landet im Eingang, sobald BaxOS läuft.')
-      void refreshWaiting()
-    } catch (err) {
-      if (err.message !== '401') setMsg(msg, err.message || 'Keine Verbindung.', true)
-    } finally {
-      sending = false
-      updateSend()
-    }
-    return
-  }
-  sending = true
-  setMsg(msg, '')
-  for (const it of todo) Object.assign(it, { status: 'wartet', error: '', progress: 0 })
-  renderItems()
-  const queue = [...todo]
-  const worker = async () => {
-    for (let it = queue.shift(); it; it = queue.shift()) {
-      it.status = 'lädt'
-      renderRow(it)
-      const n = sendable.indexOf(it) + 1
-      const title = sendable.length > 1 ? (prefix ? `${prefix} ${n}` : '') : prefix
-      try {
-        await sendItem(it, common, title)
-        it.status = 'fertig'
-        // Datei aus dem Teilen-Speicher sofort freigeben, der Verweis wird nicht mehr gebraucht.
-        void it.release?.()
-        it.getBlob = async () => null
-      } catch (err) {
-        it.status = 'fehler'
-        it.error = err.message === '401' ? 'Schlüssel abgelehnt.' : err.message || 'Keine Verbindung.'
-      }
-      renderRow(it)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, queue.length) }, worker))
-  sending = false
-  const ok = sendable.filter((x) => x.status === 'fertig').length
-  const failed = sendable.length - ok
-  renderItems()
-  if (!failed) {
-    $('send-form').reset()
-    renderItems()
-    setMsg(msg, `${ok} von ${sendable.length} angekommen. ${ok === 1 ? 'Landet' : 'Landen'} im Eingang, sobald BaxOS läuft.`)
-  } else setMsg(msg, `${ok} von ${sendable.length} angekommen. ${failed === 1 ? 'Eine Datei ist' : `${failed} Dateien sind`} fehlgeschlagen: „Erneut“ versucht es noch einmal.`, true)
-  void refreshWaiting()
-}
+$('link-input').addEventListener('input', () => touch())
+$('retry-btn').addEventListener('click', () => retryFailed())
+$('clear-btn').addEventListener('click', () => {
+  clearItems()
+  setMsg($('send-msg'), '')
+})
 
 $('send-form').addEventListener('submit', (e) => {
   e.preventDefault()
-  void sendAll()
+  sendAll()
 })
 
 async function refreshWaiting(data) {
   try {
     const d = data ?? (await (await api('/api/inbox')).json())
-    const n = d.entries?.length ?? 0
-    $('waiting').textContent = n ? `${n === 1 ? 'Ein Eintrag wartet' : `${n} Einträge warten`} darauf, dass BaxOS sie abholt.` : 'Nichts wartet. BaxOS hat alles abgeholt.'
+    // Gesammelte Einträge zählen je Datei.
+    const n = (d.entries ?? []).reduce((s, e) => s + (Array.isArray(e.files) ? e.files.length : 1), 0)
+    $('waiting').textContent = n ? `${d.more ? 'Über ' : ''}${n === 1 && !d.more ? 'Eine Referenz wartet' : `${n} Referenzen warten`} darauf, dass BaxOS sie abholt.` : 'Nichts wartet. BaxOS hat alles abgeholt.'
   } catch {
     $('waiting').textContent = ''
   }
@@ -495,17 +932,17 @@ async function takeShared() {
   history.replaceState(null, '', '/')
   const cache = await caches.open(SHARE_CACHE)
   const meta = await cache.match('/geteilt/meta')
-  let count = 0
+  let n = 0
   if (meta) {
     const m = await meta.json()
-    count = Number(m.files) || 0
+    n = Number(m.files) || 0
     if (m.title) $('title-input').value = m.title.slice(0, 120)
     const link = [m.url, m.text].map((x) => /https?:\/\/\S+/.exec(x ?? '')?.[0]).find(Boolean)
     if (link) $('link-input').value = link
     else if (m.text) $('note-input').value = m.text.slice(0, 2000)
     await cache.delete('/geteilt/meta')
   }
-  for (let i = 0; i < Math.min(count, MAX_FILES); i++) {
+  for (let i = 0; i < n; i++) {
     const key = `/geteilt/datei/${i}`
     const r = await cache.match(key)
     if (!r) continue
@@ -518,9 +955,27 @@ async function takeShared() {
       release: async () => (await caches.open(SHARE_CACHE)).delete(key)
     })
   }
-  renderItems()
-  void makePreviews()
-  setMsg($('send-msg'), count > 1 ? `${count} Dateien geteilt. Kategorie wählen und senden.` : 'Geteilt. Kategorie wählen und senden.')
+  setMsg($('send-msg'), n > 1 ? `${n} Dateien geteilt. Auf Wunsch Kategorie wählen, dann senden.` : 'Geteilt. Auf Wunsch Kategorie wählen, dann senden.')
+}
+
+// ── Neue Fassung der Seite ─────────────────────────────────────────────────
+
+let swReg = null
+/** Nach „Neu ausrollen“ in BaxOS: der neue Service Worker übernimmt. Ist gerade nichts gewählt, gleich neu laden. */
+function registerWorker() {
+  if (!('serviceWorker' in navigator)) return
+  const hadController = !!navigator.serviceWorker.controller
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !items.length) location.reload()
+  })
+  void navigator.serviceWorker
+    .register('/sw.js')
+    .then((r) => (swReg = r))
+    .catch(() => {})
+}
+async function checkUpdate() {
+  if (busy() || items.length) return
+  await swReg?.update().catch(() => {})
 }
 
 // ── Board ansehen (nur lesen) ──────────────────────────────────────────────
@@ -654,7 +1109,7 @@ async function openDetail(c) {
 
 async function start() {
   const fresh = takeKeyFromHash()
-  if ('serviceWorker' in navigator) void navigator.serviceWorker.register('/sw.js').catch(() => {})
+  registerWorker()
   await takeShared().catch(() => {})
   if (fresh) {
     // Neuer Kopplungs-Link: erst gegen /api/inbox prüfen, dann speichern. Sonst bleibt der bisherige Schlüssel.

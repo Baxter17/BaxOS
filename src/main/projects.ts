@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Project, TeamId } from '../shared/types'
-import { isSensitive } from './policy'
+import { pushGeschuetzt } from './policy'
 import { Serial } from './serial'
 
 /*
@@ -402,14 +402,14 @@ export class Projects {
       const [a, r, ...p] = line.split('\t')
       const file = p.join('\t')
       // Geschützte Dateien werden genannt, damit niemand sie unbemerkt pusht, ihr Inhalt bleibt draußen.
-      if (isSensitive(file)) {
+      if (pushGeschuetzt(file)) {
         files.push({ path: file, added: 0, removed: 0, sensitive: true })
         continue
       }
       files.push(a === '-' ? { path: file, added: 0, removed: 0, binary: true } : { path: file, added: Number(a), removed: Number(r) })
     }
     const untracked = await this.git(['ls-files', '--others', '--exclude-standard'], path)
-    for (const f of untracked.stdout.split('\n').filter(Boolean)) if (!isSensitive(f)) files.push({ path: f, added: 0, removed: 0, untracked: true })
+    for (const f of untracked.stdout.split('\n').filter(Boolean)) if (!pushGeschuetzt(f)) files.push({ path: f, added: 0, removed: 0, untracked: true })
     const tracked = files.filter((f) => !f.untracked && !f.sensitive).slice(0, 400).map((f) => f.path)
     let diff = ''
     if (tracked.length) {
@@ -463,15 +463,183 @@ export class Projects {
     const st = await this.status(path)
     if (!WORK_BRANCH.test(st.branch)) throw new Error(`Gepusht wird nur ein Arbeits-Branch von BaxOS (baxos/…). Aktuell ist ${st.branch || 'kein Branch'} ausgecheckt.`)
     if (st.branch === defaultBranch) throw new Error('Der Standard-Branch wird nie gepusht.')
-    // Kein Push, wenn die Commits des Branchs eine Schlüssel- oder Zugangsdatei enthalten.
-    const ref = await this.baseRef(path, defaultBranch)
-    const mb = await this.git(['merge-base', ref, 'HEAD'], path)
-    const names = await this.git(['diff', '--name-only', '--no-renames', '--diff-filter=d', mb.code === 0 ? mb.stdout.trim() : ref, 'HEAD', '--'], path)
-    const bad = names.stdout.split('\n').filter((f) => f && isSensitive(f))
-    if (bad.length) throw new Error(`Der Branch enthält geschützte Dateien (${bad.slice(0, 3).join(', ')}). BaxOS pusht ihn nicht. Nimm sie aus den Commits, zum Beispiel mit git rm --cached und einem neuen Commit.`)
-    const res = await this.git(['push', '--set-upstream', 'origin', `refs/heads/${st.branch}:refs/heads/${st.branch}`], path, token, 5 * 60_000)
-    if (res.code !== 0) throw new Error(pushError(scrub(res.stderr, token)))
+    const r = await this.pushBranch(path, st.branch, token, defaultBranch)
+    if (r === 'abgelehnt') throw new Error(pushError('[rejected] non-fast-forward'))
+    if (r !== 'ok') throw new Error(r.fehler)
     return st.branch
+  }
+
+  // ── LIEFERN: Branch je Chat und Ausliefern (liefern.ts). Nie rebase, nie erzwungen. ──────────────
+
+  /** Commit eines Verweises oder null. */
+  async rev(path: string, ref: string): Promise<string | null> {
+    const r = await this.git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], path)
+    return r.code === 0 ? r.stdout.trim() : null
+  }
+
+  /** Ist vorfahr in nachfahr enthalten? */
+  async contains(path: string, vorfahr: string, nachfahr: string): Promise<boolean> {
+    return (await this.git(['merge-base', '--is-ancestor', vorfahr, nachfahr], path)).code === 0
+  }
+
+  /** Ordner, in dem branch gerade ausgecheckt ist (Projektordner oder Arbeitskopie), sonst null. */
+  async checkedOut(projectPath: string, branch: string): Promise<string | null> {
+    const w = (await this.listWorktrees(projectPath)).find((x) => x.branch === branch && existsSync(x.path))
+    return w ? w.path : null
+  }
+
+  /**
+   * Holt Zielzweig und Arbeits-Branch von GitHub, nur als origin/…-Verweise, der Arbeitsstand bleibt. Gibt es den
+   * Branch auf GitHub nicht (mehr), ist das kein Fehler: remote false, ein veralteter origin/…-Verweis wird entfernt.
+   */
+  fetchForShip(path: string, branch: string, target: string, token: string | undefined): Promise<{ remote: boolean }> {
+    return this.exclusive(path, async () => {
+      if (!WORK_BRANCH.test(branch) || !TARGET_BRANCH.test(target)) throw new Error('Ungültiger Branch.')
+      const t = await this.git(['fetch', '--no-tags', 'origin', `+refs/heads/${target}:refs/remotes/origin/${target}`], path, token, 5 * 60_000)
+      if (t.code !== 0) {
+        const msg = scrub(t.stderr, token)
+        if (/couldn't find remote ref|no such ref/i.test(msg)) throw new Error(`Den Zielzweig ${target} gibt es auf GitHub nicht.`)
+        if (/could not resolve host|failed to connect|timed out|network is unreachable/i.test(msg)) throw new Error('GitHub ist nicht erreichbar. Prüfe die Internetverbindung.')
+        throw new Error(`Der Stand von GitHub ließ sich nicht holen: ${msg.slice(0, 200)}`)
+      }
+      const b = await this.git(['fetch', '--no-tags', 'origin', `+refs/heads/${branch}:refs/remotes/origin/${branch}`], path, token, 5 * 60_000)
+      if (b.code === 0) return { remote: true }
+      if (!/couldn't find remote ref|no such ref/i.test(b.stderr)) throw new Error(`Der Branch ${branch} ließ sich nicht von GitHub holen: ${scrub(b.stderr, token).slice(0, 200)}`)
+      await this.git(['update-ref', '-d', `refs/remotes/origin/${branch}`], path)
+      return { remote: false }
+    })
+  }
+
+  /** Dateien mit Konflikt, wenn theirs in ours zusammengeführt würde. Rechnet nur (git merge-tree), leer = sauber. */
+  async mergeTree(path: string, ours: string, theirs: string): Promise<string[]> {
+    const r = await this.git(['merge-tree', '--write-tree', '--name-only', '--no-messages', ours, theirs], path)
+    if (r.code === 0) return []
+    if (r.code === 1) return r.stdout.split('\n').slice(1).map((l) => l.trim()).filter(Boolean).slice(0, 20)
+    throw new Error(`Die Konfliktprüfung ging nicht (git ${r.code}). Git ab Version 2.38 wird gebraucht.`)
+  }
+
+  /** Name und Mail für Commits von BaxOS selbst, nur wenn im Repo keine eingetragen sind. */
+  private async ident(dir: string): Promise<string[]> {
+    return (await this.git(['var', 'GIT_COMMITTER_IDENT'], dir)).code === 0 ? [] : ['-c', 'user.name=BaxOS', '-c', 'user.email=baxos@localhost']
+  }
+
+  /**
+   * Führt ref in den Branch zusammen, der in dir ausgecheckt ist (sauber). Ohne Rebase, ohne Zwang, ohne
+   * ignorierte Dateien zu überschreiben. ff = nur vorwärts. Scheitert es, bleibt der Ordner wie vorher.
+   */
+  mergeInto(dir: string, ref: string, o: { message?: string; ff?: boolean } = {}): Promise<void> {
+    return this.exclusive(dir, async () => {
+      const args = o.ff ? ['merge', '--ff-only', '--no-overwrite-ignore', ref] : [...(await this.ident(dir)), 'merge', '--no-ff', '--no-edit', '--no-verify', '--no-overwrite-ignore', '-m', (o.message ?? `${ref} zusammengeführt`).slice(0, 200), ref]
+      const r = await this.git(args, dir)
+      if (r.code === 0) return
+      await this.git(['merge', '--abort'], dir)
+      throw new Error(`Zusammenführen ging nicht: ${(r.stderr || r.stdout).split('\n').filter(Boolean)[0]?.slice(0, 200) ?? `Code ${r.code}`}`)
+    })
+  }
+
+  /**
+   * Beginnt das Zusammenführen von ref und lässt die Konflikte für das Team im Ordner stehen (ohne Commit).
+   * Gibt die Dateien mit Konflikt zurück. Ohne Konflikt wird gleich committet und die Liste ist leer.
+   */
+  startConflictMerge(dir: string, ref: string, message: string): Promise<string[]> {
+    return this.exclusive(dir, async () => {
+      const r = await this.git([...(await this.ident(dir)), 'merge', '--no-ff', '--no-edit', '--no-verify', '--no-overwrite-ignore', '-m', message.slice(0, 200), ref], dir)
+      if (r.code === 0) return []
+      const u = await this.git(['diff', '--name-only', '--diff-filter=U'], dir)
+      const files = u.stdout.split('\n').filter(Boolean)
+      if (!files.length) await this.git(['merge', '--abort'], dir)
+      return files.length ? files : Promise.reject(new Error(`Zusammenführen ging nicht: ${(r.stderr || r.stdout).split('\n').filter(Boolean)[0]?.slice(0, 200) ?? ''}`))
+    })
+  }
+
+  /** Branch-Zeiger von from auf to setzen, nur wenn er noch auf from steht (für nicht ausgecheckte Branches). */
+  moveBranch(path: string, branch: string, to: string, from: string): Promise<void> {
+    return this.exclusive(path, async () => {
+      if (!WORK_BRANCH.test(branch)) throw new Error(`${branch} ist kein Arbeits-Branch von BaxOS.`)
+      await this.must(['update-ref', `refs/heads/${branch}`, to, from], path)
+    })
+  }
+
+  /**
+   * Pusht branch nach Namen (egal was ausgecheckt ist), nie erzwungen und nie den Standard-Branch. 'abgelehnt':
+   * GitHub hat neuere Commits auf dem Branch, erst holen und zusammenführen. Schlüsseldateien verhindern den Push.
+   */
+  async pushBranch(path: string, branch: string, token: string | undefined, defaultBranch: string): Promise<'ok' | 'abgelehnt' | { fehler: string }> {
+    if (!WORK_BRANCH.test(branch)) return { fehler: `Gepusht wird nur ein Arbeits-Branch von BaxOS (baxos/…), nicht ${branch || 'kein Branch'}.` }
+    if (branch === defaultBranch) return { fehler: 'Der Standard-Branch wird nie gepusht.' }
+    const ref = await this.baseRef(path, defaultBranch)
+    const mb = await this.git(['merge-base', ref, `refs/heads/${branch}`], path)
+    const names = await this.git(['diff', '--name-only', '--no-renames', '--diff-filter=d', mb.code === 0 ? mb.stdout.trim() : ref, `refs/heads/${branch}`, '--'], path)
+    const bad = names.stdout.split('\n').filter((f) => f && pushGeschuetzt(f))
+    if (bad.length) return { fehler: `Der Branch enthält geschützte Dateien (${bad.slice(0, 3).join(', ')}). BaxOS pusht ihn nicht. Nimm sie aus den Commits, zum Beispiel mit git rm --cached und einem neuen Commit.` }
+    const res = await this.exclusive(path, () => this.git(['push', '--set-upstream', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], path, token, 5 * 60_000))
+    if (res.code === 0) return 'ok'
+    const msg = scrub(res.stderr, token)
+    if (!/\[remote rejected\]/i.test(msg) && /non-fast-forward|fetch first|\[rejected\]/i.test(msg)) return 'abgelehnt'
+    return { fehler: pushError(msg) }
+  }
+
+  /** Lokalen Arbeits-Branch löschen, nur wenn er noch genau auf sha steht (zusammengeführt) und nirgends ausgecheckt ist. */
+  removeBranch(projectPath: string, branch: string, sha: string): Promise<boolean> {
+    return this.exclusive(projectPath, async () => {
+      if (!WORK_BRANCH.test(branch) || !/^[0-9a-f]{40}$/i.test(sha)) return false
+      if ((await this.listWorktrees(projectPath)).some((w) => w.branch === branch)) return false
+      return (await this.git(['update-ref', '-d', `refs/heads/${branch}`, sha], projectPath)).code === 0
+    })
+  }
+
+  /** Neuen Arbeits-Branch im sauberen Projektordner anlegen und auschecken, vom Stand base. */
+  startChatBranch(path: string, branch: string, base: string): Promise<void> {
+    return this.exclusive(path, async () => {
+      if (!WORK_BRANCH.test(branch)) throw new Error(`${branch} ist kein Arbeits-Branch von BaxOS.`)
+      await this.must(['switch', '--no-track', '--no-overwrite-ignore', '-c', branch, base], path)
+    })
+  }
+
+  /** Vorhandenen Branch im sauberen Ordner auschecken. */
+  switchBranch(path: string, branch: string): Promise<void> {
+    return this.exclusive(path, () => this.must(['switch', '--no-overwrite-ignore', branch], path).then(() => undefined))
+  }
+
+  /**
+   * Arbeitskopie für einen Chat-Branch: vorhandene wiederverwenden, sonst anlegen (Branch neu von base oder
+   * vorhanden). Der Ordner heißt wie der Branch ohne „baxos/“.
+   */
+  chatWorktree(projectPath: string, branch: string, root: string, base?: string): Promise<{ path: string; created: boolean }> {
+    return this.exclusive(projectPath, async () => {
+      if (!WORK_BRANCH.test(branch)) throw new Error(`${branch} ist kein Arbeits-Branch von BaxOS.`)
+      await this.git(['worktree', 'prune'], projectPath)
+      const known = (await this.listWorktrees(projectPath)).find((w) => w.branch === branch)
+      if (known) return { path: known.path, created: false }
+      const name = projectPath.split(/[\\/]/).filter(Boolean).pop() ?? 'projekt'
+      const path = join(root, name, branch.slice('baxos/'.length))
+      if (existsSync(path)) throw new Error(`Der Ordner ${path} existiert schon, ist aber keine Arbeitskopie dieses Projekts. Entferne ihn oder benenne ihn um.`)
+      mkdirSync(join(root, name), { recursive: true })
+      const exists = (await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], projectPath)).code === 0
+      await this.must(exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '--no-track', '-b', branch, path, base ?? 'HEAD'], projectPath)
+      return { path, created: true }
+    }).then((w) => {
+      this.mainOf.set(folder(w.path), folder(projectPath))
+      return w
+    })
+  }
+
+  /** Namen aller Arbeits-Branches baxos/…, lokal und wie zuletzt von GitHub geholt. */
+  async branchNames(projectPath: string): Promise<string[]> {
+    const r = await this.git(['for-each-ref', '--format=%(refname)', 'refs/heads/baxos/', 'refs/remotes/origin/baxos/'], projectPath)
+    return r.code === 0 ? r.stdout.split('\n').map((l) => l.trim().replace(/^refs\/heads\//, '').replace(/^refs\/remotes\/origin\//, '')).filter((b) => WORK_BRANCH.test(b)) : []
+  }
+
+  /** Arbeits-Branches baxos/… mit Stand und Ordner, in dem sie ausgecheckt sind. */
+  async workBranches(projectPath: string): Promise<{ branch: string; sha: string; at?: string }[]> {
+    const r = await this.git(['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads/baxos/'], projectPath)
+    if (r.code !== 0) return []
+    const wts = await this.listWorktrees(projectPath)
+    return r.stdout
+      .split('\n')
+      .map((l) => l.trim().split(' '))
+      .filter((x) => x.length === 2 && WORK_BRANCH.test(x[0]))
+      .map(([branch, sha]) => ({ branch, sha, ...(wts.find((w) => w.branch === branch) ? { at: wts.find((w) => w.branch === branch)!.path } : {}) }))
   }
 }
 

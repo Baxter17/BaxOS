@@ -129,12 +129,15 @@ export function taskSteps(t: Task): StepView[] {
   }
   // Wartet die Aufgabe mitten in der Ausführung (etwa auf eine Freigabe), steht sie in Schritt 2, nicht in der Prüfung.
   const pausedAt = t.paused && t.result === undefined && !t.verdict ? 1 : undefined
-  const at = failed ?? pausedAt ?? RUNNING_AT[t.status] ?? -1
+  // ANHALTEN: Eine angehaltene Aufgabe steht in dem Schritt, in dem sie anhielt.
+  const haltAt = t.status === 'angehalten' && t.halt ? { planung: 0, ausfuehrung: 1, pruefung: 2, kritik: 2, freigabe: 3 }[t.halt.step] : undefined
+  const at = failed ?? pausedAt ?? haltAt ?? RUNNING_AT[t.status] ?? -1
   return labels.map((label, i): StepView => {
     if (at < 0) return { label, state: 'open' }
     if (i < at) return { label, state: 'done' }
     if (i > at) return { label, state: 'open' }
-    if (t.interrupted) return { label, state: 'stopped', note: 'durch Neustart beendet' }
+    if (t.status === 'angehalten') return { label, state: 'wait', note: 'angehalten, wartet auf „Fortsetzen“' }
+    if (t.interrupted) return { label, state: 'stopped', note: t.halt ? 'durch Neustart unterbrochen, fortsetzbar' : 'durch Neustart beendet' }
     if (failed !== null) return { label, state: 'failed', note: t.failedStep === 'kritik' ? 'gescheitert in der Kritik' : 'gescheitert' }
     if (t.paused) return { label, state: 'wait', note: /^wartet/i.test(t.paused.reason) ? t.paused.reason : `wartet auf dich: ${t.paused.reason}` }
     if (t.status === 'wartet' || t.status === 'eskaliert') return { label, state: 'wait', note: 'wartet auf dich' }

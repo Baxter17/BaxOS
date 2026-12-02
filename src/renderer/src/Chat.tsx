@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, LayoutGrid, Link2, Megaphone, MessageSquareText, Music2, PanelRight, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Upload, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, LayoutGrid, Link2, Megaphone, MessageCircleQuestion, MessageSquareText, Music2, PanelRight, Pause, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Upload, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { acceptFiles, MAX_ATTACHMENTS, ownText, parseAttachmentSection, tooMany, type OutgoingFile } from '../../shared/attachments'
 import { referenceSection } from '../../shared/referenz'
@@ -19,6 +19,9 @@ import { BlenderShots } from './BlenderShots'
 import { TODO_WORK_TEXT } from '../../shared/todos'
 // REMOTE: Cloud-Coding (Umschalter, Stand im Verlauf)
 import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote'
+import { frageMoeglich } from '../../shared/zwischenfrage'
+import { anhaltbar, fortsetzbar, HALT_ORT } from '../../shared/anhalten'
+import type { TeamProjektSkills } from '../../shared/projektwissenTypes' // PROJEKTWISSEN
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -120,6 +123,22 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const running = chat?.state === 'arbeitet'
   // Auch eine pausierte Aufgabe (wartet auf deine Freigabe) läuft noch: neue Nachrichten reihen sich dahinter ein.
   const occupied = running || !!task?.paused
+  // ZWISCHENFRAGE: Läuft, pausiert oder wartet die Aufgabe dieses Chats, geht eine Nachricht als Frage an den
+  // Master (die Aufgabe läuft weiter). Mit „Auftrag“ im Modus-Menü reiht sie sich wie bisher ein.
+  const canAsk = !!chatId && (occupied || frageMoeglich(task))
+  const [askChoice, setAskChoice] = useState<boolean | null>(null)
+  // Neue Aufgabe oder Aufgabe vorbei: der Modus fällt auf den Standard zurück (Frage, solange sie läuft).
+  useEffect(() => setAskChoice(null), [canAsk, task?.id])
+  const asking = canAsk && (askChoice ?? true)
+  // ANHALTEN: Die Aufgabe dieses Chats ist angehalten oder nach einem Neustart fortsetzbar. Neues reiht sich ein.
+  const halted = fortsetzbar(task)
+  // „Anhalten“ gedrückt, der laufende Schritt läuft noch aus.
+  const [halting, setHalting] = useState(false)
+  useEffect(() => {
+    if (!task || !anhaltbar(task)) setHalting(false)
+  }, [task])
+  // Auch während einer offenen Freigabe: wer ausschalten will, muss sie nicht erst beantworten.
+  const canHalt = (running || !!task?.paused) && anhaltbar(task)
   const [live, setLive] = useState('')
   // In schmalen Fenstern bekommt der Chat den Platz, der Ablauf ist einen Klick entfernt.
   const narrow = useMedia('(max-width: 1099px)')
@@ -131,6 +150,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const [project, setProject] = useState<{ name: string; mode: string } | null>(null)
   const [debug, setDebug] = useState(false)
   const [skills, setSkills] = useState<SkillInfo[]>([])
+  // PROJEKTWISSEN: Skills und Befehle aus .claude des Projekts, mit /name verbindlich.
+  const [projSkills, setProjSkills] = useState<TeamProjektSkills | null>(null)
   const [flows, setFlows] = useState<Workflow[]>([])
   const [links, setLinks] = useState<{ id: string; label: string }[]>([])
   const [attached, setAttached] = useState<Card[]>([])
@@ -164,6 +185,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
 
   const loadLibrary = useCallback(() => {
     void window.bax.skills().then((x) => setSkills(x.filter((s) => s.team === team.id)))
+    void window.bax.projektSkills(team.id).then(setProjSkills)
     void window.bax.workflows().then((x) => setFlows(x.filter((w) => w.team === team.id)))
   }, [team.id])
   const loadLinks = useCallback(() => {
@@ -201,9 +223,11 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     loadLinks()
     const offLib = window.bax.onLibraryChanged(loadLibrary)
     const offImg = window.bax.onImagesChanged(loadLinks)
+    const offWissen = window.bax.onProjektWissenChanged(loadLibrary)
     return () => {
       offLib()
       offImg()
+      offWissen()
     }
   }, [hidden, team.id, loadLibrary, loadLinks])
 
@@ -230,9 +254,13 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const commands = useMemo<Command[]>(
     () => [
       ...skills.map((s) => ({ kind: 'skill' as const, slug: s.slug, name: s.name, hint: s.description, id: s.slug })),
+      // PROJEKTWISSEN: Skills und Befehle des Projekts, gleichnamige BaxOS-Skills gehen vor.
+      ...projektAuswahl(projSkills)
+        .filter((e) => !skills.some((s) => s.slug === e.name.toLowerCase()))
+        .map((e) => ({ kind: 'skill' as const, slug: e.name.toLowerCase(), name: e.name, hint: `Projekt ${projSkills?.project ?? ''}: ${e.description}`, id: `projekt:${e.name}` })),
       ...flows.map((w) => ({ kind: 'workflow' as const, slug: flowSlug(w), name: w.name, hint: `Workflow, ${w.runs === 1 ? 'ein Lauf' : `${fmt.format(w.runs)} Läufe`}`, id: w.id }))
     ],
-    [skills, flows]
+    [skills, flows, projSkills]
   )
 
   if (hidden) return null
@@ -259,6 +287,13 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     if (!text) return
     setError('')
     setFileError('')
+    if (asking && chatId) {
+      if (files.length || attached.length) return setFileError('Anhänge und Karten gehen mit einem Auftrag, nicht mit einer Frage.')
+      void window.bax.ask(team.id, text, chatId).then((err) => err && setError(err))
+      setDraft('')
+      input.current?.focus()
+      return
+    }
     const flow = flows.find((w) => named(text).includes(flowSlug(w)))
     const cards = attached.map((c) => c.id)
     if (flow && files.length) return setFileError('Datei-Anhänge gehen mit einer Aufgabe, nicht mit einem Workflow.')
@@ -293,6 +328,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
         return
       }
       if (occupied) return setError('In diesem Chat läuft gerade eine Aufgabe. Workflows starten danach.')
+      if (halted) return setError('Die Aufgabe in diesem Chat ist angehalten. Workflows starten nach ihr oder in einem neuen Chat.')
       void window.bax.runWorkflow(flow.id, team.id, { [fields[0]]: rest + refs }).then((err) => (err ? setError(err) : onSend(team.id)))
     } else void send(text, { model: model === 'auto' ? undefined : model, cards, ...(where === 'cloud' && project ? { where } : {}) })
     setDraft('')
@@ -300,10 +336,21 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     input.current?.focus()
   }
 
+  const halt = (): void => {
+    if (!chatId || halting) return
+    setHalting(true)
+    void window.bax.halt(team.id, chatId).then((err) => {
+      if (!err) return
+      setHalting(false)
+      setError(err)
+    })
+  }
+  const resume = (): Promise<void> => (chatId ? window.bax.resume(team.id, chatId).then((err) => setError(err)) : Promise.resolve())
+
   const color = `var(${team.colorVar})`
   const who = (m: ChatMessage): string => roleName(m.role, m.who)
   // „Erneut versuchen“ nach einem Fehler: die letzte eigene Nachricht noch einmal senden, ohne Neustart.
-  const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user')
+  const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user' && !m.frage)
   const lastError = [...(messages ?? [])].reverse().find((m) => m.role === 'error')
   const retryFiles = (text: string): { files: OutgoingFile[] } | undefined => {
     const list = parseAttachmentSection(text)
@@ -406,8 +453,9 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                 ) : m.role === 'note' ? (
                   <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} at={m.at} />
                 ) : m.role === 'user' ? (
-                  <div key={m.id} className="msg mine">
+                  <div key={m.id} className={m.frage ? 'msg mine frage' : 'msg mine'}>
                     <span className="sr-only">Du: </span>
+                    {m.frage && <span className="msg-frage">Frage an den Master</span>}
                     <div className="msg-text">{withCommands(ownText(m.text))}</div>
                     <AttachedCards text={m.text} />
                     <SentFiles text={m.text} />
@@ -437,14 +485,15 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                 )
               )}
               {task && <CloudLine task={task} />}
+              {task && halted && <HaltLine task={task} onResume={resume} onDiscard={() => void window.bax.cancel(team.id, chatId)} />}
               {live && <Message who={roleName('assistant')} text={live} color={color} rich team={team.id} live />}
-              {running && !live && (
-                <div className={task?.paused ? 'tl wait' : 'tl live'} role="status">
+              {running && (!live || halting) && (
+                <div className={task?.paused || halting ? 'tl wait' : 'tl live'} role="status">
                   <span className="tl-icon" aria-hidden="true">
                     <span className="tl-lamp" />
                   </span>
                   <span className="tl-body">
-                    <span className="tl-title">{task?.paused ? `Wartet auf dich: ${task.paused.reason}` : task?.auftragWarten ? waitsFor(task) : task ? STATUS_LABEL[task.status].replace(/^./, (c) => c.toUpperCase()) : 'Arbeitet'}</span>
+                    <span className="tl-title">{halting ? 'Wird angehalten' : task?.paused ? `Wartet auf dich: ${task.paused.reason}` : task?.auftragWarten ? waitsFor(task) : task ? STATUS_LABEL[task.status].replace(/^./, (c) => c.toUpperCase()) : 'Arbeitet'}</span>
                     <span className="tl-meta">{team.name} · jetzt</span>
                   </span>
                 </div>
@@ -455,7 +504,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
           {chat && chat.queued.length > 0 && (
             <section className="queue" aria-label="Warteschlange">
               <div className="muted">
-                {chat.queued.length === 1 ? 'Wartet, startet nach der laufenden Aufgabe' : `${chat.queued.length} Nachrichten warten, sie starten nacheinander`}
+                {chat.queued.length === 1 ? (halted ? `Wartet, startet nach der ${task?.status === 'angehalten' ? 'angehaltenen' : 'unterbrochenen'} Aufgabe` : 'Wartet, startet nach der laufenden Aufgabe') : `${chat.queued.length} Nachrichten warten, sie starten nacheinander`}
               </div>
               <ul>
                 {chat.queued.map((q) => (
@@ -480,8 +529,17 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
             setDraft={setDraft}
             busy={occupied}
             canCancel={running}
+            canHalt={canHalt}
+            halting={halting}
+            onHalt={halt}
+            halted={halted}
+            onResume={() => void resume()}
+            canAsk={canAsk}
+            asking={asking}
+            setAsking={setAskChoice}
             commands={commands}
             skills={skills}
+            projekt={projSkills}
             attached={attached}
             setAttached={setAttached}
             files={files}
@@ -707,8 +765,23 @@ interface ComposerProps {
   busy: boolean
   /** Die Aufgabe dieses Chats läuft und lässt sich abbrechen. */
   canCancel: boolean
+  /** ANHALTEN: Die laufende Aufgabe lässt sich anhalten (in ihrer Spur, nicht in der Cloud). */
+  canHalt: boolean
+  /** „Anhalten“ gedrückt, der laufende Schritt läuft noch aus. */
+  halting: boolean
+  onHalt: () => void
+  /** Die Aufgabe dieses Chats ist angehalten: „Fortsetzen“ statt Senden, eine neue Nachricht reiht sich ein. */
+  halted: boolean
+  onResume: () => void
+  /** ZWISCHENFRAGE: Fragen an den Master sind möglich (Aufgabe läuft, pausiert oder wartet). */
+  canAsk: boolean
+  /** Modus „Frage“ ist gewählt. */
+  asking: boolean
+  setAsking: (v: boolean) => void
   commands: Command[]
   skills: SkillInfo[]
+  /** PROJEKTWISSEN: Skills und Befehle des Projekts für das Skills-Menü. */
+  projekt?: TeamProjektSkills | null
   attached: Card[]
   setAttached: (f: (c: Card[]) => Card[]) => void
   /** Datei-Anhänge, noch nicht abgeschickt. */
@@ -731,6 +804,13 @@ interface ComposerProps {
   onOpenConnections: (focus?: string) => void
 }
 
+/** PROJEKTWISSEN: Skills (ohne die nur für den Agenten) und Befehle des Projekts, für /name und das Skills-Menü. */
+function projektAuswahl(p: TeamProjektSkills | null | undefined): { name: string; description: string; standard?: boolean; befehl?: boolean }[] {
+  if (!p) return []
+  const seen = new Set<string>()
+  return [...p.skills.filter((s) => !s.hidden || s.standard), ...p.commands.map((c) => ({ ...c, befehl: true }))].filter((e) => !seen.has(e.name.toLowerCase()) && !!seen.add(e.name.toLowerCase()))
+}
+
 /** Eingabefeld als Karte: Anhänge, Text mit /befehlen, Leiste mit Karten, Verbindungen, Skills, Modus, Modell und Senden. */
 function Composer(p: ComposerProps): React.JSX.Element {
   const [open, setOpen] = useState<Open>(null)
@@ -751,6 +831,17 @@ function Composer(p: ComposerProps): React.JSX.Element {
   const mic = useMic({ target: p.inputRef, value: p.draft, setValue: p.setDraft, onOpenConnections: () => p.onOpenConnections('diktat') })
 
   const known = new Set(p.commands.map((c) => c.slug))
+  // PROJEKTWISSEN: Skills des Teams und darunter die des Projekts, Standard-Skills sind markiert.
+  const projektListe = projektAuswahl(p.projekt).filter((e) => !p.skills.some((s) => s.slug === e.name.toLowerCase()))
+  const skillMenu = [
+    ...p.skills.map((s, i) => ({ id: s.slug, label: s.name, hint: s.standard ? `Standard · /${s.slug}` : `/${s.slug}`, group: projektListe.length && i === 0 ? 'Team' : undefined })),
+    ...projektListe.map((e, i) => ({
+      id: e.name.toLowerCase(),
+      label: e.name,
+      hint: e.standard ? `Standard · /${e.name}` : `/${e.name}`,
+      group: i === 0 ? `Aus dem Projekt ${p.projekt?.project ?? ''}` : e.befehl && !projektListe[i - 1].befehl ? 'Befehle des Projekts' : undefined
+    }))
+  ]
   const matches = slash ? p.commands.filter((c) => c.slug.includes(slash.query) || c.name.toLowerCase().includes(slash.query)).slice(0, 8) : []
   const suggest = !!slash && matches.length > 0
 
@@ -781,7 +872,8 @@ function Composer(p: ComposerProps): React.JSX.Element {
   }
   parts.push(p.draft.slice(last), '​')
 
-  const mode = 'Auftrag'
+  const mode = p.asking ? 'Frage' : 'Auftrag'
+  const ModeIcon = p.asking ? MessageCircleQuestion : MessageSquareText
   const current = MODELS.find((m) => m.id === p.model)!
   return (
     <form
@@ -890,7 +982,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           aria-autocomplete="list"
           aria-controls={suggest ? `slash-${p.team.id}` : undefined}
           aria-activedescendant={suggest ? `slash-${p.team.id}-${pick}` : undefined}
-          placeholder={p.busy ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
+          placeholder={p.asking ? 'Frage an den Master, z. B. Wie weit bist du?' : p.busy || p.halted ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
           rows={1}
           spellCheck={false}
           value={p.draft}
@@ -1022,19 +1114,19 @@ function Composer(p: ComposerProps): React.JSX.Element {
             />
           )}
         </div>
-        {p.skills.length > 0 && (
+        {skillMenu.length > 0 && (
           <div className="chip-wrap">
             <Tip text="Skill wählen, oder / im Text tippen">
-              <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${p.skills.length} Skills des Teams`} onClick={() => toggle('skills')}>
+              <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${skillMenu.length} Skills`} onClick={() => toggle('skills')}>
                 <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
-                <span className="num">{p.skills.length}</span>
+                <span className="num">{skillMenu.length}</span>
               </button>
             </Tip>
             {open === 'skills' && (
               <Menu
-                label="Skills des Teams"
-                className="up wide"
-                items={p.skills.map((s) => ({ id: s.slug, label: s.name, hint: `/${s.slug}` }))}
+                label="Skills"
+                className="up wide skill-menu"
+                items={skillMenu}
                 onClose={close}
                 onSelect={(slug) => {
                   close(false)
@@ -1044,23 +1136,26 @@ function Composer(p: ComposerProps): React.JSX.Element {
             )}
           </div>
         )}
-        {p.project && (
+        {(p.project || p.canAsk) && (
           <div className="chip-wrap">
             <button ref={(el) => void (triggers.current.mode = el)} type="button" className="chip-btn on" aria-haspopup="menu" aria-expanded={open === 'mode'} aria-label={`Modus ${mode}`} onClick={() => toggle('mode')}>
-              <MessageSquareText size={16} strokeWidth={1.5} aria-hidden="true" />
+              <ModeIcon size={16} strokeWidth={1.5} aria-hidden="true" />
               {mode}
             </button>
             {open === 'mode' && (
               <Menu
                 label="Modus"
-                className="up"
+                className="up wide"
                 items={[
-                  { id: 'auftrag', label: 'Auftrag', icon: MessageSquareText, checked: true },
-                  { id: 'debug', label: 'Fehler untersuchen', icon: Bug, checked: false, hint: p.project }
+                  ...(p.canAsk ? [{ id: 'frage', label: 'Frage', icon: MessageCircleQuestion, checked: p.asking, hint: 'an den Master, Aufgabe läuft weiter' }] : []),
+                  { id: 'auftrag', label: 'Auftrag', icon: MessageSquareText, checked: !p.asking, ...(p.canAsk ? { hint: 'startet nach der laufenden Aufgabe' } : {}) },
+                  ...(p.project ? [{ id: 'debug', label: 'Fehler untersuchen', icon: Bug, checked: false, hint: p.project }] : [])
                 ]}
                 onClose={close}
                 onSelect={(id) => {
-                  close(id === 'auftrag')
+                  close(id !== 'debug')
+                  if (id === 'frage') p.setAsking(true)
+                  if (id === 'auftrag') p.setAsking(false)
                   if (id === 'debug') p.onDebug()
                 }}
               />
@@ -1093,6 +1188,14 @@ function Composer(p: ComposerProps): React.JSX.Element {
           </span>
         )}
         {mic.button}
+        {/* ANHALTEN: ruhiger runder Knopf wie Stopp (Klasse „stop“ = neutrale Fläche statt Weinrot). */}
+        {p.busy && p.canHalt && (
+          <Tip text={p.halting ? 'Wird angehalten, sobald der laufende Schritt abbricht' : 'Anhalten, später fortsetzen, etwa vor dem Ausschalten'}>
+            <button type="button" className="send stop" aria-label="Anhalten" aria-disabled={p.halting || undefined} onClick={() => !p.halting && p.onHalt()}>
+              <Pause size={16} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </Tip>
+        )}
         {p.busy && p.canCancel && (
           <Tip text="Laufende Aufgabe abbrechen">
             <button type="button" className="send stop" aria-label="Laufende Aufgabe abbrechen" onClick={p.onCancel}>
@@ -1100,12 +1203,20 @@ function Composer(p: ComposerProps): React.JSX.Element {
             </button>
           </Tip>
         )}
-        {(!p.busy || p.draft.trim()) && (
-          <Tip text={p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
-            <button type="submit" className="send" aria-label={p.busy ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
-              <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+        {p.halted && !p.draft.trim() ? (
+          <Tip text="Fortsetzen, wo die Aufgabe stand. Erledigtes wird nicht wiederholt">
+            <button type="button" className="send" aria-label="Fortsetzen" disabled={mic.recording} onClick={p.onResume}>
+              <Play size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </Tip>
+        ) : (
+          (!p.busy || p.draft.trim()) && (
+            <Tip text={p.asking ? 'Fragen (Enter), die Aufgabe läuft weiter' : p.halted ? 'Einreihen, startet nach der angehaltenen Aufgabe (Enter)' : p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
+              <button type="submit" className="send" aria-label={p.asking ? 'Fragen' : p.busy || p.halted ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
+                <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+              </button>
+            </Tip>
+          )
         )}
       </div>
     </form>
@@ -1286,7 +1397,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
         )}
       </div>
       {!c.approved && c.files.length > 0 && <p className="muted">Pushen kannst du nach der Freigabe.</p>}
-      {c.worktree && !c.removed && c.path && !RUNNING.has(task.status) && task.status !== 'cloud' && (c.pushed || task.status !== 'freigegeben' || c.files.length === 0) && !removing && (
+      {c.worktree && !c.removed && c.path && !RUNNING.has(task.status) && task.status !== 'cloud' && task.status !== 'angehalten' && (c.pushed || task.status !== 'freigegeben' || c.files.length === 0) && !removing && (
         <button className="btn ghost self-start" onClick={() => setRemoving(true)}>
           Arbeitskopie entfernen
         </button>
@@ -1399,6 +1510,49 @@ function noteLook(who: string, text: string): { icon: LucideIcon; tone: string }
   if (who === 'Prüfung') return /nicht bestanden|durchgefallen|fehlgeschlagen/i.test(text) ? { icon: ShieldAlert, tone: 'error' } : /bestanden/i.test(text) ? { icon: ShieldCheck, tone: 'ok' } : { icon: ShieldCheck, tone: '' }
   if (who === 'Ausführung') return { icon: Play, tone: '' }
   return { icon: CircleDot, tone: '' }
+}
+
+/**
+ * ANHALTEN: Zeile im Verlauf, solange die Aufgabe angehalten ist oder nach einem Neustart fortgesetzt werden kann.
+ * „Fortsetzen“ macht dort weiter, wo sie stand; „Verwerfen“ beendet sie, Eingereihtes startet danach.
+ */
+function HaltLine({ task, onResume, onDiscard }: { task: Task; onResume: () => Promise<void>; onDiscard: () => void }): React.JSX.Element | null {
+  const [pending, setPending] = useState(false)
+  if (!task.halt) return null
+  // Was Fortsetzen tut, sagen die Meldung im Verlauf, der Master und der Tooltip: hier nur Zustand, Ort und Zeit.
+  const title = task.status === 'angehalten' ? 'Angehalten' : 'Durch Neustart unterbrochen'
+  return (
+    <div className="tl wait halt-line" role="status">
+      <span className="tl-icon" aria-hidden="true">
+        <Pause size={16} strokeWidth={1.5} />
+      </span>
+      <span className="tl-body">
+        <span className="tl-title">{title}</span>
+        <span className="tl-meta">
+          {HALT_ORT[task.halt.step]} · <span className="num">{listDate(task.halt.at)}</span>
+        </span>
+        <span className="halt-actions">
+          <Tip text="Macht dort weiter, wo die Aufgabe stand, ohne Erledigtes zu wiederholen">
+            <button
+              type="button"
+              className="btn compact"
+              disabled={pending}
+              onClick={() => {
+                setPending(true)
+                void onResume().finally(() => setPending(false))
+              }}
+            >
+              <Play size={16} strokeWidth={1.5} aria-hidden="true" />
+              Fortsetzen
+            </button>
+          </Tip>
+          <button type="button" className="btn ghost compact" disabled={pending} onClick={onDiscard}>
+            Verwerfen
+          </button>
+        </span>
+      </span>
+    </div>
+  )
 }
 
 /**
@@ -1672,8 +1826,9 @@ function DebugForm({ project, onClose, onSubmit }: { project: string; onClose: (
  * mit Team, Besetzung und Stand auf.
  */
 function FactsRail({ team, task, running, todos, onOpen }: { team: TeamDef; task: Task | null; running: boolean; todos: number; onOpen: () => void }): React.JSX.Element {
-  const state = task?.paused ? 'wartet auf dich' : running ? (task ? STATUS_LABEL[task.status] : 'arbeitet') : 'in Ruhe'
-  const tone = task?.paused ? 'wait' : running ? 'live' : 'idle'
+  const halted = task?.status === 'angehalten'
+  const state = task?.paused ? 'wartet auf dich' : running ? (task ? STATUS_LABEL[task.status] : 'arbeitet') : halted ? 'angehalten' : 'in Ruhe'
+  const tone = task?.paused || halted ? 'wait' : running ? 'live' : 'idle'
   return (
     <aside className="facts-rail" aria-label={`Team ${team.name}, Leiste eingeklappt`}>
       <Tip text={`${team.name}: ${state}. Klick zeigt Team, Besetzung und Stand.`}>

@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { watch } from 'chokidar'
-import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamAuftrag, type TeamDef, type TeamId, type Lane, laneOf, laneTeam, type WorkerEvent, type WorkerRequest } from '../shared/types'
+import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type AttentionItem, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamAuftrag, type TeamDef, type TeamId, type Lane, laneOf, laneTeam, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
@@ -33,9 +33,12 @@ import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
-import { gitRunner, projectFor, Projects, pullRequest } from './projects'
-import { getPull, mergeArt, mergePull, prNumber, zusammenfuehren } from './github'
-import { Ledger, SessionTotals, usageCost } from './ledger'
+import { gitRunner, projectFor, Projects } from './projects'
+import { mergeArt } from './github'
+// LIEFERN: Branch je Chat und Ausliefern nach „Freigeben“
+import { AM_BRANCH, aufChatBranch, aufraeumenAlt, ChatArbeitStore, chatArbeitsort, Lieferung, lieferSperre, mitGeliefert, type LieferHalt } from './liefern'
+import { DEFAULT_TITLE } from '../shared/chats'
+import { Ledger, SessionTotals, usageCost, type SessionUsage } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
 import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders, upgradeSeedFolder } from './baxosTeam'
@@ -58,6 +61,8 @@ import { ChatStore, migrateTasks, ownText, planMove } from './chats'
 import { insideAttachments, parseAttachments, saveAttachments } from './attachments'
 import { attachmentSection } from '../shared/attachments'
 import { chatViews, isChatId } from '../shared/chats'
+import { Aktivitaeten, ANTWORT_MS, antwortText, FRAGE_MAX, FRAGE_SYSTEM, fragePrompt, lagebild, statusZeile } from '../shared/zwischenfrage'
+import { fortsetzbar } from '../shared/anhalten'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
 import { Handover } from './handover'
 import { isStandKey } from '../shared/chatStand'
@@ -65,7 +70,10 @@ import { Implementer } from './implement'
 import { Updater, UPDATE_REPO } from './updater'
 import { registerImplement } from './implementIpc'
 import { registerSkillImport } from './skillImportIpc'
-import { checkEnv, execCheck, runChecks, scanProject } from './projectChecks'
+// PROJEKTWISSEN: CLAUDE.md, Regeln, Skills, Agenten und Befehle des Projekts; Standard-Skills je Team.
+import { registerProjektwissen, type ProjektwissenHub } from './projektwissenIpc'
+import { projektLauf } from './projektwissen'
+import { checkEnv, execCheck, runChecks, scanProject, validChecks } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
 import { kannVerbessern, verbessernAuftrag } from '../shared/verbessern'
@@ -102,8 +110,9 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'
 
 // ZUSCHAUEN: 'watch' ist der eigene Worker für die Video-Auswertung, nie der eines Teams.
 // ART DIRECTOR: 'artdirektor' prüft Standbilder eines Videos (video_kritik), ebenso nur mit Read auf den Bildordner.
-type WorkerKey = Lane | 'system' | 'watch' | 'artdirektor'
-const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && k !== 'artdirektor'
+// ZWISCHENFRAGE: 'frage' beantwortet Fragen an den Master in eigenem Prozess, damit sie nicht hinter Hintergrundjobs warten.
+type WorkerKey = Lane | 'system' | 'watch' | 'artdirektor' | 'frage'
+const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && k !== 'artdirektor' && k !== 'frage'
 /** Höchstdauer einer Kritik des Art Directors. */
 const KRITIK_MS = 10 * 60_000
 
@@ -205,6 +214,8 @@ function hasCodex(): boolean {
 }
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
+/** ZWISCHENFRAGE: letzte Werkzeuge und Texte je Aufgabe, nur im Speicher. */
+const aktivitaet = new Aktivitaeten()
 /** PARALLEL: belegte Spuren (Team oder Team~n). Ohne Begrenzung: jede Aufgabe hat Agent-Prozess und Arbeitskopie für sich. */
 const busy = new LaneBook()
 /** Wer gerade direkt im Projektordner arbeitet (Modus „Im Projektordner“). Weitere Aufgaben bekommen eine Arbeitskopie. */
@@ -232,8 +243,8 @@ let store: TaskStore
 let queue: TaskQueue
 /** Was in einer Aufgabe an Artifacts und Bildern entstand: Karten-IDs für Prüfung und Kritik. */
 const outputs = new Map<string, Set<string>>()
-/** Verbrauch fortgesetzter Sitzungen nur einmal zählen. */
-const sessionTotals = new SessionTotals()
+/** Verbrauch fortgesetzter Sitzungen nur einmal zählen. ANHALTEN: Der Stand überlebt einen Neustart (beim Start geladen). */
+let sessionTotals = new SessionTotals()
 const projects = new Projects({ run: gitRunner(), root: PROJECTS_DIR })
 
 const teamDef = (team: TeamId): TeamDef => TEAMS.find((t) => t.id === team)!
@@ -245,6 +256,8 @@ let chats: ChatStore
 let handover: Handover | undefined
 /** UMSETZUNG: Umsetzungs-Aufträge (implement.ts). */
 let implementer: Implementer
+// PROJEKTWISSEN
+let projektwissen: ProjektwissenHub | undefined
 /** ZUSCHAUEN: Video-Auswertung (watch.ts). */
 let watcher: Watcher
 let videos: VideoRenderer
@@ -280,7 +293,7 @@ function say(team: TeamId, role: ChatMessage['role'], who: string, text: string,
 }
 
 /** Zeile in einem bestimmten Chat, auch in einem ohne Team (Rückfrage des Masters). */
-function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene'> = {}): ChatMessage {
+function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene' | 'frage'> = {}): ChatMessage {
   const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString(), ...extra }
   chats.push(chatId, message)
   const team = chats.get(chatId)?.team
@@ -318,8 +331,22 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
   const lane = key as Lane
   const team = laneTeam(key)
   if (!run || run.runId !== ev.runId) return
+  // PROJEKTWISSEN: was der Ausführer beim Start im Projekt geladen hat.
+  if (projektwissen?.event(ev)) return
   if (ev.type === 'delta') {
     if (run.stream && isTeamKey(key)) emit({ team, chatId: pipeline.task(lane)?.chatId, type: 'delta', text: ev.text })
+    // ZWISCHENFRAGE: was die Agenten zuletzt geschrieben haben, für das Lagebild des Masters.
+    const t = isTeamKey(key) ? pipeline.task(lane) : null
+    if (t) aktivitaet.text(t.id, ev.runId, run.role, ev.text)
+  } else if (ev.type === 'tool') {
+    const t = isTeamKey(key) ? pipeline.task(lane) : null
+    if (t) aktivitaet.werkzeug(t.id, run.role, ev.name, ev.hint)
+  } else if (ev.type === 'session') {
+    // ANHALTEN: Sitzung des Ausführers sofort an der Aufgabe merken (tasks.json), nicht erst am Ende des Laufs.
+    const t = isTeamKey(key) && run.role === 'executor' ? pipeline.task(lane) : null
+    if (!t) return
+    pipeline.setSession(t.id, ev.sessionId)
+    if (run.resume && !ev.resumed) say(team, 'note', 'Master', 'Die bisherige Sitzung des Agenten war nicht mehr da. Die Ausführung beginnt neu mit dem Plan und dem Hinweis, nichts doppelt zu machen.', t.chatId)
   } else if (ev.type === 'rpc') {
     const reply = (result: string): void => void workers.get(key)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
     if (!isTeamKey(key)) return reply('Nicht verfügbar.')
@@ -553,7 +580,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       let tokens = 0
       let costUsd = 0
       // Fortgesetzte Sitzungen melden die Summe seit Beginn, gebucht wird nur der Zuwachs.
-      for (const u of sessionTotals.delta(ev.sessionId, !!run.resume, ev.usage)) {
+      // Gemerkt werden nur Sitzungen des Ausführers: nur sie werden fortgesetzt (Nachbesserung, Fortsetzen).
+      for (const u of sessionTotals.delta(ev.sessionId, !!run.resume, ev.usage, run.role === 'executor')) {
         ledger.add({ at, team: isTeamKey(key) ? team : 'system', role: run.role, ...u })
         tokens += u.inputTokens + u.outputTokens
         costUsd += usageCost(u)
@@ -585,7 +613,7 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const work = join(WORK_DIR, team.replace('~', '-'))
     mkdirSync(work, { recursive: true })
-    const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd }
+    const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd, ...(step.fallbackPrompt ? { fallbackPrompt: step.fallbackPrompt } : {}) }
     // ZUSCHAUEN und ART DIRECTOR: nur Read, nur Leserecht auf den Bildordner.
     if ((team === 'watch' || team === 'artdirektor') && watchDir) Object.assign(req, watchRunOptions(watchDir))
     if (step.tools && isTeamKey(team)) {
@@ -611,6 +639,14 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         blender: laneTeam(team) === '3d',
         extraDirs: [board.assets, work]
       })
+      // PROJEKTWISSEN: im Projekt lädt das SDK CLAUDE.md, Regeln, Skills, Agenten und Befehle; dazu Skill und Agent.
+      if (dir && project) {
+        const lauf = projektLauf(dir, project)
+        if (lauf.projekt) {
+          Object.assign(req, { projekt: lauf.projekt, tools: [...req.tools, ...lauf.tools] })
+          projektwissen?.merke(runId, project.id)
+        }
+      }
     }
     runs.set(team, { runId, role: step.role, stream: step.stream, resume: step.resume, resolve, reject })
     worker(team).postMessage(req)
@@ -700,24 +736,10 @@ function closeStalePermissions(lane: Lane): void {
 /**
  * Push des Arbeits-Branches einer Aufgabe. Löst nur Thomas aus, nie ein Agent. Ein Push gilt als
  * Freigabe durch ihn. Nach einem Neustart unterbrochene Aufgaben dürfen ihre Änderungen ebenfalls pushen.
+ * LIEFERN: holt vorher den Stand von GitHub und führt lokal zusammen, nie erzwungen (liefern.ts).
  */
 async function pushTask(task: Task | null): Promise<string> {
-  const p = projectOf(task)
-  if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
-  if (task.status === 'cloud') return 'Die Aufgabe läuft in der Cloud. Erst abbrechen.'
-  if (task.status !== 'freigegeben' && !task.interrupted) return 'Gepusht wird erst nach der Freigabe der Aufgabe.'
-  if (busy.has(laneOf(task)) && pipeline.task(laneOf(task))?.id === task.id) return 'Das Team arbeitet noch.'
-  try {
-    const dir = workPath(task, p)!
-    if (!existsSync(dir)) return 'Die Arbeitskopie dieser Aufgabe fehlt.'
-    const st = await projects.status(dir)
-    if (st.branch !== task.workspace.branch) return `Im Projekt ist ${st.branch} ausgecheckt, nicht der Arbeits-Branch ${task.workspace.branch}.`
-    await projects.push(dir, githubToken(), p.defaultBranch)
-    pipeline.ship(task.id, { pushed: true })
-    return ''
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err)
-  }
+  return task ? (await ausliefern(task.id, 'push')).grund : 'Zu dieser Aufgabe gehört kein Projekt.'
 }
 
 /**
@@ -749,91 +771,241 @@ async function repoAbweichung(p: { path: string; repo?: string } | null): Promis
 /** Projekte, bei denen der Hinweis „Stand von GitHub nicht geholt“ schon kam (einmal je Sitzung). */
 const syncHinweise = new Set<string>()
 
-/** Arbeitet gerade eine andere Aufgabe im selben Ordner? */
-function ordnerBelegt(path: string, ausser: string): Task | null {
-  for (const lane of busy) {
-    const t = pipeline.task(lane)
-    if (t && t.id !== ausser && t.workspace?.path && samePathText(t.workspace.path, path)) return t
-  }
-  return null
-}
 const folderKey = (p: string): string => (process.platform === 'win32' ? resolve(p).toLowerCase() : resolve(p))
-const samePathText = (a: string, b: string): boolean => folderKey(a) === folderKey(b)
 
-/** Pull Request zu einer gepushten Aufgabe. Gibt eine Fehlermeldung zurück oder ''. */
+/** Pull Request zu einer Aufgabe: vorhandenen öffnen, sonst bis zum Pull Request ausliefern. Fehlermeldung oder ''. */
 async function pullRequestFor(task: Task | null, o: { oeffnen?: boolean } = {}): Promise<string> {
-  const p = projectOf(task)
-  await repoNachtragen(p)
-  const done = task?.shipped
-  if (!task?.workspace || !p) return 'Zu dieser Aufgabe gehört kein Projekt.'
-  if (!done?.pushed) return 'Erst pushen, dann den Pull Request erstellen.'
-  if (!p.repo) return 'Dieses Projekt liegt nicht auf GitHub. Einen Pull Request gibt es nur für GitHub-Repos.'
-  const token = githubToken()
-  if (!token) return 'Für den Pull Request fehlt das GitHub-Token. Trag es unter Verbindungen ein.'
-  if (done.prUrl) {
-    if (o.oeffnen !== false) void shell.openExternal(done.prUrl)
-    return ''
+  if (!task) return 'Zu dieser Aufgabe gehört kein Projekt.'
+  const vorhanden = task.shipped?.prUrl ?? task.liefern?.prUrl
+  if (!vorhanden) {
+    const r = await ausliefern(task.id, 'pr')
+    if (r.grund) return r.grund
   }
-  try {
-    const title = task.text.split('\n')[0].slice(0, 72)
-    const body = [`Aufgabe an das ${teamDef(task.team).name}-Team in BaxOS:`, task.text.slice(0, 2000), '', 'Ergebnis:', (task.result ?? '').slice(0, 6000)].join('\n')
-    const url = await pullRequest(p.repo, token, task.workspace.branch, p.defaultBranch, title, body, (u, init) => net.fetch(u, init))
-    pipeline.ship(task.id, { pushed: true, prUrl: url })
-    if (o.oeffnen !== false && /^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
-    return ''
-  } catch (err) {
-    return err instanceof Error ? err.message : String(err)
-  }
+  const url = pipeline.byId(task.id)?.shipped?.prUrl ?? vorhanden
+  if (url && o.oeffnen !== false && /^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
+  return ''
+}
+
+// ── LIEFERN: Branch je Chat und Ausliefern (liefern.ts) ─────────────────────
+
+/** Welcher Chat arbeitet auf welchem Branch und wo (chat-branches.json). Der Projektordner bleibt belegt bis ausgeliefert oder verworfen. */
+let chatArbeit: ChatArbeitStore
+/** Laufende Lieferungen: Aufgabe → Chat. Solange wartet neue Arbeit in diesem Chat. */
+const lieferungen = new Map<string, string | undefined>()
+const chatLiefert = (chatId: string): boolean => [...lieferungen.values()].includes(chatId)
+
+function lieferung(): Lieferung {
+  return new Lieferung({
+    git: projects,
+    token: githubToken,
+    fetch: (u, init) => net.fetch(u, init),
+    runChecks: (dir, cmds) => runChecks(dir, cmds, { exec: execCheck, env: agentEnv(process.env), platform: process.platform, exists: existsSync }),
+    tempRoot: WORKTREES_DIR
+  })
+}
+
+/** Text des Pull Requests aus Auftrag und Ergebnis, mit allen Aufgaben dieses Branchs. */
+function prText(task: Task): { title: string; body: string } {
+  const mit = mitGeliefert(task, pipeline.all())
+  const body = [`Aufgabe an das ${teamDef(task.team).name}-Team in BaxOS:`, task.text.slice(0, 2000), '', 'Ergebnis:', (task.result ?? '').slice(0, 6000), ...(mit.length ? ['', 'Auf demselben Branch:', ...mit.map((t) => `- ${t.text.split('\n')[0].slice(0, 120)}`)] : [])].join('\n')
+  return { title: task.text.split('\n')[0].slice(0, 72), body }
 }
 
 /**
- * „Freigeben und zusammenführen“: Pull Request der gepushten Aufgabe auf GitHub zusammenführen, nur genau den Stand,
- * den BaxOS gepusht hat, danach den lokalen Standard-Branch nachziehen. Gibt eine Fehlermeldung zurück oder ''.
+ * Freigegebene Arbeit ausliefern: bis 'push', 'pr' oder 'merge' (Freigeben). Zeilen im Chat, bei einem Halt ein Eintrag
+ * im Master mit passenden Knöpfen (halt: true). Ohne Start (gesperrt, kein Token …) nur der Grund. Je Aufgabe einmal zugleich.
  */
-async function mergeFor(task: Task | null): Promise<{ fehler: string } | { nr: number; hinweis: string }> {
-  const p = projectOf(task)
-  const done = task?.shipped
-  if (!task?.workspace || !p) return { fehler: 'Zu dieser Aufgabe gehört kein Projekt.' }
-  // Umsetzungen haben ihren eigenen Weg mit Zielzweig und Prüfungen; ein Nein zum Zusammenführen gilt auch hier.
-  if (task.implement) return { fehler: 'Diese Umsetzung führt BaxOS über ihren eigenen Ablauf zusammen. Nimm hier „Freigeben und Pull Request erstellen“.' }
-  if (p.implement?.merge === false) return { fehler: 'Zusammenführen ist für dieses Projekt abgeschaltet. Nimm „Freigeben und Pull Request erstellen“.' }
-  const nr = prNumber(done?.prUrl)
-  if (!p.repo || !nr) return { fehler: 'Zum Zusammenführen fehlt der Pull Request.' }
-  const prRepo = /^https:\/\/github\.com\/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/pull\//.exec(done?.prUrl ?? '')?.[1]
-  if (!prRepo || prRepo.toLowerCase() !== p.repo.toLowerCase()) return { fehler: `Der Pull Request gehört nicht zum verbundenen Repo ${p.repo}.` }
-  const token = githubToken()
-  if (!token) return { fehler: 'Für das Zusammenführen fehlt das GitHub-Token. Trag es unter Verbindungen ein.' }
-  const dir = workPath(task, p)
-  if (!dir || !existsSync(dir)) return { fehler: 'Die Arbeitskopie dieser Aufgabe fehlt.' }
-  const fetchFn = (u: string, init?: RequestInit): Promise<Response> => net.fetch(u, init)
-  if (!done?.merged) {
-    try {
-      // Was geprüft wurde, soll auch zusammengeführt werden: keine offenen Änderungen, keine andere Aufgabe auf dem Branch.
-      const st = await projects.status(dir)
-      if (st.branch === task.workspace.branch && !st.clean) return { fehler: `In der Arbeitskopie gibt es ${st.dirty} nicht gespeicherte Änderung${st.dirty === 1 ? '' : 'en'}. Sie wären nicht im Zusammenführten. Lass sie committen oder verwirf sie, dann noch einmal.` }
-      const andere = pipeline.all().find((t) => t.id !== task.id && t.workspace?.branch === task.workspace?.branch && t.workspace?.path && samePathText(t.workspace.path, dir) && ['planung', 'ausfuehrung', 'pruefung', 'nachbessern', 'wartet', 'cloud'].includes(t.status))
-      if (andere) return { fehler: `Auf dem Branch ${task.workspace.branch} arbeitet gerade auch die Aufgabe „${andere.text.slice(0, 60)}“. BaxOS führt ihn nicht zusammen, solange sie läuft.` }
-      const sha = await projects.headSha(dir, task.workspace.branch)
-      const repo = p.repo
-      const art = await mergeArt(repo, token, fetchFn).catch(() => 'merge' as const)
-      const r = await zusammenfuehren({ pull: () => getPull(repo, token, nr, fetchFn), merge: () => mergePull(repo, token, nr, sha, `${task.text.split('\n')[0].slice(0, 120)} (#${nr})`, fetchFn, art) }, { nr, sha, ziel: p.defaultBranch, ...(done?.prUrl ? { url: done.prUrl } : {}) })
-      if ('fehler' in r) return { fehler: r.fehler }
-      pipeline.ship(task.id, { pushed: true, merged: true })
-    } catch (err) {
-      return { fehler: err instanceof Error ? err.message : String(err) }
-    }
-  }
-  // Zusammengeführt. Den Stand holen; im Projektordner auf den Standard-Branch wechseln, aber nur von genau diesem
-  // Arbeits-Branch aus und nie, solange eine andere Aufgabe in dem Ordner arbeitet.
+async function ausliefern(taskId: string, bisWunsch: 'push' | 'pr' | 'merge', o: { weiter?: boolean } = {}): Promise<{ grund: string; halt?: boolean }> {
+  const task = pipeline.byId(taskId)
+  if (!task?.workspace || !projectOf(task)) return { grund: 'Zu dieser Aufgabe gehört kein Projekt.' }
+  if (lieferungen.has(task.id)) return { grund: '' }
+  // Gleich belegen: ein zweiter Klick (Master und Aufgaben-Panel) startet keinen zweiten Lauf.
+  lieferungen.set(task.id, task.chatId)
   try {
-    const belegt = ordnerBelegt(p.path, task.id)
-    const hinweis = await projects.syncDefault(p.path, p.defaultBranch, token, { wechseln: !task.workspace.worktree && !belegt, nurVon: task.workspace.branch })
-    const st = await projects.status(p.path)
-    const stand = st.branch === p.defaultBranch ? `Der Projektordner steht auf ${p.defaultBranch} mit dem neuen Stand.` : `${p.defaultBranch} ist nachgezogen, der Projektordner bleibt auf ${st.branch || 'seinem Stand'}${belegt ? ', weil dort gerade eine andere Aufgabe arbeitet' : ''}.`
-    return { nr, hinweis: [hinweis, hinweis ? '' : stand].filter(Boolean).join(' ') }
-  } catch (err) {
-    return { nr, hinweis: `Den lokalen Stand konnte BaxOS nicht nachziehen (${err instanceof Error ? err.message.slice(0, 160) : 'Fehler'}). Auf GitHub ist alles zusammengeführt.` }
+    return await ausliefernJetzt(task, bisWunsch, o)
+  } finally {
+    lieferungen.delete(task.id)
+    startQueued(task.team)
   }
+}
+
+async function ausliefernJetzt(task: Task, bisWunsch: 'push' | 'pr' | 'merge', o: { weiter?: boolean }): Promise<{ grund: string; halt?: boolean }> {
+  const p = projectOf(task)!
+  const ws = task.workspace!
+  if (task.status === 'cloud') return { grund: 'Die Aufgabe läuft in der Cloud. Erst abbrechen.' }
+  if (task.status !== 'freigegeben' && !task.interrupted) return { grund: 'Ausgeliefert wird erst nach der Freigabe der Aufgabe.' }
+  if (task.shipped?.merged) return { grund: '' }
+  if (!existsSync(p.path)) return { grund: 'Der Projektordner fehlt.' }
+  const sperre = lieferSperre(task, pipeline.all())
+  if (sperre) return { grund: sperre }
+  await repoNachtragen(p)
+  const abw = await repoAbweichung(p)
+  if (abw) return { grund: abw }
+  const token = githubToken()
+  let bis = bisWunsch
+  if (bis !== 'push' && !p.repo) return { grund: 'Dieses Projekt liegt nicht auf GitHub. Einen Pull Request gibt es nur für GitHub-Repos.' }
+  if (bis !== 'push' && !token) return { grund: 'Für Pull Request und Zusammenführen fehlt das GitHub-Token. Trag es unter Verbindungen ein.' }
+  const zeile = (text: string): void => void say(task.team, 'note', 'BaxOS', text, task.chatId)
+  if (bis === 'merge' && p.implement?.merge === false) {
+    zeile('Zusammenführen ist für dieses Projekt abgeschaltet. BaxOS legt den Pull Request an, zusammenführen machst du selbst.')
+    bis = 'pr'
+  }
+  const alt = task.liefern
+  if (!o.weiter || !alt || alt.phase === 'offen' || alt.finished) pipeline.setLiefern(task.id, { phase: 'pruefen', bis, runden: 0, stoppedAt: undefined, reason: undefined, art: undefined, dateien: undefined, gegen: undefined, finished: undefined, ...(alt?.prUrl ? { prUrl: alt.prUrl, prNumber: alt.prNumber } : {}) })
+  zeile(o.weiter ? 'Nach dem Neustart geht das Ausliefern weiter.' : bis === 'merge' ? `Ausliefern von ${ws.branch}: Stand von GitHub holen, pushen, Pull Request, Prüfungen abwarten, zusammenführen.` : bis === 'pr' ? `${ws.branch} wird gepusht und bekommt einen Pull Request.` : `${ws.branch} wird gepusht.`)
+  const { title, body } = prText(task)
+  const r = await lieferung().run(
+    { repo: p.repo ?? '', projectPath: p.path, branch: ws.branch, target: p.defaultBranch, defaultBranch: p.defaultBranch, title, body, bis, checks: validChecks(p.implement?.checks), ...(p.repo && token ? { mergeArt: () => mergeArt(p.repo!, token, (u, init) => net.fetch(u, init)) } : {}) },
+    {
+      get: () => pipeline.byId(task.id)?.liefern,
+      set: (patch) => {
+        pipeline.setLiefern(task.id, patch)
+        if (patch.phase === 'pr' && patch.sha) pipeline.ship(task.id, { pushed: true })
+        if (patch.prUrl) pipeline.ship(task.id, { pushed: true, prUrl: patch.prUrl })
+      },
+      say: zeile
+    }
+  )
+  if (!r.ok) {
+    lieferHalt(task.id, r)
+    return { grund: r.grund, halt: true }
+  }
+  pipeline.setLiefern(task.id, { finished: true })
+  pipeline.ship(task.id, { pushed: true, ...(r.prUrl ? { prUrl: r.prUrl } : {}), ...(r.merged ? { merged: true } : {}), ...(r.entfernt ? { removed: true } : {}) })
+  if (r.merged) geliefert(task, r.prUrl, r.nr, r.hinweise)
+  else if (r.prUrl) zeile(`Pull Request: ${r.prUrl}`)
+  return { grund: '' }
+}
+
+/** Nach dem Zusammenführen: alle Ergebnisse auf diesem Branch sind ausgeliefert, der Chat gibt Branch und Ordner frei. */
+function geliefert(task: Task, prUrl: string | undefined, nr: number | undefined, hinweise: string[]): void {
+  for (const t of [task, ...mitGeliefert(task, pipeline.all())]) {
+    if (t.id !== task.id) pipeline.ship(t.id, { pushed: true, merged: true, ...(prUrl ? { prUrl } : {}) })
+    attention.resolveWhere((i) => i.taskId === t.id && i.kind === 'ergebnis', 'geliefert')
+    // Eine Umsetzung auf diesem Branch ist damit auch fertig (Elemente im Canvas auf „umgesetzt“).
+    if (t.implement) void implementer.geliefertUeber(t.id, prUrl)
+  }
+  const ws = task.workspace!
+  for (const a of chatArbeit.all()) if (a.projectId === ws.projectId && a.branch === ws.branch) chatArbeit.remove(a.chatId)
+  say(task.team, 'note', 'BaxOS', [`Ausgeliefert: zusammengeführt${nr ? ` (Pull Request #${nr})` : ''}${prUrl ? `: ${prUrl}` : '.'}`, ...hinweise].join('\n'), task.chatId)
+}
+
+/** Halt beim Ausliefern: Grund im Chat, Eintrag im Master mit dem nächsten Schritt (Team löst, Team bessert nach, nochmal). */
+function lieferHalt(taskId: string, h: LieferHalt): void {
+  const task = pipeline.byId(taskId)
+  if (!task) return
+  const url = task.liefern?.prUrl ?? task.shipped?.prUrl
+  const titel = h.art === 'konflikt' ? 'Konflikt beim Ausliefern' : h.art === 'rot' ? 'Prüfungen rot' : h.art === 'ungesichert' ? 'Nicht committete Änderungen' : 'Nicht ausgeliefert'
+  const team = h.art === 'konflikt' ? [{ id: 'liefern:konflikt', label: 'Team löst den Konflikt', primary: true }] : h.art === 'rot' ? [{ id: 'liefern:nachbessern', label: 'Team bessert nach', primary: true }] : h.art === 'ungesichert' ? [{ id: 'liefern:commit', label: 'Team committet', primary: true }] : []
+  say(task.team, 'note', 'Master', `Nicht ausgeliefert: ${h.grund}${url ? `\nDer Pull Request bleibt offen: ${url}` : ''}`, task.chatId)
+  attention.add({
+    team: task.team,
+    taskId,
+    ...(task.chatId ? { chatId: task.chatId } : {}),
+    kind: 'ergebnis',
+    title: titel,
+    detail: `„${task.text.split('\n')[0].slice(0, 120)}“\n${h.grund}${url ? `\n${url}` : ''}`,
+    actions: [...team, { id: 'liefern:retry', label: 'Nochmal ausliefern', primary: !team.length }, ...(url ? [{ id: 'liefern:pr', label: 'Pull Request öffnen' }] : []), { id: 'discard', label: 'Verwerfen' }]
+  })
+}
+
+/** Folgeauftrag im selben Chat und auf demselben Branch: Konflikt lösen, rote Prüfungen beheben, Offenes committen. */
+async function lieferAktion(item: { taskId?: string; chatId?: string; team: TeamId; title: string; detail: string; kind: AttentionItem['kind']; actions: AttentionItem['actions'] }, action: string): Promise<void> {
+  const task = item.taskId ? pipeline.byId(item.taskId) : null
+  if (!task?.workspace) return
+  const s = task.liefern ?? task.implement?.ship
+  const nochmal = (grund: string): void => {
+    say(task.team, 'error', '', grund, task.chatId)
+    attention.add({ team: item.team, taskId: task.id, ...(item.chatId ? { chatId: item.chatId } : {}), kind: item.kind, title: item.title, detail: item.detail, actions: item.actions })
+  }
+  if (action === 'liefern:pr') {
+    const url = s?.prUrl ?? task.shipped?.prUrl
+    if (url && /^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
+    const { id: _i, at: _a, resolved: _r, ...rest } = item as AttentionItem
+    attention.add(rest)
+    return
+  }
+  if (action === 'liefern:retry') {
+    const r = await ausliefern(task.id, task.liefern?.bis ?? 'merge')
+    if (r.grund && !r.halt) nochmal(r.grund)
+    return
+  }
+  const branch = task.workspace.branch
+  const p = projectOf(task)
+  const ziel = task.implement?.target ?? p?.defaultBranch ?? 'main'
+  let text = ''
+  if (action === 'liefern:konflikt') {
+    const gegen = s?.gegen ?? `origin/${ziel}`
+    const dateien = s?.dateien ?? []
+    // Branch je Chat: BaxOS beginnt das Zusammenführen dort, wo der Chat arbeitet, die Konfliktmarker stehen dann in den Dateien.
+    const a = task.chatId ? chatArbeit.get(task.chatId) : null
+    let begonnen = false
+    if (p && a && a.branch === branch && existsSync(a.path)) {
+      try {
+        const st = await projects.status(a.path)
+        if (st.branch === branch && st.clean) {
+          const offen = await projects.startConflictMerge(a.path, `refs/remotes/${gegen}`, `${gegen.replace(/^origin\//, '')} in ${branch} zusammengeführt`)
+          begonnen = offen.length > 0
+          if (!offen.length) return nochmal('Der Konflikt ist inzwischen weg, BaxOS hat zusammengeführt. Gib das Ergebnis mit „Nochmal ausliefern“ frei.')
+        }
+      } catch (err) {
+        return nochmal(err instanceof Error ? err.message : String(err))
+      }
+    }
+    text = [
+      `Beim Ausliefern gab es einen Konflikt zwischen ${branch} und ${gegen}${dateien.length ? ` in: ${dateien.join(', ')}` : ''}.`,
+      begonnen
+        ? `BaxOS hat das Zusammenführen mit ${gegen} schon begonnen, die Dateien enthalten Konfliktmarker.`
+        : `Führe ${gegen} in ${branch} zusammen (git merge ${gegen}), BaxOS hat den Stand schon geholt.`,
+      'Löse jeden Konflikt so, dass beide Absichten erhalten bleiben: die Änderungen dieses Chats und die, die inzwischen auf dem Zielzweig dazukamen. Entferne alle Konfliktmarker, lass Tests und Analyse des Projekts laufen und schließe mit git add und git commit --no-edit ab.',
+      'Nicht pushen und nicht rebasen: BaxOS liefert danach aus.'
+    ].join('\n')
+  } else if (action === 'liefern:nachbessern') {
+    const rot = s?.dateien ?? s?.checks?.failed ?? []
+    text = [
+      `Die Prüfungen für ${branch} sind rot${rot.length ? `: ${rot.join(', ')}` : ''}.${s?.prUrl ? ` Pull Request: ${s.prUrl}` : ''}`,
+      s?.reason ? `Meldung: ${s.reason.slice(0, 1500)}` : '',
+      'Finde die Ursache (Tests und Analyse des Projekts hier laufen lassen), behebe sie auf diesem Branch und committe.',
+      'Nicht pushen: BaxOS liefert danach aus.'
+    ]
+      .filter(Boolean)
+      .join('\n')
+  } else if (action === 'liefern:commit') {
+    text = `Auf ${branch} liegen nicht committete Änderungen. Sieh sie dir an (git status, git diff) und committe, was zur Aufgabe gehört, mit einer kurzen deutschen Nachricht. Nicht pushen: BaxOS liefert danach aus.`
+  } else return
+  void send(task.team, text, undefined, {}, 'du', task.chatId)
+}
+
+/**
+ * Verworfen: der Branch des Chats wird frei, wenn auf ihm nichts anderes mehr wartet. Der Projektordner geht zurück auf
+ * den Standard-Branch (nur sauber), eine saubere Arbeitskopie verschwindet. Der Branch bleibt lokal erhalten.
+ */
+async function chatLoslassen(task: Task): Promise<void> {
+  const a = task.chatId ? chatArbeit.get(task.chatId) : null
+  if (!a || !task.workspace || a.branch !== task.workspace.branch || a.projectId !== task.workspace.projectId) return
+  if (pipeline.byId(task.id)?.status !== 'verworfen') return
+  const offen = new Set(attention.list().filter((i) => !i.resolved && i.kind === 'ergebnis' && i.taskId).map((i) => i.taskId))
+  const wartet = pipeline.all().some((t) => t.id !== task.id && t.workspace?.projectId === a.projectId && t.workspace.branch === a.branch && (AM_BRANCH.includes(t.status) || (t.status === 'freigegeben' && !t.shipped?.merged && offen.has(t.id))))
+  if (wartet || lieferungen.has(task.id)) return
+  chatArbeit.remove(a.chatId)
+  const p = loadSettings(SETTINGS_FILE).projects.find((x) => x.id === a.projectId)
+  const teile = [`Der Branch ${a.branch} bleibt lokal erhalten, BaxOS arbeitet darauf nicht weiter. Die nächste Nachricht in diesem Chat startet frisch vom Stand auf GitHub.`]
+  try {
+    if (p && existsSync(a.path)) {
+      const st = await projects.status(a.path)
+      if (st.branch === a.branch && !st.clean) teile.push(`${a.worktree ? 'Die Arbeitskopie' : 'Der Projektordner'} bleibt auf ${a.branch}, weil dort noch Änderungen offen sind.`)
+      else if (!a.worktree && st.branch === a.branch) {
+        const h = await projects.syncDefault(p.path, p.defaultBranch, githubToken(), { wechseln: true, nurVon: a.branch, zeitMs: 30_000 })
+        teile.push(h || `Der Projektordner steht wieder auf ${p.defaultBranch}.`)
+      } else if (a.worktree && st.clean) {
+        await projects.removeWorktree(p.path, a.path, p.defaultBranch, true)
+        teile.push('Die Arbeitskopie des Chats ist entfernt.')
+      }
+    }
+  } catch (err) {
+    teile.push(`Aufräumen ging nicht ganz: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
+  }
+  say(task.team, 'note', 'Master', teile.join(' '), task.chatId)
 }
 
 /** Projekt einer laufenden oder fertigen Aufgabe, über die beim Start gemerkte ID. */
@@ -1544,10 +1716,34 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     if (origin !== 'queue') say(team, 'note', 'Master', 'In der Warteschlange: der Chat wartet gerade auf das Ergebnis eines anderen Teams.', chatIdResolved)
     return
   }
+  // LIEFERN: Während der Branch dieses Chats ausgeliefert wird, wartet neue Arbeit, damit nichts dazwischenkommt.
+  if (chatLiefert(chatIdResolved)) {
+    if (preset) {
+      say(team, 'note', 'Master', 'Dieser Chat wird gerade ausgeliefert. Starte den Workflow danach oder in einem neuen Chat.', chatIdResolved)
+      return
+    }
+    if (origin !== 'move' && origin !== 'queue') sayIncoming(shown)
+    queue.add(team, text, options, chatIdResolved)
+    if (origin !== 'queue') say(team, 'note', 'Master', 'In der Warteschlange: dieser Chat wird gerade ausgeliefert. Die Nachricht startet danach.', chatIdResolved)
+    return
+  }
+  // ANHALTEN: Ist die Aufgabe dieses Chats angehalten, wartet die Nachricht, bis sie fortgesetzt und fertig oder verworfen ist.
+  if (chatHalted(chatIdResolved)) {
+    if (preset) {
+      say(team, 'note', 'Master', 'Die Aufgabe in diesem Chat ist angehalten. Starte den Workflow nach ihr oder in einem neuen Chat.', chatIdResolved)
+      return
+    }
+    if (origin !== 'move' && origin !== 'queue') sayIncoming(shown)
+    queue.add(team, text, options, chatIdResolved)
+    const wie = pipeline.byChat(chatIdResolved)?.status === 'angehalten' ? 'angehalten' : 'durch einen Neustart unterbrochen'
+    if (origin !== 'queue') say(team, 'note', 'Master', `In der Warteschlange: die Aufgabe in diesem Chat ist ${wie}. Die Nachricht startet, wenn sie fortgesetzt und fertig oder verworfen ist.`, chatIdResolved)
+    return
+  }
   // PARALLEL: Läuft in diesem Chat schon eine Aufgabe, reiht sich die Nachricht dahinter ein (der Chat baut aufeinander
   // auf). Sonst bekommt sie eine eigene Spur und startet sofort, egal wie viele Aufgaben das Team schon hat.
-  // AUFTRAG: Spuren mit einer wartenden Aufgabe bleiben frei (sie setzt dort mit ihrer Sitzung fort).
-  const waitingLanes = new Set(pipeline.waitingForOrders().map((t) => laneOf(t)))
+  // AUFTRAG: Spuren mit einer wartenden Aufgabe bleiben frei (sie setzt dort mit ihrer Sitzung fort). ANHALTEN: ebenso
+  // Spuren angehaltener Aufgaben, damit „Fortsetzen“ nicht warten muss.
+  const waitingLanes = heldLanes()
   const pick = pickLane({ team, chatId: chatIdResolved, busy, chatOf: chatOfLane, avoid: waitingLanes })
   const lane = pick.lane
   if (!lane) {
@@ -1585,7 +1781,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     }
     // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
     const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
-    const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'), options.files)
+    const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'), options.files, projektwissen?.taskExtras(team) /* PROJEKTWISSEN */)
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
     await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.basis ? { basis: options.basis } : {}) }, chatIdResolved, lane)
@@ -1624,7 +1820,7 @@ function startQueued(team: TeamId): void {
     // Den Chat so auflösen wie send, sonst würde send die Nachricht sofort wieder einreihen (Endlosschleife).
     const next = queue.next(team, (e) => {
       const c = chats.resolve(team, e.chatId).id
-      return !laneOfChat(team, c) && !chatWaits(c)
+      return !laneOfChat(team, c) && !chatWaits(c) && !chatHalted(c) && !chatLiefert(c)
     })
     if (!next) return
     void send(team, next.text, undefined, next.options ?? {}, 'queue', next.chatId)
@@ -1658,6 +1854,66 @@ function runLaneJobs(team: TeamId): void {
 function chatWaits(chatId: string): boolean {
   const t = pipeline?.byChat(chatId)
   return !!t?.auftragWarten && t.status === 'wartet'
+}
+
+// ── ANHALTEN: anhalten und später fortsetzen (shared/anhalten.ts, Pipeline.halt und Pipeline.resume) ──────
+
+/** Spuren, die für Neues frei bleiben: dort setzt eine Aufgabe mit ihrer Sitzung fort (wartet auf Aufträge, angehalten). */
+function heldLanes(): Set<Lane> {
+  return new Set([...pipeline.waitingForOrders(), ...pipeline.all().filter((t) => fortsetzbar(t))].map((t) => laneOf(t)))
+}
+
+/** true = die jüngste Aufgabe des Chats ist angehalten oder nach einem Neustart fortsetzbar. Neues wartet bis danach. */
+function chatHalted(chatId: string): boolean {
+  return fortsetzbar(pipeline?.byChat(chatId))
+}
+
+/**
+ * Die laufende Aufgabe des Chats hält an: ihr Lauf im Agent-Prozess bricht ab (mit Render und Blender der Spur),
+ * sie bleibt fortsetzbar und gibt die Spur frei. Eingereihte Nachrichten des Chats warten. Fehlersatz oder ''.
+ */
+function anhalten(team: TeamId, chatId: string): string {
+  const lane = laneOfChat(team, chatId)
+  const task = lane ? pipeline.task(lane) : null
+  if (!lane || !task || task.chatId !== chatId || !pipeline.halt(task.id)) return 'In diesem Chat läuft gerade nichts, das sich anhalten lässt.'
+  workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  tokenFrageSchliessen(lane)
+  // Läuft gerade kein Agent (etwa die Projektprüfung), hält die Aufgabe vor dem nächsten Schritt.
+  if (!runs.has(lane)) say(team, 'note', 'Master', 'Wird angehalten, sobald der laufende Schritt fertig ist.', chatId)
+  return ''
+}
+
+/** Aufgaben, deren Fortsetzung schon eingereiht ist. */
+const resumePending = new Set<string>()
+
+/**
+ * Setzt eine angehaltene oder durch einen Neustart unterbrochene Aufgabe fort: als Fortsetzung in ihrer Spur (dort
+ * liegt die Sitzung des Ausführers), sobald Spur und Chat frei sind, nie parallel zu einem anderen Lauf des Chats.
+ * Fehlersatz oder ''.
+ */
+function fortsetzen(taskId: string): string {
+  const t = pipeline.byId(taskId)
+  if (!t || !fortsetzbar(t)) return 'Diese Aufgabe lässt sich nicht fortsetzen.'
+  if (resumePending.has(t.id)) return ''
+  if (t.workspace?.path && !existsSync(t.workspace.path)) return 'Die Arbeitskopie dieser Aufgabe fehlt. Starte die Aufgabe neu oder verwirf sie.'
+  // Arbeitet die Aufgabe direkt im Projektordner, darf dort nicht gleichzeitig eine andere arbeiten.
+  // LIEFERN: Mit Branch je Chat gehört der Ordner dem Chat (chat-branches.json), der FolderHolder gilt nur für „je Aufgabe“.
+  if (t.workspace?.path && !t.workspace.worktree && !t.workspace.chat && !folders.claim(folderKey(t.workspace.path), t.id, taskRuns)) return 'Im Projektordner arbeitet gerade eine andere Aufgabe. Setz diese fort, wenn sie fertig ist.'
+  resumePending.add(t.id)
+  attention.resolveWhere((i) => i.taskId === t.id && (i.kind === 'angehalten' || i.kind === 'neustart'), 'resume')
+  enqueueLaneJob(t, () => {
+    resumePending.delete(t.id)
+    return pipeline.resume(t.id)
+  })
+  if (resumePending.has(t.id)) say(t.team, 'note', 'Master', 'Fortsetzen ist eingereiht. Es geht los, sobald das Team dafür frei ist.', t.chatId)
+  return ''
+}
+
+/** Verwirft eine angehaltene oder unterbrochene Aufgabe; Eingereihtes des Chats startet danach. */
+function verwerfenAngehalten(t: Task): void {
+  attention.resolveWhere((i) => i.taskId === t.id && (i.kind === 'angehalten' || i.kind === 'neustart'), 'discard')
+  pipeline.discard(t.id, t.status === 'angehalten' ? 'Angehaltene Aufgabe verworfen.' : 'Durch Neustart beendete Aufgabe verworfen.')
+  void chatLoslassen(t)
 }
 
 /** Wartet der Auftraggeber noch auf diesen Auftrag (nicht beendet, nicht durch einen Neustart unterbrochen)? */
@@ -2054,7 +2310,8 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   if (typeof ok === 'string') return ok
   const task = parent!
   // Direkt im Projektordner (ohne eigene Arbeitskopie) würde eine andere Aufgabe den Ordner ändern, während diese wartet.
-  if (task.workspace && !task.workspace.worktree) return 'Diese Aufgabe arbeitet direkt im Projektordner, ohne eigene Arbeitskopie. Dort kann sie nicht auf ein anderes Team warten. Mach es selbst oder nenne es in deinem Ergebnis unter „Offen“.'
+  // LIEFERN: Mit Branch je Chat bleibt der Ordner dem Chat, auch während er wartet: andere Chats nehmen eine Arbeitskopie.
+  if (task.workspace && !task.workspace.worktree && !task.workspace.chat) return 'Diese Aufgabe arbeitet direkt im Projektordner, ohne eigene Arbeitskopie. Dort kann sie nicht auf ein anderes Team warten. Mach es selbst oder nenne es in deinem Ergebnis unter „Offen“.'
   const karten = [...new Set(ok.karten.map((id) => board.cardOrArtifact(id)?.id).filter((id): id is string => !!id))]
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
   const title = `Aufträge von „${vonChat}“`.slice(0, 80)
@@ -2091,7 +2348,7 @@ function syncAuftrag(child: Task): void {
     const { hinweis: _alt, ...rest } = base
     next = halt ? { ...rest, hinweis: halt } : rest
     if (halt) {
-      const was = { fehler: 'Fehler. Im Master: erneut versuchen oder verwerfen', eskaliert: 'Prüfung nicht bestanden. Im Master: nochmal, übernehmen oder verwerfen', freigabe: 'wartet auf deine Freigabe im Master' }[halt]
+      const was = { fehler: 'Fehler. Im Master: erneut versuchen oder verwerfen', eskaliert: 'Prüfung nicht bestanden. Im Master: nochmal, übernehmen oder verwerfen', freigabe: 'wartet auf deine Freigabe im Master', angehalten: 'angehalten. Dort fortsetzen oder verwerfen' }[halt]
       say(parent.team, 'note', 'Master', `Auftrag ${prev.nr} hängt beim ${teamDef(prev.team).name}-Team (Chat „${chats.get(prev.chatId)?.title ?? 'Auftrag'}“): ${was}. Ohne Entscheidung macht diese Aufgabe nach ${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne das Ergebnis weiter.`, parent.chatId)
     }
   }
@@ -2174,6 +2431,49 @@ function systemAsk(role: 'categorizer', system: string, prompt: string): Promise
     () => undefined
   )
   return run.then((r) => r.text)
+}
+
+// ── ZWISCHENFRAGE: Fragen an den Master, während eine Aufgabe läuft ─────────────
+
+/** Fragen laufen nacheinander im eigenen Prozess „frage“, nie hinter Lern- oder Ordnungsjobs. */
+let frageQueue: Promise<void> = Promise.resolve()
+
+/**
+ * Frage an den Master zur jüngsten Aufgabe eines Chats. Die Frage steht sofort im Chat, die Antwort folgt als
+ * Zeile des Masters mit der Statuszeile darunter. Die Aufgabe läuft ungestört weiter: nichts wird eingereiht,
+ * keine Rückfrage beantwortet, der Ausführer bekommt die Frage nicht. Rückgabe: Fehlersatz oder ''.
+ */
+function zwischenfrage(chatId: string, text: string): string {
+  const frage = text.trim().slice(0, FRAGE_MAX)
+  if (!frage) return ''
+  const task = pipeline.byChat(chatId)
+  if (!task) return 'In diesem Chat läuft noch keine Aufgabe. Schick die Nachricht als Auftrag.'
+  const gestellt = sayTo(chatId, 'user', '', frage, { frage: true })
+  const antworten = async (): Promise<void> => {
+    // Lagebild zum Zeitpunkt der Antwort, ohne die eigene Frage (die steht im Prompt).
+    const t = pipeline.byId(task.id) ?? task
+    const bild = lagebild(t, aktivitaet.get(t.id), chats.messages(chatId).filter((m) => m.id !== gestellt.id))
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const frist = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        workers.get('frage')?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+        reject(new Error('Die Antwort hat zu lange gedauert.'))
+      }, ANTWORT_MS)
+    })
+    try {
+      const r = await Promise.race([runStep('frage', { role: 'orchestrator', model: loadSettings(SETTINGS_FILE).models.analyzer, system: FRAGE_SYSTEM, prompt: fragePrompt(frage, bild), tools: false, stream: false }), frist])
+      const antwort = antwortText(r.text)
+      sayTo(chatId, 'assistant', 'Master', `${antwort || 'Dazu kann ich aus dem Stand der Aufgabe nichts sagen.'}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
+    } catch (err) {
+      const why = err instanceof Error ? err.message : String(err)
+      sayTo(chatId, 'assistant', 'Master', `Ich konnte gerade nicht antworten (${why.slice(0, 160)}). Die Aufgabe läuft davon unberührt weiter.\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const run = frageQueue.then(antworten)
+  frageQueue = run.catch(() => undefined)
+  return ''
 }
 
 /** Erste Zeile im verteilten Chat: wer verteilt hat und warum. */
@@ -2609,6 +2909,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   setTimeout(compactMemory, 2 * 60_000)
   setInterval(compactMemory, 30 * 60_000)
   store = new TaskStore(join(ROOT, 'tasks.json'))
+  // LIEFERN: welcher Chat auf welchem Branch arbeitet, über den Neustart hinweg.
+  chatArbeit = new ChatArbeitStore(join(ROOT, 'chat-branches.json'))
+  // ANHALTEN: letzter Stand je Sitzung des Ausführers. Fortgesetzte Sitzungen melden die Summe seit Beginn, auch nach
+  // einem Neustart; ohne gespeicherten Stand zählte „Fortsetzen“ die Kosten bis zum Anhalten doppelt.
+  const sitzungen = join(ROOT, 'sitzungen.json')
+  sessionTotals = new SessionTotals(readJson<SessionUsage>(sitzungen, {}, { valid: (v): v is SessionUsage => isObject(v) }), (all) => writeJson(sitzungen, all), 200)
   queue = new TaskQueue(store.queue(), (items) => {
     store.setQueue(items)
     for (const t of TEAMS) pipeline?.setQueued(t.id, queue.of(t.id))
@@ -2665,9 +2971,30 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const p = (task.implement && loadSettings(SETTINGS_FILE).projects.find((x) => x.id === task.implement?.projectId)) || projectFor(loadSettings(SETTINGS_FILE).projects, task.team)
       if (!p) return undefined
       if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
+      // LIEFERN: Branch je Chat (Standard): Folgenachrichten arbeiten auf demselben Branch weiter, im Projektordner, wenn
+      // er frei und sauber ist, sonst in der Arbeitskopie des Chats. Cloud-Aufgaben und Verbesserungen von Videos behalten
+      // ihre eigene Arbeitskopie je Aufgabe.
+      if ((p.mode ?? 'chat') === 'chat' && task.chatId && !task.remote && !task.basis) {
+        const repo = await repoNachtragen(p)
+        const fremd = !!(await repoAbweichung(p))
+        return chatArbeitsort(
+          {
+            git: projects,
+            store: chatArbeit,
+            token: githubToken,
+            worktrees: WORKTREES_DIR,
+            chatExists: (id) => !!chats.get(id),
+            chatTitle: (id) => {
+              const t = chats.get(id)?.title
+              return t && t !== DEFAULT_TITLE ? t : undefined
+            }
+          },
+          { project: { ...p, repo: fremd ? undefined : repo }, chatId: task.chatId, text: task.text, ...(task.implement?.target ? { target: task.implement.target } : {}) }
+        )
+      }
       // REMOTE: Cloud-Aufgaben immer mit eigener Arbeitskopie, auch im Modus „Im Projektordner“.
       // PARALLEL: Arbeitet schon eine andere Aufgabe direkt im Projektordner, bekommt diese eine eigene Arbeitskopie.
-      const kopie = (p.mode ?? 'worktree') === 'worktree' || !!task.implement || !!task.remote
+      const kopie = (p.mode ?? 'chat') !== 'direkt' || !!task.implement || !!task.remote
       const ordnerBesetzt = !kopie && !folders.claim(folderKey(p.path), task.id, taskRuns)
       if (kopie || ordnerBesetzt) {
         // Neue Arbeitskopie vom aktuellen Stand auf GitHub, nicht vom (womöglich alten) Projektordner.
@@ -2685,9 +3012,17 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (syncRoh) syncHinweise.add(p.id)
       else syncHinweise.delete(p.id)
       const b = await projects.startBranch(p.path, task.id, p.defaultBranch)
+      // LIEFERN: Mit offenen Änderungen im Ordner nie auf dem Standard-Branch oder einem fremden Branch arbeiten.
+      if (b.note) {
+        const fresh = p.repo ? await projects.freshBase(p.path, p.defaultBranch, githubToken()) : { note: '' }
+        const w = await projects.ensureWorktree(p.path, task.id, WORKTREES_DIR, fresh.base)
+        return { projectId: p.id, project: p.name, branch: w.branch, path: w.path, worktree: true, note: [`${b.note.split('. ')[0]}. BaxOS fasst sie nicht an, diese Aufgabe läuft in einer eigenen Arbeitskopie.`, fresh.note].filter(Boolean).join(' ') }
+      }
       const note = [sync, b.note].filter(Boolean).join(' ')
       return { projectId: p.id, project: p.name, branch: b.branch, path: p.path, note: note || undefined }
     },
+    // LIEFERN: vor jeder Ausführung: Branch je Chat steht noch auf seinem Branch (sonst sauber zurück oder Halt).
+    vorAusfuehrung: (task) => aufChatBranch(projects, task.workspace),
     today: () => todayText(),
     tokenSchwelle: () => tokenSchwelle(loadSettings(SETTINGS_FILE).tokenSchwelle),
     tokenFreigabe: askToken,
@@ -2714,7 +3049,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     hasChanges: async (task) => {
       const p = projectOf(task)
       const dir = p ? workPath(task, p) : null
-      return !p || !dir || !existsSync(dir) ? true : projects.hasChanges(dir, p.defaultBranch)
+      if (!p || !dir || !existsSync(dir)) return true
+      // LIEFERN: Branch je Chat: zählt nur, was diese Aufgabe verändert hat (frühere Aufgaben des Chats haben ihr eigenes „Ergebnis prüfen“).
+      const start = task.workspace?.chat ? task.workspace.start : undefined
+      if (start) return !(await projects.status(dir)).clean || (await projects.rev(dir, 'HEAD')) !== start
+      return projects.hasChanges(dir, p.defaultBranch)
     },
     // Nicht committete Dateien in der Arbeitskopie, nur solange dort der Branch der Aufgabe ausgecheckt ist.
     uncommitted: async (task) => {
@@ -2760,6 +3099,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         grants.end(task.team, task.id)
         anfragen.beenden(task.id)
       }
+      // ANHALTEN: Läuft die Aufgabe weiter oder ist sie verworfen, ist ihr Eintrag „Angehalten“ erledigt (auch über „Anderes Team“).
+      if (task.status !== 'angehalten') attention.resolveWhere((i) => i.taskId === task.id && (i.kind === 'angehalten' || (i.kind === 'neustart' && task.status === 'verworfen')), task.status === 'verworfen' ? 'discard' : 'resume')
       canvasHub.onTask(task)
       store.put(task)
       if (task.status === 'verworfen') outputs.delete(task.id)
@@ -2795,7 +3136,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     outcome: recordOutcome,
     // Stand-Datei und Todos je Chat.
     chatContext: (task) => handover?.planContext(task) ?? '',
-    executorContext: (task) => handover?.executorContext(task) ?? '',
+    // PROJEKTWISSEN: Standard-Skills des Teams und des Projekts stehen in jedem neuen Ausführer-Lauf.
+    executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? ''].filter(Boolean).join('\n\n'),
     consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
     planned: (task, plan) => handover?.planned(task, plan),
     chatDone: (task, j, noteId) => handover?.afterTask(task, j, noteId),
@@ -2847,10 +3189,22 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     exists: existsSync,
     createChat: (title) => chats.create('coding', { title }).id,
     start: (chatId, text, preset) => send('coding', text, preset, {}, 'du', chatId),
-    busy: (chatId) => !!laneOfChat('coding', chatId)
+    busy: (chatId) => !!laneOfChat('coding', chatId),
+    // LIEFERN: gleicher Ablauf wie „Freigeben“; vorübergehende Arbeitskopien unter ~/BaxOS/worktrees.
+    tempRoot: WORKTREES_DIR,
+    mergeArt: (repo) => {
+      const token = githubToken()
+      return token ? mergeArt(repo, token, (u, init) => net.fetch(u, init)) : Promise.resolve('merge' as const)
+    },
+    geliefert: (task) => {
+      const ws = task.workspace
+      if (ws) for (const a of chatArbeit.all()) if (a.projectId === ws.projectId && a.branch === ws.branch) chatArbeit.remove(a.chatId)
+    }
   })
   registerImplement(implementer, () => {})
   implementer.resume()
+  // LIEFERN: Angefangenes Ausliefern geht nach dem Neustart weiter (jeder Schritt ist ohne Doppelwirkung wiederholbar).
+  for (const t of store.tasks()) if (t.status === 'freigegeben' && t.liefern && !t.liefern.finished && t.liefern.phase !== 'offen' && !t.shipped?.merged) setTimeout(() => void ausliefern(t.id, t.liefern?.bis ?? 'merge', { weiter: true }), 2000)
   // Skills importieren (ZIP, SKILL.md, GitHub-Repo) unter „Skills und Lernen“.
   registerSkillImport({
     win: () => win,
@@ -2860,6 +3214,19 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     changed: () => {
       vault.reload()
       libraryChanged()
+    }
+  })
+  // PROJEKTWISSEN: Projekt-Skills, Hooks-Einwilligung, Standard-Skills, Prüfen in Verbindungen.
+  projektwissen = registerProjektwissen({
+    load: () => loadSettings(SETTINGS_FILE),
+    save: (s) => saveSettings(SETTINGS_FILE, s),
+    probeFile: join(ROOT, 'projektwissen.json'),
+    skills,
+    isTeam,
+    activeProject: (team) => activeProject(team),
+    changed: () => {
+      libraryChanged()
+      win?.webContents.send('projektwissen:changed')
     }
   })
   // ── REMOTE: Cloud-Server (Verbindungen → Cloud-Server, Abgleich alle 30 s, sofort beim Start) ──
@@ -2945,6 +3312,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // PARALLEL: die Spur, in der die Aufgabe dieses Chats läuft; ohne Chat die erste Spur des Teams.
     const targets = isChatId(chatId) ? busy.of(team).filter((l) => chatOfLane(l) === chatId) : busy.of(team)
     for (const lane of targets) {
+      // ANHALTEN: Abbrechen geht vor, auch wenn die Aufgabe gerade anhält.
+      const t = pipeline.task(lane)
+      if (t) pipeline.cancelHalt(t.id)
       workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
       tokenFrageSchliessen(lane)
     }
@@ -2955,6 +3325,23 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // Was im Chat eingereiht wartete, startet jetzt.
       startQueued(team)
     }
+    // ANHALTEN: „Verwerfen“ an der angehaltenen Aufgabe im Chat.
+    if (waiting && fortsetzbar(waiting)) verwerfenAngehalten(waiting)
+  })
+  // ANHALTEN: laufende Aufgabe des Chats anhalten und später fortsetzen.
+  ipcMain.handle('chat:halt', (_e, team: unknown, chatId: unknown) => {
+    if (!isTeam(team) || !isChatId(chatId) || chats.get(chatId)?.team !== team) return 'Unbekannter Chat.'
+    return anhalten(team, chatId)
+  })
+  ipcMain.handle('chat:resume', (_e, team: unknown, chatId: unknown) => {
+    if (!isTeam(team) || !isChatId(chatId) || chats.get(chatId)?.team !== team) return 'Unbekannter Chat.'
+    const t = pipeline.byChat(chatId)
+    return t ? fortsetzen(t.id) : 'In diesem Chat gibt es nichts fortzusetzen.'
+  })
+  // ZWISCHENFRAGE: Frage an den Master, die laufende Aufgabe bleibt unberührt.
+  ipcMain.handle('chat:ask', (_e, team: unknown, text: unknown, chatId: unknown) => {
+    if (!isTeam(team) || typeof text !== 'string' || !isChatId(chatId) || chats.get(chatId)?.team !== team) return 'Unbekannter Chat.'
+    return zwischenfrage(chatId, text)
   })
   ipcMain.handle('chats:list', () => {
     const running = new Map<TeamId, (string | undefined)[]>()
@@ -3022,6 +3409,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const item = attention.resolve(id, action)
     if (!item) return
     if (action.startsWith('umsetzung:')) return implementer.resolve(item, action)
+    // LIEFERN: Folgeaufträge und neuer Versuch nach einem Halt beim Ausliefern.
+    if (action.startsWith('liefern:')) return lieferAktion(item, action)
     if (canvasHub.resolveFromMaster(item, action)) return
     if (action === 'open-connections') {
       win?.webContents.send('menu:command', 'connections:github')
@@ -3060,30 +3449,41 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!task) return
     // Ergebnis prüfen: Thomas gibt frei, wahlweise mit Push und Pull Request.
     if (item.kind === 'ergebnis' || (item.kind === 'neustart' && action === 'push')) {
-      if (action === 'discard') return pipeline.discard(task.id, 'Ergebnis verworfen. Der Branch bleibt erhalten.')
+      if (action === 'discard') {
+        pipeline.discard(task.id, 'Ergebnis verworfen.')
+        return void chatLoslassen(task)
+      }
       if (item.kind === 'ergebnis') pipeline.confirm(task.id)
       if (action === 'approve') return
-      // Push ist wiederholbar: immer pushen, außer die Aufgabe ist schon zusammengeführt (dann ist nichts mehr zu tun).
-      const pr = projectOf(pipeline.byId(task.id))
-      await repoNachtragen(pr)
-      const belegt = pr ? ordnerBelegt(pr.path, task.id) : null
-      let err = (await repoAbweichung(pr)) || (belegt && !task.workspace?.worktree ? `Im Projektordner arbeitet gerade „${belegt.text.slice(0, 60)}“. Warte, bis sie fertig ist, dann noch einmal.` : '')
-      if (!err && !pipeline.byId(task.id)?.shipped?.merged) err = await pushTask(pipeline.byId(task.id))
-      if (!err && (action === 'approve-pr' || action === 'approve-merge')) err = await pullRequestFor(pipeline.byId(task.id), { oeffnen: action === 'approve-pr' })
-      let erfolg = action === 'approve-pr' ? 'Gepusht und Pull Request erstellt.' : 'Gepusht.'
-      if (!err && action === 'approve-merge') {
-        const m = await mergeFor(pipeline.byId(task.id))
-        if ('fehler' in m) err = m.fehler
-        else erfolg = `Gepusht und auf GitHub zusammengeführt (Pull Request #${m.nr}).${m.hinweis ? ` ${m.hinweis}` : ''}`
-      }
+      // LIEFERN: ein Klick, der Rest läuft im Hintergrund mit Zeilen im Chat. Halt: eigener Eintrag mit dem nächsten Schritt.
+      const bis = action === 'approve-merge' ? 'merge' : action === 'approve-pr' ? 'pr' : 'push'
+      void ausliefern(task.id, bis).then((r) => {
+        if (!r.grund || r.halt) {
+          if (!r.grund && bis === 'pr') void pullRequestFor(pipeline.byId(task.id))
+          return
+        }
+        say(task.team, 'error', '', r.grund, task.chatId)
+        attention.add({ team: task.team, taskId: task.id, chatId: item.chatId, kind: item.kind, title: item.title, detail: `${item.detail.split('\n\nLetzter Versuch ging nicht:')[0]}\n\nLetzter Versuch ging nicht: ${r.grund}`, actions: item.actions })
+      })
+      return
+    }
+    // ANHALTEN: „Fortsetzen“ oder „Verwerfen“ einer angehaltenen Aufgabe, „Fortsetzen“ nach einem Neustart.
+    if (item.kind === 'angehalten' || (item.kind === 'neustart' && action === 'resume')) {
+      if (action === 'discard') return verwerfenAngehalten(task)
+      if (action !== 'resume') return
+      const err = fortsetzen(task.id)
       if (err) {
         say(task.team, 'error', '', err, task.chatId)
-        attention.add({ team: task.team, taskId: task.id, chatId: item.chatId, kind: item.kind, title: item.title, detail: `${item.detail}\n\nLetzter Versuch ging nicht: ${err}`, actions: item.actions })
-      } else say(task.team, 'note', 'Master', erfolg, task.chatId)
+        const { id: _id, at: _at, resolved: _r, ...rest } = item
+        attention.add(rest)
+      }
       return
     }
     if (item.kind === 'neustart') {
-      if (action === 'discard') return pipeline.discard(task.id, 'Durch Neustart beendete Aufgabe verworfen.')
+      if (action === 'discard') {
+        pipeline.discard(task.id, 'Durch Neustart beendete Aufgabe verworfen.')
+        return void chatLoslassen(task)
+      }
       if (action === 'restart') {
         pipeline.discard(task.id, 'Durch Neustart beendet. Die Aufgabe startet neu.')
         if (task.implement && (await implementer.restart(task))) return
@@ -3093,22 +3493,22 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       return
     }
     if (item.kind === 'eskalation' || item.kind === 'budget' || item.kind === 'fehler') {
-      if (action === 'discard') return void pipeline.resolve(item.taskId, action)
+      if (action === 'discard') return void pipeline.resolve(item.taskId, action).then(() => chatLoslassen(pipeline.byId(item.taskId!) ?? task))
       // PARALLEL: die Aufgabe läuft in ihrer Spur weiter; ist die belegt, in einer anderen freien Spur des Teams.
       const t0 = pipeline.byId(item.taskId)
       const own = t0 ? laneOf(t0) : item.team
       // Ein Chat, eine laufende Aufgabe: arbeitet sein Chat schon an etwas Neuem, bleibt der Eintrag offen.
-      const chatRuns = item.chatId ? laneOfChat(item.team, item.chatId) || (chatWaits(item.chatId) && pipeline.byChat(item.chatId)?.id !== item.taskId ? 'wartet' : undefined) : undefined
+      const chatRuns = item.chatId ? laneOfChat(item.team, item.chatId) || (chatWaits(item.chatId) && pipeline.byChat(item.chatId)?.id !== item.taskId ? 'wartet' : undefined) || (chatHalted(item.chatId) && pipeline.byChat(item.chatId)?.id !== item.taskId ? 'angehalten' : undefined) : undefined
       // Arbeitet die Aufgabe direkt im Projektordner, darf dort nicht gleichzeitig eine andere arbeiten.
-      const ordner = t0?.workspace?.path && !t0.workspace.worktree ? t0.workspace.path : undefined
+      const ordner = t0?.workspace?.path && !t0.workspace.worktree && !t0.workspace.chat ? t0.workspace.path : undefined
       const folderRuns = ordner && !chatRuns ? !folders.claim(folderKey(ordner), t0!.id, taskRuns) : false
       if (chatRuns || folderRuns) {
         const { id: _id, at: _at, resolved: _r, ...rest } = item
         attention.add(rest)
-        say(item.team, 'note', 'Master', chatRuns ? 'In diesem Chat läuft gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.' : 'Im Projektordner arbeitet gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.', item.chatId)
+        say(item.team, 'note', 'Master', chatRuns === 'angehalten' ? 'In diesem Chat ist eine andere Aufgabe angehalten. Setz sie fort oder verwirf sie. Der Eintrag bleibt im Master offen.' : chatRuns ? 'In diesem Chat läuft gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.' : 'Im Projektordner arbeitet gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.', item.chatId)
         return
       }
-      const lane = !busy.has(own) ? own : freeLane(item.team, (l) => busy.has(l), new Set(pipeline.waitingForOrders().map((t) => laneOf(t))))
+      const lane = !busy.has(own) ? own : freeLane(item.team, (l) => busy.has(l), heldLanes())
       if (lane !== own) pipeline.setLane(item.taskId, lane)
       busy.add(lane, t0?.chatId)
       void pipeline.resolve(item.taskId, action).finally(() => release(lane))
@@ -3383,7 +3783,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('artifact:get', (_e, id: unknown, version: unknown) => (typeof id === 'string' ? board.artifact(id, typeof version === 'number' ? version : undefined) : null))
   const mitgeliefert = mitgelieferteSkills(app.getAppPath())
-  ipcMain.handle('skills:list', () => skills.list().map((s) => ({ ...s, removable: !mitgeliefert.has(`${s.team}/${s.slug}`) })))
+  ipcMain.handle('skills:list', () => {
+    // PROJEKTWISSEN: Standard-Skills je Team markieren.
+    const std = loadSettings(SETTINGS_FILE).standardSkills ?? {}
+    return skills.list().map((s) => ({ ...s, removable: !mitgeliefert.has(`${s.team}/${s.slug}`), ...(std[s.team]?.includes(s.slug) ? { standard: true } : {}) }))
+  })
   ipcMain.handle('skills:remove', async (_e, team: unknown, slug: unknown) => {
     if (!isTeam(team) || typeof slug !== 'string') return 'Diesen Skill gibt es im Team nicht mehr.'
     const fehler = await entferneSkill({ skills, mitgeliefert, papierkorb: (p) => shell.trashItem(p) }, team, slug)
@@ -3813,7 +4217,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const o = patch as { teams?: unknown; mode?: unknown; remotePush?: unknown } | null
     if (!p || !o) return
     if (Array.isArray(o.teams)) p.teams = o.teams.filter(isTeam)
-    if (o.mode === 'worktree' || o.mode === 'direkt') p.mode = o.mode
+    if (o.mode === 'chat' || o.mode === 'worktree' || o.mode === 'direkt') p.mode = o.mode
     // REMOTE: Einwilligung „Server darf vor der Prüfung pushen“, nur ausdrücklich true.
     if (typeof o.remotePush === 'boolean') p.remotePush = o.remotePush
     saveSettings(SETTINGS_FILE, st)
@@ -3930,6 +4334,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!task?.workspace?.worktree || !p || !task.workspace.path) return 'Zu dieser Aufgabe gehört keine Arbeitskopie.'
     if (task.status === 'cloud') return 'Die Aufgabe läuft in der Cloud. Erst abbrechen.'
     if (busy.has(laneOf(task)) && pipeline.task(laneOf(task))?.id === task.id) return 'Das Team arbeitet noch in der Arbeitskopie.'
+    if (task.status === 'angehalten') return 'Die Aufgabe ist angehalten und braucht ihre Arbeitskopie zum Fortsetzen. Verwirf sie zuerst.'
     try {
       await projects.removeWorktree(p.path, task.workspace.path, p.defaultBranch, confirmed === true)
       pipeline.ship(task.id, { removed: true })
@@ -3940,7 +4345,22 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('projects:teamProject', (_e, team: unknown) => {
     const p = isTeam(team) ? activeProject(team) : null
-    return p ? { name: p.name, mode: p.mode ?? 'worktree' } : null
+    return p ? { name: p.name, mode: p.mode ?? 'chat' } : null
+  })
+  // LIEFERN: einmal aufräumen: Arbeitskopien und lokale Branches baxos/…, die schon zusammengeführt sind.
+  ipcMain.handle('projects:aufraeumen', async (_e, id: unknown) => {
+    const p = loadSettings(SETTINGS_FILE).projects.find((x) => x.id === id)
+    if (!p || !existsSync(p.path)) return 'Projekt nicht gefunden.'
+    const offen = new Set(attention.list().filter((i) => !i.resolved && i.kind === 'ergebnis' && i.taskId).map((i) => i.taskId))
+    const alle = pipeline.all()
+    const inArbeit = new Set([...chatArbeit.all().filter((a) => a.projectId === p.id).map((a) => a.branch), ...alle.filter((t) => t.workspace?.projectId === p.id && (AM_BRANCH.includes(t.status) || (t.status === 'freigegeben' && !t.shipped?.merged && offen.has(t.id)) || lieferungen.has(t.id))).map((t) => t.workspace!.branch)])
+    const gemerged = new Set(alle.filter((t) => t.workspace?.projectId === p.id && t.shipped?.merged).map((t) => t.workspace!.branch))
+    try {
+      const r = await aufraeumenAlt(projects, p, { token: githubToken(), inArbeit, gemerged })
+      return `Aufgeräumt: ${r.kopien} Arbeitskopie${r.kopien === 1 ? '' : 'n'} und ${r.branches} Branch${r.branches === 1 ? '' : 'es'} entfernt.${r.behalten.length ? ` Mit offenen Änderungen geblieben: ${r.behalten.length}.` : ''}`
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
   })
   // „Fehler untersuchen“: fester Plan ohne Planungsschritt, wie bei Workflows.
   ipcMain.handle('debug:start', (_e, team: unknown, report: unknown) => {

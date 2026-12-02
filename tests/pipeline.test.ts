@@ -304,7 +304,7 @@ describe('Ausführer-Prompt', () => {
     const withProject = executorSystem(coding, '/v', [], '', { project: { name: 'app', repo: 'baxter17/app', path: '/p/app', flutter: true } })
     expect(withProject).toContain('Projekt app (GitHub baxter17/app) unter /p/app')
     expect(withProject).toContain('Pushe nie')
-    expect(withProject).toContain('DesignTokens.dart')
+    expect(withProject).toContain('CLAUDE.md und AGENTS.md')
     expect(withProject).not.toContain('Du darfst keine Dateien schreiben')
     const plain = executorSystem(coding, '/v', [])
     expect(plain).toContain('Du darfst keine Dateien schreiben')

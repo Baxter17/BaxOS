@@ -4,13 +4,13 @@ import { explainLines } from './labels'
 import { kindTone } from './accent'
 import { Disclosure, PageHeader, StatePill, TeamTile, teamName, type PillTone } from './ui'
 
-export const KIND: Record<AttentionKind, string> = { rueckfrage: 'Rückfrage', eskalation: 'Entscheidung', budget: 'Budget', freigabe: 'Freigabe', fehler: 'Fehler', ergebnis: 'Ergebnis', neustart: 'Neustart' }
+export const KIND: Record<AttentionKind, string> = { rueckfrage: 'Rückfrage', eskalation: 'Entscheidung', budget: 'Budget', freigabe: 'Freigabe', fehler: 'Fehler', ergebnis: 'Ergebnis', neustart: 'Neustart', angehalten: 'Angehalten' }
 const time = new Intl.DateTimeFormat('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
 const clock = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' })
 
 /** Gruppen im Master, in dieser Reihenfolge. Fehler stehen für sich und nicht unter „Braucht dich“. */
 export const GROUPS: { id: string; title: string; kinds: AttentionKind[] }[] = [
-  { id: 'entscheiden', title: 'Braucht deine Entscheidung', kinds: ['freigabe', 'rueckfrage', 'eskalation', 'budget'] },
+  { id: 'entscheiden', title: 'Braucht deine Entscheidung', kinds: ['freigabe', 'rueckfrage', 'eskalation', 'budget', 'angehalten'] },
   { id: 'ergebnisse', title: 'Ergebnisse prüfen', kinds: ['ergebnis'] },
   { id: 'fehler', title: 'Fehler und Unterbrechungen', kinds: ['fehler', 'neustart'] }
 ]
@@ -270,11 +270,14 @@ function FullDetail({ text }: { text: string }): React.JSX.Element {
   )
 }
 
-/** Offene Entscheidungen dieses Chats, direkt über dem Eingabefeld. Dieselben Karten und Aktionen wie im Master. */
+/**
+ * Offene Entscheidungen dieses Chats, direkt über dem Eingabefeld. Dieselben Karten und Aktionen wie im Master.
+ * Angehaltene Aufgaben zeigt der Chat als eigene Zeile im Verlauf (HaltLine), nicht hier.
+ */
 export function ChatApprovals({ team, chatId }: { team: TeamId; chatId?: string }): React.JSX.Element | null {
   const { items } = useAttention()
   const mine = (items ?? []).filter(
-    (i) => !i.resolved && i.kind !== 'fehler' && i.kind !== 'neustart' && !i.actions.some((a) => a.id.startsWith('team:')) && (i.chatId ? i.chatId === chatId : i.team === team)
+    (i) => !i.resolved && i.kind !== 'fehler' && i.kind !== 'neustart' && i.kind !== 'angehalten' && !i.actions.some((a) => a.id.startsWith('team:')) && (i.chatId ? i.chatId === chatId : i.team === team)
   )
   if (!mine.length) return null
   return (

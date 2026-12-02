@@ -3,13 +3,14 @@ import type { UiApi } from './uiTypes'
 import type { UpdateApi } from './updateTypes'
 import type { CloudApi } from './cloudTypes' // Cloud-Eingang
 import type { Handoff, HandoverApi } from './handover'
-import type { ImplementApi, ImplementState, ProjectImplement } from './implementTypes'
+import type { ImplementApi, ImplementState, ProjectImplement, ShipState } from './implementTypes'
 // ZUSCHAUEN: Abschnitt „Gesehen“ an Video-Karten und IPC (watch.ts)
 import type { CardWatch, WatchApi } from './watch'
 import type { CanvasApi } from './canvasTypes'
 // ── REMOTE: Cloud-Coding (remoteTypes.ts) ──
 import type { RemoteApi, RemoteTaskState } from './remoteTypes'
 import type { SkillImportApi } from './skillImportTypes'
+import type { ProjektWissenApi } from './projektwissenTypes' // PROJEKTWISSEN
 import type { OutgoingFile, SavedFile } from './attachments'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos' | '3d'
@@ -50,6 +51,8 @@ export interface ChatMessage {
   images?: { asset: string; label: string }[]
   /** 3D: Szene, zu der die Bilder gehören („In Blender öffnen“, „Im Board unter 3D“). */
   scene?: string
+  /** ZWISCHENFRAGE: Frage an den Master während einer laufenden Aufgabe, kein Auftrag an das Team. */
+  frage?: boolean
 }
 
 /** 3D: Szene aus Blender im Board (Reiter 3D). karte = aktuelle .glb-Karte der Szene. */
@@ -68,7 +71,8 @@ export interface BlenderScene {
 export type Role = 'orchestrator' | 'executor' | 'analyzer' | 'critic' | 'consolidator' | 'categorizer'
 
 // REMOTE: 'cloud' = die Ausführung läuft als Job auf dem Server, kein lokaler Lauf (nicht in RUNNING).
-export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' | 'freigegeben' | 'wartet' | 'eskaliert' | 'verworfen' | 'fehler' | 'cloud'
+// ANHALTEN: 'angehalten' = von Thomas angehalten, belegt keine Spur, geht mit „Fortsetzen“ weiter (nicht in RUNNING).
+export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' | 'freigegeben' | 'wartet' | 'eskaliert' | 'verworfen' | 'fehler' | 'cloud' | 'angehalten'
 
 export interface Plan {
   rueckfrage?: string
@@ -130,7 +134,8 @@ export interface Task {
   createdAt: string
   workflowId?: string
   /** Bei Aufgaben in einem verbundenen Projekt: Projekt und Arbeits-Branch. */
-  workspace?: { projectId: string; project: string; branch: string; note?: string; path?: string; worktree?: boolean }
+  /** LIEFERN: chat = Branch je Chat (folgende Aufgaben des Chats arbeiten auf demselben Branch weiter), start = Stand beim Start der Aufgabe. */
+  workspace?: { projectId: string; project: string; branch: string; note?: string; path?: string; worktree?: boolean; chat?: boolean; start?: string }
   /** Geschätzte Kosten in US-Dollar laut SDK, inklusive Cache. Daran hängt die Budgetbremse. */
   costUsd?: number
   /** Budget der Aufgabe in US-Dollar (Stufe S, M, L). */
@@ -153,6 +158,8 @@ export interface Task {
   paused?: { reason: string; since: string }
   /** true = durch einen Neustart von BaxOS beendet. */
   interrupted?: boolean
+  /** ANHALTEN: Stand zum Fortsetzen, nach „Anhalten“ oder nach einem Neustart mitten im Lauf (anhalten.ts). */
+  halt?: TaskHalt
   // ── AUFTRAG: Aufträge an andere Teams mit Rückweg (auftraege.ts) ──
   /** Aufträge dieser Aufgabe an andere Teams (auftrag_an_team). */
   auftraege?: TeamAuftrag[]
@@ -166,6 +173,8 @@ export interface Task {
   approval?: 'pruefung' | 'nutzer'
   /** Push- und Pull-Request-Stand bei Projekt-Aufgaben. */
   shipped?: { pushed: boolean; prUrl?: string; removed?: boolean; merged?: boolean }
+  /** LIEFERN: Stand des Auslieferns nach „Freigeben“ (holen, zusammenführen, Push, Pull Request, CI, Zusammenführen). */
+  liefern?: ShipState
   /** Nachrichten an dieses Team, die nach dieser Aufgabe starten (sichtbare Warteschlange). */
   queued?: QueuedMessage[]
   // ── Für die rechte Leiste im Chat. Alle optional: ältere gespeicherte Aufgaben haben sie nicht. ──
@@ -192,6 +201,16 @@ export interface Task {
   // ── REMOTE: Cloud-Coding auf dem eigenen Server (remote.ts) ──
   /** Gesetzt beim Start, wenn im Chat „Cloud“ gewählt war. Danach Stand des Jobs auf dem Server. */
   remote?: RemoteTaskState
+}
+
+/** ANHALTEN: Wo eine angehaltene oder unterbrochene Aufgabe stand. Dort geht „Fortsetzen“ weiter. */
+export interface TaskHalt {
+  step: TaskStep
+  at: string
+  /** du = „Anhalten“ im Chat, neustart = BaxOS wurde mitten im Lauf beendet. */
+  by: 'du' | 'neustart'
+  /** true = angehalten, bevor ein neuer Versuch der Ausführung begann: Fortsetzen startet ihn wie gewohnt. */
+  neu?: boolean
 }
 
 /** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
@@ -248,7 +267,7 @@ export interface QueuedMessage {
   at: string
 }
 
-export type AttentionKind = 'rueckfrage' | 'eskalation' | 'budget' | 'freigabe' | 'fehler' | 'ergebnis' | 'neustart'
+export type AttentionKind = 'rueckfrage' | 'eskalation' | 'budget' | 'freigabe' | 'fehler' | 'ergebnis' | 'neustart' | 'angehalten'
 
 export interface AttentionItem {
   id: string
@@ -386,6 +405,8 @@ export interface SkillInfo {
   outcomes?: Record<string, SkillOutcome>
   /** Die aktuelle Version besteht deutlich seltener als die vorherige (genug Läufe vorausgesetzt). */
   regression?: { previous: string; current: SkillOutcome; before: SkillOutcome }
+  /** PROJEKTWISSEN: Standard für das Team, gilt bei jeder Aufgabe ohne /name. */
+  standard?: boolean
 }
 
 export interface SkillOutcome {
@@ -465,8 +486,11 @@ export interface Project {
   path: string
   teams: TeamId[]
   defaultBranch: string
-  /** worktree = eigene Arbeitskopie je Aufgabe (Standard), direkt = im Projektordner auf einem Branch. */
-  mode?: 'worktree' | 'direkt'
+  /**
+   * chat = Branch je Chat im Projektordner (Standard, LIEFERN), worktree = eigene Arbeitskopie je Aufgabe,
+   * direkt = im Projektordner auf einem Branch je Aufgabe. Fehlt es, gilt chat.
+   */
+  mode?: 'chat' | 'worktree' | 'direkt'
   /** „Für dieses Projekt immer erlauben“: exakte Befehlstexte (Tests, Analyse, Installation). */
   allowedCommands?: string[]
   /** UMSETZUNG: Zielzweig, Einwilligung zum Zusammenführen, Prüfbefehle. Fehlt = noch nicht gefragt. */
@@ -476,6 +500,10 @@ export interface Project {
    * dem Server). Standard aus: ein Push kann GitHub Actions oder andere CI mit ungeprüftem Code starten.
    */
   remotePush?: boolean
+  /** PROJEKTWISSEN: Hooks aus .claude/settings.json laufen lassen. Ab Werk aus, Einwilligung je Projekt. */
+  hooks?: boolean
+  /** PROJEKTWISSEN: Skills des Projekts, die bei jeder Aufgabe in diesem Projekt gelten. */
+  standardSkills?: string[]
 }
 
 export interface ProjectInfo extends Project {
@@ -740,7 +768,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag (reicht für 8 bis 10 Video-Referenzen). */
 export const MAX_SEND_CARDS = 10
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi, SkillImportApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi, SkillImportApi, ProjektWissenApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>
@@ -752,6 +780,12 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   attachmentToBoard(path: string): Promise<string>
   /** Mit chatId bricht nur ab, wenn gerade die Aufgabe dieses Chats läuft. */
   cancel(team: TeamId, chatId?: string): Promise<void>
+  /** ZWISCHENFRAGE: Frage an den Master zur laufenden Aufgabe des Chats. Die Antwort kommt als Zeile im Chat. Fehlersatz oder ''. */
+  ask(team: TeamId, text: string, chatId: string): Promise<string>
+  /** ANHALTEN: Laufende Aufgabe des Chats anhalten, sie lässt sich später fortsetzen. Fehlersatz oder ''. */
+  halt(team: TeamId, chatId: string): Promise<string>
+  /** ANHALTEN: Angehaltene oder durch einen Neustart unterbrochene Aufgabe des Chats fortsetzen. Fehlersatz oder ''. */
+  resume(team: TeamId, chatId: string): Promise<string>
   chats(): Promise<ChatView[]>
   chatHistory(chatId: string): Promise<ChatMessage[]>
   /** Jüngste Aufgabe des Chats. */
@@ -849,7 +883,7 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   /** Gibt eine Fehlermeldung zurück oder ''. */
   connectRepo(repo: string): Promise<string>
   connectFolder(): Promise<string>
-  updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'worktree' | 'direkt'; remotePush?: boolean }): Promise<void>
+  updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'chat' | 'worktree' | 'direkt'; remotePush?: boolean }): Promise<void>
   removeProject(id: string): Promise<void>
   taskChanges(team: TeamId, taskId?: string): Promise<TaskChanges | null>
   pushTask(team: TeamId, taskId?: string): Promise<string>
@@ -869,7 +903,9 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   openProjectInEditor(id: string): Promise<string>
   openTaskInEditor(team: TeamId, file?: string, line?: number, taskId?: string): Promise<string>
   removeWorktree(team: TeamId, confirmed: boolean, taskId?: string): Promise<string>
-  teamProject(team: TeamId): Promise<{ name: string; mode: 'worktree' | 'direkt' } | null>
+  teamProject(team: TeamId): Promise<{ name: string; mode: 'chat' | 'worktree' | 'direkt' } | null>
+  /** LIEFERN: alte, schon zusammengeführte Arbeitskopien und Branches baxos/… entfernen. Gibt einen Satz zurück. */
+  cleanupProject(id: string): Promise<string>
   /** Wartende Nachricht aus der Warteschlange eines Teams nehmen. */
   unqueue(team: TeamId, id: string): Promise<void>
   /** „Für dieses Projekt immer erlauben“ für einen Befehl widerrufen. */
@@ -906,13 +942,23 @@ export interface RunRequest {
   maxBudgetUsd?: number
   /** 3D: der Lauf bekommt die Blender-Werkzeuge (nur das 3D-Team). */
   blender?: boolean
+  /** ANHALTEN: Fehlt die Sitzung sessionId in cwd, läuft der Lauf ohne Fortsetzen mit diesem Prompt. */
+  fallbackPrompt?: string
+  /** PROJEKTWISSEN: Ausführer im Projekt. Lädt CLAUDE.md, Regeln, Skills, Agenten und Befehle; Hooks nur mit Einwilligung. */
+  projekt?: { hooks: boolean; programme?: string[] }
 }
 
 export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permission-reply'; permId: string; allow: boolean } | { type: 'rpc-reply'; rpcId: string; result: string }
 
 export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
+  /** ZWISCHENFRAGE: ein Werkzeugaufruf mit kurzem Hinweis (Datei, Befehl), für das Lagebild des Masters. */
+  | { type: 'tool'; runId: string; name: string; hint: string }
+  /** ANHALTEN: Sitzung des Laufs, sobald das SDK sie meldet. resumed = eine vorhandene Sitzung wird fortgesetzt. */
+  | { type: 'session'; runId: string; sessionId: string; resumed: boolean }
   | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' | 'turns'; skills?: string[]; reads?: string[] }
   | { type: 'error'; runId: string; message: string }
+  /** PROJEKTWISSEN: was das SDK beim Start im Projekt geladen hat (Namen aus der init-Meldung). */
+  | { type: 'wissen'; runId: string; skills: string[]; agents: string[]; commands: string[]; mcp: string[] }

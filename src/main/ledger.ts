@@ -61,15 +61,39 @@ export const allTokens = (u: Pick<UsageEntry, 'inputTokens' | 'outputTokens' | '
 
 type Usage = Omit<UsageEntry, 'at' | 'team' | 'role'>
 
+/** ANHALTEN: Gespeicherter Stand je Sitzung (letzter gemeldeter Stand je Modell), damit er einen Neustart überlebt. */
+export type SessionUsage = Record<string, Usage[]>
+
+const isUsage = (u: unknown): u is Usage => {
+  const x = u as Record<string, unknown> | null
+  return !!x && typeof x.model === 'string' && ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens', 'costUsd'].every((k) => typeof x[k] === 'number' && Number.isFinite(x[k]))
+}
+
 /**
- * Fortgesetzte Sitzungen melden laut SDK die Summe seit Beginn der Sitzung, nicht nur den neuen Lauf.
- * Damit nichts doppelt zählt, wird je Sitzung der letzte Stand gemerkt und nur der Zuwachs gebucht.
- * Ist ein gemeldeter Wert kleiner als der letzte Stand, war er offenbar nicht aufsummiert und gilt so.
+ * Fortgesetzte Sitzungen melden laut SDK die Summe seit Beginn der Sitzung, nicht nur den neuen Lauf (auch
+ * nach einem Neustart: die Summe steht im Protokoll der Sitzung, einschließlich der fertigen Aufrufe eines
+ * abgebrochenen Laufs). Damit nichts doppelt zählt, wird je Sitzung der letzte Stand gemerkt und nur der
+ * Zuwachs gebucht. Ist ein gemeldeter Wert kleiner als der letzte Stand, war er offenbar nicht aufsummiert
+ * und gilt so. Mit onChange wird der Stand gespeichert und überlebt einen Neustart von BaxOS.
  */
 export class SessionTotals {
   private last = new Map<string, Map<string, Usage>>()
 
-  delta(sessionId: string | undefined, resumed: boolean, usage: Usage[]): Usage[] {
+  constructor(
+    initial: SessionUsage = {},
+    private readonly onChange: (all: SessionUsage) => void = () => {},
+    /** So viele Sitzungen bleiben gemerkt, die jüngsten. */
+    private readonly max = 50
+  ) {
+    for (const [id, list] of Object.entries(initial && typeof initial === 'object' ? initial : {})) {
+      if (!Array.isArray(list)) continue
+      const ok = list.filter(isUsage)
+      if (ok.length) this.last.set(id, new Map(ok.map((u) => [u.model, { ...u }])))
+    }
+  }
+
+  /** remember = false: nur rechnen, den Stand nicht merken (Läufe, die nie fortgesetzt werden). */
+  delta(sessionId: string | undefined, resumed: boolean, usage: Usage[], remember = true): Usage[] {
     const prev = sessionId && resumed ? this.last.get(sessionId) : undefined
     const out = usage.map((u) => {
       const p = prev?.get(u.model)
@@ -83,13 +107,19 @@ export class SessionTotals {
         costUsd: u.costUsd - p.costUsd
       }
     })
-    if (sessionId) {
+    if (sessionId && remember) {
       const m = resumed ? new Map(prev ?? []) : new Map<string, Usage>()
       for (const u of usage) m.set(u.model, u)
+      // Zuletzt benutzt steht hinten: so fallen nur lange ungenutzte Sitzungen heraus.
+      this.last.delete(sessionId)
       this.last.set(sessionId, m)
-      // Speicher klein halten: nur die jüngsten Sitzungen.
-      if (this.last.size > 50) this.last.delete(this.last.keys().next().value as string)
+      while (this.last.size > this.max) this.last.delete(this.last.keys().next().value as string)
+      this.onChange(this.toJSON())
     }
     return out
+  }
+
+  toJSON(): SessionUsage {
+    return Object.fromEntries([...this.last].map(([id, m]) => [id, [...m.values()]]))
   }
 }

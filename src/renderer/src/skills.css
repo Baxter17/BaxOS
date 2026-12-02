@@ -96,3 +96,10 @@
 @media (prefers-reduced-motion: reduce) {
   .si-source, .si-check span { transition: none; }
 }
+
+/* PROJEKTWISSEN: Standard-Schalter je Skill, Gruppe „Aus dem Projekt“ (nur lesen). */
+.skill-standard { margin-top: var(--space-1); }
+.sk-projekt-tile { flex: none; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; background: var(--surface-raised); border: 1px solid var(--border); color: var(--text-soft); }
+.sk-projekt-note { margin: 0; padding: var(--space-3) 0; font-size: var(--text-12); overflow-wrap: anywhere; }
+.sk-projekt-h { margin: 0; padding: var(--space-3) 0 var(--space-1); border-top: 1px solid var(--border); font-size: var(--text-12); font-weight: 500; color: var(--text-muted); }
+.sk-projekt-icon { flex: none; color: var(--text-muted); }

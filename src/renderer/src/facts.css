@@ -120,7 +120,72 @@ button.fk-chip:hover { color: var(--text); }
 .fk-qcard:first-child { background: var(--accent-soft, rgba(205, 60, 95, 0.16)); border-color: var(--accent-line, rgba(217, 80, 110, 0.4)); }
 .fk-qcard .fk-q { font-weight: 500; }
 
+/* ── Ruhige Leiste ─────────────────────────────────────────────────────
+ * Auf einen Blick: oben „Jetzt“ (Schritt, Laufzeit, Kosten), das Team als knappe Zeilen, Kritiker als eine Zeile
+ * mit aufklappbaren Blickwinkeln, „Benutzt“ zugeklappt mit Kurzform im Kopf. Leere Abschnitte fallen weg.
+ */
+.fk-task { -webkit-line-clamp: 2; }
+.fk-title { flex-shrink: 0; }
+/* Kurzform im Kopf eines zugeklappten Abschnitts („4 Skills, keine Verbindung“) */
+.fk-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-12); font-weight: 400; color: var(--text-muted); }
+
+/* Jetzt: aktueller Schritt mit Marke, Laufzeit rechts, Kosten als dünner Balken, Rest unter „Ablauf und Details“ */
+.fk-now { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--border); }
+.fk-now-step { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+.fk-now-step .step-mark { flex: none; display: grid; place-items: center; width: 20px; height: 20px; margin: 0; border: 0; border-radius: var(--radius-tile-s); background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text-muted); font-size: var(--text-11); font-variant-numeric: tabular-nums; }
+.fk-now-step.now .step-mark { background: var(--accent-fill); color: var(--on-accent); box-shadow: var(--accent-glow); }
+.fk-now-step.wait .step-mark { background: transparent; color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.fk-now-step:is(.failed, .stopped) .step-mark { background: transparent; color: var(--error); box-shadow: inset 0 0 0 1px var(--error-line); }
+.fk-now-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-0); }
+.fk-now-label { color: var(--text); font-weight: 500; line-height: 20px; overflow-wrap: anywhere; }
+.fk-now-note { font-size: var(--text-12); color: var(--text-muted); overflow-wrap: anywhere; }
+.fk-now-step.wait .fk-now-note { color: var(--warn); }
+.fk-now-step:is(.failed, .stopped) .fk-now-note { color: var(--error); }
+.fk-now-since { flex: none; font-size: var(--text-12); line-height: 20px; color: var(--text-muted); }
+.fk-cost { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.fk-cost-label { flex: none; width: 48px; font-size: var(--text-12); color: var(--text-muted); }
+.fk-cost .bar { flex: 1; }
+.fk-cost .bar-track { height: 4px; }
+.fk-cost .bar-text { color: var(--text-soft); }
+.fk-now .tech { margin: 0; }
+.fk-now .tech-body { gap: var(--space-3); }
+.fk-now .fk-steps .step-body { font-size: var(--text-12); }
+.fk-crit { display: flex; flex-direction: column; gap: var(--space-1); }
+.fk-sub { color: var(--text-soft); font-weight: 500; }
+
+/* Team als Schrittfolge: eine Zeile je Rolle, 28 hoch, Zustand rechts */
+.fk-agents { gap: 0; }
+.fk-agent { min-height: 28px; }
+.fk-agent.fk-group { flex-direction: column; align-items: stretch; gap: 0; }
+.fk-group-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 28px; }
+/* Arbeitet ein Kritiker, schimmert nur die Zeile der Gruppe, nicht die aufgeklappten Blickwinkel */
+.fk-agent.fk-group.now { margin: 0; padding: 0; min-height: 0; background: none; box-shadow: none; font-weight: 400; }
+.fk-agent.fk-group.now > .fk-group-row { margin: 0 calc(-1 * var(--space-2)); padding: var(--space-1) var(--space-2); border-radius: var(--radius-m); background: var(--accent-soft, rgba(205, 60, 95, 0.16)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(217, 80, 110, 0.4)); font-weight: 500; }
+.fk-agent.fk-group.now .fk-angle:not(.live) .fk-state { color: var(--text-muted); }
+.fk-group-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; min-height: 24px; padding: 0 var(--space-1); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-m); color: inherit; font: inherit; text-align: left; transition: background-color var(--fast) var(--ease); }
+/* Knapp gesetzt, damit auch „nicht gebraucht“ in die Zeile passt (der Pfeil bringt seinen Weißraum mit).
+ * Wird es doch zu eng, rückt der Zustand in die nächste Zeile, die Beschriftung bleibt ganz. */
+.fk-group-row { flex-wrap: wrap; gap: 0; }
+.fk-group-row > .fk-lamp { margin-right: var(--space-2); }
+.fk-group-row > .fk-tick { margin-right: calc(var(--space-2) - var(--space-0)); }
+.fk-group-toggle { gap: 0; padding-right: 0; max-width: calc(100% - var(--space-4)); }
+.fk-group-toggle .fk-chev { margin-right: calc(-1 * var(--space-1)); }
+.fk-group-toggle .fk-agent-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fk-group-row > .fk-state { margin-left: auto; padding-left: var(--space-2); }
+.fk-group-toggle:hover { background: var(--hover); }
+.fk-group-toggle[aria-expanded='true'] .fk-chev { transform: rotate(90deg); }
+/* Blickwinkel: Kurzname und Frage, eingerückt unter der Zeile an einer Haarlinie */
+.fk-angles { list-style: none; margin: var(--space-1) 0 var(--space-2) var(--space-1); padding: 0 0 0 var(--space-4); border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: var(--space-2); font-weight: 400; }
+.fk-angles[hidden] { display: none; }
+.fk-angle { display: flex; flex-direction: column; gap: var(--space-0); min-width: 0; }
+.fk-angle-head { display: flex; align-items: baseline; gap: var(--space-2); min-width: 0; }
+.fk-angle-name { flex: 1; min-width: 0; color: var(--text); overflow-wrap: anywhere; }
+.fk-angle-q { font-size: var(--text-12); color: var(--text-muted); overflow-wrap: anywhere; }
+.fk-angle.live .fk-state { color: var(--accent-text); }
+.fk-angle.wait .fk-state { color: var(--warn); }
+.fk-angle.err .fk-state { color: var(--error); }
+
 @media (prefers-reduced-motion: reduce) {
-  .fk-chev, .fk-toggle, .fk-row, .fk-out .fk-go { transition: none; }
+  .fk-chev, .fk-toggle, .fk-row, .fk-out .fk-go, .fk-group-toggle { transition: none; }
   .fk-agent.now .fk-lamp { animation: none; }
 }

@@ -16,6 +16,8 @@ export function flowSteps(task: Task): FlowStep[] {
   const s = task.status
   const stopped = !!task.interrupted || s === 'fehler' || s === 'verworfen'
   const running = s === 'ausfuehrung' || s === 'nachbessern'
+  // ANHALTEN: angehalten in der Umsetzung oder in der Prüfung, wartet auf „Fortsetzen“.
+  const haltStep = s === 'angehalten' ? task.halt?.step : undefined
   const attempt = Math.max(1, task.attempts)
   const gate = im.gate
   const ship = im.ship
@@ -26,6 +28,9 @@ export function flowSteps(task: Task): FlowStep[] {
   if (running) {
     umsetzung = task.paused ? 'wait' : 'now'
     uNote = task.paused ? 'wartet auf dich' : attempt > 1 ? `Nachbesserung ${attempt - 1}` : undefined
+  } else if (haltStep === 'planung' || haltStep === 'ausfuehrung') {
+    umsetzung = 'wait'
+    uNote = 'angehalten'
   } else if (s === 'pruefung' || s === 'freigegeben' || s === 'eskaliert' || (s === 'wartet' && !!task.result)) umsetzung = 'done'
   else if (stopped && task.failedStep === 'ausfuehrung') umsetzung = 'failed'
   else if (task.result) umsetzung = 'done'
@@ -54,6 +59,7 @@ export function flowSteps(task: Task): FlowStep[] {
   let pruefung: FlowStepState = 'open'
   const gateOk = gate?.round === attempt && (gate.state === 'ok' || gate.state === 'keine')
   if (s === 'pruefung' && gateOk) pruefung = task.paused ? 'wait' : 'now'
+  else if (haltStep === 'pruefung' || haltStep === 'kritik') pruefung = 'wait'
   else if (s === 'freigegeben') pruefung = 'done'
   else if (s === 'eskaliert' && gateOk) pruefung = 'failed'
   else if (stopped && gateOk && (task.failedStep === 'pruefung' || task.failedStep === 'kritik')) pruefung = 'failed'
