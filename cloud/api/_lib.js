@@ -5,8 +5,15 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 export const CATEGORIES = ['UI-Design', 'Content', 'Marketing', 'Motion', 'Coding', 'Sonstiges']
 
 const MB = 1024 * 1024
-/** Grenzen wie im Board von BaxOS (src/main/media.ts): Bilder 50 MB, Videos 2 GB. */
-export const LIMITS = { image: 50 * MB, video: 2048 * MB, thumb: 400 * 1024, board: 4 * MB, entry: 16 * 1024, cards: 3000, entries: 300 }
+/**
+ * Grenzen. Bilder 50 MB, Videos 2 GB wie im Board von BaxOS (src/main/media.ts). Die Anzahl der Dateien ist nicht
+ * begrenzt: das Handy trägt fertige Uploads gesammelt ein, höchstens `files` je Eintrag (ein JSON bis `entry`).
+ * `entries` ist nur die Seitengröße der Liste für BaxOS: wartet mehr, liefert die Liste `more` und `next`, BaxOS
+ * blättert weiter. Schutz vor Missbrauch bleibt der Schlüssel, dazu Größe und Typ in jeder signierten Upload-Adresse.
+ */
+export const LIMITS = { image: 50 * MB, video: 2048 * MB, thumb: 400 * 1024, board: 4 * MB, entry: 64 * 1024, files: 50, cards: 3000, entries: 300 }
+/** Gleichzeitige Lesezugriffe auf den Store in einer Funktion (Liste mit vielen Einträgen, Prüfung gesammelter Dateien). */
+const READ_PARALLEL = 8
 
 /**
  * Ab dieser Größe lädt das Handy in Teilen hoch (Multipart, wie von Vercel ab 100 MB empfohlen): jeder Teil einzeln
@@ -100,7 +107,41 @@ export function uploadName(name, contentType) {
   return `${stem}.${exts[0]}`
 }
 
-const newId = () => `${Date.now().toString(36)}-${randomBytes(8).toString('hex')}`
+/** Zeit vorn, damit die Liste nach Eingang sortiert ist. Mehrere in derselben Millisekunde bleiben in Reihenfolge. */
+let lastIdAt = 0
+const newId = () => {
+  lastIdAt = Math.max(Date.now(), lastIdAt + 1)
+  return `${lastIdAt.toString(36)}-${randomBytes(8).toString('hex')}`
+}
+
+/**
+ * ID, die das Handy für einen Eintrag vorschlägt: macht das Eintragen wiederholbar. Geht die Antwort unterwegs
+ * verloren und das Handy schickt denselben Eintrag noch einmal, entsteht kein zweiter. Nur mit einer Zeit nahe der
+ * Server-Zeit (±1 Tag), damit die Reihenfolge der Liste stimmt.
+ */
+function proposedId(v) {
+  if (typeof v !== 'string' || !ID.test(v)) return ''
+  const t = parseInt(v.split('-')[0], 36)
+  return Math.abs(Date.now() - t) < 24 * 60 * 60 * 1000 ? v : ''
+}
+
+/** Wendet fn auf alle Elemente an, höchstens n gleichzeitig. Reihenfolge des Ergebnisses wie die Eingabe. */
+async function mapLimit(list, n, fn) {
+  const out = new Array(list.length)
+  let next = 0
+  const worker = async () => {
+    while (next < list.length) {
+      const i = next++
+      out[i] = await fn(list[i], i)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(n, list.length) }, worker))
+  return out
+}
+
+/** Dateien eines Eintrags: neu als Liste (gesammelt eingetragen), älter als einzelne Datei. */
+const filesOf = (e) => (Array.isArray(e?.files) ? e.files : e?.file && typeof e.file === 'object' ? [e.file] : []).filter((f) => f && typeof f === 'object')
+const FILE_PATH = /^inbox\/files\/[a-f0-9]{32}\/[\w.\-]+$/
 
 async function readJson(request, max) {
   const len = Number(request.headers.get('content-length') ?? 0)
@@ -126,7 +167,9 @@ function cleanEntry(e) {
   if (!e || typeof e !== 'object' || !ID.test(e.id)) return null
   const out = { id: e.id, createdAt: clip(e.createdAt, 40), title: clip(e.title, 120), category: CATEGORIES.includes(e.category) ? e.category : '', note: clip(e.note, 2000) }
   if (typeof e.link === 'string' && e.link) out.link = e.link
-  if (e.file && typeof e.file === 'object') out.file = { name: clip(e.file.name, 120), size: Number(e.file.size) || 0, contentType: clip(e.file.contentType, 60) }
+  const pub = (f) => ({ name: clip(f.name, 120), size: Number(f.size) || 0, contentType: clip(f.contentType, 60), ...(clip(f.title, 120) ? { title: clip(f.title, 120) } : {}) })
+  if (Array.isArray(e.files)) out.files = filesOf(e).slice(0, LIMITS.files).map(pub)
+  else if (e.file && typeof e.file === 'object') out.file = pub(e.file)
   return out
 }
 
@@ -223,13 +266,17 @@ export async function inbox(request, env = process.env) {
   const url = new URL(request.url)
   if (request.method === 'GET' && url.searchParams.get('stamp') === '1') return json(200, { stamp: await readStamp(s) })
   if (request.method === 'GET') {
-    const blobs = (await s.list(ENTRY_DIR)).sort((a, b) => a.pathname.localeCompare(b.pathname)).slice(0, LIMITS.entries)
-    const entries = []
-    for (const b of blobs) {
-      const e = cleanEntry(await readEntry(s, b.pathname.slice(ENTRY_DIR.length, -5)))
-      if (e) entries.push(e)
-    }
-    return json(200, { entries })
+    // Seitenweise, älteste zuerst (die ID beginnt mit der Zeit). ?after=<id> liefert die Einträge danach.
+    const after = url.searchParams.get('after') ?? ''
+    if (after && !ID.test(after)) return fail(400, 'Ungültige Position.')
+    const ids = (await s.list(ENTRY_DIR))
+      .map((b) => b.pathname.slice(ENTRY_DIR.length, -5))
+      .filter((id) => ID.test(id) && id > after)
+      .sort()
+    const page = ids.slice(0, LIMITS.entries)
+    // Parallel lesen: 300 Einträge nacheinander dauerten auf Vercel leicht 20 s und mehr.
+    const entries = (await mapLimit(page, READ_PARALLEL, async (id) => cleanEntry(await readEntry(s, id)))).filter(Boolean)
+    return json(200, { entries, ...(ids.length > page.length ? { more: true, next: page[page.length - 1] } : {}) })
   }
   if (request.method === 'POST') {
     const body = await readJson(request, LIMITS.entry)
@@ -237,21 +284,32 @@ export async function inbox(request, env = process.env) {
     const v = body.value ?? {}
     const link = validLink(v.link)
     if (link === null) return fail(400, 'Der Link muss mit http:// oder https:// beginnen.')
-    let file
-    if (v.file) {
-      const pathname = typeof v.file.pathname === 'string' ? v.file.pathname : ''
-      if (!pathname.startsWith(FILE_DIR) || pathname.includes('..') || !/^inbox\/files\/[a-f0-9]{32}\/[\w.\-]+$/.test(pathname)) return fail(400, 'Unbekannte Datei.')
-      const k = fileKind(pathname)
-      const meta = await s.head(pathname)
-      if (!k || !meta) return fail(400, 'Die Datei ist nicht angekommen.')
-      if (meta.size > k.max) {
-        await s.del([pathname])
-        return fail(413, 'Die Datei ist zu groß.')
-      }
-      file = { pathname, name: clip(v.file.name, 120) || pathname.split('/').pop(), size: meta.size, contentType: k.contentType }
+    // Neu: files (gesammelt, bis LIMITS.files), älter: file (eine Datei je Eintrag).
+    const many = Array.isArray(v.files)
+    const raw = many ? v.files : v.file ? [v.file] : []
+    if (raw.length > LIMITS.files) return fail(413, `Höchstens ${LIMITS.files} Dateien je Eintrag.`)
+    if (raw.some((f) => !f || typeof f !== 'object' || typeof f.pathname !== 'string' || !FILE_PATH.test(f.pathname) || f.pathname.includes('..'))) return fail(400, 'Unbekannte Datei.')
+    // Wiederholt das Handy einen Eintrag, dessen Antwort verloren ging: derselbe Eintrag, kein zweiter.
+    const id = proposedId(v.id) || newId()
+    if (id === v.id && (await s.head(`${ENTRY_DIR}${id}.json`))) return json(201, { id, again: true })
+    const checked = await mapLimit(raw, READ_PARALLEL, async (f) => {
+      const k = fileKind(f.pathname)
+      const meta = k ? await s.head(f.pathname) : null
+      if (!k || !meta) return { missing: f.pathname }
+      if (meta.size > k.max) return { missing: f.pathname, big: true }
+      return { file: { pathname: f.pathname, name: clip(f.name, 120) || f.pathname.split('/').pop(), size: meta.size, contentType: k.contentType, ...(clip(f.title, 120) ? { title: clip(f.title, 120) } : {}) } }
+    })
+    const big = checked.filter((c) => c.big).map((c) => c.missing)
+    if (big.length) await s.del(big)
+    const missing = checked.filter((c) => c.missing).map((c) => c.missing)
+    if (missing.length) {
+      // Nichts wird eingetragen. Das Handy lädt genau diese Dateien noch einmal hoch und trägt dann ein.
+      const error = raw.length === 1 ? (big.length ? 'Die Datei ist zu groß.' : 'Die Datei ist nicht angekommen.') : `${missing.length} von ${raw.length} Dateien sind nicht angekommen.`
+      return json(raw.length === 1 && big.length ? 413 : 400, { error, missing })
     }
-    if (!file && !link) return fail(400, 'Datei oder Link fehlt.')
-    const entry = { id: newId(), createdAt: new Date().toISOString(), title: clip(v.title, 120), category: CATEGORIES.includes(v.category) ? v.category : '', note: clip(v.note, 2000), ...(link ? { link } : {}), ...(file ? { file } : {}) }
+    const files = checked.map((c) => c.file)
+    if (!files.length && !link) return fail(400, 'Datei oder Link fehlt.')
+    const entry = { id, createdAt: new Date().toISOString(), title: clip(v.title, 120), category: CATEGORIES.includes(v.category) ? v.category : '', note: clip(v.note, 2000), ...(link ? { link } : {}), ...(many ? { files } : files.length ? { file: files[0] } : {}) }
     await s.put(`${ENTRY_DIR}${entry.id}.json`, Buffer.from(JSON.stringify(entry)), 'application/json', false)
     await writeStamp(s, entry.id)
     return json(201, { id: entry.id })
@@ -260,8 +318,7 @@ export async function inbox(request, env = process.env) {
     const id = url.searchParams.get('id') ?? ''
     if (!ID.test(id)) return fail(400, 'Ungültige ID.')
     const e = await readEntry(s, id)
-    const paths = [`${ENTRY_DIR}${id}.json`]
-    if (e?.file?.pathname && e.file.pathname.startsWith(FILE_DIR)) paths.push(e.file.pathname)
+    const paths = [`${ENTRY_DIR}${id}.json`, ...filesOf(e).map((f) => f.pathname).filter((p) => typeof p === 'string' && p.startsWith(FILE_DIR))]
     await s.del(paths)
     return json(200, { ok: true })
   }
@@ -269,7 +326,7 @@ export async function inbox(request, env = process.env) {
 }
 
 /**
- * GET /api/file?id= → die Datei eines Eintrags, gestreamt aus dem privaten Store.
+ * GET /api/file?id=[&n=] → eine Datei eines Eintrags (n: Nummer in einem gesammelten Eintrag, ab 0), gestreamt aus dem privaten Store.
  * Mit &direct=1 (große Videos): nur eine vorab signierte Lese-Adresse für eine Stunde, BaxOS lädt direkt vom Store.
  * Eine Funktion darf auf Vercel Hobby höchstens 300 s laufen, gestreamte Antworten eingeschlossen: 2 GB gingen da
  * bei langsamer Leitung nicht durch.
@@ -280,17 +337,18 @@ export async function file(request, env = process.env) {
   if (request.method !== 'GET') return fail(405, 'Nur GET.')
   const s = await store()
   const params = new URL(request.url).searchParams
-  const e = await readEntry(s, params.get('id'))
-  if (!e?.file?.pathname) return fail(404, 'Nicht gefunden.')
+  const n = Number(params.get('n') ?? 0)
+  const f = Number.isInteger(n) && n >= 0 ? filesOf(await readEntry(s, params.get('id')))[n] : undefined
+  if (typeof f?.pathname !== 'string' || !f.pathname.startsWith(FILE_DIR)) return fail(404, 'Nicht gefunden.')
   if (params.get('direct') === '1' && s.presignGet) {
-    const meta = await s.head(e.file.pathname)
+    const meta = await s.head(f.pathname)
     if (!meta) return fail(404, 'Nicht gefunden.')
-    const url = await s.presignGet(e.file.pathname, { validMs: 60 * 60 * 1000 })
-    return json(200, { url, size: meta.size, contentType: e.file.contentType || meta.contentType || '' })
+    const url = await s.presignGet(f.pathname, { validMs: 60 * 60 * 1000 })
+    return json(200, { url, size: meta.size, contentType: f.contentType || meta.contentType || '' })
   }
-  const r = await s.get(e.file.pathname)
+  const r = await s.get(f.pathname)
   if (!r) return fail(404, 'Nicht gefunden.')
-  return new Response(r.stream, { headers: { 'Content-Type': e.file.contentType || r.contentType || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store', ...(r.size ? { 'Content-Length': String(r.size) } : {}) } })
+  return new Response(r.stream, { headers: { 'Content-Type': f.contentType || r.contentType || 'application/octet-stream', 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, no-store', ...(r.size ? { 'Content-Length': String(r.size) } : {}) } })
 }
 
 const KINDS = new Set(['image', 'url', 'text', 'artifact', 'video', 'model'])
@@ -319,10 +377,8 @@ async function orphanFiles(s, now = Date.now()) {
   const files = await s.list(FILE_DIR)
   if (!files.length) return []
   const used = new Set()
-  for (const b of await s.list(ENTRY_DIR)) {
-    const e = await readEntry(s, b.pathname.slice(ENTRY_DIR.length, -5))
-    if (typeof e?.file?.pathname === 'string') used.add(e.file.pathname)
-  }
+  const entries = await mapLimit(await s.list(ENTRY_DIR), READ_PARALLEL, (b) => readEntry(s, b.pathname.slice(ENTRY_DIR.length, -5)))
+  for (const e of entries) for (const f of filesOf(e)) if (typeof f.pathname === 'string') used.add(f.pathname)
   return files
     .filter((f) => !used.has(f.pathname))
     .filter((f) => {

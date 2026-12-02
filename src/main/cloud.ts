@@ -52,6 +52,12 @@ export const BOARD_GAP_MS = 30_000
 export const PRUNE_EVERY_MS = 24 * 60 * 60_000
 export const THUMB_MAX = 400 * 1024
 export const EXCERPT_MAX = 2000
+/** Die Cloud liefert die Liste seitenweise (300 je Seite). So viele Seiten liest ein Abgleich höchstens. */
+export const MAX_PAGES = 20
+/** Während eines langen Abgleichs (viele Dateien vom Handy) das Board höchstens so oft neu laden lassen. */
+export const PROGRESS_EVERY_MS = 2_000
+/** Was in diesem Abstand nacheinander ankommt, zählt als eine Lieferung (Meldung „37 neue Referenzen“). */
+export const ARRIVAL_WINDOW_MS = 2 * 60_000
 
 export interface CloudConfig {
   url?: string
@@ -59,6 +65,10 @@ export interface CloudConfig {
   storeId?: string
   storeConnected?: boolean
   deployedAt?: string
+  /** Fassung der ausgerollten Dateien (cloudHash). Weicht sie vom Programm ab, ist die Seite veraltet. */
+  deployedHash?: string
+  /** Für diese Fassung wurde das automatische Ausrollen schon versucht (kein zweiter Versuch von selbst). */
+  autoTried?: string
 }
 
 interface CloudState {
@@ -84,13 +94,29 @@ interface CloudState {
   arrived?: { count: number; at: string }
 }
 
+export interface CloudFile {
+  name?: string
+  size?: number
+  contentType?: string
+  /** Eigener Titel in einem gesammelten Eintrag (sonst der des Eintrags, sonst der Dateiname) */
+  title?: string
+}
+
 export interface CloudEntry {
   id: string
   title?: string
   category?: string
   note?: string
   link?: string
-  file?: { name?: string; size?: number; contentType?: string }
+  /** Ältere Seite: eine Datei je Eintrag */
+  file?: CloudFile
+  /** Neue Seite: fertige Uploads gesammelt eingetragen */
+  files?: CloudFile[]
+}
+
+/** Abgelehntes für die Anzeige: höchstens fünf Gründe, der Rest als Zahl. */
+export function rejectedSummary(list: string[]): string[] {
+  return list.length <= 5 ? list : [...list.slice(0, 4), `Dazu ${list.length - 4} weitere.`]
 }
 
 export interface ExcerptCard {
@@ -136,6 +162,8 @@ export class CloudSync {
   private pushing: Promise<void> = Promise.resolve()
   private boardTimer: ReturnType<typeof setTimeout> | null = null
   private lastPush = 0
+  /** Letzte Zwischenmeldung an die Oberfläche während eines Abgleichs */
+  private lastNote = 0
   private readonly now: () => number
 
   constructor(private readonly d: CloudSyncDeps) {
@@ -283,59 +311,119 @@ export class CloudSync {
   }
 
   private async doSync(): Promise<void> {
-    let res: Response
-    try {
-      res = await this.call('/api/inbox')
-    } catch {
-      return this.failWith(null)
-    }
-    if (!res.ok) return this.failWith(res)
-    let entries: CloudEntry[]
-    try {
-      const body = (await res.json()) as { entries?: unknown }
-      entries = Array.isArray(body.entries) ? (body.entries as CloudEntry[]).filter((e) => isObject(e) && typeof e.id === 'string') : []
-    } catch {
-      return this.failWith(res)
-    }
-    this.listed = true
+    const started = this.now()
+    this.lastNote = started
     let added = 0
     let importError = ''
+    let entriesSeen = 0
+    let failed: Response | null | undefined
+    let complete = false
     const rejected: string[] = []
-    for (const e of entries) {
-      if (!this.state.done.includes(e.id)) {
-        let r: Awaited<ReturnType<CloudSync['importEntry']>>
-        try {
-          r = await this.importEntry(e)
-        } catch {
-          // Etwa voller Datenträger beim Ablegen: Eintrag bleibt in der Cloud, nächster Abgleich versucht es wieder.
-          r = 'retry'
-          importError = 'Ein Eintrag aus der Cloud ließ sich nicht ins Board übernehmen. BaxOS versucht es beim nächsten Abgleich wieder.'
+    const ids = new Set<string>()
+    const imported = (r: Card | null | string): void => {
+      if (typeof r === 'string') rejected.push(r)
+      else if (r) {
+        added++
+        // Viele Dateien vom Handy: das Board füllt sich sichtbar, nicht erst am Ende.
+        if (this.now() - this.lastNote >= PROGRESS_EVERY_MS) {
+          this.lastNote = this.now()
+          this.d.onBoardChanged?.()
+          this.changed()
         }
-        if (r === 'retry') continue
-        if (typeof r === 'string') rejected.push(r)
-        else if (r) added++
-        this.state.done.push(e.id)
-        this.save()
-      }
-      try {
-        const del = await this.call(`/api/inbox?id=${encodeURIComponent(e.id)}`, { method: 'DELETE' })
-        if (del.ok) this.state.done = this.state.done.filter((x) => x !== e.id)
-      } catch {
-        // Beim nächsten Abgleich noch einmal löschen, ohne erneuten Import.
       }
     }
-    // Was die Cloud nicht mehr kennt, braucht keinen Merker mehr.
-    const ids = new Set(entries.map((e) => e.id))
-    this.state.done = this.state.done.filter((x) => ids.has(x))
-    this.state.lastSync = new Date(this.now()).toISOString()
-    if (importError) this.state.lastError = importError
-    else delete this.state.lastError
-    // Die Meldung gilt für den letzten Abgleich, der etwas zu tun hatte.
-    if (entries.length) this.state.rejected = rejected.slice(0, 5)
+    // Wirft das Ablegen (etwa voller Datenträger): Eintrag bleibt in der Cloud, nächster Abgleich versucht es wieder.
+    const attempt = async (work: () => Promise<Card | null | string | 'retry'>): Promise<Card | null | string | 'retry'> => {
+      try {
+        return await work()
+      } catch {
+        importError = 'Ein Eintrag aus der Cloud ließ sich nicht ins Board übernehmen. BaxOS versucht es beim nächsten Abgleich wieder.'
+        return 'retry'
+      }
+    }
+    let after = ''
+    let pages = 0
+    for (let page = 0; page < MAX_PAGES; page++) {
+      let res: Response
+      try {
+        res = await this.call(`/api/inbox${after ? `?after=${encodeURIComponent(after)}` : ''}`)
+      } catch {
+        failed = null
+        break
+      }
+      if (!res.ok) {
+        failed = res
+        break
+      }
+      let body: { entries?: unknown; more?: unknown; next?: unknown }
+      try {
+        body = (await res.json()) as typeof body
+      } catch {
+        failed = res
+        break
+      }
+      const entries = Array.isArray(body.entries) ? (body.entries as CloudEntry[]).filter((e) => isObject(e) && typeof e.id === 'string') : []
+      this.listed = true
+      pages++
+      entriesSeen += entries.length
+      for (const e of entries) {
+        ids.add(e.id)
+        if (!this.state.done.includes(e.id)) {
+          let open = false
+          if (Array.isArray(e.files) && e.files.length) {
+            // Gesammelter Eintrag: jede Datei einzeln merken, gelöscht wird erst, wenn alle durch sind.
+            for (const [n, f] of e.files.entries()) {
+              const part = `${e.id}#${n}`
+              if (this.state.done.includes(part)) continue
+              const r = await attempt(() => this.importFile(e, isObject(f) ? (f as CloudFile) : {}, n))
+              if (r === 'retry') {
+                open = true
+                continue
+              }
+              imported(r)
+              this.state.done.push(part)
+              this.save()
+            }
+          } else {
+            const r = await attempt(() => this.importEntry(e))
+            if (r === 'retry') open = true
+            else imported(r)
+          }
+          if (open) continue
+          this.state.done = this.state.done.filter((x) => !x.startsWith(`${e.id}#`))
+          this.state.done.push(e.id)
+          this.save()
+        }
+        try {
+          const del = await this.call(`/api/inbox?id=${encodeURIComponent(e.id)}`, { method: 'DELETE' })
+          if (del.ok) this.state.done = this.state.done.filter((x) => x !== e.id)
+        } catch {
+          // Beim nächsten Abgleich noch einmal löschen, ohne erneuten Import.
+        }
+      }
+      if (body.more !== true || typeof body.next !== 'string' || !body.next || body.next === after) {
+        complete = true
+        break
+      }
+      after = body.next
+    }
+    if (failed !== undefined && !pages) return this.failWith(failed)
+    // Was die Cloud nicht mehr kennt, braucht keinen Merker mehr. Nur, wenn alle Seiten gelesen wurden.
+    if (complete) this.state.done = this.state.done.filter((x) => ids.has(x.split('#')[0]))
+    const at = new Date(this.now()).toISOString()
+    // Eine Lieferung vom Handy (viele Dateien) kommt über mehrere Abgleiche: Zahl und Gründe zusammenzählen.
+    const prev = this.state.arrived
+    const recent = !!prev && started - Date.parse(prev.at) < ARRIVAL_WINDOW_MS
+    if (failed === undefined) {
+      this.state.lastSync = at
+      if (importError) this.state.lastError = importError
+      else delete this.state.lastError
+    } else this.failWith(failed)
+    // Die Meldung gilt für die letzte Lieferung, die etwas zu tun hatte.
+    if (entriesSeen) this.state.rejected = rejectedSummary([...(recent ? this.state.rejected.filter((x) => !x.startsWith('Dazu ')) : []), ...rejected])
+    if (added) this.state.arrived = { count: (recent && prev ? prev.count : 0) + added, at }
     this.save()
     if (added) {
-      this.state.arrived = { count: added, at: new Date(this.now()).toISOString() }
-      this.save()
       this.d.onBoardChanged?.()
       this.boardChanged()
     }
@@ -346,72 +434,85 @@ export class CloudSync {
     const b = this.d.board
     const category = isCategory(e.category) ? e.category : undefined
     const title = typeof e.title === 'string' && e.title.trim() ? e.title.trim().slice(0, 120) : undefined
-    const note = typeof e.note === 'string' ? e.note.slice(0, 2000) : ''
     const link = typeof e.link === 'string' ? e.link : undefined
     const before = b.cards().length
-    if (e.file) {
-      const name = (typeof e.file.name === 'string' && e.file.name.trim()) || 'datei'
-      // Große Videos direkt vom Store (vorab signierte Adresse): eine Funktion darf auf Vercel Hobby nur 300 s laufen.
-      const big = Number(e.file.size) > DIRECT_FROM
-      let res: Response
-      try {
-        res = await this.call(`/api/file?id=${encodeURIComponent(e.id)}${big ? '&direct=1' : ''}`)
-        if (res.ok && big && /application\/json/.test(res.headers.get('content-type') ?? '')) {
-          const d = (await res.json()) as { url?: unknown }
-          if (typeof d.url !== 'string' || !/^https?:\/\//.test(d.url)) return 'retry'
-          // Ohne Schlüssel: die Adresse ist selbst signiert und gilt nur für diese Datei.
-          res = await this.d.fetch(d.url)
-        }
-      } catch {
-        return 'retry'
-      }
-      if (res.status === 404) return `„${name}“ fehlt in der Cloud.`
-      if (!res.ok) return 'retry'
-      if (Number(res.headers.get('content-length') ?? 0) > MEDIA_MAX.video) return `„${name}“ ist zu groß.`
-      if (!res.body) return 'retry'
-      // Gestreamt auf die Platte, Prüfsumme nebenbei: ein Video mit bis zu 2 GB liegt nie ganz im Speicher.
-      const tmpDir = join(this.d.dir, 'tmp')
-      mkdirSync(tmpDir, { recursive: true })
-      const tmp = join(tmpDir, `${e.id.replace(/[^a-z0-9-]/gi, '')}.part`)
-      try {
-        const hash = createHash('sha256')
-        let bytes = 0
-        const count = new Transform({
-          transform(chunk: Buffer, _enc, done) {
-            bytes += chunk.length
-            if (bytes > MEDIA_MAX.video) return done(new Error('zu groß'))
-            hash.update(chunk)
-            done(null, chunk)
-          }
-        })
-        try {
-          await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), count, createWriteStream(tmp))
-        } catch {
-          return bytes > MEDIA_MAX.video ? `„${name}“ ist zu groß.` : 'retry'
-        }
-        let url: string | undefined
-        try {
-          url = link && /^https?:$/.test(new URL(link).protocol) ? new URL(link).href : undefined
-        } catch {
-          url = undefined
-        }
-        const r = await b.addFilePath(tmp, name, 'cloud', { title, note, category, move: true, sha256: hash.digest('hex'), ...(url ? { url } : {}) })
-        if (typeof r === 'string') return r
-        return b.cards().length > before ? r : null
-      } finally {
-        // Abbruch, Ablehnung oder Fehler beim Ablegen: kein halbes Video bleibt liegen.
-        rmSync(tmp, { force: true })
-      }
-    }
+    if (e.file) return this.importFile(e, e.file)
     if (link) {
       const card = b.addUrl(link, 'cloud', { title, category })
       if (!card) return `Der Link „${link.slice(0, 80)}“ ist ungültig.`
       if (b.cards().length === before) return null
+      const note = typeof e.note === 'string' ? e.note.slice(0, 2000) : ''
       if (note) b.update(card.id, { note })
       this.d.onLinkAdded?.(card)
       return card
     }
     return 'Leerer Eintrag.'
+  }
+
+  /**
+   * Eine Datei eines Eintrags laden und als Karte ablegen. n: Nummer in einem gesammelten Eintrag. Titel: eigener,
+   * sonst der des Eintrags, sonst macht das Board ihn aus dem Dateinamen.
+   */
+  private async importFile(e: CloudEntry, f: CloudFile, n?: number): Promise<Card | null | string | 'retry'> {
+    const b = this.d.board
+    const category = isCategory(e.category) ? e.category : undefined
+    const own = typeof f.title === 'string' && f.title.trim() ? f.title : typeof e.title === 'string' ? e.title : ''
+    const title = own.trim() ? own.trim().slice(0, 120) : undefined
+    const note = typeof e.note === 'string' ? e.note.slice(0, 2000) : ''
+    const link = typeof e.link === 'string' ? e.link : undefined
+    const before = b.cards().length
+    const name = (typeof f.name === 'string' && f.name.trim()) || 'datei'
+    // Große Videos direkt vom Store (vorab signierte Adresse): eine Funktion darf auf Vercel Hobby nur 300 s laufen.
+    const big = Number(f.size) > DIRECT_FROM
+    let res: Response
+    try {
+      res = await this.call(`/api/file?id=${encodeURIComponent(e.id)}${n !== undefined ? `&n=${n}` : ''}${big ? '&direct=1' : ''}`)
+      if (res.ok && big && /application\/json/.test(res.headers.get('content-type') ?? '')) {
+        const d = (await res.json()) as { url?: unknown }
+        if (typeof d.url !== 'string' || !/^https?:\/\//.test(d.url)) return 'retry'
+        // Ohne Schlüssel: die Adresse ist selbst signiert und gilt nur für diese Datei.
+        res = await this.d.fetch(d.url)
+      }
+    } catch {
+      return 'retry'
+    }
+    if (res.status === 404) return `„${name}“ fehlt in der Cloud.`
+    if (!res.ok) return 'retry'
+    if (Number(res.headers.get('content-length') ?? 0) > MEDIA_MAX.video) return `„${name}“ ist zu groß.`
+    if (!res.body) return 'retry'
+    // Gestreamt auf die Platte, Prüfsumme nebenbei: ein Video mit bis zu 2 GB liegt nie ganz im Speicher.
+    const tmpDir = join(this.d.dir, 'tmp')
+    mkdirSync(tmpDir, { recursive: true })
+    const tmp = join(tmpDir, `${e.id.replace(/[^a-z0-9-]/gi, '')}${n !== undefined ? `-${n}` : ''}.part`)
+    try {
+      const hash = createHash('sha256')
+      let bytes = 0
+      const count = new Transform({
+        transform(chunk: Buffer, _enc, done) {
+          bytes += chunk.length
+          if (bytes > MEDIA_MAX.video) return done(new Error('zu groß'))
+          hash.update(chunk)
+          done(null, chunk)
+        }
+      })
+      try {
+        await pipeline(Readable.fromWeb(res.body as Parameters<typeof Readable.fromWeb>[0]), count, createWriteStream(tmp))
+      } catch {
+        return bytes > MEDIA_MAX.video ? `„${name}“ ist zu groß.` : 'retry'
+      }
+      let url: string | undefined
+      try {
+        url = link && /^https?:$/.test(new URL(link).protocol) ? new URL(link).href : undefined
+      } catch {
+        url = undefined
+      }
+      const r = await b.addFilePath(tmp, name, 'cloud', { title, note, category, move: true, sha256: hash.digest('hex'), ...(url ? { url } : {}) })
+      if (typeof r === 'string') return r
+      return b.cards().length > before ? r : null
+    } finally {
+      // Abbruch, Ablehnung oder Fehler beim Ablegen: kein halbes Video bleibt liegen.
+      rmSync(tmp, { force: true })
+    }
   }
 
   // ── Board-Auszug ─────────────────────────────────────────────────────────
@@ -621,6 +722,13 @@ export function cloudFiles(dir: string): DeployFile[] {
   return out.sort((a, b) => a.file.localeCompare(b.file))
 }
 
+/** Fassung der Cloud-Dateien: Prüfsumme über Namen und Inhalt. Gleich wie ausgerollt = die Seite ist aktuell. */
+export function cloudHash(files: DeployFile[]): string {
+  const h = createHash('sha256')
+  for (const f of [...files].sort((a, b) => a.file.localeCompare(b.file))) h.update(`${f.file}\0${f.data.length}\0`).update(f.data)
+  return h.digest('hex').slice(0, 16)
+}
+
 /** Bevorzugt die kurze Produktionsadresse (baxos-cloud.vercel.app), sonst die kürzeste vercel.app-Adresse. */
 export function pickAlias(aliases: unknown): string | undefined {
   const list = Array.isArray(aliases) ? aliases.filter((a): a is string => typeof a === 'string' && /^[a-z0-9.-]+$/i.test(a)) : []
@@ -633,11 +741,43 @@ export class VercelCloud {
   private step: string | undefined
   private error: string | undefined
   private busy: Promise<string> | null = null
+  private hash: string | undefined
 
   constructor(private readonly d: VercelDeps) {}
 
-  status(): Pick<CloudStatus, 'working' | 'setupError'> {
-    return { ...(this.step ? { working: this.step } : {}), ...(this.error ? { setupError: this.error } : {}) }
+  status(): Pick<CloudStatus, 'working' | 'setupError' | 'stale'> {
+    return { ...(this.step ? { working: this.step } : {}), ...(this.error ? { setupError: this.error } : {}), ...(this.stale() ? { stale: true } : {}) }
+  }
+
+  /** Fassung der Cloud-Dateien in diesem Programm ('' = Dateien fehlen). Einmal gelesen. */
+  bundleHash(): string {
+    if (this.hash === undefined) {
+      try {
+        this.hash = cloudHash(this.d.files())
+      } catch {
+        this.hash = ''
+      }
+    }
+    return this.hash
+  }
+
+  /** Auf Vercel läuft eine ältere Fassung als die in diesem Programm (etwa nach einem Update von BaxOS). */
+  stale(): boolean {
+    const c = this.d.sync.config()
+    return !!c.url && !!c.projectId && !!this.bundleHash() && c.deployedHash !== this.bundleHash()
+  }
+
+  /**
+   * Nach einem Update von BaxOS: ist die Seite auf Vercel veraltet und das Token da, einmal von selbst neu ausrollen.
+   * Je Fassung nur ein Versuch; scheitert er, bleiben Hinweis und Knopf „Neu ausrollen“. null = nichts zu tun.
+   * Die Schnittstelle bleibt rückwärtsverträglich: ein Handy mit der alten Seite lädt währenddessen weiter hoch.
+   */
+  autoUpdate(): Promise<string> | null {
+    if (!this.stale() || !this.d.sync.configured() || !this.d.token() || this.busy) return null
+    const hash = this.bundleHash()
+    if (this.d.sync.config().autoTried === hash) return null
+    this.d.sync.saveConfig({ autoTried: hash })
+    return this.redeploy()
   }
 
   private setStep(s: string | undefined): void {
@@ -793,6 +933,7 @@ export class VercelCloud {
   private async deploy(projectId: string): Promise<void> {
     this.setStep('Hochladen')
     const files = this.d.files()
+    const deployedHash = cloudHash(files)
     if (!files.some((f) => f.file === 'public/index.html') || !files.some((f) => f.file.startsWith('api/'))) throw new SetupError('Die Dateien der Cloud fehlen im Programm. Lade das BaxOS-Update erneut.')
     const r = await this.api<{ id?: string; url?: string; readyState?: string; alias?: string[] }>('/v13/deployments?skipAutoDetectionConfirmation=1&forceNew=1', {
       method: 'POST',
@@ -815,7 +956,7 @@ export class VercelCloud {
       url = pickAlias(p.body.targets?.production?.alias) ?? (dep.url ? `https://${dep.url}` : undefined)
     }
     if (!url) throw new SetupError('Vercel hat keine Adresse genannt.')
-    this.d.sync.saveConfig({ url, deployedAt: new Date().toISOString() })
+    this.d.sync.saveConfig({ url, deployedAt: new Date().toISOString(), deployedHash })
   }
 
   /** Fragt die neue Seite mit dem Schlüssel ab. Neue Umgebungswerte brauchen manchmal einen Moment. */

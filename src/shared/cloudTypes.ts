@@ -25,6 +25,11 @@ export interface CloudStatus {
   arrived?: { count: number; at: string }
   /** Die ausgerollte Cloud ist älter als dieses BaxOS (kein Änderungsmarker): einmal „Neu ausrollen“. */
   outdated?: boolean
+  /**
+   * Auf Vercel läuft eine andere Fassung der Cloud-Dateien als in diesem BaxOS (nach einem Update). Mit Token rollt
+   * BaxOS einmal von selbst neu aus, sonst oder bei einem Fehler zeigt die Zeile „Neu ausrollen“.
+   */
+  stale?: boolean
 }
 
 export interface CloudApi {

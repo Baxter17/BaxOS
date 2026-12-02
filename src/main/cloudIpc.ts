@@ -111,7 +111,8 @@ export function registerCloud(d: CloudIpcDeps): CloudHandle {
   const OLD_CLOUD_EVERY_MS = 10 * 60_000
   let lastFocus = 0
   setTimeout(() => {
-    void sync.sync()
+    // Nach einem Update von BaxOS: läuft auf Vercel noch die alte Seite, einmal von selbst neu ausrollen (mit Token).
+    void sync.sync().then(() => vercel.autoUpdate())
     sync.boardChanged()
   }, 4000)
   // Sicherheitsnetz: voller Abgleich stündlich. Eine alte Cloud ohne Marker gleicht weiter alle 10 Minuten voll ab.
