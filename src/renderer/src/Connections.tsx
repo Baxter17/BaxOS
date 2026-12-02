@@ -841,7 +841,9 @@ function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; p
 
 function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => void; editor: boolean }): React.JSX.Element {
   const [msg, setMsg] = useState('')
-  const mode = p.mode ?? 'worktree'
+  // LIEFERN: Branch je Chat ist der Standard, ausdrücklich gewählte Arbeitsweisen bleiben.
+  const mode = p.mode ?? 'chat'
+  const [aufraeumen, setAufraeumen] = useState('')
   const state = !p.exists ? 'Ordner fehlt' : p.error ? 'nicht lesbar' : p.clean ? 'sauber' : `${p.dirty} ${p.dirty === 1 ? 'Änderung' : 'Änderungen'} offen`
   const chip = !p.exists || p.error ? 'chip state-fehler' : p.clean ? 'chip ok' : 'chip state-wartet'
   return (
@@ -877,17 +879,31 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
       <div className="secret">
         <span className="field-label with-tip">
           Arbeitsweise
-          <InfoTip label="Hinweis zur Arbeitsweise" text="Eigene Arbeitskopie: jede Aufgabe bekommt eine Kopie unter ~/BaxOS/worktrees, dein Ordner und deine offenen Änderungen bleiben unberührt. Im Projektordner: das Team arbeitet direkt bei dir auf einem eigenen Branch." />
+          <InfoTip label="Hinweis zur Arbeitsweise" text="Branch je Chat (Standard): jeder Chat arbeitet in deinem Projektordner auf seinem eigenen Branch, deine laufende App sieht die Änderungen sofort, Folgenachrichten bauen darauf auf. Belegt schon ein anderer Chat den Ordner oder liegen dort offene Änderungen, arbeitet der Chat in einer eigenen Arbeitskopie. Nach „Freigeben“ liefert BaxOS aus und räumt auf. Arbeitskopie je Aufgabe: jede Aufgabe bekommt eine Kopie unter ~/BaxOS/worktrees. Ordner je Aufgabe: jede Aufgabe einen eigenen Branch im Projektordner." />
         </span>
-        <div className="segment" role="group" aria-label={`Arbeitsweise für ${p.name}`}>
+        <div className="segment wrap" role="group" aria-label={`Arbeitsweise für ${p.name}`}>
+          <button aria-pressed={mode === 'chat'} onClick={() => void window.bax.updateProject(p.id, { mode: 'chat' }).then(onChange)}>
+            Branch je Chat
+          </button>
           <button aria-pressed={mode === 'worktree'} onClick={() => void window.bax.updateProject(p.id, { mode: 'worktree' }).then(onChange)}>
-            Eigene Arbeitskopie
+            Arbeitskopie je Aufgabe
           </button>
           <button aria-pressed={mode === 'direkt'} onClick={() => void window.bax.updateProject(p.id, { mode: 'direkt' }).then(onChange)}>
-            Im Projektordner
+            Ordner je Aufgabe
           </button>
         </div>
       </div>
+      {/* LIEFERN: einmal aufräumen, was schon zusammengeführt ist. */}
+      {p.exists && (
+        <div className="notice" role="status">
+          <Tip text="Entfernt Arbeitskopien und lokale Branches baxos/…, die schon zusammengeführt sind. Nichts mit offenen Änderungen, nichts, woran ein Chat gerade arbeitet.">
+            <button className="btn ghost" disabled={aufraeumen === '…'} onClick={() => (setAufraeumen('…'), void window.bax.cleanupProject(p.id).then(setAufraeumen))}>
+              Alte Arbeitskopien aufräumen
+            </button>
+          </Tip>
+          {aufraeumen && aufraeumen !== '…' && <span className="muted">{aufraeumen}</span>}
+        </div>
+      )}
       {mode === 'direkt' && (
         <p className="notice" role="note">
           <span className="dot" aria-hidden="true" style={{ background: 'var(--warn)' }} />

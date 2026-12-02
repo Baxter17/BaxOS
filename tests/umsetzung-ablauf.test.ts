@@ -213,7 +213,8 @@ describe('Push, Pull Request, Abwarten, Zusammenführen', () => {
     expect(e.items[0]).toMatchObject({ kind: 'ergebnis', title: 'Pull Request bleibt offen', chatId: 'chat-um' })
     expect(e.items[0].detail).toContain(PR_URL)
     expect(e.items[0].detail).toMatch(/rot: test/)
-    expect(e.items[0].actions.map((a) => a.id)).toEqual(['umsetzung:pr', 'umsetzung:retry', 'umsetzung:ok'])
+    // LIEFERN: rote Prüfungen bessert das Team im selben Chat nach.
+    expect(e.items[0].actions.map((a) => a.id)).toEqual(['liefern:nachbessern', 'umsetzung:pr', 'umsetzung:retry'])
     expect(existsSync(e.wt.path)).toBe(true)
     expect(e.marked).toEqual([])
     noTokenLeak(e)
@@ -276,6 +277,9 @@ describe('Push, Pull Request, Abwarten, Zusammenführen', () => {
     expect(e.task().implement!.ship).toMatchObject({ phase: 'offen', stoppedAt: 'pruefen' })
     expect(e.items[0]).toMatchObject({ title: 'Nicht gepusht' })
     expect(e.items[0].detail).toMatch(/Konflikt mit main in login_card.dart/)
+    // LIEFERN: kein „Löse ihn auf GitHub“ mehr, das Team löst den Konflikt im selben Chat.
+    expect(e.items[0].actions.map((a) => a.id)).toEqual(['liefern:konflikt', 'umsetzung:retry', 'umsetzung:ok'])
+    expect(e.task().implement!.ship).toMatchObject({ art: 'konflikt', dateien: ['login_card.dart'], gegen: 'origin/main' })
     expect(e.said.join('\n')).toMatch(/Es wurde nichts gepusht/)
     noTokenLeak(e)
   })

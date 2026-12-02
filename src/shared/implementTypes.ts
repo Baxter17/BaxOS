@@ -68,6 +68,17 @@ export interface ShipState {
   /** Aufräumen und Meldung nach dem Zusammenführen sind erledigt. */
   finished?: boolean
   at: string
+  // ── LIEFERN: gemeinsamer Ablauf für „Freigeben“ und Umsetzungen (liefern.ts) ──
+  /** Wie weit ausgeliefert wird: nur pushen, bis zum Pull Request oder bis zum Zusammenführen (Standard). */
+  bis?: 'push' | 'pr' | 'merge'
+  /** Wie oft der Ablauf nach einem neuen Stand auf GitHub von vorn begann (begrenzt). */
+  runden?: number
+  /** Art des Halts: Konflikt, rote Prüfungen, nicht committete Änderungen oder anderes. Daran hängen die Knöpfe. */
+  art?: 'konflikt' | 'rot' | 'ungesichert' | 'offen'
+  /** Dateien mit Konflikt oder rote Prüfungen, für den Auftrag an das Team. */
+  dateien?: string[]
+  /** Bei einem Konflikt: der Stand, mit dem er besteht (origin/main oder origin/<branch>). */
+  gegen?: string
 }
 
 export type ChecksState = 'gruen' | 'rot' | 'laeuft' | 'keine'

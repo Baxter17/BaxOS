@@ -102,6 +102,8 @@ export interface PipelineDeps {
   learn(team: TeamId, task: Task, result: Record<string, unknown>, noteId: string | null): void
   /** Vor der ersten Ausführung: Projekt der Aufgabe vorbereiten (Arbeits-Branch). Ohne Projekt undefined. */
   prepare?(task: Task): Promise<Task['workspace'] | undefined>
+  /** LIEFERN: vor jeder lokalen Ausführung: steht der Ordner noch auf dem Branch der Aufgabe? Hinweis oder ''; Fehler hält an. */
+  vorAusfuehrung?(task: Task): Promise<string>
   /** Heutiges Datum mit Wochentag und Zeitzone für die Planung. */
   today?(): string
   /** Bei Projekt-Aufgaben: Dateiliste und gekürzter Diff für Prüfung und Kritik. */
@@ -713,7 +715,12 @@ export class Pipeline {
       ...(plan.art === 'frage' ? { maxTurns: 15 } : {})
       // Keine Kostengrenze mehr: Thomas will keine Budget-Unterbrechungen. Kosten werden weiter gezählt und angezeigt.
     }
-    if (!remote) return this.stepContinued(task, req)
+    if (!remote) {
+      // LIEFERN: nie auf dem Standard-Branch oder dem Branch eines anderen Chats arbeiten.
+      const hinweis = this.d.vorAusfuehrung ? await this.d.vorAusfuehrung(task) : ''
+      if (hinweis) this.note(task, 'note', 'Master', hinweis)
+      return this.stepContinued(task, req)
+    }
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
     this.haltNow(task, 'executor')
     const role = this.begin(task, req)
@@ -756,7 +763,7 @@ export class Pipeline {
    * und verwirft selbst nichts; bleibt etwas übrig, steht es im Chat. Das Ergebnis des Laufs bleibt unverändert.
    */
   private async remindCommit(task: Task, exec: StepResult): Promise<StepResult> {
-    if (!this.d.uncommitted || !task.workspace?.worktree || task.remote || task.plan?.art === 'frage' || exec.stopped === 'budget' || !(exec.sessionId ?? task.sessionId)) return exec
+    if (!this.d.uncommitted || !(task.workspace?.worktree || task.workspace?.chat) || task.remote || task.plan?.art === 'frage' || exec.stopped === 'budget' || !(exec.sessionId ?? task.sessionId)) return exec
     const count = (): Promise<number> => this.d.uncommitted!(task).catch(() => 0)
     const n = await count()
     if (!n) return exec
@@ -949,16 +956,6 @@ export class Pipeline {
     } else this.note(task, 'note', 'Master', 'Die Ausführung hat keinen Ergebnistext geliefert.')
     this.note(task, 'note', manual || this.unreviewed.has(task.id) ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : this.unreviewed.delete(task.id) ? `Fertig.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}` : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
     if (task.workspace && !changed) this.note(task, 'note', 'Master', 'Im Projekt hat sich nichts geändert. Es gibt nichts zu pushen.')
-    if (task.workspace && changed && !handed) {
-      this.ask(task, {
-        team: task.team,
-        taskId: task.id,
-        kind: 'ergebnis',
-        title: manual ? 'Änderungen übernehmen' : 'Ergebnis prüfen',
-        detail: `„${task.text.slice(0, 120)}“\n${manual ? 'Von dir freigegeben' : 'Die Prüfung ist bestanden'}. Projekt ${task.workspace.project}, Branch ${task.workspace.branch}. ${manual ? 'Push und Pull Request löst du hier aus.' : 'Sieh dir die Änderungen an und gib sie frei.'}`,
-        actions: ergebnisAktionen(task.team)
-      })
-    }
     if (task.team === 'baxos' && task.workspace) this.note(task, 'note', 'Master', BAXOS_DONE_NOTE)
     this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
     let consolidated: Record<string, unknown> | null = null
@@ -985,6 +982,18 @@ export class Pipeline {
       }
     }
     this.chatDone(task, consolidated, sessionNote)
+    // LIEFERN (A1): „Ergebnis prüfen“ erst nach dem Gedächtnis-Pfleger. Vorher hielt ein Klick auf „Freigeben“ in
+    // dieser Zeit mit „Das Team arbeitet noch“ an, weil der Pfleger noch auf derselben Spur lief.
+    if (task.workspace && changed && !handed) {
+      this.ask(task, {
+        team: task.team,
+        taskId: task.id,
+        kind: 'ergebnis',
+        title: manual ? 'Änderungen übernehmen' : 'Ergebnis prüfen',
+        detail: `„${task.text.slice(0, 120)}“\n${manual ? 'Von dir freigegeben' : 'Die Prüfung ist bestanden'}. Projekt ${task.workspace.project}, Branch ${task.workspace.branch}. ${manual ? 'Push und Pull Request löst du hier aus.' : 'Sieh dir die Änderungen an und gib sie frei.'}`,
+        actions: ergebnisAktionen(task.team)
+      })
+    }
     this.finish(task, !manual)
     this.d.onTask({ ...task })
   }
@@ -1153,6 +1162,9 @@ export class Pipeline {
     const fresh = [executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : task.text), this.safe(() => this.d.executorContext?.(task)), FORTSETZEN_PROMPT].filter(Boolean).join('\n\n')
     // In einer Nachbesserung gehen die Mängel mit: angehalten kurz vor dem Lauf hat die Sitzung sie noch nicht gesehen.
     const maengel = task.attempts > 1 && task.verdict?.verletzt.length ? `\n\nDiese Runde soll die Mängel aus der letzten Prüfung beheben, falls noch offen:\n${task.verdict.verletzt.map((v) => `- ${v}`).join('\n')}` : ''
+    // LIEFERN: auch nach dem Anhalten nur auf dem Branch der Aufgabe weiterarbeiten.
+    const hinweis = this.d.vorAusfuehrung ? await this.d.vorAusfuehrung(task) : ''
+    if (hinweis) this.note(task, 'note', 'Master', hinweis)
     const ran = await this.stepContinued(task, {
       role: 'executor',
       model: task.model!,
@@ -1224,6 +1236,12 @@ export class Pipeline {
   setImplement(taskId: string, implement: Task['implement']): void {
     const task = this.tasks.get(taskId)
     if (task) this.update(task, { implement })
+  }
+
+  /** LIEFERN: Stand des Auslieferns an der Aufgabe merken (überlebt einen Neustart über tasks.json). */
+  setLiefern(taskId: string, patch: Partial<NonNullable<Task['liefern']>>): void {
+    const task = this.tasks.get(taskId)
+    if (task) this.update(task, { liefern: { phase: 'pruefen', ...task.liefern, ...patch, at: new Date().toISOString() } })
   }
 
   /** Thomas gibt ein geprüftes Ergebnis selbst frei (Master „Ergebnis prüfen“). */

@@ -3,7 +3,7 @@ import type { UiApi } from './uiTypes'
 import type { UpdateApi } from './updateTypes'
 import type { CloudApi } from './cloudTypes' // Cloud-Eingang
 import type { Handoff, HandoverApi } from './handover'
-import type { ImplementApi, ImplementState, ProjectImplement } from './implementTypes'
+import type { ImplementApi, ImplementState, ProjectImplement, ShipState } from './implementTypes'
 // ZUSCHAUEN: Abschnitt „Gesehen“ an Video-Karten und IPC (watch.ts)
 import type { CardWatch, WatchApi } from './watch'
 import type { CanvasApi } from './canvasTypes'
@@ -134,7 +134,8 @@ export interface Task {
   createdAt: string
   workflowId?: string
   /** Bei Aufgaben in einem verbundenen Projekt: Projekt und Arbeits-Branch. */
-  workspace?: { projectId: string; project: string; branch: string; note?: string; path?: string; worktree?: boolean }
+  /** LIEFERN: chat = Branch je Chat (folgende Aufgaben des Chats arbeiten auf demselben Branch weiter), start = Stand beim Start der Aufgabe. */
+  workspace?: { projectId: string; project: string; branch: string; note?: string; path?: string; worktree?: boolean; chat?: boolean; start?: string }
   /** Geschätzte Kosten in US-Dollar laut SDK, inklusive Cache. Daran hängt die Budgetbremse. */
   costUsd?: number
   /** Budget der Aufgabe in US-Dollar (Stufe S, M, L). */
@@ -172,6 +173,8 @@ export interface Task {
   approval?: 'pruefung' | 'nutzer'
   /** Push- und Pull-Request-Stand bei Projekt-Aufgaben. */
   shipped?: { pushed: boolean; prUrl?: string; removed?: boolean; merged?: boolean }
+  /** LIEFERN: Stand des Auslieferns nach „Freigeben“ (holen, zusammenführen, Push, Pull Request, CI, Zusammenführen). */
+  liefern?: ShipState
   /** Nachrichten an dieses Team, die nach dieser Aufgabe starten (sichtbare Warteschlange). */
   queued?: QueuedMessage[]
   // ── Für die rechte Leiste im Chat. Alle optional: ältere gespeicherte Aufgaben haben sie nicht. ──
@@ -483,8 +486,11 @@ export interface Project {
   path: string
   teams: TeamId[]
   defaultBranch: string
-  /** worktree = eigene Arbeitskopie je Aufgabe (Standard), direkt = im Projektordner auf einem Branch. */
-  mode?: 'worktree' | 'direkt'
+  /**
+   * chat = Branch je Chat im Projektordner (Standard, LIEFERN), worktree = eigene Arbeitskopie je Aufgabe,
+   * direkt = im Projektordner auf einem Branch je Aufgabe. Fehlt es, gilt chat.
+   */
+  mode?: 'chat' | 'worktree' | 'direkt'
   /** „Für dieses Projekt immer erlauben“: exakte Befehlstexte (Tests, Analyse, Installation). */
   allowedCommands?: string[]
   /** UMSETZUNG: Zielzweig, Einwilligung zum Zusammenführen, Prüfbefehle. Fehlt = noch nicht gefragt. */
@@ -877,7 +883,7 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   /** Gibt eine Fehlermeldung zurück oder ''. */
   connectRepo(repo: string): Promise<string>
   connectFolder(): Promise<string>
-  updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'worktree' | 'direkt'; remotePush?: boolean }): Promise<void>
+  updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'chat' | 'worktree' | 'direkt'; remotePush?: boolean }): Promise<void>
   removeProject(id: string): Promise<void>
   taskChanges(team: TeamId, taskId?: string): Promise<TaskChanges | null>
   pushTask(team: TeamId, taskId?: string): Promise<string>
@@ -897,7 +903,9 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   openProjectInEditor(id: string): Promise<string>
   openTaskInEditor(team: TeamId, file?: string, line?: number, taskId?: string): Promise<string>
   removeWorktree(team: TeamId, confirmed: boolean, taskId?: string): Promise<string>
-  teamProject(team: TeamId): Promise<{ name: string; mode: 'worktree' | 'direkt' } | null>
+  teamProject(team: TeamId): Promise<{ name: string; mode: 'chat' | 'worktree' | 'direkt' } | null>
+  /** LIEFERN: alte, schon zusammengeführte Arbeitskopien und Branches baxos/… entfernen. Gibt einen Satz zurück. */
+  cleanupProject(id: string): Promise<string>
   /** Wartende Nachricht aus der Warteschlange eines Teams nehmen. */
   unqueue(team: TeamId, id: string): Promise<void>
   /** „Für dieses Projekt immer erlauben“ für einen Befehl widerrufen. */

@@ -731,6 +731,11 @@ function gitVerdict(args: string[], roots: Roots): Decision {
     for (const v of values) if (isAbsolute(v) || v.startsWith('~') || v.includes('..') || isSensitive(v) || GLOB_CHARS.test(v)) ds.push(checkGlob(v, roots, false))
     return strictest(...ds)
   }
+  // LIEFERN: Jeder Chat arbeitet auf seinem eigenen Branch, BaxOS liefert ihn aus. Branch wechseln, Commits umschreiben
+  // (--amend, rebase, reset --hard) und pushen fragt deshalb nach; git add und git commit bleiben ohne Rückfrage.
+  if (sub === 'commit' && rest.some((a) => a === '--amend' || a.startsWith('--amend='))) return ask('git commit --amend schreibt einen schon gemachten Commit um. Nach einem Push passt der Branch dann nicht mehr zu GitHub.')
+  if (sub === 'switch' || sub === 'checkout') return ask(`git ${sub} wechselt den Branch oder setzt Dateien zurück. Jeder Chat arbeitet auf seinem eigenen Branch, den BaxOS ausliefert.`)
+  // LIEFERN Ende
   if (GIT_READ.has(sub)) {
     if (sub === 'commit') {
       // -m hat einen Text als Wert, der kein Pfad ist.
@@ -758,26 +763,6 @@ function gitVerdict(args: string[], roots: Roots): Decision {
     return bad ? ask(`git branch ${bad} ändert oder löscht Branches.`) : rest.every((a) => a.startsWith('-') || BRANCH_NAME.test(a)) ? ok() : ask('Unklarer Branch-Name.')
   }
   if (sub === 'stash') return rest[0] === 'list' ? ok() : ask(`git stash ${rest[0] ?? ''} verändert das Arbeitsverzeichnis.`.replace('  ', ' '))
-  if (sub === 'switch' || sub === 'checkout') {
-    const names: string[] = []
-    for (const a of rest) {
-      if (a === '-b' || a === '-c' || a === '--create' || (sub === 'switch' && a === '--detach')) continue
-      if (a === '-') {
-        names.push(a)
-        continue
-      }
-      if (a.startsWith('-')) return ask(`git ${sub} ${a}.`)
-      names.push(a)
-    }
-    if (!names.length || names.length > 2) return ask(`git ${sub} ohne klaren Branch.`)
-    for (const n of names) {
-      if (n === '-') continue
-      if (!BRANCH_NAME.test(n) || n === '.') return ask(`git ${sub} ${n} sieht nicht wie ein Branch aus.`)
-      // Ein vorhandener Pfad mit diesem Namen hieße: Datei zurücksetzen. Das fragt BaxOS nach.
-      if (existsSync(resolve(roots.cwd, n))) return ask(`${n} ist auch ein Pfad. git ${sub} könnte Änderungen verwerfen.`)
-    }
-    return ok()
-  }
   return ask(`git ${sub} wird nachgefragt.`)
 }
 
