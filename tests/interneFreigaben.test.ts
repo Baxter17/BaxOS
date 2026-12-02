@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -6,7 +6,8 @@ import { internerBefehl, internesWerkzeug, nurLesen } from '../src/main/interneF
 import { bashVerdict, mcpReadOnly, toolVerdict, type Roots } from '../src/main/policy'
 
 function world(): { project: string; assets: string; roots: Roots; glb: string } {
-  const home = mkdtempSync(join(tmpdir(), 'baxos-intern-'))
+  // Echter Pfad: Windows-Runner haben Kurznamen wie RUNNER~1 im tmpdir, die nurLesen absichtlich ablehnt.
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), 'baxos-intern-')))
   const project = join(home, 'BaxOS', 'projects', 'app')
   const assets = join(home, 'BaxOS', 'assets')
   for (const d of [join(project, 'film', 'node_modules', '@remotion', 'cli'), join(project, 'ohne'), assets, join(home, 'other')]) mkdirSync(d, { recursive: true })

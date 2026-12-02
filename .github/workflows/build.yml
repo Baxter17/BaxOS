@@ -41,6 +41,8 @@ jobs:
   # Veröffentlicht je Version ein Release: das kleine Update-Paket für den Knopf in der App und die Installer.
   release:
     needs: build
+    # Nur von main: ein Probelauf auf einem Branch (workflow_dispatch) testet und baut, veröffentlicht aber nichts.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
