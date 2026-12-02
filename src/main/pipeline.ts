@@ -1,5 +1,6 @@
 import type { AgentRole, AttentionItem, ChatMessage, Critique, Lane, Plan, Role, Task, TaskAgent, TaskOutput, TaskStep, TeamId, Verdict } from '../shared/types'
 import { laneOf } from '../shared/types'
+import { anhaltbar, FORTSETZEN_PROMPT, fortsetzbar, fortsetzenText, HALT_ORT } from '../shared/anhalten'
 import type { RemoteTaskState } from '../shared/remoteTypes'
 import { tokenBis, tokenFragt, type TokenStand } from './anfrageFreigabe'
 import { BAXOS_DONE_NOTE } from './baxosTeam'
@@ -40,6 +41,8 @@ export interface StepRequest {
   maxTurns?: number
   /** Blickwinkel bei Kritik (und bei der Prüfung mit Kritik in Stufe S), für die Anzeige der Agenten. */
   angle?: string
+  /** ANHALTEN: Fehlt die Sitzung resume, läuft der Schritt frisch mit diesem Prompt (Plan und Hinweis). */
+  fallbackPrompt?: string
 }
 
 export interface StepResult {
@@ -221,6 +224,13 @@ export function parseVerdict(text: string): Verdict {
   return { pass: j.pass && verletzt.length === 0, verletzt, hinweise: typeof j.hinweise === 'string' ? j.hinweise : '' }
 }
 
+/** ANHALTEN: Der Ablauf endet hier, weil Thomas die Aufgabe angehalten hat. Kein Fehler. */
+class Angehalten extends Error {
+  constructor() {
+    super('Angehalten.')
+  }
+}
+
 const fingerprint = (defects: string[]): string => [...defects].map((s) => s.toLowerCase().trim()).sort().join('|')
 
 const STEP_OF_ROLE: Partial<Record<Role, TaskStep>> = { orchestrator: 'planung', executor: 'ausfuehrung', analyzer: 'pruefung', critic: 'kritik' }
@@ -267,6 +277,10 @@ export class Pipeline {
   private aborted = new Map<string, string>()
   /** Rückfrage des Plans je Chat, für den nächsten Plan neben der Stand-Datei. */
   private askedBack = new Map<string, string>()
+  /** ANHALTEN: Aufgaben, die gerade anhalten. Der laufende Schritt bricht ab, die Aufgabe bleibt fortsetzbar. */
+  private halting = new Set<string>()
+  /** ANHALTEN: angehalten, bevor ein neuer Versuch der Ausführung begann. Fortsetzen startet ihn wie gewohnt. */
+  private neuerVersuch = new Set<string>()
 
   /** Aufgaben, die ohne Prüfung freigegeben werden (Meldung „Fertig.“ statt „Prüfung bestanden“). */
   private readonly unreviewed = new Set<string>()
@@ -337,16 +351,30 @@ export class Pipeline {
 
   private async step(task: Task, req: StepRequest): Promise<StepResult> {
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
+    this.haltNow(task, req.role)
     const role = this.begin(task, req)
     let r: StepResult
     try {
       r = await this.d.run(laneOf(task), req)
     } catch (err) {
-      if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'fehler' }), req.model) })
-      throw err
+      // Beim Anhalten ist der abgebrochene Agent nicht gescheitert: er kommt beim Fortsetzen wieder.
+      const halting = this.halting.has(task.id) && !this.aborted.has(task.id)
+      if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: halting ? 'geplant' : 'fehler' }), req.model) })
+      throw halting ? new Angehalten() : err
     }
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
     return this.book(task, req, r)
+  }
+
+  /**
+   * ANHALTEN: Soll die Aufgabe anhalten, endet der Ablauf vor dem nächsten Schritt. Dieser Schritt ist dann der,
+   * an dem „Fortsetzen“ weitermacht.
+   */
+  private haltNow(task: Task, role?: Role): void {
+    if (!this.halting.has(task.id)) return
+    const s = role ? STEP_OF_ROLE[role] : undefined
+    if (s) this.stage.set(task.id, s)
+    throw new Angehalten()
   }
 
   /** Schritt und Agent der Rolle als „arbeitet“ markieren. Live: wer gerade arbeitet, steht sofort in der Leiste. */
@@ -567,11 +595,14 @@ export class Pipeline {
    * weiteren Lauf (echter Verbrauch). Ohne Zustimmung endet die Aufgabe als verworfen.
    */
   private async tokenPruefen(task: Task): Promise<void> {
+    this.haltNow(task, 'executor')
     if (!this.d.tokenSchwelle || !this.d.tokenFreigabe) return
     const stand: TokenStand = { schwelle: this.d.tokenSchwelle(), schaetzung: task.plan?.art === 'frage' ? BUDGET.S : BUDGET[task.plan?.komplexitaet ?? 'M'], verbraucht: task.tokens }
     if (!tokenFragt(stand, task.tokenFreigabe)) return
     const ok = await this.d.tokenFreigabe(task, stand)
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
+    // ANHALTEN: Die offene Token-Frage schließt beim Anhalten mit Nein; das ist dann kein Verwerfen.
+    this.haltNow(task, 'executor')
     if (!ok) {
       this.aborted.set(task.id, 'Verworfen: ohne Freigabe für die sehr token-intensive Aufgabe.')
       throw new Error('Abgebrochen.')
@@ -651,9 +682,23 @@ export class Pipeline {
    */
   private async runExecutor(task: Task): Promise<StepResult | null> {
     const plan = task.plan!
+    // ANHALTEN: vor dem neuen Versuch. Er zählt dann nicht als begonnen, Fortsetzen startet ihn wie gewohnt.
+    if (this.halting.has(task.id)) {
+      this.neuerVersuch.add(task.id)
+      this.haltNow(task, 'executor')
+    }
     const remote = this.remoteFor(task)
     this.update(task, { status: task.attempts === 0 ? 'ausfuehrung' : 'nachbessern', attempts: task.attempts + 1, failedStep: undefined })
-    await this.tokenPruefen(task)
+    try {
+      await this.tokenPruefen(task)
+    } catch (err) {
+      // Angehalten, während die Frage nach dem Token-Verbrauch offen war: der Versuch hat nicht begonnen.
+      if (err instanceof Angehalten) {
+        this.update(task, { attempts: task.attempts - 1 })
+        this.neuerVersuch.add(task.id)
+      }
+      throw err
+    }
     // In der Cloud nennt der Auftrag den Aufgabenordner auf dem Server, nicht den lokalen.
     const workspace = remote && task.workspace ? { ...task.workspace, path: remote.dir, worktree: false } : task.workspace
     const req: StepRequest = {
@@ -670,6 +715,7 @@ export class Pipeline {
     }
     if (!remote) return this.stepContinued(task, req)
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
+    this.haltNow(task, 'executor')
     const role = this.begin(task, req)
     let job: { jobId: string; jobs?: number }
     try {
@@ -890,6 +936,8 @@ export class Pipeline {
   }
 
   private async approve(task: Task, manual: boolean): Promise<void> {
+    // Kommt ein Anhalten erst jetzt an, ist die Aufgabe schon fertig: es entfällt.
+    this.halting.delete(task.id)
     this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined, unchecked: manual && !task.verdict?.pass ? true : undefined })
     // UMSETZUNG: Mit Einwilligung übernimmt der Ablauf Push und Zusammenführen (er startet erst nach diesen Zeilen).
     // Ohne Änderung im Projekt (Frage, Prüfung, Recherche) gibt es nichts zu pushen: keine Freigabe, kein Pull Request.
@@ -986,6 +1034,10 @@ export class Pipeline {
   }
 
   private fail(task: Task, err: unknown): void {
+    // ANHALTEN: Der abgebrochene Schritt ist kein Fehler, die Aufgabe bleibt fortsetzbar. Abbrechen geht vor.
+    if (this.halting.has(task.id) && !this.aborted.has(task.id)) return this.halted(task)
+    this.halting.delete(task.id)
+    this.neuerVersuch.delete(task.id)
     const moved = this.aborted.has(task.id)
     const message = moved ? this.aborted.get(task.id)! : err instanceof Error ? err.message : String(err)
     const cancelled = moved || message === 'Abgebrochen.'
@@ -1005,6 +1057,123 @@ export class Pipeline {
         { id: 'discard', label: 'Verwerfen' }
       ]
     })
+  }
+
+  // ── ANHALTEN: anhalten und später fortsetzen (shared/anhalten.ts) ─────────────
+
+  /**
+   * Die Aufgabe hält an. Der Aufrufer bricht den laufenden Lauf im Agent-Prozess ab; läuft gerade keiner (etwa
+   * die Projektprüfung), hält sie vor dem nächsten Schritt. false = nichts, was sich anhalten ließe.
+   */
+  halt(taskId: string): boolean {
+    const task = this.tasks.get(taskId)
+    if (!task || !anhaltbar(task) || this.aborted.has(taskId)) return false
+    this.halting.add(taskId)
+    return true
+  }
+
+  /** Hält die Aufgabe gerade an (Anhalten gedrückt, der Schritt läuft noch aus)? */
+  isHalting(taskId: string): boolean {
+    return this.halting.has(taskId)
+  }
+
+  /** Abbrechen nach Anhalten: der laufende Schritt endet als verworfen, nicht als angehalten. */
+  cancelHalt(taskId: string): void {
+    this.halting.delete(taskId)
+  }
+
+  /** Sitzung des Ausführers, sobald das SDK sie meldet. Gespeichert, damit „Fortsetzen“ sie auch nach einem Neustart findet. */
+  setSession(taskId: string, sessionId: string): void {
+    const task = this.tasks.get(taskId)
+    if (!task || !sessionId || task.sessionId === sessionId) return
+    this.update(task, { sessionId })
+  }
+
+  /** Angehalten: Stand merken, Zeile im Chat, Eintrag im Master. Die Spur gibt der Aufrufer frei. */
+  private halted(task: Task): void {
+    this.halting.delete(task.id)
+    this.beforePause.delete(task.id)
+    const stage = this.stage.get(task.id)
+    // Ohne Plan geht es beim Planen weiter, mit Plan nie davor (ein fester Plan bleibt fest).
+    const step: TaskStep = !task.plan || task.plan.rueckfrage ? 'planung' : !stage || stage === 'planung' ? 'ausfuehrung' : stage
+    const neu = this.neuerVersuch.delete(task.id) && step === 'ausfuehrung'
+    this.update(task, { status: 'angehalten', halt: { step, at: new Date().toISOString(), by: 'du', ...(neu ? { neu: true } : {}) }, paused: undefined, failedStep: undefined })
+    this.note(task, 'note', 'Master', `Angehalten ${HALT_ORT[step]}. ${fortsetzenText(step)} Das geht auch nach dem Ausschalten.`)
+    this.ask(task, {
+      team: task.team,
+      taskId: task.id,
+      kind: 'angehalten',
+      title: 'Angehalten',
+      detail: `„${task.text.slice(0, 120)}“\nAngehalten ${HALT_ORT[step]}. ${fortsetzenText(step)}`,
+      actions: [
+        { id: 'resume', label: 'Fortsetzen', primary: true },
+        { id: 'discard', label: 'Verwerfen' }
+      ]
+    })
+  }
+
+  /**
+   * Setzt eine angehaltene oder durch einen Neustart unterbrochene Aufgabe dort fort, wo sie stand: beim Planen
+   * mit neuem Plan, in der Ausführung in der Sitzung des Ausführers, in Prüfung oder Kritik mit erneuter Prüfung
+   * des vorhandenen Ergebnisses. Danach wie gewohnt. Der Aufrufer reiht das in der Spur der Aufgabe ein, nie
+   * parallel zu einem anderen Lauf dieses Chats.
+   */
+  async resume(taskId: string): Promise<void> {
+    const task = this.tasks.get(taskId)
+    if (!task || !fortsetzbar(task)) return
+    const { step, neu } = task.halt!
+    this.current.set(laneOf(task), task.id)
+    this.halting.delete(task.id)
+    // Nach einem Neustart galt der Ausgang als gemeldet; jetzt kommt er am Ende.
+    this.outcomes.delete(task.id)
+    // Gleich als laufend zeigen; der jeweilige Schritt setzt den genauen Status.
+    const planen = !task.plan || !!task.plan.rueckfrage
+    const status: Task['status'] = planen ? 'planung' : step === 'pruefung' || step === 'kritik' || step === 'freigabe' ? 'pruefung' : task.attempts > 1 || (neu && task.attempts > 0) ? 'nachbessern' : 'ausfuehrung'
+    this.update(task, { status, halt: undefined, interrupted: undefined, failedStep: undefined, paused: undefined })
+    this.note(task, 'note', 'Master', `Geht weiter ${HALT_ORT[step]}.`)
+    try {
+      if (planen) await this.plan(task)
+      else if (task.attempts === 0 || step === 'planung' || neu) await this.loop(task)
+      else if (step === 'ausfuehrung') await this.resumeExecutor(task)
+      else await this.recheck(task)
+    } catch (err) {
+      this.fail(task, err)
+    }
+  }
+
+  /**
+   * Ausführung fortsetzen: mit Sitzung macht der Ausführer in ihr weiter (fester Hinweis, nichts doppelt). Fehlt sie,
+   * läuft er frisch mit dem Plan und demselben Hinweis, ohne neuen Plan. Zählt nicht als neuer Versuch.
+   */
+  private async resumeExecutor(task: Task): Promise<void> {
+    const plan = task.plan!
+    const sessionId = task.sessionId
+    this.update(task, { status: task.attempts > 1 ? 'nachbessern' : 'ausfuehrung' })
+    await this.tokenPruefen(task)
+    const fresh = [executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : task.text), this.safe(() => this.d.executorContext?.(task)), FORTSETZEN_PROMPT].filter(Boolean).join('\n\n')
+    // In einer Nachbesserung gehen die Mängel mit: angehalten kurz vor dem Lauf hat die Sitzung sie noch nicht gesehen.
+    const maengel = task.attempts > 1 && task.verdict?.verletzt.length ? `\n\nDiese Runde soll die Mängel aus der letzten Prüfung beheben, falls noch offen:\n${task.verdict.verletzt.map((v) => `- ${v}`).join('\n')}` : ''
+    const ran = await this.stepContinued(task, {
+      role: 'executor',
+      model: task.model!,
+      system: this.d.executorSystem(task.team),
+      prompt: sessionId ? FORTSETZEN_PROMPT + maengel : fresh,
+      tools: true,
+      resume: sessionId,
+      ...(sessionId ? { fallbackPrompt: fresh } : {}),
+      stream: true,
+      ...(plan.art === 'frage' ? { maxTurns: 15 } : {})
+    })
+    const exec = await this.orders(task, ran)
+    if (!exec) return
+    if (await this.afterExecute(task, exec)) await this.loop(task)
+  }
+
+  /** Angehalten in Prüfung oder Kritik: das vorhandene Ergebnis wird noch einmal geprüft. */
+  private async recheck(task: Task): Promise<void> {
+    const exec = await this.orders(task, { text: task.result ?? '', sessionId: task.sessionId, tokens: 0 })
+    if (!exec) return
+    if (await this.afterExecute(task, exec)) await this.loop(task)
   }
 
   /** Die Aufgabe wartet auf eine Antwort von Thomas (Freigabe im Master): sichtbar pausiert. */
@@ -1073,7 +1242,8 @@ export class Pipeline {
     const task = this.tasks.get(taskId)
     if (!task || task.status === 'verworfen') return
     const interrupted = !!task.interrupted
-    this.update(task, { status: 'verworfen', paused: undefined })
+    this.halting.delete(task.id)
+    this.update(task, { status: 'verworfen', paused: undefined, halt: undefined })
     this.note(task, 'note', 'Master', note)
     this.chatDone(task)
     if (interrupted) this.outcomes.add(task.id)

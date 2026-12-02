@@ -102,10 +102,12 @@ export function kindArbeitet(child: Task): boolean {
 /** Ab dieser Dauer meldet eine offene Freigabe im anderen Team sich beim Auftraggeber (kurze Freigaben nicht). */
 export const FREIGABE_HINWEIS_MS = 10 * 60_000
 
-/** Hält das Kind an einer Entscheidung von Thomas (Fehler, Eskalation, länger offene Freigabe oder Budget-Pause)? */
-export function kindHaelt(child: Task, nowMs = Date.now()): 'fehler' | 'eskaliert' | 'freigabe' | null {
+/** Hält das Kind an einer Entscheidung von Thomas (Fehler, Eskalation, länger offene Freigabe, Budget-Pause oder angehalten)? */
+export function kindHaelt(child: Task, nowMs = Date.now()): 'fehler' | 'eskaliert' | 'freigabe' | 'angehalten' | null {
   if (child.status === 'fehler' && !child.interrupted) return 'fehler'
   if (child.status === 'eskaliert') return 'eskaliert'
+  // ANHALTEN: Thomas hat den Auftrag angehalten. Ohne Fortsetzen macht der Auftraggeber nach der Frist ohne ihn weiter.
+  if (child.status === 'angehalten') return 'angehalten'
   if (child.paused && nowMs - Date.parse(child.paused.since) >= FREIGABE_HINWEIS_MS) return 'freigabe'
   return null
 }

@@ -195,6 +195,8 @@ export function openItems(task: Task): OpenItem[] {
   }
   if (task.plan?.rueckfrage && (task.status === 'wartet' || task.status === 'planung')) add(task.plan.rueckfrage, 'rueckfrage')
   if (task.paused) add(task.paused.reason, 'wartet')
+  // ANHALTEN: angehalten, wartet auf „Fortsetzen“.
+  if (task.status === 'angehalten') add('Angehalten. „Fortsetzen“ macht dort weiter.', 'wartet')
   if (task.result) for (const o of parseSummary(task.result).open) add(o, 'ausfuehrung')
   // Mängel aus Prüfung und Kritik nur, solange die Aufgabe auf dich wartet. Nach Freigabe oder Verwerfen
   // sind sie erledigt und stehen nicht mehr unter „Offen“ (sonst sammeln sich alte Punkte früherer Versuche).
@@ -252,13 +254,15 @@ export function restingAgents(models: ModelsByRole | null): AgentView[] {
  */
 export function teamAgents(task: Task, models: ModelsByRole | null = null): AgentView[] {
   const running = RUNNING.has(task.status) && !task.interrupted
+  // ANHALTEN: Eine angehaltene Aufgabe läuft nicht, ihre Agenten kommen aber beim Fortsetzen noch.
+  const halted = task.status === 'angehalten'
   const list: TaskAgent[] = task.agents ?? []
   const total = task.costUsd ?? list.reduce((k, a) => k + a.costUsd, 0)
   const views: AgentView[] = []
   const view = (a: TaskAgent): AgentView => {
     let state: AgentViewState
     if (a.state === 'arbeitet') state = !running ? 'fertig' : task.paused ? 'wartet auf dich' : 'arbeitet'
-    else if (a.state === 'geplant') state = running ? 'kommt noch' : 'nicht gebraucht'
+    else if (a.state === 'geplant') state = running || halted ? 'kommt noch' : 'nicht gebraucht'
     else state = a.state
     const label = a.role === 'pruefung' && a.angle ? 'Prüfung und Kritik' : ROLE_LABEL[a.role]
     return { key: `${a.role}:${a.angle ?? ''}`, role: a.role, label, angle: a.angle, model: a.model || undefined, state, runs: a.runs, share: total > 0 ? Math.round((a.costUsd / total) * 100) : 0 }
@@ -277,15 +281,17 @@ export function teamAgents(task: Task, models: ModelsByRole | null = null): Agen
       views.push({ key: `${role}:`, role, label: ROLE_LABEL[role], state: ran ? 'fertig' : 'nicht gebraucht', runs: ran ? 1 : 0, share: 0 })
       continue
     }
-    const later = running && ORDER.indexOf(role) > ORDER.indexOf(currentRole(task))
+    const later = (running || halted) && ORDER.indexOf(role) > ORDER.indexOf(currentRole(task))
     const model = role === 'plan' ? models?.orchestrator : role === 'ausfuehrung' ? (task.model ?? models?.executorDefault) : role === 'kritik' ? (models?.critic ?? models?.executorDefault) : models?.analyzer
     views.push({ key: `${role}:`, role, label: ROLE_LABEL[role], model, state: later ? 'kommt noch' : running && role === currentRole(task) ? 'arbeitet' : 'nicht gebraucht', runs: 0, share: 0 })
   }
   return views
 }
 
-/** Rolle, in der eine laufende Aufgabe dem Status nach steht. */
+/** Rolle, in der eine laufende Aufgabe dem Status nach steht (eine angehaltene: wo sie anhielt). */
 function currentRole(task: Task): AgentRole {
+  const step = task.status === 'angehalten' ? task.halt?.step : undefined
+  if (step) return step === 'planung' ? 'plan' : step === 'ausfuehrung' ? 'ausfuehrung' : step === 'kritik' ? 'kritik' : 'pruefung'
   if (task.status === 'planung') return 'plan'
   if (task.status === 'ausfuehrung' || task.status === 'nachbessern') return 'ausfuehrung'
   return 'pruefung'

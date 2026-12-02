@@ -1,5 +1,6 @@
 import { readJson, writeJson } from './store'
 import type { AttentionItem, QueuedMessage, SendOptions, Task, TaskStep, TeamId } from '../shared/types'
+import { fortsetzbar, HALT_ORT } from '../shared/anhalten'
 
 /*
  * Aufgaben über einen Neustart hinweg: tasks.json mit den letzten Aufgaben und der Warteschlange.
@@ -11,6 +12,9 @@ export const RUNNING = new Set<Task['status']>(['planung', 'ausfuehrung', 'pruef
 
 /** Der Schritt, in dem eine laufende Aufgabe gerade ist. */
 export function stepOf(task: Task): TaskStep {
+  // Der Agent, der zuletzt arbeitete, ist genauer als der Status (Prüfung und Kritik teilen einen Status).
+  const working = task.agents?.find((a) => a.state === 'arbeitet')?.role
+  if (working === 'kritik' && task.status === 'pruefung') return 'kritik'
   if (task.status === 'planung') return 'planung'
   if (task.status === 'pruefung') return 'pruefung'
   if (task.status === 'freigegeben') return 'freigabe'
@@ -69,7 +73,7 @@ export class TaskStore {
   private trim(): void {
     if (this.data.tasks.length <= KEEP_TASKS) return
     // Jüngste zuerst behalten. Offene Aufgaben (wartet, eskaliert, Fehler, ungepusht) haben Vorrang.
-    const open = (t: Task): boolean => t.status === 'wartet' || t.status === 'eskaliert' || t.status === 'fehler' || (!!t.workspace && !t.shipped?.pushed && t.status !== 'verworfen')
+    const open = (t: Task): boolean => t.status === 'wartet' || t.status === 'eskaliert' || t.status === 'fehler' || t.status === 'angehalten' || (!!t.workspace && !t.shipped?.pushed && t.status !== 'verworfen')
     const sorted = [...this.data.tasks].sort((a, b) => Number(open(b)) - Number(open(a)) || b.createdAt.localeCompare(a.createdAt))
     const keep = new Set(sorted.slice(0, KEEP_TASKS).map((t) => t.id))
     this.data.tasks = this.data.tasks.filter((t) => keep.has(t.id))
@@ -89,18 +93,25 @@ export interface Reconciled {
   close: string[]
 }
 
-/** Aktionen für eine Aufgabe, die durch einen Neustart beendet wurde. */
+/** Aktionen für eine Aufgabe, die durch einen Neustart beendet wurde. ANHALTEN: „Fortsetzen“ vorn, wenn es geht. */
 export function restartActions(task: Task): AttentionItem['actions'] {
-  return [{ id: 'restart', label: 'Aufgabe neu starten', primary: true }, ...(task.workspace && !task.shipped?.pushed && !task.shipped?.removed ? [{ id: 'push', label: 'Bisherige Änderungen pushen' }] : []), { id: 'discard', label: 'Verwerfen' }]
+  const resume = fortsetzbar(task)
+  return [
+    ...(resume ? [{ id: 'resume', label: 'Fortsetzen', primary: true }] : []),
+    { id: 'restart', label: 'Neu starten', ...(resume ? {} : { primary: true }) },
+    ...(task.workspace && !task.shipped?.pushed && !task.shipped?.removed ? [{ id: 'push', label: 'Bisherige Änderungen pushen' }] : []),
+    { id: 'discard', label: 'Verwerfen' }
+  ]
 }
 
 /**
  * Abgleich nach dem Start. Laufende oder pausierte Aufgaben sind durch den Neustart beendet und
- * bekommen einen klaren Master-Eintrag. Offene Einträge, deren Gegenüber im Speicher lag
- * (Werkzeug-Freigaben, ask_approval, Kalender), sind nicht mehr bedienbar und werden geschlossen.
- * Einträge zu Aufgaben, die nicht mehr gespeichert sind, ebenso.
+ * bekommen einen klaren Master-Eintrag. ANHALTEN: Sie bleiben fortsetzbar (halt), außer Aufträge eines
+ * anderen Teams: dort macht der Auftraggeber ohne sie weiter. Angehaltene Aufgaben bleiben, wie sie sind.
+ * Offene Einträge, deren Gegenüber im Speicher lag (Werkzeug-Freigaben, ask_approval, Kalender), sind nicht
+ * mehr bedienbar und werden geschlossen. Einträge zu Aufgaben, die nicht mehr gespeichert sind, ebenso.
  */
-export function reconcile(tasks: Task[], items: AttentionItem[]): Reconciled {
+export function reconcile(tasks: Task[], items: AttentionItem[], now = new Date().toISOString()): Reconciled {
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const out: Reconciled = { tasks: [], add: [], close: [] }
   const ended = new Set<string>()
@@ -110,18 +121,18 @@ export function reconcile(tasks: Task[], items: AttentionItem[]): Reconciled {
       continue
     }
     const step = stepOf(t)
-    const next: Task = { ...t, status: 'fehler', failedStep: step, interrupted: true, paused: undefined }
+    const next: Task = { ...t, status: 'fehler', failedStep: step, interrupted: true, paused: undefined, ...(t.auftragVon ? {} : { halt: { step, at: now, by: 'neustart' as const } }) }
     out.tasks.push(next)
     ended.add(t.id)
-    const where = { planung: 'beim Planen', ausfuehrung: 'bei der Ausführung', pruefung: 'bei der Prüfung', kritik: 'bei der Kritik', freigabe: 'bei der Freigabe' }[step]
     const ws = t.workspace ? `\nDie Arbeitskopie mit dem Branch ${t.workspace.branch} bleibt erhalten.` : ''
-    out.add.push({ team: t.team, taskId: t.id, ...(t.chatId ? { chatId: t.chatId } : {}), kind: 'neustart', title: 'Durch Neustart beendet', detail: `„${t.text.slice(0, 120)}“\nBaxOS wurde ${where} beendet. Dabei ging nichts an Dateien verloren.${ws}`, actions: restartActions(t) })
+    const weiter = fortsetzbar(next) ? `\n„Fortsetzen“ macht dort weiter, mit dem bisherigen Stand des Agenten. „Neu starten“ beginnt mit einem neuen Plan.` : ''
+    out.add.push({ team: t.team, taskId: t.id, ...(t.chatId ? { chatId: t.chatId } : {}), kind: 'neustart', title: 'Durch Neustart beendet', detail: `„${t.text.slice(0, 120)}“\nBaxOS wurde ${HALT_ORT[step]} beendet. Dabei ging nichts an Dateien verloren.${ws}${weiter}`, actions: restartActions(next) })
   }
   for (const i of items) {
     if (i.resolved) continue
     // Die Antwort ging an einen Agent-Prozess, den es nicht mehr gibt.
     if (i.kind === 'freigabe') out.close.push(i.id)
-    else if (i.taskId && (i.kind === 'eskalation' || i.kind === 'budget' || i.kind === 'fehler' || i.kind === 'ergebnis' || i.kind === 'neustart') && !byId.has(i.taskId)) out.close.push(i.id)
+    else if (i.taskId && (i.kind === 'eskalation' || i.kind === 'budget' || i.kind === 'fehler' || i.kind === 'ergebnis' || i.kind === 'neustart' || i.kind === 'angehalten') && !byId.has(i.taskId)) out.close.push(i.id)
     else if (i.taskId && ended.has(i.taskId) && i.kind !== 'rueckfrage') out.close.push(i.id)
   }
   return out

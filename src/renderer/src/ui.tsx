@@ -289,7 +289,7 @@ export function Kpi({ label, value, sub, icon: Icon, lit, onClick }: { label: st
 }
 
 export const STEPS = ['Plan', 'Ausführung', 'Prüfung', 'Freigabe']
-export const STEP_OF: Record<TaskStatus, number> = { planung: 0, ausfuehrung: 1, nachbessern: 1, pruefung: 2, freigegeben: 4, wartet: 2, eskaliert: 2, verworfen: -1, fehler: -1, cloud: 1 }
+export const STEP_OF: Record<TaskStatus, number> = { planung: 0, ausfuehrung: 1, nachbessern: 1, pruefung: 2, freigegeben: 4, wartet: 2, eskaliert: 2, verworfen: -1, fehler: -1, cloud: 1, angehalten: -1 }
 export const STATUS_LABEL: Record<TaskStatus, string> = {
   planung: 'wird geplant',
   ausfuehrung: 'in Arbeit',
@@ -300,7 +300,8 @@ export const STATUS_LABEL: Record<TaskStatus, string> = {
   eskaliert: 'wartet auf dich',
   verworfen: 'verworfen',
   fehler: 'Fehler',
-  cloud: 'in der Cloud'
+  cloud: 'in der Cloud',
+  angehalten: 'angehalten'
 }
 
 export const CARD_KIND: Record<Card['kind'], string> = { image: 'Bild', url: 'Link', text: 'Text', artifact: 'Artifact', video: 'Video', model: '3D-Modell' }

@@ -35,7 +35,7 @@ import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
 import { gitRunner, projectFor, Projects, pullRequest } from './projects'
 import { getPull, mergeArt, mergePull, prNumber, zusammenfuehren } from './github'
-import { Ledger, SessionTotals, usageCost } from './ledger'
+import { Ledger, SessionTotals, usageCost, type SessionUsage } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
 import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders, upgradeSeedFolder } from './baxosTeam'
@@ -59,6 +59,7 @@ import { insideAttachments, parseAttachments, saveAttachments } from './attachme
 import { attachmentSection } from '../shared/attachments'
 import { chatViews, isChatId } from '../shared/chats'
 import { Aktivitaeten, ANTWORT_MS, antwortText, FRAGE_MAX, FRAGE_SYSTEM, fragePrompt, lagebild, statusZeile } from '../shared/zwischenfrage'
+import { fortsetzbar } from '../shared/anhalten'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
 import { Handover } from './handover'
 import { isStandKey } from '../shared/chatStand'
@@ -236,8 +237,8 @@ let store: TaskStore
 let queue: TaskQueue
 /** Was in einer Aufgabe an Artifacts und Bildern entstand: Karten-IDs für Prüfung und Kritik. */
 const outputs = new Map<string, Set<string>>()
-/** Verbrauch fortgesetzter Sitzungen nur einmal zählen. */
-const sessionTotals = new SessionTotals()
+/** Verbrauch fortgesetzter Sitzungen nur einmal zählen. ANHALTEN: Der Stand überlebt einen Neustart (beim Start geladen). */
+let sessionTotals = new SessionTotals()
 const projects = new Projects({ run: gitRunner(), root: PROJECTS_DIR })
 
 const teamDef = (team: TeamId): TeamDef => TEAMS.find((t) => t.id === team)!
@@ -330,6 +331,12 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
   } else if (ev.type === 'tool') {
     const t = isTeamKey(key) ? pipeline.task(lane) : null
     if (t) aktivitaet.werkzeug(t.id, run.role, ev.name, ev.hint)
+  } else if (ev.type === 'session') {
+    // ANHALTEN: Sitzung des Ausführers sofort an der Aufgabe merken (tasks.json), nicht erst am Ende des Laufs.
+    const t = isTeamKey(key) && run.role === 'executor' ? pipeline.task(lane) : null
+    if (!t) return
+    pipeline.setSession(t.id, ev.sessionId)
+    if (run.resume && !ev.resumed) say(team, 'note', 'Master', 'Die bisherige Sitzung des Agenten war nicht mehr da. Die Ausführung beginnt neu mit dem Plan und dem Hinweis, nichts doppelt zu machen.', t.chatId)
   } else if (ev.type === 'rpc') {
     const reply = (result: string): void => void workers.get(key)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
     if (!isTeamKey(key)) return reply('Nicht verfügbar.')
@@ -563,7 +570,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       let tokens = 0
       let costUsd = 0
       // Fortgesetzte Sitzungen melden die Summe seit Beginn, gebucht wird nur der Zuwachs.
-      for (const u of sessionTotals.delta(ev.sessionId, !!run.resume, ev.usage)) {
+      // Gemerkt werden nur Sitzungen des Ausführers: nur sie werden fortgesetzt (Nachbesserung, Fortsetzen).
+      for (const u of sessionTotals.delta(ev.sessionId, !!run.resume, ev.usage, run.role === 'executor')) {
         ledger.add({ at, team: isTeamKey(key) ? team : 'system', role: run.role, ...u })
         tokens += u.inputTokens + u.outputTokens
         costUsd += usageCost(u)
@@ -595,7 +603,7 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
     const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
     const work = join(WORK_DIR, team.replace('~', '-'))
     mkdirSync(work, { recursive: true })
-    const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd }
+    const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd, ...(step.fallbackPrompt ? { fallbackPrompt: step.fallbackPrompt } : {}) }
     // ZUSCHAUEN und ART DIRECTOR: nur Read, nur Leserecht auf den Bildordner.
     if ((team === 'watch' || team === 'artdirektor') && watchDir) Object.assign(req, watchRunOptions(watchDir))
     if (step.tools && isTeamKey(team)) {
@@ -821,7 +829,7 @@ async function mergeFor(task: Task | null): Promise<{ fehler: string } | { nr: n
       // Was geprüft wurde, soll auch zusammengeführt werden: keine offenen Änderungen, keine andere Aufgabe auf dem Branch.
       const st = await projects.status(dir)
       if (st.branch === task.workspace.branch && !st.clean) return { fehler: `In der Arbeitskopie gibt es ${st.dirty} nicht gespeicherte Änderung${st.dirty === 1 ? '' : 'en'}. Sie wären nicht im Zusammenführten. Lass sie committen oder verwirf sie, dann noch einmal.` }
-      const andere = pipeline.all().find((t) => t.id !== task.id && t.workspace?.branch === task.workspace?.branch && t.workspace?.path && samePathText(t.workspace.path, dir) && ['planung', 'ausfuehrung', 'pruefung', 'nachbessern', 'wartet', 'cloud'].includes(t.status))
+      const andere = pipeline.all().find((t) => t.id !== task.id && t.workspace?.branch === task.workspace?.branch && t.workspace?.path && samePathText(t.workspace.path, dir) && ['planung', 'ausfuehrung', 'pruefung', 'nachbessern', 'wartet', 'cloud', 'angehalten'].includes(t.status))
       if (andere) return { fehler: `Auf dem Branch ${task.workspace.branch} arbeitet gerade auch die Aufgabe „${andere.text.slice(0, 60)}“. BaxOS führt ihn nicht zusammen, solange sie läuft.` }
       const sha = await projects.headSha(dir, task.workspace.branch)
       const repo = p.repo
@@ -1554,10 +1562,23 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     if (origin !== 'queue') say(team, 'note', 'Master', 'In der Warteschlange: der Chat wartet gerade auf das Ergebnis eines anderen Teams.', chatIdResolved)
     return
   }
+  // ANHALTEN: Ist die Aufgabe dieses Chats angehalten, wartet die Nachricht, bis sie fortgesetzt und fertig oder verworfen ist.
+  if (chatHalted(chatIdResolved)) {
+    if (preset) {
+      say(team, 'note', 'Master', 'Die Aufgabe in diesem Chat ist angehalten. Starte den Workflow nach ihr oder in einem neuen Chat.', chatIdResolved)
+      return
+    }
+    if (origin !== 'move' && origin !== 'queue') sayIncoming(shown)
+    queue.add(team, text, options, chatIdResolved)
+    const wie = pipeline.byChat(chatIdResolved)?.status === 'angehalten' ? 'angehalten' : 'durch einen Neustart unterbrochen'
+    if (origin !== 'queue') say(team, 'note', 'Master', `In der Warteschlange: die Aufgabe in diesem Chat ist ${wie}. Die Nachricht startet, wenn sie fortgesetzt und fertig oder verworfen ist.`, chatIdResolved)
+    return
+  }
   // PARALLEL: Läuft in diesem Chat schon eine Aufgabe, reiht sich die Nachricht dahinter ein (der Chat baut aufeinander
   // auf). Sonst bekommt sie eine eigene Spur und startet sofort, egal wie viele Aufgaben das Team schon hat.
-  // AUFTRAG: Spuren mit einer wartenden Aufgabe bleiben frei (sie setzt dort mit ihrer Sitzung fort).
-  const waitingLanes = new Set(pipeline.waitingForOrders().map((t) => laneOf(t)))
+  // AUFTRAG: Spuren mit einer wartenden Aufgabe bleiben frei (sie setzt dort mit ihrer Sitzung fort). ANHALTEN: ebenso
+  // Spuren angehaltener Aufgaben, damit „Fortsetzen“ nicht warten muss.
+  const waitingLanes = heldLanes()
   const pick = pickLane({ team, chatId: chatIdResolved, busy, chatOf: chatOfLane, avoid: waitingLanes })
   const lane = pick.lane
   if (!lane) {
@@ -1634,7 +1655,7 @@ function startQueued(team: TeamId): void {
     // Den Chat so auflösen wie send, sonst würde send die Nachricht sofort wieder einreihen (Endlosschleife).
     const next = queue.next(team, (e) => {
       const c = chats.resolve(team, e.chatId).id
-      return !laneOfChat(team, c) && !chatWaits(c)
+      return !laneOfChat(team, c) && !chatWaits(c) && !chatHalted(c)
     })
     if (!next) return
     void send(team, next.text, undefined, next.options ?? {}, 'queue', next.chatId)
@@ -1668,6 +1689,64 @@ function runLaneJobs(team: TeamId): void {
 function chatWaits(chatId: string): boolean {
   const t = pipeline?.byChat(chatId)
   return !!t?.auftragWarten && t.status === 'wartet'
+}
+
+// ── ANHALTEN: anhalten und später fortsetzen (shared/anhalten.ts, Pipeline.halt und Pipeline.resume) ──────
+
+/** Spuren, die für Neues frei bleiben: dort setzt eine Aufgabe mit ihrer Sitzung fort (wartet auf Aufträge, angehalten). */
+function heldLanes(): Set<Lane> {
+  return new Set([...pipeline.waitingForOrders(), ...pipeline.all().filter((t) => fortsetzbar(t))].map((t) => laneOf(t)))
+}
+
+/** true = die jüngste Aufgabe des Chats ist angehalten oder nach einem Neustart fortsetzbar. Neues wartet bis danach. */
+function chatHalted(chatId: string): boolean {
+  return fortsetzbar(pipeline?.byChat(chatId))
+}
+
+/**
+ * Die laufende Aufgabe des Chats hält an: ihr Lauf im Agent-Prozess bricht ab (mit Render und Blender der Spur),
+ * sie bleibt fortsetzbar und gibt die Spur frei. Eingereihte Nachrichten des Chats warten. Fehlersatz oder ''.
+ */
+function anhalten(team: TeamId, chatId: string): string {
+  const lane = laneOfChat(team, chatId)
+  const task = lane ? pipeline.task(lane) : null
+  if (!lane || !task || task.chatId !== chatId || !pipeline.halt(task.id)) return 'In diesem Chat läuft gerade nichts, das sich anhalten lässt.'
+  workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  tokenFrageSchliessen(lane)
+  // Läuft gerade kein Agent (etwa die Projektprüfung), hält die Aufgabe vor dem nächsten Schritt.
+  if (!runs.has(lane)) say(team, 'note', 'Master', 'Wird angehalten, sobald der laufende Schritt fertig ist.', chatId)
+  return ''
+}
+
+/** Aufgaben, deren Fortsetzung schon eingereiht ist. */
+const resumePending = new Set<string>()
+
+/**
+ * Setzt eine angehaltene oder durch einen Neustart unterbrochene Aufgabe fort: als Fortsetzung in ihrer Spur (dort
+ * liegt die Sitzung des Ausführers), sobald Spur und Chat frei sind, nie parallel zu einem anderen Lauf des Chats.
+ * Fehlersatz oder ''.
+ */
+function fortsetzen(taskId: string): string {
+  const t = pipeline.byId(taskId)
+  if (!t || !fortsetzbar(t)) return 'Diese Aufgabe lässt sich nicht fortsetzen.'
+  if (resumePending.has(t.id)) return ''
+  if (t.workspace?.path && !existsSync(t.workspace.path)) return 'Die Arbeitskopie dieser Aufgabe fehlt. Starte die Aufgabe neu oder verwirf sie.'
+  // Arbeitet die Aufgabe direkt im Projektordner, darf dort nicht gleichzeitig eine andere arbeiten.
+  if (t.workspace?.path && !t.workspace.worktree && !folders.claim(folderKey(t.workspace.path), t.id, taskRuns)) return 'Im Projektordner arbeitet gerade eine andere Aufgabe. Setz diese fort, wenn sie fertig ist.'
+  resumePending.add(t.id)
+  attention.resolveWhere((i) => i.taskId === t.id && (i.kind === 'angehalten' || i.kind === 'neustart'), 'resume')
+  enqueueLaneJob(t, () => {
+    resumePending.delete(t.id)
+    return pipeline.resume(t.id)
+  })
+  if (resumePending.has(t.id)) say(t.team, 'note', 'Master', 'Fortsetzen ist eingereiht. Es geht los, sobald das Team dafür frei ist.', t.chatId)
+  return ''
+}
+
+/** Verwirft eine angehaltene oder unterbrochene Aufgabe; Eingereihtes des Chats startet danach. */
+function verwerfenAngehalten(t: Task): void {
+  attention.resolveWhere((i) => i.taskId === t.id && (i.kind === 'angehalten' || i.kind === 'neustart'), 'discard')
+  pipeline.discard(t.id, t.status === 'angehalten' ? 'Angehaltene Aufgabe verworfen.' : 'Durch Neustart beendete Aufgabe verworfen.')
 }
 
 /** Wartet der Auftraggeber noch auf diesen Auftrag (nicht beendet, nicht durch einen Neustart unterbrochen)? */
@@ -2101,7 +2180,7 @@ function syncAuftrag(child: Task): void {
     const { hinweis: _alt, ...rest } = base
     next = halt ? { ...rest, hinweis: halt } : rest
     if (halt) {
-      const was = { fehler: 'Fehler. Im Master: erneut versuchen oder verwerfen', eskaliert: 'Prüfung nicht bestanden. Im Master: nochmal, übernehmen oder verwerfen', freigabe: 'wartet auf deine Freigabe im Master' }[halt]
+      const was = { fehler: 'Fehler. Im Master: erneut versuchen oder verwerfen', eskaliert: 'Prüfung nicht bestanden. Im Master: nochmal, übernehmen oder verwerfen', freigabe: 'wartet auf deine Freigabe im Master', angehalten: 'angehalten. Dort fortsetzen oder verwerfen' }[halt]
       say(parent.team, 'note', 'Master', `Auftrag ${prev.nr} hängt beim ${teamDef(prev.team).name}-Team (Chat „${chats.get(prev.chatId)?.title ?? 'Auftrag'}“): ${was}. Ohne Entscheidung macht diese Aufgabe nach ${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne das Ergebnis weiter.`, parent.chatId)
     }
   }
@@ -2662,6 +2741,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   setTimeout(compactMemory, 2 * 60_000)
   setInterval(compactMemory, 30 * 60_000)
   store = new TaskStore(join(ROOT, 'tasks.json'))
+  // ANHALTEN: letzter Stand je Sitzung des Ausführers. Fortgesetzte Sitzungen melden die Summe seit Beginn, auch nach
+  // einem Neustart; ohne gespeicherten Stand zählte „Fortsetzen“ die Kosten bis zum Anhalten doppelt.
+  const sitzungen = join(ROOT, 'sitzungen.json')
+  sessionTotals = new SessionTotals(readJson<SessionUsage>(sitzungen, {}, { valid: (v): v is SessionUsage => isObject(v) }), (all) => writeJson(sitzungen, all), 200)
   queue = new TaskQueue(store.queue(), (items) => {
     store.setQueue(items)
     for (const t of TEAMS) pipeline?.setQueued(t.id, queue.of(t.id))
@@ -2813,6 +2896,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         grants.end(task.team, task.id)
         anfragen.beenden(task.id)
       }
+      // ANHALTEN: Läuft die Aufgabe weiter oder ist sie verworfen, ist ihr Eintrag „Angehalten“ erledigt (auch über „Anderes Team“).
+      if (task.status !== 'angehalten') attention.resolveWhere((i) => i.taskId === task.id && (i.kind === 'angehalten' || (i.kind === 'neustart' && task.status === 'verworfen')), task.status === 'verworfen' ? 'discard' : 'resume')
       canvasHub.onTask(task)
       store.put(task)
       if (task.status === 'verworfen') outputs.delete(task.id)
@@ -2998,6 +3083,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // PARALLEL: die Spur, in der die Aufgabe dieses Chats läuft; ohne Chat die erste Spur des Teams.
     const targets = isChatId(chatId) ? busy.of(team).filter((l) => chatOfLane(l) === chatId) : busy.of(team)
     for (const lane of targets) {
+      // ANHALTEN: Abbrechen geht vor, auch wenn die Aufgabe gerade anhält.
+      const t = pipeline.task(lane)
+      if (t) pipeline.cancelHalt(t.id)
       workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
       tokenFrageSchliessen(lane)
     }
@@ -3008,6 +3096,18 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // Was im Chat eingereiht wartete, startet jetzt.
       startQueued(team)
     }
+    // ANHALTEN: „Verwerfen“ an der angehaltenen Aufgabe im Chat.
+    if (waiting && fortsetzbar(waiting)) verwerfenAngehalten(waiting)
+  })
+  // ANHALTEN: laufende Aufgabe des Chats anhalten und später fortsetzen.
+  ipcMain.handle('chat:halt', (_e, team: unknown, chatId: unknown) => {
+    if (!isTeam(team) || !isChatId(chatId) || chats.get(chatId)?.team !== team) return 'Unbekannter Chat.'
+    return anhalten(team, chatId)
+  })
+  ipcMain.handle('chat:resume', (_e, team: unknown, chatId: unknown) => {
+    if (!isTeam(team) || !isChatId(chatId) || chats.get(chatId)?.team !== team) return 'Unbekannter Chat.'
+    const t = pipeline.byChat(chatId)
+    return t ? fortsetzen(t.id) : 'In diesem Chat gibt es nichts fortzusetzen.'
   })
   // ZWISCHENFRAGE: Frage an den Master, die laufende Aufgabe bleibt unberührt.
   ipcMain.handle('chat:ask', (_e, team: unknown, text: unknown, chatId: unknown) => {
@@ -3140,6 +3240,18 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       } else say(task.team, 'note', 'Master', erfolg, task.chatId)
       return
     }
+    // ANHALTEN: „Fortsetzen“ oder „Verwerfen“ einer angehaltenen Aufgabe, „Fortsetzen“ nach einem Neustart.
+    if (item.kind === 'angehalten' || (item.kind === 'neustart' && action === 'resume')) {
+      if (action === 'discard') return verwerfenAngehalten(task)
+      if (action !== 'resume') return
+      const err = fortsetzen(task.id)
+      if (err) {
+        say(task.team, 'error', '', err, task.chatId)
+        const { id: _id, at: _at, resolved: _r, ...rest } = item
+        attention.add(rest)
+      }
+      return
+    }
     if (item.kind === 'neustart') {
       if (action === 'discard') return pipeline.discard(task.id, 'Durch Neustart beendete Aufgabe verworfen.')
       if (action === 'restart') {
@@ -3156,17 +3268,17 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const t0 = pipeline.byId(item.taskId)
       const own = t0 ? laneOf(t0) : item.team
       // Ein Chat, eine laufende Aufgabe: arbeitet sein Chat schon an etwas Neuem, bleibt der Eintrag offen.
-      const chatRuns = item.chatId ? laneOfChat(item.team, item.chatId) || (chatWaits(item.chatId) && pipeline.byChat(item.chatId)?.id !== item.taskId ? 'wartet' : undefined) : undefined
+      const chatRuns = item.chatId ? laneOfChat(item.team, item.chatId) || (chatWaits(item.chatId) && pipeline.byChat(item.chatId)?.id !== item.taskId ? 'wartet' : undefined) || (chatHalted(item.chatId) && pipeline.byChat(item.chatId)?.id !== item.taskId ? 'angehalten' : undefined) : undefined
       // Arbeitet die Aufgabe direkt im Projektordner, darf dort nicht gleichzeitig eine andere arbeiten.
       const ordner = t0?.workspace?.path && !t0.workspace.worktree ? t0.workspace.path : undefined
       const folderRuns = ordner && !chatRuns ? !folders.claim(folderKey(ordner), t0!.id, taskRuns) : false
       if (chatRuns || folderRuns) {
         const { id: _id, at: _at, resolved: _r, ...rest } = item
         attention.add(rest)
-        say(item.team, 'note', 'Master', chatRuns ? 'In diesem Chat läuft gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.' : 'Im Projektordner arbeitet gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.', item.chatId)
+        say(item.team, 'note', 'Master', chatRuns === 'angehalten' ? 'In diesem Chat ist eine andere Aufgabe angehalten. Setz sie fort oder verwirf sie. Der Eintrag bleibt im Master offen.' : chatRuns ? 'In diesem Chat läuft gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.' : 'Im Projektordner arbeitet gerade eine andere Aufgabe. Der Eintrag bleibt im Master offen.', item.chatId)
         return
       }
-      const lane = !busy.has(own) ? own : freeLane(item.team, (l) => busy.has(l), new Set(pipeline.waitingForOrders().map((t) => laneOf(t))))
+      const lane = !busy.has(own) ? own : freeLane(item.team, (l) => busy.has(l), heldLanes())
       if (lane !== own) pipeline.setLane(item.taskId, lane)
       busy.add(lane, t0?.chatId)
       void pipeline.resolve(item.taskId, action).finally(() => release(lane))
@@ -3988,6 +4100,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!task?.workspace?.worktree || !p || !task.workspace.path) return 'Zu dieser Aufgabe gehört keine Arbeitskopie.'
     if (task.status === 'cloud') return 'Die Aufgabe läuft in der Cloud. Erst abbrechen.'
     if (busy.has(laneOf(task)) && pipeline.task(laneOf(task))?.id === task.id) return 'Das Team arbeitet noch in der Arbeitskopie.'
+    if (task.status === 'angehalten') return 'Die Aufgabe ist angehalten und braucht ihre Arbeitskopie zum Fortsetzen. Verwirf sie zuerst.'
     try {
       await projects.removeWorktree(p.path, task.workspace.path, p.defaultBranch, confirmed === true)
       pipeline.ship(task.id, { removed: true })
