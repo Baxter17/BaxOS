@@ -75,14 +75,18 @@ describe('Akzent-Tokens', () => {
     for (const base of BASES) expect(ratio(parse(token('accent-text')), parse(token(base)))).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('gefüllte Marken: dunkle Schrift auf Bedeutungsfarben, helle Schrift auf Weinrot, je mindestens 4,5:1', () => {
+  it('gefüllte Marken: dunkle Schrift auf Bedeutungsfarben, helle Schrift auf Edelgrün, je mindestens 4,5:1', () => {
     for (const fill of ['warn', 'ok', 'error']) expect(ratio(parse(token('on-light')), parse(token(fill)))).toBeGreaterThanOrEqual(4.5)
     for (const fill of ['accent-fill', 'accent-fill-hover', 'accent-top', 'accent-bottom']) expect(ratio(parse(token('on-accent')), parse(token(fill)))).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('der Schimmer bleibt zurückhaltend: Fläche höchstens 16 % Deckkraft, Haarlinie höchstens 40 %', () => {
-    for (const n of ['accent-soft', 'warn-soft', 'ok-soft', 'error-soft']) expect(parse(token(n))[3]).toBeLessThanOrEqual(0.16)
-    for (const n of ['accent-line', 'warn-line', 'ok-line', 'error-line']) expect(parse(token(n))[3]).toBeLessThanOrEqual(0.4)
+  // 0.62 Grau mit Edelgrün: das dunkle Grün braucht mehr Deckkraft als das Weinrot, um auf Grau als Schimmer
+  // sichtbar zu sein (28 % ergeben nur eine leichte Grüntönung). Bedeutungsfarben bleiben bei 16 % und 40 %.
+  it('der Schimmer bleibt zurückhaltend: Akzent höchstens 30 % Deckkraft und Haarlinie 60 %, Bedeutungsfarben 16 % und 40 %', () => {
+    expect(parse(token('accent-soft'))[3]).toBeLessThanOrEqual(0.3)
+    expect(parse(token('accent-line'))[3]).toBeLessThanOrEqual(0.6)
+    for (const n of ['warn-soft', 'ok-soft', 'error-soft']) expect(parse(token(n))[3]).toBeLessThanOrEqual(0.16)
+    for (const n of ['warn-line', 'ok-line', 'error-line']) expect(parse(token(n))[3]).toBeLessThanOrEqual(0.4)
   })
 })
 
@@ -105,7 +109,7 @@ describe('Referenz-Board (0.29): Tokens und Kontraste', () => {
       for (const fg of ['text', 'text-soft', 'text-muted', 'bo-meta']) expect(ratio(c(fg), base), `${fg}`).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('Weinrot: Schrift auf Schimmer (Zähler, Schnellwahl, Pille) und Hauptknopf halten 4,5:1', () => {
+  it('Edelgrün: Schrift auf Schimmer (Zähler, Schnellwahl, Pille) und Hauptknopf halten 4,5:1', () => {
     for (const base of [bg, card, field]) {
       expect(ratio(c('accent-text'), over(c('accent-soft'), base))).toBeGreaterThanOrEqual(4.5)
       expect(ratio(c('accent-text'), base)).toBeGreaterThanOrEqual(4.5)
@@ -151,13 +155,13 @@ describe('App-weit (0.30): Board-Optik in allen Bereichen', () => {
     for (const base of [nav, navActive]) expect(ratio(c('accent-text'), over(c('accent-soft'), base))).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('Knöpfe: Schrift auf Feld und Feld beim Überfahren hält 4,5:1, Hauptknopf hell auf Weinrot', () => {
+  it('Knöpfe: Schrift auf Feld und Feld beim Überfahren hält 4,5:1, Hauptknopf hell auf Edelgrün', () => {
     for (const base of [field, raisedField, over(c('bo-field'), c('surface')), over(c('bo-raised'), over(c('bo-field'), c('surface')))])
       for (const fg of ['text', 'text-soft', 'text-muted']) expect(ratio(c(fg), base), fg).toBeGreaterThanOrEqual(4.5)
     for (const fill of ['accent-grad-from', 'accent-grad-to']) expect(ratio(c('on-accent'), c(fill))).toBeGreaterThanOrEqual(4.5)
   })
 
-  it('Master-Abzeichen: „N warten“ in Akzentschrift auf dem Weinrot-Schimmer, ruhig in weicher Schrift', () => {
+  it('Master-Abzeichen: „N warten“ in Akzentschrift auf dem edelgrünen Schimmer, ruhig in weicher Schrift', () => {
     const calm = over(c('bo-card'), bg)
     const waiting = over(c('bo-pill-on'), bg)
     expect(ratio(c('text-soft'), calm)).toBeGreaterThanOrEqual(4.5)

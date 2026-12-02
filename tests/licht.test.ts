@@ -99,8 +99,10 @@ describe('Licht: Kontraste', () => {
     expect(token('bg')).toBe(token('bo-bg'))
   })
 
-  it('das Leuchten bleibt Stimmung: höchstens 24 % Deckkraft', () => {
-    for (const n of ['glow-pink', 'glow-mauve', 'glow-faint']) expect(c(n)[3]).toBeLessThanOrEqual(0.24)
+  // 0.62: edelgrünes Schimmern. Das dunkle Grün (35, 104, 74 bzw. 11, 33, 20) braucht mehr Deckkraft als das
+  // helle Pink, um auf Grau überhaupt zu wirken; die Kontraste darüber prüfen die Tests oben.
+  it('das Leuchten bleibt Stimmung: höchstens 50 % Deckkraft', () => {
+    for (const n of ['glow-pink', 'glow-mauve', 'glow-faint']) expect(c(n)[3]).toBeLessThanOrEqual(0.5)
   })
 })
 

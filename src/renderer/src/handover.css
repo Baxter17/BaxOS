@@ -42,8 +42,8 @@
 .nav-chat[aria-current='page'] .todo-mark, .nav-item[aria-current='page'] .todo-mark { color: var(--on-light-soft); }
 
 /* Chip im Kopf des Chats: Schimmer, weil es jetzt zählt */
-.todo-chip { height: var(--control-s); display: inline-flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border-radius: var(--radius-m); background: var(--accent-soft, rgba(205, 60, 95, 0.16)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(217, 80, 110, 0.4)); color: var(--text); font-size: var(--text-12); white-space: nowrap; transition: background-color var(--fast) var(--ease); }
-.todo-chip svg { color: var(--accent-text, #ec8a9d); }
+.todo-chip { height: var(--control-s); display: inline-flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-3); border-radius: var(--radius-m); background: var(--accent-soft, rgba(35, 104, 74, 0.28)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(63, 157, 110, 0.6)); color: var(--text); font-size: var(--text-12); white-space: nowrap; transition: background-color var(--fast) var(--ease); }
+.todo-chip svg { color: var(--accent-text, #7fd3a8); }
 .todo-chip:hover { background: var(--surface-active); }
 
 /* Übersicht: eine Zeile je Team mit neuen Todos */

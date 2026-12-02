@@ -8,7 +8,7 @@ const lies = (...p: string[]): string => readFileSync(join(root, ...p), 'utf8')
 const roh = (...p: string[]): Buffer => readFileSync(join(root, ...p))
 const pngBreite = (b: Buffer): number => b.readUInt32BE(16)
 
-describe('BaxOS-Logo (Weinrot, ohne Punkte)', () => {
+describe('BaxOS-Logo (Edelgrün, ohne Punkte)', () => {
   it('liegt als PNG (1024 × 1024, mit Transparenz) und SVG im Quelltext', () => {
     const png = readFileSync(logoPfad(root))
     expect(png.subarray(1, 4).toString()).toBe('PNG')
@@ -17,13 +17,22 @@ describe('BaxOS-Logo (Weinrot, ohne Punkte)', () => {
     expect(png[25]).toBe(6) // Farbtyp 6: RGBA
     const svg = lies('resources', 'logo', 'baxos-logo.svg')
     expect(svg).toContain('aria-label="BaxOS Logo"')
-    for (const farbe of ['#7B1E3A', '#4A0F22', '#B5395B', '#F6EEF0']) expect(svg).toContain(farbe)
+    for (const farbe of ['#3F9D6E', '#23684A', '#7FD3A8', '#EEF4F0', '#0B2114']) expect(svg).toContain(farbe)
+    // App-Symbol als Kachel: der Knoten füllt sie (wie andere Symbole in der Taskleiste), kein dünner Knoten auf leerem Grund.
+    expect(svg).toMatch(/<rect x="6" y="6" width="188" height="188" rx="44"/)
+    expect(svg).toContain('scale(1.16)')
+    expect(svg).not.toMatch(/7B1E3A|4A0F22|B5395B/)
   })
 
   it('hat keine Punkte, keinen Mittelpunkt und keine runden Ausschnitte an den Kreuzungen', () => {
     const svg = lies('resources', 'logo', 'baxos-logo.svg')
     expect(svg).not.toMatch(/<circle|<clipPath/i)
     expect(svg.match(/<ellipse/g)).toHaveLength(6)
+    // Zeichen für die Oberfläche: derselbe Knoten ohne Kachel, eng zugeschnitten, damit er neben „BaxOS“ groß wirkt.
+    const zeichen = lies('resources', 'logo', 'baxos-zeichen.svg')
+    expect(zeichen).toContain('viewBox="28 28 144 144"')
+    expect(zeichen.match(/<ellipse/g)).toHaveLength(6)
+    expect(zeichen).not.toContain('<rect x="6"')
   })
 
   it('das Windows-Icon enthält alle Größen und stimmige Verweise', () => {
@@ -72,10 +81,10 @@ describe('BaxOS-Logo (Weinrot, ohne Punkte)', () => {
 
   it('Seitenleiste, Fenster, Favicon und Installer nutzen das Logo', () => {
     const app = lies('src', 'renderer', 'src', 'App.tsx')
-    expect(app).toContain('baxos-logo.png')
+    expect(app).toContain('baxos-zeichen.svg')
     expect(app).toContain('className="brand-logo"')
     for (const css of ['app.css', 'licht.css', 'ui2.css']) expect(lies('src', 'renderer', 'src', css)).not.toContain('.brand-mark')
-    expect(lies('src', 'renderer', 'index.html')).toContain('resources/logo/baxos-logo.svg')
+    expect(lies('src', 'renderer', 'index.html')).toContain('resources/logo/baxos-zeichen.svg')
     const main = lies('src', 'main', 'index.ts')
     expect(main).toContain('icon: fensterIcon(')
     expect(main).toContain('win.setAppDetails(leiste)')

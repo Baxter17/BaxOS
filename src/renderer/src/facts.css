@@ -79,14 +79,14 @@ button.fk-chip:hover { color: var(--text); }
  * Schimmer-Abschnitt: eigene Fläche mit Haarlinie. Pink für das, was jetzt zählt (Ergebnis nach bestandener
  * Prüfung), Warnfarbe für Offenes. Rückfallwerte, falls tokens.css älter ist.
  */
-.fk-hl { border-top: 0; margin: var(--space-1) 0; padding: var(--space-1) 0 0; border-radius: var(--radius-l); background: var(--accent-soft, rgba(205, 60, 95, 0.16)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(217, 80, 110, 0.4)); }
+.fk-hl { border-top: 0; margin: var(--space-1) 0; padding: var(--space-1) 0 0; border-radius: var(--radius-l); background: var(--accent-soft, rgba(35, 104, 74, 0.28)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(63, 157, 110, 0.6)); }
 .fk-hl.warn { background: var(--warn-soft, rgba(242, 210, 122, 0.08)); box-shadow: inset 0 0 0 1px var(--warn-line, rgba(242, 210, 122, 0.32)); }
 .fk-hl + .fk-sec { border-top: 0; }
 .fk-hl .fk-toggle:hover { background: var(--hover); }
 .fk-hl .fk-body { padding-right: var(--space-3); }
 
 /* Zähler neben dem Titel: der gemeinsame Zähler (system.css); auf Schimmer die hellere Akzentschrift */
-.fk-hl .count.lit { color: var(--accent-text, #ec8a9d); }
+.fk-hl .count.lit { color: var(--accent-text, #7fd3a8); }
 
 /* Ergebnis: Punkte in voller Helligkeit, der erste mit Gewicht 500 */
 .fk-done { color: var(--text); }
@@ -97,7 +97,7 @@ button.fk-chip:hover { color: var(--text); }
 .fk-out svg { color: var(--text-soft); }
 .fk-out .fk-go { color: var(--text-muted); transition: color var(--fast) var(--ease); }
 .fk-out:hover .fk-go { color: var(--text); }
-.fk-hl .fk-out { background: var(--btn-on-shimmer); border-color: var(--accent-line, rgba(217, 80, 110, 0.4)); }
+.fk-hl .fk-out { background: var(--btn-on-shimmer); border-color: var(--accent-line, rgba(63, 157, 110, 0.6)); }
 .fk-hl .fk-out:hover { background: var(--surface-raised); }
 
 /* Offen: Marke plus Text je Eintrag */
@@ -108,8 +108,8 @@ button.fk-chip:hover { color: var(--text); }
 
 
 /* Team: der arbeitende Agent als hervorgehobene Zeile mit ruhig pulsierender Lampe, fertige mit Häkchen */
-.fk-agent.now { margin: 0 calc(-1 * var(--space-2)); padding: var(--space-1) var(--space-2); min-height: 28px; border-radius: var(--radius-m); background: var(--accent-soft, rgba(205, 60, 95, 0.16)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(217, 80, 110, 0.4)); font-weight: 500; }
-.fk-agent.now .fk-state { color: var(--accent-text, #ec8a9d); }
+.fk-agent.now { margin: 0 calc(-1 * var(--space-2)); padding: var(--space-1) var(--space-2); min-height: 28px; border-radius: var(--radius-m); background: var(--accent-soft, rgba(35, 104, 74, 0.28)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(63, 157, 110, 0.6)); font-weight: 500; }
+.fk-agent.now .fk-state { color: var(--accent-text, #7fd3a8); }
 .fk-agent.now .fk-lamp { animation: lamp-pulse var(--pulse, 1600ms) var(--ease) infinite alternate; }
 .fk-tick { flex: none; width: 12px; height: 12px; margin: 0 calc(-1 * var(--space-0)); color: var(--ok); }
 .fk-agent.ok .fk-state { color: var(--text-muted); }
@@ -117,7 +117,7 @@ button.fk-chip:hover { color: var(--text); }
 
 /* Vorschläge: die oberste Frage als kleine Karte mit Schimmer, weitere neutral */
 .fk-qcard { padding: var(--space-3); margin-left: calc(-1 * var(--space-3)); border-radius: var(--radius-m); background: var(--surface-raised); border: 1px solid var(--border); }
-.fk-qcard:first-child { background: var(--accent-soft, rgba(205, 60, 95, 0.16)); border-color: var(--accent-line, rgba(217, 80, 110, 0.4)); }
+.fk-qcard:first-child { background: var(--accent-soft, rgba(35, 104, 74, 0.28)); border-color: var(--accent-line, rgba(63, 157, 110, 0.6)); }
 .fk-qcard .fk-q { font-weight: 500; }
 
 /* ── Ruhige Leiste ─────────────────────────────────────────────────────
@@ -160,7 +160,7 @@ button.fk-chip:hover { color: var(--text); }
 .fk-group-row { display: flex; align-items: center; gap: var(--space-2); min-width: 0; min-height: 28px; }
 /* Arbeitet ein Kritiker, schimmert nur die Zeile der Gruppe, nicht die aufgeklappten Blickwinkel */
 .fk-agent.fk-group.now { margin: 0; padding: 0; min-height: 0; background: none; box-shadow: none; font-weight: 400; }
-.fk-agent.fk-group.now > .fk-group-row { margin: 0 calc(-1 * var(--space-2)); padding: var(--space-1) var(--space-2); border-radius: var(--radius-m); background: var(--accent-soft, rgba(205, 60, 95, 0.16)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(217, 80, 110, 0.4)); font-weight: 500; }
+.fk-agent.fk-group.now > .fk-group-row { margin: 0 calc(-1 * var(--space-2)); padding: var(--space-1) var(--space-2); border-radius: var(--radius-m); background: var(--accent-soft, rgba(35, 104, 74, 0.28)); box-shadow: inset 0 0 0 1px var(--accent-line, rgba(63, 157, 110, 0.6)); font-weight: 500; }
 .fk-agent.fk-group.now .fk-angle:not(.live) .fk-state { color: var(--text-muted); }
 .fk-group-toggle { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; max-width: 100%; min-height: 24px; padding: 0 var(--space-1); margin-left: calc(-1 * var(--space-1)); border-radius: var(--radius-m); color: inherit; font: inherit; text-align: left; transition: background-color var(--fast) var(--ease); }
 /* Knapp gesetzt, damit auch „nicht gebraucht“ in die Zeile passt (der Pfeil bringt seinen Weißraum mit).

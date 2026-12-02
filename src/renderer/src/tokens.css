@@ -1,6 +1,6 @@
 /*
  * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
- * Richtung (0.30): fast schwarzer Grund wie im Referenz-Board, darüber gestufte dunkle Flächen, Karten mit Haarlinie, Weinrot als Akzent in drei Stärken plus Leuchten an festen Orten
+ * Richtung (0.62): Grau mit edelgrünen Akzenten. Grauer Grund, darüber gestufte hellere Flächen, Karten mit Haarlinie, Edelgrün #0B2114 als Fläche für Hauptaktion und Auswahl (immer mit Jade-Kante), Jade als Lampe und Schrift, grüner Schimmer an festen Orten
  * (docs/DESIGN.md, „Akzente“ und „Licht“). Teamfarben als pastellene Kacheln mit dunkler Schrift.
  * Kontraste auf allen Flächen (Text, weich, gedämpft je ab 4,5:1) rechnen tests/akzent.test.ts und tests/licht.test.ts nach.
  * Aktive Pille der Seitenleiste: --on-light auf --text 16,0:1, --on-light-soft auf --text 7,9:1.
@@ -13,100 +13,106 @@
    * Grund (0.30, app-weit nach dem Referenz-Board): fast schwarz, darüber gestufte dunkle Flächen. --surface entspricht
    * der gläsernen Karte des Boards (Weiß 3,5 % über --bg), damit Board und übrige Bereiche gleich aussehen.
    */
-  --bg: #0b0b0e;
-  --bg-nav: #0e0e12;
-  --surface: #141418;
-  --surface-raised: #1c1c21;
-  --surface-active: #26262c;
+  --bg: #1c1d20;
+  --bg-nav: #202124;
+  --surface: #26272b;
+  --surface-raised: #2e3034;
+  --surface-active: #383a3f;
   /* Haarlinien: Weiß mit geringer Deckkraft, wie im Board */
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.11);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.12);
   /* Haarlinie beim Überfahren und um ein Feld mit Fokus in einer Karte */
-  --border-hover: rgba(255, 255, 255, 0.18);
-  --border-focus-soft: rgba(255, 255, 255, 0.28);
+  --border-hover: rgba(255, 255, 255, 0.2);
+  --border-focus-soft: rgba(255, 255, 255, 0.3);
   /* Überfahren auf einem Schimmer oder einer Fläche, die schon --surface-raised ist */
-  --hover: rgba(255, 255, 255, 0.05);
+  --hover: rgba(255, 255, 255, 0.06);
   /* Seitenleiste (Entwurf): Zeile beim Überfahren und die gewählte Zeile mit feiner Innenkante */
-  --nav-hover: rgba(255, 255, 255, 0.04);
-  --nav-active: rgba(255, 255, 255, 0.06);
+  --nav-hover: rgba(255, 255, 255, 0.05);
+  --nav-active: rgba(255, 255, 255, 0.08);
   /* Textauswahl im Eingabefeld */
-  --selection: rgba(242, 242, 243, 0.2);
+  --selection: rgba(79, 184, 134, 0.35);
 
   /* Drei Textrollen */
   --text: #f4f4f5;
-  --text-soft: #d4d4d8;
-  --text-muted: #a8a8b2;
+  --text-soft: #d6d6da;
+  --text-muted: #b4b5bd;
 
   /* Ein Akzent in drei Stärken: gefüllt (Hauptaktion, Schalter an), Schimmer (was jetzt zählt), Schrift (Schlüsselwerte) */
   /*
-   * Weinrot. Drei Töne einer Farbe, weil dunkles Weinrot auf dunklem Grund als Schrift nicht lesbar wäre:
+   * Edelgrün. Drei Töne einer Farbe, weil #0B2114 auf Grau als Schrift oder Lampe nicht zu sehen wäre:
    * --accent-fill (Flächen: Hauptknopf, Schalter, Marke), --accent (Lampen, Balken, Linien, ab 3:1 auf den Flächen),
    * --accent-text (Schrift und Zähler, ab 4,5:1). Schrift auf der Fläche ist hell (--on-accent).
    */
-  --accent: #e05f7a;
-  --accent-hover: #e87590;
-  --accent-fill: #9a2140;
-  --accent-fill-hover: #c23659;
-  --on-accent: #fff4f6;
-  --on-light: #17171a;
-  --on-light-soft: #4a4a52;
-  --focus: #ec8a9d;
+  --accent: #4fb886;
+  --accent-hover: #63c897;
+  --accent-fill: #0b2114;
+  --accent-fill-hover: #123222;
+  --on-accent: #ffffff;
+  /*
+   * Auswahl (aktive Zeile, gewähltes Segment, Pille, Schalter an): Edelgrün #0B2114 als Fläche. Auf Grau allein
+   * kaum zu sehen (1,1:1), darum immer mit Jade-Kante --select-line (ab 3,4:1 auf allen Flächen).
+   */
+  --select-fill: #0b2114;
+  --select-line: #3f9d6e;
+  --on-light: #0b2114;
+  --on-light-soft: #3d5245;
+  --focus: #8fe0b8;
   /*
    * Schimmer: Fläche für das, was jetzt zählt, mit Haarlinie. Über --bg, --surface und --surface-raised gelegt.
    * Text auf jedem Schimmer über der schlechtesten Grundfläche (--surface-raised): --text ab 11,5:1, --text-soft ab 8,4:1,
    * --text-muted ab 4,6:1, --accent-text 5,0:1, Bedeutungsfarbe ab 6,3:1. Die Haarlinien (1,7 bis 2,4:1) sind Kante,
    * nicht Bedeutung: die tragen Fläche, Marke und Text. Nachgerechnet in tests/akzent.test.ts.
    */
-  --accent-soft: rgba(205, 60, 95, 0.16);
-  --accent-line: rgba(217, 80, 110, 0.4);
-  /* Pinke Schrift und Marken auf Schimmer: eine Stufe heller, damit sie auch über --surface-raised 4,5:1 halten */
-  --accent-text: #ec8a9d;
+  --accent-soft: rgba(35, 104, 74, 0.28);
+  --accent-line: rgba(63, 157, 110, 0.6);
+  /* Jade-Schrift und Marken auf Schimmer: hell genug, damit sie auch über --surface-raised 4,5:1 halten */
+  --accent-text: #7fd3a8;
   /* Neutraler Knopf auf einem Schimmer: dunkle Ebene, damit er sich vom Schimmer abhebt */
-  --btn-on-shimmer: rgba(17, 17, 19, 0.36);
+  --btn-on-shimmer: rgba(20, 21, 23, 0.36);
   /* Abdeckung über Bildern (Marken, Schließen-Knöpfe, Bildtitel) und hinter Fenstern */
-  --scrim: rgba(17, 17, 19, 0.78);
-  --backdrop: rgba(8, 8, 10, 0.6);
+  --scrim: rgba(20, 21, 23, 0.8);
+  --backdrop: rgba(10, 11, 12, 0.6);
   /*
    * Kartenmaterial (0.16): feine Haarlinie, 1-px-Lichtkante oben, weicher Schatten. Die Lichtkante ist eine helle
    * Innenlinie, kein Verlauf auf der Fläche. --edge-light trägt nur Form, nie Bedeutung.
    */
-  --edge-light: rgba(255, 255, 255, 0.07);
+  --edge-light: rgba(255, 255, 255, 0.08);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.18);
   /* Überfahren einer Zeile in einer Liste auf einer Karte */
-  --row-hover: rgba(244, 244, 245, 0.045);
+  --row-hover: rgba(244, 244, 245, 0.05);
   /*
-   * Licht: weiches pink-malvenfarbenes Leuchten als Stimmung, nur an festen Orten (Kopf der Übersicht, „Dein Tag“,
+   * Licht: weiches edelgrünes Schimmern als Stimmung (Namen der Tokens aus der Weinrot-Zeit), nur an festen Orten (Kopf der Übersicht, „Dein Tag“,
    * Hauptknopf, Eingabekarte bei Fokus). Immer als radialer Verlauf im Hintergrund, nie als blur-Filter.
    * Text liegt nie direkt auf dem hellsten Punkt; geprüft wird über der Mischung mit --surface (tests/akzent.test.ts).
    */
-  --glow-pink: rgba(200, 45, 80, 0.24);
-  --glow-mauve: rgba(110, 35, 60, 0.22);
-  --glow-faint: rgba(190, 40, 75, 0.08);
+  --glow-pink: rgba(35, 104, 74, 0.44);
+  --glow-mauve: rgba(11, 33, 20, 0.5);
+  --glow-faint: rgba(63, 157, 110, 0.08);
   /* Gefüllter Hauptknopf: leichter Verlauf von oben nach unten und ein Schein in der Akzentfarbe */
-  --accent-top: #b02a4c;
-  --accent-bottom: #8a1c38;
-  --accent-glow: 0 6px 18px -6px rgba(170, 30, 65, 0.6), 0 0 0 1px rgba(217, 80, 110, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  --accent-glow-hover: 0 8px 24px -6px rgba(170, 30, 65, 0.72), 0 0 0 1px rgba(226, 100, 127, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  --accent-top: #133523;
+  --accent-bottom: #0b2114;
+  --accent-glow: 0 6px 18px -6px rgba(35, 104, 74, 0.5), 0 0 0 1px #3f9d6e, inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --accent-glow-hover: 0 8px 24px -6px rgba(35, 104, 74, 0.7), 0 0 0 1px #4fb886, inset 0 1px 0 rgba(255, 255, 255, 0.14);
   /* Dunkle Schrift auf hellen, gefüllten Kacheln (Teamkachel), dazu Glanzkante oben und Schatten unten */
   --on-tile: #17171a;
   --tile-shine: rgba(255, 255, 255, 0.35);
   --tile-shade: rgba(0, 0, 0, 0.12);
   /* Zustands-Pille auf der hellen aktiven Pille der Seitenleiste */
-  --on-light-fill: rgba(23, 23, 26, 0.08);
-  --on-light-line: rgba(23, 23, 26, 0.24);
+  --on-light-fill: rgba(11, 33, 20, 0.08);
+  --on-light-line: rgba(11, 33, 20, 0.24);
   /* Weicher neutraler Schatten nur für schwebende Flächen (Menüs, Fenster) */
   --shadow-pop: 0 16px 40px rgba(0, 0, 0, 0.44), 0 2px 6px rgba(0, 0, 0, 0.24);
 
   /* Bedeutungsfarben als Lampe, Text, Schimmer oder kleine Zählermarke, nie als große gefüllte Fläche */
-  --ok: #8fe0b0;
+  --ok: #b9e38f;
   --warn: #f2d27a;
-  /* Fehler ist Orange-Rot, damit er sich vom weinroten Akzent unterscheidet (dazu immer Symbol und Wort) */
+  /* Fehler ist Orange-Rot, damit er sich vom grünen Akzent und von Erledigt (Lindgrün) unterscheidet (dazu immer Symbol und Wort) */
   --error: #ff9466;
   /* Schimmer der Bedeutungsfarben: Offenes, Erledigtes, Fehler */
   --warn-soft: rgba(242, 210, 122, 0.08);
   --warn-line: rgba(242, 210, 122, 0.32);
-  --ok-soft: rgba(143, 224, 176, 0.08);
-  --ok-line: rgba(143, 224, 176, 0.28);
+  --ok-soft: rgba(185, 227, 143, 0.08);
+  --ok-line: rgba(185, 227, 143, 0.28);
   --error-soft: rgba(255, 148, 102, 0.1);
   --error-line: rgba(255, 148, 102, 0.32);
   /* Ruhiges Pulsieren der Lampe eines arbeitenden Agenten, steht bei „weniger Bewegung“ still */
@@ -196,46 +202,46 @@
   --read-max: 76ch;
 
   /*
-   * Referenz-Board (0.29, freigegebener Entwurf): fast schwarzer Grund mit weichem Weinrot-Licht oben, gläserne
-   * Karten mit Haarlinie, große Radien, Hauptknopf als Weinrot-Verlauf mit Leuchten. Seit 0.30 gilt diese Optik
+   * Referenz-Board (0.29, freigegebener Entwurf): grauer Grund mit edelgrünem Schimmer oben, gläserne
+   * Karten mit Haarlinie, große Radien, Hauptknopf als Edelgrün-Verlauf mit Jade-Kante. Seit 0.30 gilt diese Optik
    * app-weit (ui2.css), die bo-Tokens bleiben die Quelle. Kontraste in tests/akzent.test.ts („Referenz-Board“):
    * --text-muted auf Karte 7,8:1, --bo-meta auf Karte 6,2:1, Abzeichen-Schrift auch über weißem Bild ab 5,4:1.
    */
-  --bo-bg: #0b0b0e;
-  --bo-glow: rgba(154, 33, 64, 0.2);
+  --bo-bg: #1c1d20;
+  --bo-glow: rgba(35, 104, 74, 0.36);
   /* Karte, Eingabefeld, Segment-Leiste: Weiß mit geringer Deckkraft über --bo-bg */
-  --bo-card: rgba(255, 255, 255, 0.035);
-  --bo-card-hover: rgba(255, 255, 255, 0.05);
-  --bo-line: rgba(255, 255, 255, 0.07);
-  --bo-line-strong: rgba(255, 255, 255, 0.1);
-  --bo-line-hover: rgba(255, 255, 255, 0.16);
-  --bo-field: rgba(255, 255, 255, 0.04);
-  --bo-raised: rgba(255, 255, 255, 0.09);
+  --bo-card: rgba(255, 255, 255, 0.045);
+  --bo-card-hover: rgba(255, 255, 255, 0.065);
+  --bo-line: rgba(255, 255, 255, 0.08);
+  --bo-line-strong: rgba(255, 255, 255, 0.12);
+  --bo-line-hover: rgba(255, 255, 255, 0.2);
+  --bo-field: rgba(255, 255, 255, 0.05);
+  --bo-raised: rgba(255, 255, 255, 0.1);
   --bo-inset: rgba(0, 0, 0, 0.25);
   /* Vorschaufläche ohne Bild und Bühne der geöffneten Karte */
-  --bo-preview: #121217;
-  --bo-stage: #111116;
-  --bo-preview-alt: #1a1a22;
-  --bo-video-glow: #3b1d4a;
-  --bo-model-glow: #26263a;
+  --bo-preview: #26272b;
+  --bo-stage: #222327;
+  --bo-preview-alt: #2e3034;
+  --bo-video-glow: #1d3a2b;
+  --bo-model-glow: #2a2b30;
   /* Gedämpfte Metazeile unter dem Titel einer Karte */
-  --bo-meta: #9595a0;
+  --bo-meta: #b4b5bd;
   /* Abdeckung unter Abzeichen auf Vorschaubildern, darüber der farbige Schimmer */
-  --bo-badge-base: rgba(10, 10, 12, 0.8);
+  --bo-badge-base: rgba(20, 21, 23, 0.8);
   --bo-badge-ok: rgba(127, 216, 168, 0.16);
   --bo-badge-ok-text: #9ee6bd;
   --bo-badge-violet: rgba(201, 167, 255, 0.16);
   --bo-badge-violet-text: #d9c3ff;
   --bo-badge-blue: rgba(138, 180, 255, 0.16);
   --bo-badge-blue-text: #b3cdff;
-  /* Hauptknopf: Weinrot-Verlauf mit Leuchten; Schrift --on-accent */
-  --accent-grad-from: #c23659;
-  --accent-grad-to: #8a2152;
-  --accent-grad-glow: 0 8px 24px rgba(194, 54, 89, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  --accent-grad-glow-hover: 0 10px 30px rgba(194, 54, 89, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-  /* Gewählte Kategorie-Pille: Weinrot-Schimmer mit hellerer Kante */
-  --bo-pill-on: rgba(194, 54, 89, 0.16);
-  --bo-pill-on-line: rgba(240, 138, 160, 0.4);
+  /* Hauptknopf: Edelgrün-Verlauf mit Jade-Kante und grünem Schimmer; Schrift --on-accent */
+  --accent-grad-from: #133523;
+  --accent-grad-to: #0b2114;
+  --accent-grad-glow: 0 0 0 1px #3f9d6e, 0 8px 24px rgba(35, 104, 74, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --accent-grad-glow-hover: 0 0 0 1px #4fb886, 0 10px 30px rgba(35, 104, 74, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  /* Gewählte Kategorie-Pille: Edelgrün mit Jade-Kante */
+  --bo-pill-on: rgba(11, 33, 20, 0.75);
+  --bo-pill-on-line: rgba(63, 157, 110, 0.6);
   /* Schatten: Karte beim Überfahren, Bühne und Bild der geöffneten Karte */
   --shadow-lift: 0 14px 34px rgba(0, 0, 0, 0.38);
   --shadow-stage: 0 30px 80px rgba(0, 0, 0, 0.45);

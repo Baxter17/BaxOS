@@ -1,16 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="1024" height="1024" role="img" aria-label="BaxOS Logo">
-<title>BaxOS Logo – Verschlungener Knoten</title>
+<title>BaxOS Logo – Verschlungener Knoten auf Edelgrün</title>
 <defs>
 <path id="o" d="M144.6 118.06A62 26 0 0 1 127.18 123.37M55.4 81.94A62 26 0 0 1 72.82 76.63" fill="none" stroke="#000" stroke-width="16"/>
 <path id="i" d="M128.72 123.04A62 26 0 0 1 99.57 126M71.28 76.96A62 26 0 0 1 100.43 74" fill="none" stroke="#000" stroke-width="16"/>
 <mask id="mA"><rect width="200" height="200" fill="#fff"/><use href="#o" transform="rotate(120 100 100)"/><use href="#i" transform="rotate(60 100 100)"/></mask>
 <mask id="mB"><rect width="200" height="200" fill="#fff"/><use href="#o"/><use href="#i" transform="rotate(120 100 100)"/></mask>
 <mask id="mC"><rect width="200" height="200" fill="#fff"/><use href="#o" transform="rotate(60 100 100)"/><use href="#i"/></mask>
+<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#16402B"/><stop offset="1" stop-color="#0B2114"/></linearGradient>
 </defs>
-<g fill="none" stroke="#F6EEF0" stroke-width="16"><ellipse cx="100" cy="100" rx="62" ry="26"/><ellipse cx="100" cy="100" rx="62" ry="26" transform="rotate(60 100 100)"/><ellipse cx="100" cy="100" rx="62" ry="26" transform="rotate(120 100 100)"/></g>
+<rect x="6" y="6" width="188" height="188" rx="44" fill="url(#g)"/>
+<rect x="7" y="7" width="186" height="186" rx="43" fill="none" stroke="#3F9D6E" stroke-opacity="0.55" stroke-width="2"/>
+<g transform="translate(100 100) scale(1.16) translate(-100 -100)">
+<g fill="none" stroke="#EEF4F0" stroke-width="16"><ellipse cx="100" cy="100" rx="62" ry="26"/><ellipse cx="100" cy="100" rx="62" ry="26" transform="rotate(60 100 100)"/><ellipse cx="100" cy="100" rx="62" ry="26" transform="rotate(120 100 100)"/></g>
 <g fill="none" stroke-width="9">
-<g mask="url(#mA)"><ellipse cx="100" cy="100" rx="62" ry="26" stroke="#7B1E3A"/><path d="M0 0H200V200H0Z"/></g>
-<g mask="url(#mB)"><ellipse cx="100" cy="100" rx="62" ry="26" stroke="#4A0F22" transform="rotate(60 100 100)"/><path d="M0 0H200V200H0Z"/></g>
-<g mask="url(#mC)"><ellipse cx="100" cy="100" rx="62" ry="26" stroke="#B5395B" transform="rotate(120 100 100)"/><path d="M0 0H200V200H0Z"/></g>
+<g mask="url(#mA)"><ellipse cx="100" cy="100" rx="62" ry="26" stroke="#3F9D6E"/><path d="M0 0H200V200H0Z"/></g>
+<g mask="url(#mB)"><ellipse cx="100" cy="100" rx="62" ry="26" stroke="#23684A" transform="rotate(60 100 100)"/><path d="M0 0H200V200H0Z"/></g>
+<g mask="url(#mC)"><ellipse cx="100" cy="100" rx="62" ry="26" stroke="#7FD3A8" transform="rotate(120 100 100)"/><path d="M0 0H200V200H0Z"/></g>
+</g>
 </g>
 </svg>
