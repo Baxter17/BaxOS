@@ -179,6 +179,7 @@ const api: BaxApi = {
   updateProject: (id, patch) => ipcRenderer.invoke('projects:update', id, patch),
   removeProject: (id) => ipcRenderer.invoke('projects:remove', id),
   changeProjectFolder: (id) => ipcRenderer.invoke('projects:changeFolder', id),
+  setupAblage: (team) => ipcRenderer.invoke('projects:ablage', team),
   taskChanges: (team, taskId) => ipcRenderer.invoke('task:changes', team, taskId),
   pushTask: (team, taskId) => ipcRenderer.invoke('task:push', team, taskId),
   pullRequest: (team, taskId) => ipcRenderer.invoke('task:pullRequest', team, taskId),

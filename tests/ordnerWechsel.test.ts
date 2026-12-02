@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { Project, Task } from '../src/shared/types'
 import { samePath, type ChatArbeit } from '../src/main/liefern'
-import { ordnerWechselPruefen, wechselHinweis } from '../src/main/ordnerWechsel'
+import { freigeben, ordnerWechselPruefen, wechselHinweis } from '../src/main/ordnerWechsel'
 import { gitRunner, Projects } from '../src/main/projects'
 import { ProbeStore } from '../src/main/projektwissen'
 
@@ -67,14 +67,22 @@ describe('ORDNER WECHSELN: Prüfung', () => {
     expect(r).toMatch(/schon als Projekt „Mein Ordner“ verbunden/)
   })
 
-  it('wartet, solange ein Chat im alten Klon arbeitet oder eine Aufgabe dort läuft, hält oder wartet', async () => {
+  it('wartet nur, solange eine Aufgabe im alten Klon läuft, hält, wartet oder in der Cloud ist', async () => {
+    const w = welt()
+    const neu = await w.projects.connectFolder(w.eigen)
+    for (const status of ['ausfuehrung', 'angehalten', 'wartet', 'cloud'] as const) expect(ordnerWechselPruefen(w.projekt, neu, lage(w, { tasks: [task({ status })] })), status).toMatch(/„Login-Maske“ \(baxos\/login-a1\)/)
+    // Fertige Aufgaben und Arbeit anderer Projekte halten nicht auf.
+    expect(ordnerWechselPruefen(w.projekt, neu, lage(w, { tasks: [task({ status: 'freigegeben', shipped: { pushed: true, merged: true } }), task({ workspace: { projectId: 'p9', project: 'x', branch: 'baxos/x' } })] }))).toBe('')
+  })
+
+  it('ein fertiger Chat, der seinen Branch noch hält, hält den Wechsel nicht auf und gibt ihn frei', async () => {
     const w = welt()
     const neu = await w.projects.connectFolder(w.eigen)
     const halt: ChatArbeit = { chatId: 'chat-a', projectId: 'p1', branch: 'baxos/login-a1', path: w.klon, worktree: false, since: '' }
-    expect(ordnerWechselPruefen(w.projekt, neu, lage(w, { arbeit: [halt] }))).toMatch(/„Login-Maske“ \(baxos\/login-a1\)/)
-    for (const status of ['ausfuehrung', 'angehalten', 'wartet', 'cloud'] as const) expect(ordnerWechselPruefen(w.projekt, neu, lage(w, { tasks: [task({ status })] })), status).toMatch(/noch gearbeitet/)
-    // Fertige Aufgaben und Arbeit anderer Projekte halten nicht auf.
-    expect(ordnerWechselPruefen(w.projekt, neu, lage(w, { tasks: [task({ status: 'freigegeben', shipped: { pushed: true, merged: true } }), task({ workspace: { projectId: 'p9', project: 'x', branch: 'baxos/x' } })] }))).toBe('')
+    const fremd: ChatArbeit = { ...halt, chatId: 'chat-b', projectId: 'p9' }
+    expect(ordnerWechselPruefen(w.projekt, neu, lage(w, { arbeit: [halt, fremd], tasks: [task({ status: 'freigegeben' })] }))).toBe('')
+    expect(freigeben(w.projekt, [halt, fremd])).toEqual([halt])
+    expect(wechselHinweis(w.projekt, w.klon, [], ['„Login-Maske“ (baxos/login-a1)'])).toMatch(/Fertige Chats arbeiten ab der nächsten Nachricht im neuen Ordner; ihre Branches bleiben im alten Klon: „Login-Maske“ \(baxos\/login-a1\)\./)
   })
 
   it('Projekt ohne GitHub-Repo: Wechsel geht nicht, neues Projekt verbinden', async () => {

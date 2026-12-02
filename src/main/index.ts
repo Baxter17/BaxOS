@@ -73,7 +73,8 @@ import { registerSkillImport } from './skillImportIpc'
 // PROJEKTWISSEN: CLAUDE.md, Regeln, Skills, Agenten und Befehle des Projekts; Standard-Skills je Team.
 import { registerProjektwissen, type ProjektwissenHub } from './projektwissenIpc'
 import { projektLauf, ProbeStore } from './projektwissen'
-import { ordnerWechselPruefen, wechselHinweis } from './ordnerWechsel'
+import { freigeben, ordnerWechselPruefen, wechselHinweis } from './ordnerWechsel'
+import { ABLAGE_TEAMS, ablageEinrichten, chatModusFuer, darfAusliefern } from './ablage'
 import { checkEnv, execCheck, runChecks, scanProject, validChecks } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
@@ -833,6 +834,8 @@ async function ausliefern(taskId: string, bisWunsch: 'push' | 'pr' | 'merge', o:
 async function ausliefernJetzt(task: Task, bisWunsch: 'push' | 'pr' | 'merge', o: { weiter?: boolean }): Promise<{ grund: string; halt?: boolean }> {
   const p = projectOf(task)!
   const ws = task.workspace!
+  // ABLAGE: Nur Code-Teams liefern nach GitHub aus, nie aus einer Ablage (Content landete sonst in main des Produkts).
+  if (!darfAusliefern(task.team, p)) return { grund: `${teamDef(task.team).name}-Arbeit geht nicht nach GitHub. Sie bleibt in ${p.ablage ? 'der Ablage' : `${p.name} auf ${ws.branch}`}, Ergebnisse stehen im Board.` }
   if (task.status === 'cloud') return { grund: 'Die Aufgabe läuft in der Cloud. Erst abbrechen.' }
   if (task.status !== 'freigegeben' && !task.interrupted) return { grund: 'Ausgeliefert wird erst nach der Freigabe der Aufgabe.' }
   if (task.shipped?.merged) return { grund: '' }
@@ -1007,6 +1010,49 @@ async function chatLoslassen(task: Task): Promise<void> {
     teile.push(`Aufräumen ging nicht ganz: ${err instanceof Error ? err.message.slice(0, 160) : String(err)}`)
   }
   say(task.team, 'note', 'Master', teile.join(' '), task.chatId)
+}
+
+// ── ABLAGE: eigener Arbeitsordner für Content (ablage.ts) ─────────────────────
+
+/**
+ * Richtet die Ablage eines Teams ein, falls es noch keine hat, und zieht es dorthin um: aus einem GitHub-Repo (dort
+ * landete seine Arbeit sonst nach „Freigeben“ in main) oder, wenn es kein Projekt hat, neu. Ein lokaler Ordner ohne
+ * GitHub, den Thomas dem Team selbst zugeordnet hat, bleibt (außer ausdrücklich). Am alten Ort ändert sich nichts.
+ */
+async function ablageUmzug(team: TeamId, ausdruecklich = false): Promise<{ ok: boolean; text: string }> {
+  const st = loadSettings(SETTINGS_FILE)
+  if (st.projects.some((p) => p.ablage && p.teams.includes(team))) return { ok: true, text: '' }
+  const alt = projectFor(st.projects, team)
+  if (alt && !alt.repo && !ausdruecklich) return { ok: true, text: '' }
+  // Läuft, hält oder wartet gerade eine Aufgabe des Teams im alten Projekt, kommt der Umzug beim nächsten Start.
+  if (alt && pipeline.all().some((t) => t.team === team && t.workspace?.projectId === alt.id && AM_BRANCH.includes(t.status))) return { ok: false, text: `Das ${teamDef(team).name}-Team arbeitet gerade in ${alt.name}. Der Umzug in die Ablage geht, sobald es fertig ist.` }
+  const r = await ablageEinrichten({ root: ROOT, team, alt, id: `ablage-${team}` })
+  const st2 = loadSettings(SETTINGS_FILE)
+  for (const p of st2.projects) p.teams = p.teams.filter((t) => t !== team)
+  st2.projects = [r.projekt, ...st2.projects.filter((p) => p.id !== r.projekt.id)]
+  saveSettings(SETTINGS_FILE, st2)
+  // Chats des Teams, die im alten Projekt gearbeitet haben: sie bekommen die Meldung und geben ihre Branches frei
+  // (ihre Arbeit geht nie nach GitHub).
+  const betroffen = new Set<string>()
+  if (alt) {
+    for (const a of chatArbeit.all()) {
+      if (a.projectId !== alt.id || chats.get(a.chatId)?.team !== team) continue
+      betroffen.add(a.chatId)
+      chatArbeit.remove(a.chatId)
+    }
+    for (const t of pipeline.all()) if (t.team === team && t.workspace?.projectId === alt.id && t.chatId && chats.get(t.chatId)) betroffen.add(t.chatId)
+  }
+  const text = [
+    `${teamDef(team).name} arbeitet ab jetzt in seiner eigenen Ablage ${r.projekt.path}: lokal, ohne GitHub, nichts geht mehr in ein Produkt-Repo.`,
+    alt ? `${alt.name} ist dem ${teamDef(team).name}-Team nicht mehr zugeordnet, dort bleibt alles, wie es ist.` : '',
+    r.uebernommen.length ? `Übernommen: ${r.uebernommen.join('; ')}. Abhängigkeiten (node_modules) holt das Team beim ersten Render neu.` : alt ? `Ein Remotion-Projekt fand BaxOS in ${alt.name} nicht.` : ''
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const ziele = [...betroffen].sort((a, b) => (chats.get(b)?.usedAt ?? '').localeCompare(chats.get(a)?.usedAt ?? '')).slice(0, 3)
+  if (!ziele.length && chats.lastUsed(team)) ziele.push(chats.lastUsed(team)!.id)
+  for (const id of ziele) sayTo(id, 'note', 'Master', text)
+  return { ok: true, text }
 }
 
 /** Projekt einer laufenden oder fertigen Aufgabe, über die beim Start gemerkte ID. */
@@ -2964,7 +3010,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const st = loadSettings(SETTINGS_FILE)
       const c = connectorsFor(st, team, env())
       const p = activeProject(team, st)
-      const project = p ? { name: p.name, repo: p.repo, path: p.path, flutter: existsSync(join(p.path, 'pubspec.yaml')) } : undefined
+      const project = p ? { name: p.name, repo: p.repo, path: p.path, flutter: existsSync(join(p.path, 'pubspec.yaml')), ...(p.ablage ? { ablage: true } : {}) } : undefined
       const cal = { read: google.connected() || !!secretOr('GCAL_ICS_URL'), write: google.connected() }
       return executorSystem(teamDef(team), VAULT_DIR, c.labels, skills.indexText(team), { project, accounts: accountsFor(st, team), today: team === 'assistenz' ? todayText() : undefined, calendar: team === 'assistenz' ? cal : undefined })
     },
@@ -2974,10 +3020,17 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       const p = (task.implement && loadSettings(SETTINGS_FILE).projects.find((x) => x.id === task.implement?.projectId)) || projectFor(loadSettings(SETTINGS_FILE).projects, task.team)
       if (!p) return undefined
       if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
+      // ABLAGE: Das Team arbeitet direkt in seiner Ablage auf main, ohne Branch je Chat und ohne Arbeitskopie.
+      if (p.ablage) {
+        const st = await projects.status(p.path).catch(() => null)
+        return { projectId: p.id, project: p.name, branch: st?.branch || p.defaultBranch, path: p.path }
+      }
       // LIEFERN: Branch je Chat (Standard): Folgenachrichten arbeiten auf demselben Branch weiter, im Projektordner, wenn
       // er frei und sauber ist, sonst in der Arbeitskopie des Chats. Cloud-Aufgaben und Verbesserungen von Videos behalten
       // ihre eigene Arbeitskopie je Aufgabe.
-      if ((p.mode ?? 'chat') === 'chat' && task.chatId && !task.remote && !task.basis) {
+      // ABLAGE: Branch je Chat nur für Code-Teams; andere Teams (Content, Design …) lassen deinen Ordner in Ruhe und
+      // bekommen unten eine Arbeitskopie je Aufgabe.
+      if ((p.mode ?? 'chat') === 'chat' && chatModusFuer(task.team) && task.chatId && !task.remote && !task.basis) {
         const repo = await repoNachtragen(p)
         const fremd = !!(await repoAbweichung(p))
         return chatArbeitsort(
@@ -3026,6 +3079,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     // LIEFERN: vor jeder Ausführung: Branch je Chat steht noch auf seinem Branch (sonst sauber zurück oder Halt).
     vorAusfuehrung: (task) => aufChatBranch(projects, task.workspace),
+    ausliefern: (task) => darfAusliefern(task.team, projectOf(task)),
     today: () => todayText(),
     tokenSchwelle: () => tokenSchwelle(loadSettings(SETTINGS_FILE).tokenSchwelle),
     tokenFreigabe: askToken,
@@ -3232,6 +3286,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       win?.webContents.send('projektwissen:changed')
     }
   })
+  // ABLAGE: Content bekommt beim Start seine eigene Ablage (einmalig, danach ohne Wirkung).
+  setTimeout(() => {
+    for (const team of ABLAGE_TEAMS) void ablageUmzug(team).catch((err) => console.error('BaxOS: Ablage', err))
+  }, 3000)
   // ── REMOTE: Cloud-Server (Verbindungen → Cloud-Server, Abgleich alle 30 s, sofort beim Start) ──
   remoteHub = new RemoteHub({
     root: ROOT,
@@ -4252,7 +4310,20 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       p.defaultBranch = neu.defaultBranch
       saveSettings(SETTINGS_FILE, st)
       new ProbeStore(join(ROOT, 'projektwissen.json')).remove(p.id)
-      return { ok: true, text: wechselHinweis(p, alt, pipeline.all()) }
+      // Fertige Chats geben ihren Branch im alten Klon frei, ihre nächste Nachricht beginnt im neuen Ordner.
+      const frei = freigeben(p, chatArbeit.all())
+      for (const a of frei) chatArbeit.remove(a.chatId)
+      return { ok: true, text: wechselHinweis(p, alt, pipeline.all(), frei.map((a) => `„${chats.get(a.chatId)?.title ?? 'ein Chat'}“ (${a.branch})`)) }
+    } catch (err) {
+      return { ok: false, text: err instanceof Error ? err.message : String(err) }
+    }
+  })
+  // ABLAGE: Ablage von Hand einrichten (falls der automatische Umzug warten musste).
+  ipcMain.handle('projects:ablage', async (_e, team: unknown): Promise<{ ok: boolean; text: string }> => {
+    if (!isTeam(team) || !ABLAGE_TEAMS.includes(team)) return { ok: false, text: 'Für dieses Team gibt es keine Ablage.' }
+    try {
+      const r = await ablageUmzug(team, true)
+      return r.ok && !r.text ? { ok: true, text: 'Die Ablage ist schon eingerichtet.' } : r
     } catch (err) {
       return { ok: false, text: err instanceof Error ? err.message : String(err) }
     }

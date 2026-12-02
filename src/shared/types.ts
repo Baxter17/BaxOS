@@ -504,6 +504,8 @@ export interface Project {
   hooks?: boolean
   /** PROJEKTWISSEN: Skills des Projekts, die bei jeder Aufgabe in diesem Projekt gelten. */
   standardSkills?: string[]
+  /** ABLAGE: Arbeitsordner eines Teams (~/BaxOS/ablage/<team>), lokales Git ohne GitHub, direkt auf main, nie ausgeliefert. */
+  ablage?: boolean
 }
 
 export interface ProjectInfo extends Project {
@@ -889,6 +891,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   removeProject(id: string): Promise<void>
   /** ORDNER WECHSELN: Projekt auf einen anderen lokalen Klon desselben Repos umstellen, Einstellungen bleiben. */
   changeProjectFolder(id: string): Promise<{ ok: boolean; text: string }>
+  /** ABLAGE: eigene Ablage für ein Team einrichten und dorthin umziehen (Content). */
+  setupAblage(team: TeamId): Promise<{ ok: boolean; text: string }>
   taskChanges(team: TeamId, taskId?: string): Promise<TaskChanges | null>
   pushTask(team: TeamId, taskId?: string): Promise<string>
   pullRequest(team: TeamId, taskId?: string): Promise<string>
