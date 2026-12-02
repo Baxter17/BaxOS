@@ -138,45 +138,6 @@ export async function commitChecks(repo: string, token: string, sha: string, fet
   return judgeChecks(list, st)
 }
 
-/**
- * Pull Request nach der Freigabe zusammenführen: nur genau den Stand, den BaxOS gepusht hat (sha), nur in den
- * erwarteten Zielzweig, nur wenn GitHub „sauber“ meldet. Laufende oder rote Prüfungen, Konflikte, Schutzregeln und
- * ein Zielzweig, der weiter ist, halten an; BaxOS umgeht nichts. Meldet GitHub nach den Versuchen noch nichts
- * Eindeutiges, wird nicht zusammengeführt.
- */
-export async function zusammenfuehren(
-  d: { pull: () => Promise<PullInfo>; merge: () => Promise<MergeResult>; warten?: (ms: number) => Promise<void> },
-  o: { nr: number; sha: string; url?: string; ziel: string; versuche?: number; abstandMs?: number }
-): Promise<{ ok: true } | { fehler: string }> {
-  const warten = d.warten ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
-  const versuche = o.versuche ?? 10
-  const wo = o.url ? `: ${o.url}` : '.'
-  let bereit = false
-  let zuletzt = ''
-  for (let i = 0; i < versuche && !bereit; i++) {
-    if (i) await warten(o.abstandMs ?? 3000)
-    const pull = await d.pull()
-    if (pull.merged) return { ok: true }
-    if (pull.state === 'closed') return { fehler: `Der Pull Request #${o.nr} ist geschlossen.` }
-    if (pull.baseRef && pull.baseRef !== o.ziel) return { fehler: `Der Pull Request #${o.nr} zielt auf ${pull.baseRef}, nicht auf ${o.ziel}. BaxOS führt ihn nicht zusammen.` }
-    if (pull.headSha && pull.headSha !== o.sha) return { fehler: 'Auf dem Branch liegt auf GitHub ein anderer Stand als hier. BaxOS führt nur zusammen, was es selbst gepusht hat.' }
-    if (pull.mergeable === false || pull.mergeableState === 'dirty') return { fehler: `Der Pull Request #${o.nr} hat einen Konflikt mit ${o.ziel}. Löse ihn auf GitHub und führe ihn dort zusammen${wo}` }
-    if (pull.mergeableState === 'blocked') return { fehler: `Das Repo verlangt vor dem Zusammenführen noch etwas, etwa eine Durchsicht oder grüne Pflicht-Prüfungen. BaxOS umgeht Schutzregeln nicht${wo}` }
-    if (pull.mergeableState === 'behind') return { fehler: `${o.ziel} ist inzwischen weiter, und das Repo verlangt einen aktuellen Stand. Bring den Branch auf GitHub auf den neuen Stand${wo}` }
-    if (pull.mergeableState === 'draft') return { fehler: `Der Pull Request #${o.nr} ist ein Entwurf.` }
-    // unstable = Prüfungen laufen noch oder sind rot; unknown/null = GitHub rechnet noch.
-    if (pull.mergeableState === 'unstable') zuletzt = `Prüfungen auf GitHub laufen noch oder sind nicht grün. Versuch es in ein paar Minuten noch einmal${wo}`
-    else if (pull.mergeable === true && pull.headSha && (pull.mergeableState === 'clean' || pull.mergeableState === 'has_hooks')) bereit = true
-    else zuletzt = `GitHub hat noch nicht gemeldet, ob sich der Pull Request #${o.nr} zusammenführen lässt. Versuch es gleich noch einmal.`
-  }
-  if (!bereit) return { fehler: zuletzt || 'GitHub hat noch nicht gemeldet, ob sich der Pull Request zusammenführen lässt.' }
-  const r = await d.merge()
-  if (r.merged) return { ok: true }
-  // Inzwischen von Hand zusammengeführt: auch gut.
-  const danach = await d.pull().catch(() => null)
-  return danach?.merged ? { ok: true } : { fehler: r.reason }
-}
-
 /** Erlaubte Art des Zusammenführens im Repo: merge, sonst squash, sonst rebase (Repo-Einstellung auf GitHub). */
 export async function mergeArt(repo: string, token: string, fetchFn: FetchFn): Promise<'merge' | 'squash' | 'rebase'> {
   if (!validRepo(repo)) throw new GitHubError(0, 'Ungültiges Repo.')
@@ -222,11 +183,29 @@ export function decide(pull: PullInfo, checks: ChecksView, sha: string, waitedMs
   // Keine Prüfungen: kurz abwarten, ob noch welche starten (GitHub legt sie erst nach dem Push an).
   if (checks.state === 'keine' && waitedMs < limits.graceMs) return { next: 'warten' }
   if (pull.mergeable === null || pull.mergeableState === 'unknown') return late ? { next: 'offen', reason: `GitHub hat nach ${minutes} Minuten noch nicht gemeldet, ob sich der Pull Request zusammenführen lässt.` } : { next: 'warten' }
-  if (pull.mergeableState === 'dirty' || pull.mergeable === false) return { next: 'offen', reason: 'Der Pull Request hat einen Konflikt mit dem Zielzweig. BaxOS löst Konflikte nicht selbst.' }
+  // LIEFERN: Konflikt und veralteter Branch werden hier gelöst (liefern.ts), nie auf GitHub: „Nochmal ausliefern“
+  // holt den Stand und führt lokal zusammen, bei Konflikt löst das Team ihn im selben Chat.
+  if (pull.mergeableState === 'dirty' || pull.mergeable === false) return { next: 'offen', reason: 'Der Pull Request hat einen Konflikt mit dem Zielzweig. „Nochmal ausliefern“ führt den Zielzweig hier zusammen und nennt die Dateien, das Team löst den Konflikt dann im selben Chat.' }
   if (pull.mergeableState === 'blocked') return { next: 'offen', reason: 'Das Repo verlangt vor dem Zusammenführen noch etwas, etwa eine Durchsicht. BaxOS umgeht Schutzregeln nicht.' }
-  if (pull.mergeableState === 'behind') return { next: 'offen', reason: 'Der Zielzweig ist inzwischen weiter, das Repo verlangt einen aktuellen Stand.' }
+  if (pull.mergeableState === 'behind') return { next: 'offen', reason: 'Der Zielzweig ist inzwischen weiter, das Repo verlangt einen aktuellen Stand. „Nochmal ausliefern“ holt ihn und führt ihn hier zusammen.' }
   if (pull.mergeableState === 'unstable') return { next: 'offen', reason: 'GitHub meldet Prüfungen, die nicht grün sind.' }
   if (pull.mergeableState === 'draft') return { next: 'offen', reason: 'Der Pull Request ist ein Entwurf.' }
   if (pull.mergeableState === 'clean' || pull.mergeableState === 'has_hooks') return { next: 'zusammenfuehren' }
   return { next: 'offen', reason: `GitHub meldet einen unbekannten Zustand (${pull.mergeableState.slice(0, 40)}).` }
+}
+
+/**
+ * LIEFERN: Branch auf GitHub nach dem Zusammenführen löschen, aber nur, wenn er noch genau auf sha steht (sonst hat
+ * jemand weitergearbeitet). Hat GitHub ihn schon gelöscht (Repo-Einstellung), ist nichts zu tun.
+ * GET /repos/{owner}/{repo}/git/ref/heads/{branch}, DELETE /repos/{owner}/{repo}/git/refs/heads/{branch}.
+ */
+export async function deleteBranch(repo: string, token: string, branch: string, sha: string, fetchFn: FetchFn): Promise<'geloescht' | 'fehlt' | 'anders' | 'fehler'> {
+  if (!validRepo(repo) || !/^baxos\/[A-Za-z0-9._-]+$/.test(branch) || !/^[0-9a-f]{40}$/i.test(sha)) return 'fehler'
+  const ref = await call(fetchFn, token, 'GET', `/repos/${repo}/git/ref/heads/${branch}`)
+  if (ref.status === 404) return 'fehlt'
+  const obj = ref.json?.object as { sha?: unknown } | undefined
+  if (!ref.ok || typeof obj?.sha !== 'string') return 'fehler'
+  if (obj.sha !== sha) return 'anders'
+  const del = await call(fetchFn, token, 'DELETE', `/repos/${repo}/git/refs/heads/${branch}`)
+  return del.ok || del.status === 422 ? 'geloescht' : 'fehler'
 }

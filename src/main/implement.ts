@@ -1,10 +1,11 @@
 import type { AttentionItem, ChatMessage, Plan, Project, Task } from '../shared/types'
 import type { CheckCommand, CheckRun, GateState, ImplementOptions, ImplementProject, ImplementRequest, ImplementResult, ImplementSettingsPatch, ImplementSettingsView, ImplementState, ShipPhase, ShipState } from '../shared/implementTypes'
 import { parseSummary } from '../shared/facts'
-import { commitChecks, decide, getPull, mergePull, prNumber, type FetchFn } from './github'
+import type { FetchFn } from './github'
 import { chatTitle, cleanName, implementPlan } from './implementPrompt'
+import { LIMITS, Lieferung, type LieferHalt, type Limits } from './liefern'
 import { detectChecks, formatCheck, isFlutter, parseCheckLines, validChecks, type ScanDir } from './projectChecks'
-import { pullRequest, scrub, TARGET_BRANCH, type Projects } from './projects'
+import { scrub, TARGET_BRANCH, type Projects } from './projects'
 
 /*
  * Umsetzungs-Auftrag: freigegebene Canvas-Elemente im Projekt umsetzen lassen, selbst prüfen und nach
@@ -13,10 +14,11 @@ import { pullRequest, scrub, TARGET_BRANCH, type Projects } from './projects'
  * 2. gate (nach jeder Ausführung, vor Prüfung und Kritik): Arbeitskopie committet, Commit vorhanden,
  *    Prüfbefehle des Projekts grün. Befunde gehen als Mängel an den Ausführer zurück.
  * 3. handOff (nach bestandener Prüfung): nur mit Einwilligung des Projekts, sonst bleibt „Ergebnis prüfen“.
- * 4. ship: Konfliktprüfung gegen den Zielzweig, Push, Pull Request, Prüfungen von GitHub abwarten,
- *    zusammenführen. Jeder Schritt steht an der Aufgabe und ist nach einem Neustart ohne Doppelwirkung wiederholbar.
- * Nie: erzwungener Push, Push auf den Zielzweig, Umgehen von Schutzregeln, Zusammenführen bei roten oder
- * laufenden Prüfungen oder bei Konflikt.
+ * 4. ship: derselbe Ablauf wie „Freigeben“ (liefern.ts): Stand holen, lokal zusammenführen (bei Konflikt halt mit
+ *    „Team löst den Konflikt“), Push, Pull Request, Prüfungen von GitHub abwarten, zusammenführen, aufräumen. Jeder
+ *    Schritt steht an der Aufgabe und ist nach einem Neustart ohne Doppelwirkung wiederholbar.
+ * Nie: erzwungener Push, Rebase, Push auf den Zielzweig, Umgehen von Schutzregeln, Zusammenführen bei roten oder
+ * laufenden Prüfungen oder bei Konflikt. VS Code öffnet BaxOS nicht mehr von selbst (LIEFERN).
  */
 
 /** Zugriff auf den Canvas, an einer Stelle gekapselt. Fable verdrahtet ihn mit dem Canvas von CANVAS. */
@@ -30,15 +32,7 @@ export interface CanvasPort {
 /** Solange CANVAS nicht verdrahtet ist: kein Element ist bekannt, also startet keine Umsetzung. */
 export const unwiredCanvas: CanvasPort = { elements: async () => null, markImplemented: async () => {} }
 
-export interface Limits {
-  /** Abstand zwischen zwei Abfragen bei GitHub. */
-  intervalMs: number
-  /** So lange wird gewartet, ob nach dem Push noch Prüfungen starten. */
-  graceMs: number
-  /** Höchstens so lange wird auf Prüfungen und Zusammenführbarkeit gewartet. */
-  timeoutMs: number
-}
-export const LIMITS: Limits = { intervalMs: 30_000, graceMs: 90_000, timeoutMs: 45 * 60_000 }
+export { LIMITS, type Limits }
 /** Abstand und Höchstdauer, wenn das Coding-Team beim Start beschäftigt ist. */
 export const BUSY_POLL_MS = 5_000
 export const BUSY_MAX_MS = 6 * 60 * 60_000
@@ -74,15 +68,25 @@ export interface ImplementDeps {
   sleep?(ms: number): Promise<void>
   defer?(fn: () => void): void
   limits?: Limits
+  /** LIEFERN: Ordner für vorübergehende Arbeitskopien beim Zusammenführen. Fehlt er, ein Ordner neben dem Projekt. */
+  tempRoot?: string
+  /** LIEFERN: erlaubte Art des Zusammenführens im Repo. */
+  mergeArt?(repo: string): Promise<'merge' | 'squash' | 'rebase'>
+  /** LIEFERN: zusammengeführt, der Chat gibt Branch und Ordner frei. */
+  geliefert?(task: Task): void
 }
 
 export const WORKFLOW_ID = 'umsetzung'
 
 export class Implementer {
   private readonly running = new Set<string>()
-  private readonly opening = new Set<string>()
 
   constructor(private readonly d: ImplementDeps) {}
+
+  /** LIEFERN: derselbe Ablauf wie nach „Freigeben“ im Chat. */
+  private lieferung(projectPath: string): Lieferung {
+    return new Lieferung({ git: this.d.git, token: this.d.token, fetch: this.d.fetch, runChecks: this.d.runChecks, tempRoot: this.d.tempRoot ?? `${projectPath}-liefern`, now: this.d.now, sleep: this.d.sleep, limits: this.d.limits })
+  }
 
   private now(): number {
     return this.d.now ? this.d.now() : Date.now()
@@ -273,21 +277,8 @@ export class Implementer {
 
   // ── Während der Aufgabe ────────────────────────────────────────────────────
 
-  /** Bei jeder Änderung der Aufgabe: sobald die Arbeitskopie steht, einmal VS Code öffnen. */
-  onTask(task: Task): void {
-    const im = task.implement
-    const path = task.workspace?.path
-    if (!im || im.editor || !path || this.opening.has(task.id) || task.status === 'verworfen') return
-    this.opening.add(task.id)
-    void this.d
-      .openEditor(path)
-      .catch(() => 'fehlt' as const)
-      .then((r) => {
-        this.patch(task.id, () => ({ editor: r }))
-        if (r === 'geoeffnet') this.d.say(task, 'note', 'Master', 'Die Arbeitskopie ist in VS Code geöffnet, du kannst zusehen.')
-      })
-      .finally(() => this.opening.delete(task.id))
-  }
+  /** LIEFERN: VS Code öffnet BaxOS nicht mehr von selbst. Bleibt als Haken für Schritte während der Aufgabe. */
+  onTask(_task: Task): void {}
 
   /**
    * Projektprüfung durch BaxOS nach der Ausführung. Gibt Befunde für den Ausführer zurück, leer = bestanden.
@@ -357,6 +348,15 @@ export class Implementer {
     }
   }
 
+  /** LIEFERN: Der Branch ging über „Freigeben“ einer Folgeaufgabe im selben Chat raus (etwa nach einem Konflikt): Umsetzung als fertig vermerken. */
+  async geliefertUeber(taskId: string, prUrl?: string): Promise<void> {
+    const task = this.d.task(taskId)
+    const im = task?.implement
+    if (!task || !im || (im.ship?.phase === 'fertig' && im.ship.finished)) return
+    this.patchShip(taskId, { phase: 'fertig', stoppedAt: undefined, reason: undefined, ...(prUrl ? { prUrl } : {}) })
+    await this.finish(this.d.task(taskId) ?? task)
+  }
+
   /** Aktionen aus dem Master (umsetzung:…). */
   resolve(item: Pick<AttentionItem, 'taskId'>, action: string): void {
     const task = item.taskId ? this.d.task(item.taskId) : null
@@ -366,7 +366,7 @@ export class Implementer {
     if (action === 'umsetzung:editor' && task.workspace?.path && this.d.exists(task.workspace.path)) return void this.d.openEditor(task.workspace.path)
     if (action === 'umsetzung:retry' && s.phase === 'offen') {
       const from = s.stoppedAt ?? 'pruefen'
-      this.patchShip(task.id, { phase: from, stoppedAt: undefined, reason: undefined, ...(from === 'warten' ? { waitSince: this.iso() } : {}) })
+      this.patchShip(task.id, { phase: from, stoppedAt: undefined, reason: undefined, art: undefined, dateien: undefined, gegen: undefined, runden: 0, ...(from === 'warten' ? { waitSince: this.iso() } : {}) })
       this.d.say(task, 'note', 'Master', 'Neuer Versuch.')
       void this.ship(task.id)
     }
@@ -390,85 +390,41 @@ export class Implementer {
   }
 
   private async steps(taskId: string): Promise<void> {
-    for (;;) {
-      const task = this.d.task(taskId)
-      const im = task?.implement
-      const s = im?.ship
-      if (!task || !im || !s) return
-      const p = this.project(im.projectId)
-      const token = this.d.token()
-      const dir = task.workspace?.path
-      const branch = task.workspace?.branch ?? ''
-      if (s.phase === 'offen' || (s.phase === 'fertig' && s.finished)) return
-      if (s.phase === 'fertig') return this.finish(task, p)
-      // Vor jedem Schritt erneut: Einwilligung, Repo, Token. Wird etwas davon entzogen, hält es an.
-      if (!p) return this.stop(taskId, s.phase, 'Das Projekt ist nicht mehr verbunden.')
+    const task = this.d.task(taskId)
+    const im = task?.implement
+    const s = im?.ship
+    if (!task || !im || !s) return
+    if (s.phase === 'offen' || (s.phase === 'fertig' && s.finished)) return
+    const p = this.project(im.projectId)
+    const token = this.d.token()
+    const dir = task.workspace?.path
+    const branch = task.workspace?.branch ?? ''
+    // Vor jedem Lauf erneut: Einwilligung, Repo, Token. Wird etwas davon entzogen, hält es an.
+    if (!p) return this.stop(taskId, s.phase, 'Das Projekt ist nicht mehr verbunden.')
+    if (s.phase !== 'fertig') {
       if (p.implement?.merge !== true) return this.stop(taskId, s.phase, 'Zusammenführen ist für dieses Projekt inzwischen abgeschaltet.')
       if (!p.repo || !token) return this.stop(taskId, s.phase, this.mergeBlocked(p) ?? 'GitHub ist nicht verbunden.')
-
-      if (s.phase === 'pruefen') {
-        if (!dir || !this.d.exists(dir)) return this.stop(taskId, 'pruefen', 'Die Arbeitskopie fehlt.')
-        const st = await this.d.git.status(dir)
-        if (st.branch !== branch) return this.stop(taskId, 'pruefen', `In der Arbeitskopie ist ${st.branch || 'kein Branch'} ausgecheckt, nicht ${branch}.`)
-        if (!st.clean) return this.stop(taskId, 'pruefen', 'In der Arbeitskopie gibt es nicht committete Änderungen.')
-        await this.d.git.fetchTarget(dir, im.target, token)
-        const files = await this.d.git.conflicts(dir, im.target)
-        if (files.length) return this.stop(taskId, 'pruefen', `Konflikt mit ${im.target} in ${files.slice(0, 5).join(', ')}${files.length > 5 ? ' und weiteren' : ''}. BaxOS löst Konflikte nicht selbst.`)
-        this.patchShip(taskId, { phase: 'push' })
-        continue
-      }
-      if (s.phase === 'push') {
-        if (!dir || !this.d.exists(dir)) return this.stop(taskId, 'push', 'Die Arbeitskopie fehlt.')
-        // Nie erzwungen, nie der Zielzweig: push() nimmt nur den baxos/…-Branch.
-        if (branch === im.target || branch === p.defaultBranch) return this.stop(taskId, 'push', 'Der Zielzweig wird nie direkt gepusht.')
-        await this.d.git.push(dir, token, p.defaultBranch)
-        const sha = await this.d.git.head(dir)
-        this.d.shipped(taskId, { pushed: true })
-        this.patchShip(taskId, { phase: 'pr', sha })
-        this.d.say(task, 'note', 'Master', `Gepusht: ${branch}.`)
-        continue
-      }
-      if (s.phase === 'pr') {
-        const url = await pullRequest(p.repo, token, branch, im.target, task.text.split('\n')[0].slice(0, 72), this.prBody(task), this.d.fetch)
-        const n = prNumber(url)
-        if (!n) return this.stop(taskId, 'pr', 'GitHub hat keine Adresse für den Pull Request geliefert.')
-        this.d.shipped(taskId, { pushed: true, prUrl: url })
-        this.patchShip(taskId, { phase: 'warten', prUrl: url, prNumber: n, waitSince: s.waitSince ?? this.iso() })
-        this.d.say(task, 'note', 'Master', `Pull Request angelegt: ${url}\nBaxOS wartet auf die Prüfungen von GitHub.`)
-        continue
-      }
-      if (s.phase === 'warten') {
-        if (!s.sha || !s.prNumber) return this.stop(taskId, 'warten', 'Der gepushte Stand ist unbekannt.')
-        const checks = await commitChecks(p.repo, token, s.sha, this.d.fetch)
-        const pull = await getPull(p.repo, token, s.prNumber, this.d.fetch)
-        const waited = this.now() - Date.parse(s.waitSince ?? this.iso())
-        const d = decide(pull, checks, s.sha, waited, this.limits)
-        this.patchShip(taskId, { checks })
-        if (d.next === 'warten') {
-          await this.sleep(this.limits.intervalMs)
-          continue
-        }
-        if (d.next === 'offen') return this.stop(taskId, 'warten', d.reason)
-        this.patchShip(taskId, d.next === 'fertig' ? { phase: 'fertig' } : { phase: 'zusammenfuehren' })
-        continue
-      }
-      if (s.phase === 'zusammenfuehren') {
-        if (!s.sha || !s.prNumber) return this.stop(taskId, 'zusammenfuehren', 'Der gepushte Stand ist unbekannt.')
-        // Erst nachsehen: nach einem Neustart kann es schon geschehen sein.
-        const pull = await getPull(p.repo, token, s.prNumber, this.d.fetch)
-        if (pull.merged) {
-          this.patchShip(taskId, { phase: 'fertig' })
-          continue
-        }
-        if (pull.state === 'closed') return this.stop(taskId, 'zusammenfuehren', 'Der Pull Request wurde geschlossen.')
-        if (pull.headSha && pull.headSha !== s.sha) return this.stop(taskId, 'zusammenfuehren', 'Auf dem Branch liegt inzwischen ein neuerer Stand. BaxOS führt nur zusammen, was es selbst geprüft hat.')
-        const r = await mergePull(p.repo, token, s.prNumber, s.sha, `${task.text.split('\n')[0].slice(0, 120)} (#${s.prNumber})`, this.d.fetch)
-        if (!r.merged) return this.stop(taskId, 'zusammenfuehren', r.reason)
-        this.patchShip(taskId, { phase: 'fertig', mergedSha: r.sha })
-        continue
-      }
-      return
+      if (s.phase === 'pruefen' && (!dir || !this.d.exists(dir))) return this.stop(taskId, 'pruefen', 'Die Arbeitskopie fehlt.')
+      // Nie erzwungen, nie der Zielzweig: geliefert wird nur der baxos/…-Branch.
+      if (branch === im.target || branch === p.defaultBranch) return this.stop(taskId, s.phase === 'pruefen' ? 'push' : s.phase, 'Der Zielzweig wird nie direkt gepusht.')
     }
+    const geprueft = im.gate?.state === 'ok' && im.gate.round === Math.max(1, task.attempts) ? ((await this.d.git.rev(p.path, `refs/heads/${branch}`).catch(() => null)) ?? undefined) : undefined
+    const r = await this.lieferung(p.path).run(
+      { repo: p.repo ?? '', projectPath: p.path, branch, target: im.target, defaultBranch: p.defaultBranch, title: task.text.split('\n')[0].slice(0, 72), body: this.prBody(task), bis: 'merge', checks: dir && this.d.exists(dir) ? this.checksFor(p, dir) : [], geprueft, ...(this.d.mergeArt && p.repo ? { mergeArt: () => this.d.mergeArt!(p.repo!) } : {}) },
+      {
+        get: () => this.d.task(taskId)?.implement?.ship,
+        set: (patch) => {
+          this.patchShip(taskId, patch)
+          if (patch.phase === 'pr' && patch.sha) this.d.shipped(taskId, { pushed: true })
+          if (patch.prUrl) this.d.shipped(taskId, { pushed: true, prUrl: patch.prUrl })
+        },
+        say: (text) => this.d.say(task, 'note', 'Master', text)
+      }
+    )
+    if (!r.ok) return this.stop(taskId, r.phase, r.grund, r)
+    this.d.shipped(taskId, { pushed: true, merged: true, ...(r.prUrl ? { prUrl: r.prUrl } : {}), ...(r.entfernt ? { removed: true } : {}) })
+    this.d.geliefert?.(task)
+    return this.finish(this.d.task(taskId) ?? task, r.hinweise)
   }
 
   private prBody(task: Task): string {
@@ -488,13 +444,15 @@ export class Implementer {
   }
 
   /** Hält an: Grund im Chat und im Master, mit Link. Was schon geschehen ist, bleibt; nichts wird zurückgedreht. */
-  private stop(taskId: string, at: ShipPhase, reason: string): void {
+  private stop(taskId: string, at: ShipPhase, reason: string, halt?: LieferHalt): void {
     const task = this.d.task(taskId)
     if (!task?.implement) return
     const stoppedAt = at === 'offen' || at === 'fertig' ? 'pruefen' : at
-    const s = this.patchShip(taskId, { phase: 'offen', stoppedAt, reason })
-    const pushed = !!s?.sha
+    const s = this.patchShip(taskId, { phase: 'offen', stoppedAt, reason, ...(halt ? { art: halt.art, dateien: halt.dateien, gegen: halt.gegen } : {}) })
+    const pushed = !!task.shipped?.pushed
     const url = s?.prUrl
+    // LIEFERN: Konflikt, rote Prüfungen oder Ungesichertes löst das Team im selben Chat (index.ts: liefern:…).
+    const team = halt?.art === 'konflikt' ? [{ id: 'liefern:konflikt', label: 'Team löst den Konflikt', primary: true }] : halt?.art === 'rot' ? [{ id: 'liefern:nachbessern', label: 'Team bessert nach', primary: true }] : halt?.art === 'ungesichert' ? [{ id: 'liefern:commit', label: 'Team committet', primary: true }] : []
     this.d.say(task, 'note', 'Master', `Nicht zusammengeführt: ${reason}${url ? `\nDer Pull Request bleibt offen: ${url}` : pushed ? '\nDer Branch ist gepusht, einen Pull Request gibt es noch nicht.' : '\nEs wurde nichts gepusht.'}`)
     this.d.attention({
       team: task.team,
@@ -504,33 +462,16 @@ export class Implementer {
       title: url ? 'Pull Request bleibt offen' : pushed ? 'Gepusht, nicht zusammengeführt' : 'Nicht gepusht',
       detail: `„${task.text.split('\n')[0].slice(0, 120)}“\n${reason}${url ? `\n${url}` : ''}`,
       actions: url
-        ? [
-            { id: 'umsetzung:pr', label: 'Pull Request öffnen', primary: true },
-            { id: 'umsetzung:retry', label: 'Nochmal prüfen und zusammenführen' },
-            { id: 'umsetzung:ok', label: 'Gelesen' }
-          ]
-        : [
-            { id: 'umsetzung:editor', label: 'In VS Code öffnen', primary: true },
-            { id: 'umsetzung:retry', label: 'Nochmal versuchen' },
-            { id: 'umsetzung:ok', label: 'Gelesen' }
-          ]
+        ? [...team, { id: 'umsetzung:pr', label: 'Pull Request öffnen', primary: !team.length }, { id: 'umsetzung:retry', label: 'Nochmal prüfen und zusammenführen' }, ...(team.length ? [] : [{ id: 'umsetzung:ok', label: 'Gelesen' }])]
+        : [...team, { id: 'umsetzung:retry', label: 'Nochmal versuchen', primary: !team.length }, { id: 'umsetzung:ok', label: 'Gelesen' }]
     })
   }
 
-  /** Nach dem Zusammenführen: Arbeitskopie aufräumen, Elemente auf „umgesetzt“, kurze Meldung im Chat. Kein Master-Eintrag. */
-  private async finish(task: Task, p: Project | null): Promise<void> {
+  /** Nach dem Zusammenführen (Aufräumen macht liefern.ts): Elemente auf „umgesetzt“, kurze Meldung im Chat. Kein Master-Eintrag. */
+  private async finish(task: Task, hinweise: string[] = []): Promise<void> {
     const im = task.implement!
     const s = im.ship!
-    const extra: string[] = []
-    const dir = task.workspace?.path
-    if (p && dir && task.workspace?.worktree && this.d.exists(dir) && !task.shipped?.removed) {
-      try {
-        await this.d.git.removeWorktree(p.path, dir, p.defaultBranch)
-        this.d.shipped(task.id, { removed: true })
-      } catch (err) {
-        extra.push(`Die Arbeitskopie blieb liegen: ${err instanceof Error ? err.message : String(err)}`)
-      }
-    }
+    const extra = [...hinweise]
     try {
       await this.d.canvas.markImplemented(im.elements.map((e) => e.id), task.id)
     } catch {
@@ -540,6 +481,6 @@ export class Implementer {
     const g = im.gate?.runs.map((r) => r.label) ?? []
     const c = s.checks
     const gh = !c || c.state === 'keine' ? 'GitHub hatte keine eigenen Prüfungen' : `${c.total} Prüfung${c.total === 1 ? '' : 'en'} von GitHub grün`
-    this.d.say(task, 'note', 'Master', [`Zusammengeführt in ${im.target}: ${s.prUrl ?? ''}`.trim(), `Geprüft: ${g.length ? g.join(', ') : 'keine Projektbefehle'}, Prüfung und Kritik, ${gh}.`, ...extra].join('\n'))
+    this.d.say(task, 'note', 'Master', [`Zusammengeführt in ${im.target}: ${s.prUrl ?? ''}`.trim(), `Geprüft: ${g.length ? g.join(', ') : 'keine Projektbefehle'}, Prüfung und Kritik, ${gh}.`, extra.join(' ')].filter(Boolean).join('\n'))
   }
 }
