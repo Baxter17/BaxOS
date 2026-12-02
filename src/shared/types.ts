@@ -514,6 +514,8 @@ export interface ProjectInfo extends Project {
   error?: string
   /** Teams, für die ein früheres Projekt gilt und dieses deshalb nicht. */
   shadowed: TeamId[]
+  /** ORDNER WECHSELN: Das Projekt liegt im eigenen Klon von BaxOS (~/BaxOS/projects), nicht im Ordner von Thomas. */
+  baxosKlon?: boolean
 }
 
 export interface TaskChanges {
@@ -885,6 +887,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   connectFolder(): Promise<string>
   updateProject(id: string, patch: { teams?: TeamId[]; mode?: 'chat' | 'worktree' | 'direkt'; remotePush?: boolean }): Promise<void>
   removeProject(id: string): Promise<void>
+  /** ORDNER WECHSELN: Projekt auf einen anderen lokalen Klon desselben Repos umstellen, Einstellungen bleiben. */
+  changeProjectFolder(id: string): Promise<{ ok: boolean; text: string }>
   taskChanges(team: TeamId, taskId?: string): Promise<TaskChanges | null>
   pushTask(team: TeamId, taskId?: string): Promise<string>
   pullRequest(team: TeamId, taskId?: string): Promise<string>

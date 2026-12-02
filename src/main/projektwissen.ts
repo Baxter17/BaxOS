@@ -375,6 +375,11 @@ export class ProbeStore {
   save(projectId: string, probe: ProjektProbe): void {
     writeJson(this.file, { ...this.all(), [projectId]: probe })
   }
+  /** ORDNER WECHSELN: Die Prüfung galt dem alten Ordner. */
+  remove(projectId: string): void {
+    const { [projectId]: _weg, ...rest } = this.all()
+    writeJson(this.file, rest)
+  }
 }
 
 // ── Standard-Skills ─────────────────────────────────────────────────────────

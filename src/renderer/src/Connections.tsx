@@ -841,6 +841,13 @@ function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; p
 
 function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => void; editor: boolean }): React.JSX.Element {
   const [msg, setMsg] = useState('')
+  // ORDNER WECHSELN: Ergebnis des Wechsels (Hinweis oder Grund, warum es nicht ging).
+  const [wechsel, setWechsel] = useState<{ ok: boolean; text: string } | null>(null)
+  const ordnerWechseln = (): void =>
+    void window.bax.changeProjectFolder(p.id).then((r) => {
+      setWechsel(r.text ? r : null)
+      if (r.ok && r.text) onChange()
+    })
   // LIEFERN: Branch je Chat ist der Standard, ausdrücklich gewählte Arbeitsweisen bleiben.
   const mode = p.mode ?? 'chat'
   const [aufraeumen, setAufraeumen] = useState('')
@@ -859,6 +866,13 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
             In VS Code öffnen
           </button>
         )}
+        {p.repo && !p.baxosKlon && (
+          <Tip text="Stellt das Projekt auf einen anderen lokalen Klon desselben Repos um, etwa deinen Projektordner. Einstellungen bleiben, der alte Ordner bleibt auf der Platte.">
+            <button className="btn ghost" onClick={ordnerWechseln}>
+              Ordner wechseln
+            </button>
+          </Tip>
+        )}
         <Tip text="Trennt das Projekt von BaxOS. Auf der Platte bleibt alles.">
           <button className="btn ghost" onClick={() => void window.bax.removeProject(p.id).then(onChange)}>
             Trennen
@@ -874,6 +888,20 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
       {msg && (
         <p className="error-text" role="alert">
           {msg}
+        </p>
+      )}
+      {/* ORDNER WECHSELN: BaxOS arbeitet in seinem eigenen Klon, nicht im Ordner von Thomas. */}
+      {p.baxosKlon && p.repo && !wechsel?.ok && (
+        <div className="notice" role="status">
+          <span className="grow">BaxOS arbeitet hier in seinem eigenen Klon. Damit das Team in deinem Projektordner arbeitet und deine laufende App die Änderungen sieht, wähle ihn mit „Ordner wechseln“.</span>
+          <button className="btn" onClick={ordnerWechseln}>
+            Ordner wechseln
+          </button>
+        </div>
+      )}
+      {wechsel && (
+        <p className={wechsel.ok ? 'muted' : 'error-text'} role={wechsel.ok ? 'status' : 'alert'}>
+          {wechsel.text}
         </p>
       )}
       <div className="secret">

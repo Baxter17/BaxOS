@@ -178,6 +178,7 @@ const api: BaxApi = {
   connectFolder: () => ipcRenderer.invoke('projects:connectFolder'),
   updateProject: (id, patch) => ipcRenderer.invoke('projects:update', id, patch),
   removeProject: (id) => ipcRenderer.invoke('projects:remove', id),
+  changeProjectFolder: (id) => ipcRenderer.invoke('projects:changeFolder', id),
   taskChanges: (team, taskId) => ipcRenderer.invoke('task:changes', team, taskId),
   pushTask: (team, taskId) => ipcRenderer.invoke('task:push', team, taskId),
   pullRequest: (team, taskId) => ipcRenderer.invoke('task:pullRequest', team, taskId),
