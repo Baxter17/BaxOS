@@ -563,3 +563,6 @@ p.studio-note { text-align: center; }
 .rec-msg { min-width: 0; font-size: 12px; color: var(--text-muted, #a1a1aa); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rec-msg.error-text { color: var(--error); }
 .nav.mac { padding-top: 0; }
+
+/* PROJEKTWISSEN: Skills-Menü im Eingabefeld mit Team- und Projekt-Skills, bei vielen Einträgen rollbar. */
+.menu.skill-menu { max-height: min(520px, calc(100vh - 240px)); overflow-y: auto; overscroll-behavior: contain; }

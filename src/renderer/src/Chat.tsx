@@ -21,6 +21,7 @@ import { TODO_WORK_TEXT } from '../../shared/todos'
 import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote'
 import { frageMoeglich } from '../../shared/zwischenfrage'
 import { anhaltbar, fortsetzbar, HALT_ORT } from '../../shared/anhalten'
+import type { TeamProjektSkills } from '../../shared/projektwissenTypes' // PROJEKTWISSEN
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -149,6 +150,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const [project, setProject] = useState<{ name: string; mode: string } | null>(null)
   const [debug, setDebug] = useState(false)
   const [skills, setSkills] = useState<SkillInfo[]>([])
+  // PROJEKTWISSEN: Skills und Befehle aus .claude des Projekts, mit /name verbindlich.
+  const [projSkills, setProjSkills] = useState<TeamProjektSkills | null>(null)
   const [flows, setFlows] = useState<Workflow[]>([])
   const [links, setLinks] = useState<{ id: string; label: string }[]>([])
   const [attached, setAttached] = useState<Card[]>([])
@@ -182,6 +185,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
 
   const loadLibrary = useCallback(() => {
     void window.bax.skills().then((x) => setSkills(x.filter((s) => s.team === team.id)))
+    void window.bax.projektSkills(team.id).then(setProjSkills)
     void window.bax.workflows().then((x) => setFlows(x.filter((w) => w.team === team.id)))
   }, [team.id])
   const loadLinks = useCallback(() => {
@@ -219,9 +223,11 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     loadLinks()
     const offLib = window.bax.onLibraryChanged(loadLibrary)
     const offImg = window.bax.onImagesChanged(loadLinks)
+    const offWissen = window.bax.onProjektWissenChanged(loadLibrary)
     return () => {
       offLib()
       offImg()
+      offWissen()
     }
   }, [hidden, team.id, loadLibrary, loadLinks])
 
@@ -248,9 +254,13 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const commands = useMemo<Command[]>(
     () => [
       ...skills.map((s) => ({ kind: 'skill' as const, slug: s.slug, name: s.name, hint: s.description, id: s.slug })),
+      // PROJEKTWISSEN: Skills und Befehle des Projekts, gleichnamige BaxOS-Skills gehen vor.
+      ...projektAuswahl(projSkills)
+        .filter((e) => !skills.some((s) => s.slug === e.name.toLowerCase()))
+        .map((e) => ({ kind: 'skill' as const, slug: e.name.toLowerCase(), name: e.name, hint: `Projekt ${projSkills?.project ?? ''}: ${e.description}`, id: `projekt:${e.name}` })),
       ...flows.map((w) => ({ kind: 'workflow' as const, slug: flowSlug(w), name: w.name, hint: `Workflow, ${w.runs === 1 ? 'ein Lauf' : `${fmt.format(w.runs)} Läufe`}`, id: w.id }))
     ],
-    [skills, flows]
+    [skills, flows, projSkills]
   )
 
   if (hidden) return null
@@ -529,6 +539,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
             setAsking={setAskChoice}
             commands={commands}
             skills={skills}
+            projekt={projSkills}
             attached={attached}
             setAttached={setAttached}
             files={files}
@@ -769,6 +780,8 @@ interface ComposerProps {
   setAsking: (v: boolean) => void
   commands: Command[]
   skills: SkillInfo[]
+  /** PROJEKTWISSEN: Skills und Befehle des Projekts für das Skills-Menü. */
+  projekt?: TeamProjektSkills | null
   attached: Card[]
   setAttached: (f: (c: Card[]) => Card[]) => void
   /** Datei-Anhänge, noch nicht abgeschickt. */
@@ -791,6 +804,13 @@ interface ComposerProps {
   onOpenConnections: (focus?: string) => void
 }
 
+/** PROJEKTWISSEN: Skills (ohne die nur für den Agenten) und Befehle des Projekts, für /name und das Skills-Menü. */
+function projektAuswahl(p: TeamProjektSkills | null | undefined): { name: string; description: string; standard?: boolean; befehl?: boolean }[] {
+  if (!p) return []
+  const seen = new Set<string>()
+  return [...p.skills.filter((s) => !s.hidden || s.standard), ...p.commands.map((c) => ({ ...c, befehl: true }))].filter((e) => !seen.has(e.name.toLowerCase()) && !!seen.add(e.name.toLowerCase()))
+}
+
 /** Eingabefeld als Karte: Anhänge, Text mit /befehlen, Leiste mit Karten, Verbindungen, Skills, Modus, Modell und Senden. */
 function Composer(p: ComposerProps): React.JSX.Element {
   const [open, setOpen] = useState<Open>(null)
@@ -811,6 +831,17 @@ function Composer(p: ComposerProps): React.JSX.Element {
   const mic = useMic({ target: p.inputRef, value: p.draft, setValue: p.setDraft, onOpenConnections: () => p.onOpenConnections('diktat') })
 
   const known = new Set(p.commands.map((c) => c.slug))
+  // PROJEKTWISSEN: Skills des Teams und darunter die des Projekts, Standard-Skills sind markiert.
+  const projektListe = projektAuswahl(p.projekt).filter((e) => !p.skills.some((s) => s.slug === e.name.toLowerCase()))
+  const skillMenu = [
+    ...p.skills.map((s, i) => ({ id: s.slug, label: s.name, hint: s.standard ? `Standard · /${s.slug}` : `/${s.slug}`, group: projektListe.length && i === 0 ? 'Team' : undefined })),
+    ...projektListe.map((e, i) => ({
+      id: e.name.toLowerCase(),
+      label: e.name,
+      hint: e.standard ? `Standard · /${e.name}` : `/${e.name}`,
+      group: i === 0 ? `Aus dem Projekt ${p.projekt?.project ?? ''}` : e.befehl && !projektListe[i - 1].befehl ? 'Befehle des Projekts' : undefined
+    }))
+  ]
   const matches = slash ? p.commands.filter((c) => c.slug.includes(slash.query) || c.name.toLowerCase().includes(slash.query)).slice(0, 8) : []
   const suggest = !!slash && matches.length > 0
 
@@ -1083,19 +1114,19 @@ function Composer(p: ComposerProps): React.JSX.Element {
             />
           )}
         </div>
-        {p.skills.length > 0 && (
+        {skillMenu.length > 0 && (
           <div className="chip-wrap">
             <Tip text="Skill wählen, oder / im Text tippen">
-              <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${p.skills.length} Skills des Teams`} onClick={() => toggle('skills')}>
+              <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${skillMenu.length} Skills`} onClick={() => toggle('skills')}>
                 <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
-                <span className="num">{p.skills.length}</span>
+                <span className="num">{skillMenu.length}</span>
               </button>
             </Tip>
             {open === 'skills' && (
               <Menu
-                label="Skills des Teams"
-                className="up wide"
-                items={p.skills.map((s) => ({ id: s.slug, label: s.name, hint: `/${s.slug}` }))}
+                label="Skills"
+                className="up wide skill-menu"
+                items={skillMenu}
                 onClose={close}
                 onSelect={(slug) => {
                   close(false)

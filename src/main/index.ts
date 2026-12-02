@@ -67,6 +67,9 @@ import { Implementer } from './implement'
 import { Updater, UPDATE_REPO } from './updater'
 import { registerImplement } from './implementIpc'
 import { registerSkillImport } from './skillImportIpc'
+// PROJEKTWISSEN: CLAUDE.md, Regeln, Skills, Agenten und Befehle des Projekts; Standard-Skills je Team.
+import { registerProjektwissen, type ProjektwissenHub } from './projektwissenIpc'
+import { projektLauf } from './projektwissen'
 import { checkEnv, execCheck, runChecks, scanProject } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
@@ -250,6 +253,8 @@ let chats: ChatStore
 let handover: Handover | undefined
 /** UMSETZUNG: Umsetzungs-Aufträge (implement.ts). */
 let implementer: Implementer
+// PROJEKTWISSEN
+let projektwissen: ProjektwissenHub | undefined
 /** ZUSCHAUEN: Video-Auswertung (watch.ts). */
 let watcher: Watcher
 let videos: VideoRenderer
@@ -323,6 +328,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
   const lane = key as Lane
   const team = laneTeam(key)
   if (!run || run.runId !== ev.runId) return
+  // PROJEKTWISSEN: was der Ausführer beim Start im Projekt geladen hat.
+  if (projektwissen?.event(ev)) return
   if (ev.type === 'delta') {
     if (run.stream && isTeamKey(key)) emit({ team, chatId: pipeline.task(lane)?.chatId, type: 'delta', text: ev.text })
     // ZWISCHENFRAGE: was die Agenten zuletzt geschrieben haben, für das Lagebild des Masters.
@@ -629,6 +636,14 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         blender: laneTeam(team) === '3d',
         extraDirs: [board.assets, work]
       })
+      // PROJEKTWISSEN: im Projekt lädt das SDK CLAUDE.md, Regeln, Skills, Agenten und Befehle; dazu Skill und Agent.
+      if (dir && project) {
+        const lauf = projektLauf(dir, project)
+        if (lauf.projekt) {
+          Object.assign(req, { projekt: lauf.projekt, tools: [...req.tools, ...lauf.tools] })
+          projektwissen?.merke(runId, project.id)
+        }
+      }
     }
     runs.set(team, { runId, role: step.role, stream: step.stream, resume: step.resume, resolve, reject })
     worker(team).postMessage(req)
@@ -1616,7 +1631,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     }
     // Angehängte Karten und gewählte Skills gehen als eigener Abschnitt an die Pipeline, der Chat zeigt den Text von Thomas.
     const cards = (options.cards ?? []).map((id) => board.card(id)).filter((c): c is Card => !!c)
-    const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'), options.files)
+    const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'), options.files, projektwissen?.taskExtras(team) /* PROJEKTWISSEN */)
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
     await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.basis ? { basis: options.basis } : {}) }, chatIdResolved, lane)
@@ -2933,7 +2948,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     outcome: recordOutcome,
     // Stand-Datei und Todos je Chat.
     chatContext: (task) => handover?.planContext(task) ?? '',
-    executorContext: (task) => handover?.executorContext(task) ?? '',
+    // PROJEKTWISSEN: Standard-Skills des Teams und des Projekts stehen in jedem neuen Ausführer-Lauf.
+    executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? ''].filter(Boolean).join('\n\n'),
     consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
     planned: (task, plan) => handover?.planned(task, plan),
     chatDone: (task, j, noteId) => handover?.afterTask(task, j, noteId),
@@ -2998,6 +3014,19 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     changed: () => {
       vault.reload()
       libraryChanged()
+    }
+  })
+  // PROJEKTWISSEN: Projekt-Skills, Hooks-Einwilligung, Standard-Skills, Prüfen in Verbindungen.
+  projektwissen = registerProjektwissen({
+    load: () => loadSettings(SETTINGS_FILE),
+    save: (s) => saveSettings(SETTINGS_FILE, s),
+    probeFile: join(ROOT, 'projektwissen.json'),
+    skills,
+    isTeam,
+    activeProject: (team) => activeProject(team),
+    changed: () => {
+      libraryChanged()
+      win?.webContents.send('projektwissen:changed')
     }
   })
   // ── REMOTE: Cloud-Server (Verbindungen → Cloud-Server, Abgleich alle 30 s, sofort beim Start) ──
@@ -3553,7 +3582,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   ipcMain.handle('artifact:get', (_e, id: unknown, version: unknown) => (typeof id === 'string' ? board.artifact(id, typeof version === 'number' ? version : undefined) : null))
   const mitgeliefert = mitgelieferteSkills(app.getAppPath())
-  ipcMain.handle('skills:list', () => skills.list().map((s) => ({ ...s, removable: !mitgeliefert.has(`${s.team}/${s.slug}`) })))
+  ipcMain.handle('skills:list', () => {
+    // PROJEKTWISSEN: Standard-Skills je Team markieren.
+    const std = loadSettings(SETTINGS_FILE).standardSkills ?? {}
+    return skills.list().map((s) => ({ ...s, removable: !mitgeliefert.has(`${s.team}/${s.slug}`), ...(std[s.team]?.includes(s.slug) ? { standard: true } : {}) }))
+  })
   ipcMain.handle('skills:remove', async (_e, team: unknown, slug: unknown) => {
     if (!isTeam(team) || typeof slug !== 'string') return 'Diesen Skill gibt es im Team nicht mehr.'
     const fehler = await entferneSkill({ skills, mitgeliefert, papierkorb: (p) => shell.trashItem(p) }, team, slug)

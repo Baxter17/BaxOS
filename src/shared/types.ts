@@ -10,6 +10,7 @@ import type { CanvasApi } from './canvasTypes'
 // ── REMOTE: Cloud-Coding (remoteTypes.ts) ──
 import type { RemoteApi, RemoteTaskState } from './remoteTypes'
 import type { SkillImportApi } from './skillImportTypes'
+import type { ProjektWissenApi } from './projektwissenTypes' // PROJEKTWISSEN
 import type { OutgoingFile, SavedFile } from './attachments'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos' | '3d'
@@ -401,6 +402,8 @@ export interface SkillInfo {
   outcomes?: Record<string, SkillOutcome>
   /** Die aktuelle Version besteht deutlich seltener als die vorherige (genug Läufe vorausgesetzt). */
   regression?: { previous: string; current: SkillOutcome; before: SkillOutcome }
+  /** PROJEKTWISSEN: Standard für das Team, gilt bei jeder Aufgabe ohne /name. */
+  standard?: boolean
 }
 
 export interface SkillOutcome {
@@ -491,6 +494,10 @@ export interface Project {
    * dem Server). Standard aus: ein Push kann GitHub Actions oder andere CI mit ungeprüftem Code starten.
    */
   remotePush?: boolean
+  /** PROJEKTWISSEN: Hooks aus .claude/settings.json laufen lassen. Ab Werk aus, Einwilligung je Projekt. */
+  hooks?: boolean
+  /** PROJEKTWISSEN: Skills des Projekts, die bei jeder Aufgabe in diesem Projekt gelten. */
+  standardSkills?: string[]
 }
 
 export interface ProjectInfo extends Project {
@@ -755,7 +762,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag (reicht für 8 bis 10 Video-Referenzen). */
 export const MAX_SEND_CARDS = 10
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi, SkillImportApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi, SkillImportApi, ProjektWissenApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>
@@ -929,6 +936,8 @@ export interface RunRequest {
   blender?: boolean
   /** ANHALTEN: Fehlt die Sitzung sessionId in cwd, läuft der Lauf ohne Fortsetzen mit diesem Prompt. */
   fallbackPrompt?: string
+  /** PROJEKTWISSEN: Ausführer im Projekt. Lädt CLAUDE.md, Regeln, Skills, Agenten und Befehle; Hooks nur mit Einwilligung. */
+  projekt?: { hooks: boolean; programme?: string[] }
 }
 
 export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permission-reply'; permId: string; allow: boolean } | { type: 'rpc-reply'; rpcId: string; result: string }
@@ -943,3 +952,5 @@ export type WorkerEvent =
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' | 'turns'; skills?: string[]; reads?: string[] }
   | { type: 'error'; runId: string; message: string }
+  /** PROJEKTWISSEN: was das SDK beim Start im Projekt geladen hat (Namen aus der init-Meldung). */
+  | { type: 'wissen'; runId: string; skills: string[]; agents: string[]; commands: string[]; mcp: string[] }

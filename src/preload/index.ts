@@ -4,6 +4,7 @@ import { uiApi } from './ui'
 import { handoverApi } from './handover'
 import { implementApi } from './implement'
 import { skillImportApi } from './skillImport'
+import { projektwissenApi } from './projektwissen' // PROJEKTWISSEN
 import { canvasApi } from './canvas'
 // ZUSCHAUEN
 import { watchApi } from './watch'
@@ -24,6 +25,7 @@ const api: BaxApi = {
   ...handoverApi,
   ...implementApi,
   ...skillImportApi,
+  ...projektwissenApi, // PROJEKTWISSEN
   ...canvasApi,
   ...remoteApi,
   ...updateApi,

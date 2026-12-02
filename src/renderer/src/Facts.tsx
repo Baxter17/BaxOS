@@ -179,7 +179,8 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
   const usedSkills = (task.skillsUsed ?? []).map((ref) => {
     const [t, slug] = ref.split('/')
     const s = skills.find((x) => x.team === t && x.slug === slug)
-    return { ref, name: s?.name ?? slug, team: t, exists: !!s }
+    // PROJEKTWISSEN: Projekt-Skills (projekt/name) und Standard-Skills des Teams sind gekennzeichnet.
+    return { ref, name: s?.name ?? slug, team: t, exists: !!s, standard: !!s?.standard }
   })
   const conns = task.connections ?? []
   const usedMeta = usedSummary({ skills: usedSkills.length, connections: conns.length, canvas: task.canvasUsed?.length, blocks: task.blocksUsed?.length, chats: task.chatsUsed?.length })
@@ -353,7 +354,8 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
                       <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
                       <span className="fk-chip-text">
                         {s.name}
-                        {s.team !== team.id && <span className="muted"> · {teamName(s.team)}</span>}
+                        {s.team !== team.id && <span className="muted"> · {s.team === 'projekt' ? 'Projekt' : teamName(s.team)}</span>}
+                        {s.standard && <span className="muted"> · Standard</span>}
                       </span>
                     </button>
                   ))}

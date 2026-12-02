@@ -45,6 +45,52 @@ export function isSensitive(path: string): boolean {
   return SENSITIVE_NAME.some((re) => re.test(name))
 }
 
+// PROJEKTWISSEN: Für die Werkzeuge der Agents ist .claude eines Projekts lesbar (CLAUDE.md, rules, skills, agents,
+// commands). Gesperrt bleiben ~/.claude (Anmeldung und Sitzungen von Claude Code), .codex, Schlüsselordner und
+// Schlüsseldateien. Geschrieben wird unter .claude nur Markdown in den Wissensordnern (siehe configLocked).
+// isSensitive selbst bleibt streng: Diff, Push und Anhänge behandeln .claude weiter als geschützt.
+const SECRET_DIRS = new Set(['.ssh', '.aws', '.codex', '.gnupg'])
+const SECRET_NAME = [...SENSITIVE_NAME, /^\.credentials\.json$/i, /^\.claude\.json$/i]
+
+/** Liegt der Pfad in ~/.claude (auch als „~/.claude“ geschrieben)? Groß/Klein egal. */
+function inUserClaude(path: string, home: string): boolean {
+  if (/^~[\\/]+\.claude([\\/]|$)/i.test(path)) return true
+  if (!isAbsolute(path)) return false
+  const low = path.toLowerCase()
+  return [home, realRoot(home)].some((h) => {
+    const dir = join(h, '.claude').toLowerCase()
+    return low === dir || low.startsWith(dir + sep)
+  })
+}
+
+/** Für Lesen und Schreiben der Agents: wie isSensitive, aber .claude eines Projekts ist kein Geheimnis. */
+export function isSecret(path: string, home = homedir()): boolean {
+  const parts = path.split(/[\\/]+/).filter(Boolean)
+  if (parts.some((p) => SECRET_DIRS.has(p.toLowerCase()))) return true
+  const name = parts[parts.length - 1] ?? ''
+  // Persönliche Einstellungen des Projekts (oft mit env und Schlüsseln) bleiben gesperrt.
+  if (/^settings\.local\.json$/i.test(name) && parts.some((p) => p.toLowerCase() === '.claude')) return true
+  return SECRET_NAME.some((re) => re.test(name)) || inUserClaude(path, home)
+}
+
+/** Ordner unter .claude, in denen der Agent Markdown schreiben darf (Wissen des Projekts, Gedächtnis seiner Agenten). */
+const CLAUDE_WRITABLE = new Set(['rules', 'skills', 'agents', 'commands', 'agent-memory'])
+
+/**
+ * Grund, warum der Agent hier nicht schreiben darf, sonst null. Unter .claude sind settings*.json, Hook-Skripte,
+ * .claude/agenticos und alles außer Markdown in den Wissensordnern gesperrt: dort stehen Hooks und Erlaubnisse,
+ * die Claude Code ohne Rückfrage ausführt.
+ */
+export function configLocked(path: string): string | null {
+  const parts = path.split(/[\\/]+/).filter(Boolean)
+  const i = parts.findIndex((x) => x.toLowerCase() === '.claude')
+  if (i < 0) return null
+  const rest = parts.slice(i + 1)
+  if (rest.length === 1 && rest[0].toLowerCase() === 'claude.md') return null
+  if (rest.length >= 2 && CLAUDE_WRITABLE.has(rest[0].toLowerCase()) && /\.md$/i.test(rest[rest.length - 1])) return null
+  return 'Einstellungen, Hooks und Skripte unter .claude ändert der Agent nicht.'
+}
+
 // ── Pfade ───────────────────────────────────────────────────────────────────
 
 /**
@@ -117,7 +163,8 @@ export function within(p: string, roots: string[]): boolean {
 const inGitDir = (p: string): boolean => p.split(/[\\/]+/).includes('.git')
 
 /** Sucht begrenzt nach sensiblen Dateien unterhalb eines Ordners (für rekursives Durchsuchen). */
-export function hasSensitiveBelow(dir: string, limit = 4000): boolean {
+// PROJEKTWISSEN: 20 000 statt 4000 Einträge, damit Grep über ein ganzes Projekt wie ImmoMVP (rund 10 000) geht.
+export function hasSensitiveBelow(dir: string, limit = 20_000, test: (p: string) => boolean = isSensitive): boolean {
   const stack = [dir]
   let seen = 0
   while (stack.length) {
@@ -132,7 +179,7 @@ export function hasSensitiveBelow(dir: string, limit = 4000): boolean {
       if (++seen > limit) return true // zu groß zum Prüfen: lieber nachfragen
       if (e.name === '.git' || e.name === 'node_modules') continue
       const p = join(d, e.name)
-      if (isSensitive(p)) return true
+      if (test(p)) return true
       if (e.isDirectory()) stack.push(p)
     }
   }
@@ -198,14 +245,14 @@ export function pathVerdict(tool: string, input: Record<string, unknown>, roots:
     }
     for (const t of targets) {
       const p = canonical(t, roots.cwd, home)
-      if (isSensitive(p)) return deny(`${basename(p)} ist eine geschützte Datei.`)
+      if (isSecret(p, home)) return deny(`${basename(p)} ist eine geschützte Datei.`)
       if (!within(p, roots.read)) return deny(`${p} liegt außerhalb der freigegebenen Ordner.`)
     }
     // Grep liest Inhalte. Liegt im durchsuchten Ordner eine Schlüsseldatei, muss ein Dateimuster
     // sie sicher ausschließen, sonst wird abgelehnt.
     if (tool === 'Grep') {
       const p = canonical(targets[0], roots.cwd, home)
-      if (isDir(p) && !safeFilter(str('glob'), str('type')) && hasSensitiveBelow(p)) return deny('Im durchsuchten Ordner liegen geschützte Dateien. Durchsuche einen Unterordner oder gib ein Dateimuster wie *.ts an.')
+      if (isDir(p) && !safeFilter(str('glob'), str('type')) && hasSensitiveBelow(p, undefined, (x) => isSecret(x, home))) return deny('Im durchsuchten Ordner liegen geschützte Dateien. Durchsuche einen Unterordner oder gib ein Dateimuster wie *.ts an.')
     }
     return ok()
   }
@@ -213,10 +260,13 @@ export function pathVerdict(tool: string, input: Record<string, unknown>, roots:
     const f = str('file_path')
     if (!f) return deny('Kein Pfad angegeben.')
     const p = canonical(f, roots.cwd, home)
-    if (isSensitive(p)) return deny(`${basename(p)} ist eine geschützte Datei.`)
+    if (isSecret(p, home)) return deny(`${basename(p)} ist eine geschützte Datei.`)
     if (!roots.write.length) return deny('In diesem Lauf darf nichts geschrieben werden.')
     if (!within(p, roots.write)) return deny(`${p} liegt außerhalb des Projektordners.`)
     if (inGitDir(p)) return deny('Im .git-Ordner wird nichts geändert.')
+    // PROJEKTWISSEN: Einstellungen, Hooks und Skripte unter .claude nicht schreiben.
+    const locked = configLocked(p)
+    if (locked) return deny(locked)
     return ok()
   }
   return deny(`${tool} ist in BaxOS nicht freigegeben.`)
@@ -524,10 +574,13 @@ function checkPath(arg: string, roots: Roots, write: boolean): Decision {
   if (/^~[^/\\]/.test(arg)) return ask(`${arg} verweist auf den Ordner eines Nutzers.`)
   if (/^(\/|~|\$HOME)$/.test(arg) && write) return deny('Ziel ist das Wurzel- oder Heimatverzeichnis.')
   const p = canonical(arg, roots.cwd, home)
-  if (isSensitive(p) || isSensitive(arg)) return deny(`${basename(p) || arg} ist eine geschützte Datei.`)
+  if (isSecret(p, home) || isSecret(arg, home)) return deny(`${basename(p) || arg} ist eine geschützte Datei.`)
   const allowed = write ? roots.write : roots.read
   if (!within(p, allowed)) return deny(`${arg} liegt außerhalb der freigegebenen Ordner.`)
   if (write && inGitDir(p)) return deny('Im .git-Ordner wird nichts geändert.')
+  // PROJEKTWISSEN: Einstellungen, Hooks und Skripte unter .claude nicht schreiben.
+  const locked = write ? configLocked(p) : null
+  if (locked) return deny(locked)
   return ok()
 }
 
@@ -564,7 +617,7 @@ function readerVerdict(cmd: string, args: string[], roots: Roots): Decision {
       starts.push(a)
     }
     for (const s of starts.length ? starts : ['.']) results.push(checkGlob(s, roots, false))
-    for (const a of args) if (isSensitive(a)) results.push(deny(`${a} ist eine geschützte Datei.`))
+    for (const a of args) if (isSecret(a, roots.home)) results.push(deny(`${a} ist eine geschützte Datei.`))
     return strictest(...results)
   }
   if (cmd === 'sort' && args.some((a) => /^(-o|--output|--compress-program)/.test(a))) return ask('sort schreibt eine Datei oder startet ein Programm.')
@@ -609,7 +662,7 @@ function readerVerdict(cmd: string, args: string[], roots: Roots): Decision {
     if (recursive) {
       for (const d of paths.length ? paths : ['.']) {
         const p = canonical(d, roots.cwd, roots.home)
-        if (isDir(p) && hasSensitiveBelow(p)) results.push(deny('Im durchsuchten Ordner liegen geschützte Dateien. Durchsuche einen Unterordner.'))
+        if (isDir(p) && hasSensitiveBelow(p, undefined, (x) => isSecret(x, roots.home))) results.push(deny('Im durchsuchten Ordner liegen geschützte Dateien. Durchsuche einen Unterordner.'))
       }
     }
   }
@@ -625,7 +678,7 @@ function readerVerdict(cmd: string, args: string[], roots: Roots): Decision {
   const write = WRITERS.has(cmd)
   // Jeden Treffer eines Platzhalters und jedes Wort einer Klammer-Erweiterung prüfen, wie die Shell sie auflöst.
   for (const p of paths) results.push(checkGlob(p, roots, write))
-  for (const v of values) if (v && (isAbsolute(v) || v.startsWith('~') || v.includes('..') || isSensitive(v))) results.push(checkPath(v, roots, false))
+  for (const v of values) if (v && (isAbsolute(v) || v.startsWith('~') || v.includes('..') || isSecret(v, roots.home))) results.push(checkPath(v, roots, false))
   return strictest(...results)
 }
 
@@ -735,7 +788,9 @@ function rmVerdict(args: string[], roots: Roots): Decision {
     if (t.startsWith('$')) return deny('rm mit Variablen ist gesperrt.')
     const p = canonical(t, roots.cwd, roots.home)
     if (!roots.write.length || !within(p, roots.write)) return deny(`rm außerhalb des Projekts (${t}) ist gesperrt.`)
-    if (isSensitive(p)) return deny(`${t} ist eine geschützte Datei.`)
+    if (isSecret(p, roots.home)) return deny(`${t} ist eine geschützte Datei.`)
+    const locked = configLocked(p) // PROJEKTWISSEN
+    if (locked) return deny(locked)
   }
   return ask('rm löscht Dateien.')
 }
@@ -750,7 +805,7 @@ export function segmentVerdict(words: string[], roots: Roots): Decision {
   const [cmd0, ...args] = words
   const cmd = cmd0
   // Sensible Dateien als Argument sind bei jedem Befehl gesperrt.
-  const sensitive = args.find((a) => !a.startsWith('-') && isSensitive(a.replace(/^[^=]*=/, '')))
+  const sensitive = args.find((a) => !a.startsWith('-') && isSecret(a.replace(/^[^=]*=/, ''), roots.home))
   if (NEVER.has(cmd)) return deny(`${cmd} ist gesperrt.`)
   if (sensitive && cmd !== 'echo') return deny(`${sensitive} ist eine geschützte Datei.`)
   if (cmd.includes('/') || cmd.includes('\\')) return ask(`${cmd} ist ein Programm aus einem Pfad.`)

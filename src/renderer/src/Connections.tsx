@@ -7,6 +7,7 @@ import { checkNow } from './UpdateButton'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
 import { ImplementSettings } from './ImplementSettings'
+import { ProjektWissenFeld } from './ProjektWissen' // PROJEKTWISSEN
 import { CloudRow } from './Cloud' // Cloud-Eingang
 // REMOTE: Cloud-Server
 import { CloudServerRow } from './Remote'
@@ -893,6 +894,8 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
           Wechselt deinen Branch und geht nur, wenn im Ordner nichts offen ist.
         </p>
       )}
+      {/* PROJEKTWISSEN: was das Team vom Projekt lädt, Einwilligung „Projekt-Hooks ausführen“. */}
+      {p.exists && <ProjektWissenFeld projectId={p.id} />}
       <ImplementSettings projectId={p.id} name={p.name} />
       {p.repo && (
         <div className="secret">
