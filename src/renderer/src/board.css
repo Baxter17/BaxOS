@@ -347,12 +347,6 @@ textarea.bo-note:focus { border-color: var(--border-focus-soft); }
 .bo-chosen-name { color: var(--text); font-weight: 500; }
 .bo-chosen-remove { flex: none; }
 
-/* Motion: Baustein als Eingang */
-.mnode-baustein { border-color: var(--accent-line, rgba(217, 80, 110, 0.4)); }
-.mnode-thumbs { display: flex; gap: var(--space-1); }
-.mnode-thumbs .bo-thumb { width: 56px; height: 56px; }
-.mnode-sub { font-size: var(--text-12); line-height: 1.4; }
-
 @media (max-width: 1100px) {
   .bo-big-info { width: 248px; }
 }
