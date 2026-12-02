@@ -11,6 +11,9 @@ import './cloud.css'
  */
 
 const OUTDATED = 'Für den automatischen Abgleich braucht die Cloud die neue Fassung: einmal „Neu ausrollen“. Bis dahin gleicht BaxOS alle 10 Minuten ab.'
+/** Nach einem Update: auf Vercel läuft noch die vorige Handy-Seite (mit Token rollt BaxOS sie beim Start selbst neu aus). */
+const STALE = 'Auf Vercel läuft noch die vorige Fassung der Handy-Seite. „Neu ausrollen“ bringt die neue.'
+const STALE_NO_TOKEN = 'Auf Vercel läuft noch die vorige Fassung der Handy-Seite. Für die neue einmal das Vercel-Token einfügen und ausrollen.'
 const TOKEN_PAGE = 'https://vercel.com/account/settings/tokens'
 const SIGNUP_PAGE = 'https://vercel.com/signup'
 
@@ -94,7 +97,8 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
       {st.syncing ? 'Gleicht ab' : 'Jetzt abgleichen'}
     </button>
   )
-  const status = (working || st.setupError || st.lastError || msg || (st.configured && st.outdated)) && (
+  const old = st.configured && (st.outdated || st.stale)
+  const status = (working || st.setupError || st.lastError || msg || old) && (
     <>
       {working && (
         <p className="muted notice" role="status">
@@ -112,7 +116,7 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
           {st.lastError}
         </p>
       )}
-      {st.configured && st.outdated && !working && <p className="muted">{OUTDATED}</p>}
+      {old && !working && <p className="muted">{st.outdated ? OUTDATED : st.tokenSet ? STALE : STALE_NO_TOKEN}</p>}
       {msg && !working && !(msg.error && msg.text === st.setupError) && (
         <p className={msg.error ? 'error-text' : 'muted'} role={msg.error ? 'alert' : 'status'}>
           {msg.text}
@@ -270,7 +274,7 @@ export function CloudRow({ Row }: { Row: (p: { id: string; title: string; tip?: 
             <ol>
               <li>
                 <strong>Sammeln</strong>
-                <span>Auf dem Handy Fotos und Videos (auch mehrere), Kamera oder Link wählen, Kategorie und Notiz dazu, Senden. Bilder bis 50 MB, Videos bis 2 GB.</span>
+                <span>Auf dem Handy beliebig viele Fotos und Videos auf einmal, Kamera oder Link wählen, auf Wunsch Kategorie und Notiz für alle, Senden. Bilder bis 50 MB, Videos bis 2 GB. Die Seite lädt drei gleichzeitig hoch und versucht Abgebrochenes von selbst neu.</span>
               </li>
               <li>
                 <strong>Abholen</strong>
@@ -313,7 +317,7 @@ export function CloudNote({ compact = false }: { compact?: boolean }): React.JSX
         Eingang: {st.newInInbox === 1 ? 'eine Karte' : st.newInInbox} neu aus der Cloud · zuletzt abgeglichen {cloudTime(st.lastSync)}
       </span>
       {st.lastError && <span className="error-text">{st.lastError}</span>}
-      {st.outdated && <span>{OUTDATED}</span>}
+      {st.outdated ? <span>{OUTDATED}</span> : st.stale && !st.working && <span>{st.tokenSet ? STALE : STALE_NO_TOKEN}</span>}
       {/* „Jetzt abgleichen“ steht im Kopf des Boards (compact), hier nicht noch einmal. */}
     </p>
   )

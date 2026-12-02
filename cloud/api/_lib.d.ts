@@ -12,7 +12,7 @@ export interface CloudStore {
 type Env = Record<string, string | undefined>
 type Route = (request: Request, env?: Env) => Promise<Response>
 export const CATEGORIES: string[]
-export const LIMITS: { image: number; video: number; thumb: number; board: number; entry: number; cards: number; entries: number }
+export const LIMITS: { image: number; video: number; thumb: number; board: number; entry: number; files: number; cards: number; entries: number }
 export function setStore(store: CloudStore | null): void
 export function sameKey(given: unknown, expected: unknown): boolean
 export function guard(request: Request, env?: Env): Response | null

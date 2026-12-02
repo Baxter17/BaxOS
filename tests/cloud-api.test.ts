@@ -184,6 +184,136 @@ describe('Änderungsmarker', () => {
   })
 })
 
+describe('Viele Dateien auf einmal', () => {
+  /** Wie die Seite: Upload-Adresse holen und hochladen. Eingetragen wird gesammelt. */
+  async function uploadOnly(name: string, data: Buffer): Promise<{ pathname: string; name: string }> {
+    const slot = (await (await upload(post('/api/upload', { name, size: data.length, type: '' }), env)).json()) as { pathname: string; url: string }
+    expect(store.acceptPut(new URL(slot.url).searchParams.get('token')!, data).status).toBe(200)
+    return { pathname: slot.pathname, name }
+  }
+  const png = (i: number): Buffer => Buffer.concat([PNG, Buffer.from(String(i))])
+  const listAll = async (after = ''): Promise<{ entries: { id: string; files?: { name: string; title?: string; size: number }[] }[]; more?: boolean; next?: string }> =>
+    (await (await inbox(req(`/api/inbox${after ? `?after=${after}` : ''}`), env)).json()) as never
+
+  it('120 Dateien in Gruppen zu 25: fünf Einträge, je ein Speichervorgang plus Marker, alles abrufbar und löschbar', async () => {
+    const files = []
+    for (let i = 0; i < 120; i++) files.push(await uploadOnly(`IMG_${String(i).padStart(4, '0')}.png`, png(i)))
+    let puts = 0
+    const put = store.put.bind(store)
+    store.put = async (p: string, d: Buffer, t: string, o: boolean) => {
+      puts++
+      return put(p, d, t, o)
+    }
+    for (let at = 0; at < files.length; at += 25) {
+      const group = files.slice(at, at + 25).map((f, i) => ({ ...f, ...(at === 0 && i === 0 ? { title: 'Erstes' } : {}) }))
+      const r = await inbox(post('/api/inbox', { category: 'Motion', note: 'Dreh', files: group }), env)
+      expect(r.status).toBe(201)
+    }
+    // Ein Eintrag je Gruppe statt je Datei: 5 Einträge + 5 Marker statt 120 + 120 (Kontingent bei Vercel).
+    expect(puts).toBe(10)
+    const { entries, more } = await listAll()
+    expect(more).toBeUndefined()
+    expect(entries).toHaveLength(5)
+    expect(entries.flatMap((e) => e.files!).map((f) => f.name)).toEqual(files.map((f) => f.name))
+    expect(entries[0].files![0].title).toBe('Erstes')
+    expect(entries[0].files![1].title).toBeUndefined()
+    expect(JSON.stringify(entries)).not.toContain('inbox/files/')
+    // Jede Datei über ihre Nummer im Eintrag.
+    const last = entries[4]
+    const f = await file(req(`/api/file?id=${last.id}&n=${last.files!.length - 1}`), env)
+    expect(Buffer.from(await f.arrayBuffer()).equals(png(119))).toBe(true)
+    expect((await file(req(`/api/file?id=${last.id}&n=99`), env)).status).toBe(404)
+    expect((await file(req(`/api/file?id=${last.id}&n=-1`), env)).status).toBe(404)
+    // Gelöscht wird der Eintrag samt aller seiner Dateien.
+    for (const e of entries) expect((await inbox(req(`/api/inbox?id=${e.id}`, { method: 'DELETE' }), env)).status).toBe(200)
+    expect([...store.blobs.keys()]).toEqual([STAMP_FILE])
+  })
+
+  it('Grenzen je Eintrag: höchstens LIMITS.files Dateien, nur eigene Pfade, JSON bis LIMITS.entry', async () => {
+    const one = await uploadOnly('a.png', png(1))
+    const many = Array.from({ length: LIMITS.files + 1 }, () => one)
+    expect((await inbox(post('/api/inbox', { files: many }), env)).status).toBe(413)
+    expect((await inbox(post('/api/inbox', { files: [one, { pathname: 'board/board.json', name: 'x' }] }), env)).status).toBe(400)
+    expect((await inbox(post('/api/inbox', { files: [one, { pathname: `inbox/files/${'a'.repeat(32)}/../x.png` }] }), env)).status).toBe(400)
+    expect((await inbox(post('/api/inbox', { files: [one], note: 'x'.repeat(LIMITS.entry) }), env)).status).toBe(413)
+    // Eine volle Gruppe mit langen Namen und Notiz passt.
+    const full = Array.from({ length: LIMITS.files }, (_, i) => ({ ...one, name: `${'n'.repeat(110)}${i}.png`, title: `${'t'.repeat(110)} ${i}` }))
+    expect((await inbox(post('/api/inbox', { files: full, note: 'ü'.repeat(2000) }), env)).status).toBe(201)
+    // Leere Liste ohne Link ist kein Eintrag.
+    expect((await inbox(post('/api/inbox', { files: [] }), env)).status).toBe(400)
+  })
+
+  it('fehlt eine Datei der Gruppe, wird nichts eingetragen und die Antwort nennt genau diese', async () => {
+    const a = await uploadOnly('a.png', png(1))
+    const b = await uploadOnly('b.png', png(2))
+    const lost = { pathname: `inbox/files/${'c'.repeat(32)}/c.png`, name: 'c.png' }
+    const stamp = store.blobs.get(STAMP_FILE)
+    const r = await inbox(post('/api/inbox', { files: [a, lost, b] }), env)
+    expect(r.status).toBe(400)
+    expect(await r.json()).toEqual({ error: '1 von 3 Dateien sind nicht angekommen.', missing: [lost.pathname] })
+    expect((await listAll()).entries).toEqual([])
+    expect(store.blobs.get(STAMP_FILE)).toBe(stamp)
+    expect((await inbox(post('/api/inbox', { files: [a, b] }), env)).status).toBe(201)
+  })
+
+  it('wiederholtes Eintragen mit derselben ID (Antwort ging verloren) ergibt keinen zweiten Eintrag', async () => {
+    const a = await uploadOnly('a.png', png(1))
+    const id = `${Date.now().toString(36)}-0123456789abcdef`
+    const first = await inbox(post('/api/inbox', { id, files: [a] }), env)
+    expect(await first.json()).toEqual({ id })
+    const again = await inbox(post('/api/inbox', { id, files: [a] }), env)
+    expect(again.status).toBe(201)
+    expect(await again.json()).toEqual({ id, again: true })
+    expect((await listAll()).entries.map((e) => e.id)).toEqual([id])
+    // Eine ID mit fremder Zeit (falsch gehende Uhr, Unsinn) ersetzt der Server durch eine eigene.
+    const old = await inbox(post('/api/inbox', { id: `${(Date.now() - 3 * 86400_000).toString(36)}-0123456789abcdef`, link: 'https://a.de' }), env)
+    expect(((await old.json()) as { id: string }).id).not.toContain('0123456789abcdef')
+    const bad = await inbox(post('/api/inbox', { id: '../x', link: 'https://b.de' }), env)
+    expect(bad.status).toBe(201)
+  })
+
+  it('Liste seitenweise: 650 wartende Einträge kommen in drei Seiten, älteste zuerst, Lesen parallel', async () => {
+    let t = Date.now() - 650_000
+    const ids: string[] = []
+    for (let i = 0; i < 650; i++) {
+      const id = `${(t += 1000).toString(36)}-${i.toString(16).padStart(16, '0')}`
+      ids.push(id)
+      await store.put(`inbox/entries/${id}.json`, Buffer.from(JSON.stringify({ id, createdAt: '', title: `E${i}`, link: `https://a.de/${i}` })), 'application/json', false)
+    }
+    let open = 0
+    let peak = 0
+    const get = store.get.bind(store)
+    store.get = async (p: string) => {
+      open++
+      peak = Math.max(peak, open)
+      await new Promise((r) => setTimeout(r, 1))
+      open--
+      return get(p)
+    }
+    const p1 = await listAll()
+    expect(p1.entries).toHaveLength(LIMITS.entries)
+    expect(p1).toMatchObject({ more: true, next: ids[LIMITS.entries - 1] })
+    const p2 = await listAll(p1.next)
+    expect(p2.entries[0].id).toBe(ids[LIMITS.entries])
+    const p3 = await listAll(p2.next)
+    expect(p3.entries).toHaveLength(650 - 2 * LIMITS.entries)
+    expect(p3.more).toBeUndefined()
+    expect([...p1.entries, ...p2.entries, ...p3.entries].map((e) => e.id)).toEqual(ids)
+    expect(peak).toBeGreaterThan(1)
+    expect(peak).toBeLessThanOrEqual(8)
+    expect((await inbox(req('/api/inbox?after=../x'), env)).status).toBe(400)
+  })
+
+  it('aufräumen: Dateien gesammelter Einträge gelten als benutzt, nicht als verwaist', async () => {
+    const a = await uploadOnly('a.png', png(1))
+    const b = await uploadOnly('b.png', png(2))
+    await inbox(post('/api/inbox', { files: [a, b] }), env)
+    for (const [p, x] of store.blobs) if (p.startsWith('inbox/files/')) x.uploadedAt = new Date(Date.now() - ORPHAN_MS - 60_000)
+    const r = (await (await board(req('/api/board?prune=1', { method: 'PUT', body: JSON.stringify({ cards: [] }) }), env)).json()) as { orphaned: number }
+    expect(r.orphaned).toBe(0)
+  })
+})
+
 describe('Große Dateien', () => {
   it('ab 100 MB: Multipart mit 16-MB-Teilen über dieselbe Signatur, Teile einzeln wiederholbar', async () => {
     const small = (await (await upload(post('/api/upload', { name: 'a.mp4', size: MULTIPART_FROM - 1 }), env)).json()) as { multipart?: unknown }
@@ -326,15 +456,33 @@ describe('Seite', () => {
     // Mehrere Dateien auf einmal: alle Einträge des Felds, einzeln abgelegt.
     expect(readFileSync(join(pub, 'sw.js'), 'utf8')).toContain("form.getAll('file')")
   })
-  it('Mehrfachauswahl, Kamera einzeln, gleiche Grenzen wie die Cloud', () => {
+  it('Mehrfachauswahl ohne Obergrenze, Kamera einzeln, gleiche Grenzen wie die Cloud', () => {
     const html = readFileSync(join(pub, 'index.html'), 'utf8')
     expect(html).toMatch(/id="file-input"[^>]*multiple/)
     expect(html).toMatch(/id="camera-input"[^>]*capture/)
     expect(html).not.toMatch(/id="camera-input"[^>]*multiple/)
     const app = readFileSync(join(pub, 'app.js'), 'utf8')
     expect(app).toContain('const MAX = { image: 50 * MB, video: 2048 * MB }')
-    expect(app).toContain('const PARALLEL = 2')
     expect(app).toContain('blob.slice(')
+    // Keine Anzahl-Grenze mehr (früher „Höchstens 30 Dateien auf einmal“), weder auf der Seite noch beim Teilen.
+    expect(app).not.toMatch(/MAX_FILES|Höchstens \d+ Dateien/)
+    expect(readFileSync(join(pub, 'sw.js'), 'utf8')).not.toMatch(/MAX_FILES|\.slice\(0, \d+\)/)
+  })
+  it('Warteschlange: drei gleichzeitig, neue Versuche mit wachsendem Abstand, gesammelt eintragen, Bildschirm wach', () => {
+    const app = readFileSync(join(pub, 'app.js'), 'utf8')
+    expect(app).toContain('const PARALLEL = 3')
+    const retry = /const RETRY_MS = \[([\d, ]+)\]/.exec(app)![1].split(',').map(Number)
+    expect(retry.length).toBeGreaterThanOrEqual(3)
+    expect(retry).toEqual([...retry].sort((a, b) => a - b))
+    // Eine Gruppe beim Eintragen passt in einen Eintrag der Cloud.
+    expect(Number(/const COMMIT_MAX = (\d+)/.exec(app)![1])).toBeLessThanOrEqual(LIMITS.files)
+    expect(app).toContain("navigator.wakeLock.request('screen')")
+    expect(app).toContain("addEventListener('beforeunload'")
+    expect(app).toContain('keepalive: true')
+    // Dateitypen wie auf dem Server: was hier durchgeht, nimmt /api/upload auch an.
+    const types = JSON.parse(/const TYPES = (\{[^}]+\})/.exec(app)![1].replace(/'/g, '"').replace(/(\w+):/g, '"$1":')) as Record<string, string>
+    for (const [ext, type] of Object.entries(types)) expect(fileKind(`x.${ext}`)?.contentType, ext).toBe(type)
+    expect(fileKind('x.heic')).toBeNull()
   })
 })
 

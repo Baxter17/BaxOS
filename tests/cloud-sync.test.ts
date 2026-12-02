@@ -8,7 +8,7 @@ import * as api from '../cloud/api/_lib.js'
 vi.mock('electron', () => ({ app: { on: vi.fn() }, ipcMain: { handle: vi.fn() } }))
 import { memoryStore } from '../cloud/dev/memoryStore.js'
 import { Board } from '../src/main/board'
-import { BOARD_DEBOUNCE_MS, BOARD_GAP_MS, CLOUD_PROJECT, cloudFiles, CloudSync, DIRECT_FROM, nextStampDelay, pickAlias, STAMP_EVERY_MS, STAMP_MAX_MS, VercelCloud, vercelReason, type CloudSyncDeps } from '../src/main/cloud'
+import { ARRIVAL_WINDOW_MS, BOARD_DEBOUNCE_MS, BOARD_GAP_MS, CLOUD_PROJECT, cloudFiles, cloudHash, CloudSync, DIRECT_FROM, nextStampDelay, pickAlias, rejectedSummary, STAMP_EVERY_MS, STAMP_MAX_MS, VercelCloud, vercelReason, type CloudSyncDeps } from '../src/main/cloud'
 import { disconnect, DISCONNECT_OPEN } from '../src/main/cloudIpc'
 import { safePath } from '../src/main/updater'
 import { qrMatrix } from '../src/shared/qr'
@@ -236,7 +236,8 @@ describe('Automatischer Abgleich über den Änderungsmarker', () => {
     await phoneSends(w, 'c.png', PNG(22))
     expect(await w.sync.checkStamp()).toBe('changed')
     expect(w.board.cards()).toHaveLength(3)
-    expect(w.sync.status().arrived?.count).toBe(2)
+    // Kurz nacheinander zählt als eine Lieferung (viele Dateien kommen über mehrere Abgleiche): 1 + 2.
+    expect(w.sync.status().arrived?.count).toBe(3)
     expect(cloudKeys(w)).toEqual([])
   })
 
@@ -275,6 +276,116 @@ describe('Automatischer Abgleich über den Änderungsmarker', () => {
     const w = world(null)
     expect(await w.sync.checkStamp()).toBe('off')
     expect(w.calls).toEqual([])
+  })
+})
+
+/** Wie die neue Seite: jede Datei hochladen, fertige Uploads gesammelt eintragen (bis 25 je Eintrag). */
+async function phoneSendsBatch(w: World, files: [string, Buffer][], fields: Record<string, unknown> = {}, group = 25, title = ''): Promise<void> {
+  const auth = { authorization: `Bearer ${KEY}`, 'content-type': 'application/json' }
+  const up: { pathname: string; name: string; title?: string }[] = []
+  for (const [i, [name, data]] of files.entries()) {
+    const slot = (await (await api.upload(new Request(`${URL_}/api/upload`, { method: 'POST', headers: auth, body: JSON.stringify({ name, size: data.length }) }), { BAXOS_KEY: KEY })).json()) as { pathname: string; url: string }
+    expect(w.store.acceptPut(new URL(slot.url).searchParams.get('token')!, data).status).toBe(200)
+    up.push({ pathname: slot.pathname, name, ...(title ? { title: `${title} ${i + 1}` } : {}) })
+  }
+  for (let at = 0; at < up.length; at += group) {
+    const r = await api.inbox(new Request(`${URL_}/api/inbox`, { method: 'POST', headers: auth, body: JSON.stringify({ ...fields, title: '', files: up.slice(at, at + group) }) }), { BAXOS_KEY: KEY })
+    expect(r.status).toBe(201)
+  }
+}
+
+const MP4 = (n: number): Buffer => Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypmp42'), Buffer.from([n]), Buffer.alloc(40, n)])
+
+describe('Viele Dateien vom Handy', () => {
+  it('120 Fotos und Videos in einer Auswahl: alle im Eingang, Titel aus dem Dateinamen, Cloud leer, Board füllt sich unterwegs', async () => {
+    const w = world()
+    const files: [string, Buffer][] = Array.from({ length: 120 }, (_, i) => (i % 12 === 11 ? [`clip_${i}.mp4`, MP4(i)] : [`IMG_${String(i).padStart(4, '0')}.png`, PNG(i)]))
+    await phoneSendsBatch(w, files, { category: 'Motion', note: 'Dreh am Montag' })
+    // Uhr läuft im Abgleich 300 ms je Abfrage: Zwischenmeldungen ans Board, nicht erst am Ende.
+    let t = Date.now()
+    const changed: number[] = []
+    const sync = new CloudSync({ dir: join(w.root, 'cloud'), fetch: cloudFetch(w), board: w.board, key: () => KEY, now: () => (t += 300), onBoardChanged: () => changed.push(w.board.cards().length) })
+    expect(await sync.checkStamp()).toBe('changed')
+    const cards = w.board.cards()
+    expect(cards).toHaveLength(120)
+    expect(cards.filter((c) => c.kind === 'video')).toHaveLength(10)
+    expect(cards.every((c) => c.source === 'cloud' && c.inbox && c.category === 'Motion' && c.note === 'Dreh am Montag')).toBe(true)
+    expect(cards.map((c) => c.title)).toContain('IMG 0007')
+    expect(cards.map((c) => c.title)).toContain('clip 11')
+    expect(cloudKeys(w)).toEqual([])
+    expect(sync.status()).toMatchObject({ newInInbox: 120, arrived: { count: 120 }, rejected: [] })
+    expect(changed.length).toBeGreaterThan(2)
+    expect(changed[0]).toBeLessThan(120)
+    expect(changed.at(-1)).toBe(120)
+    // Fünf Einträge, also fünf Löschungen, eine Liste.
+    expect(w.calls.filter((c) => c.startsWith('DELETE'))).toHaveLength(5)
+    expect(w.calls.filter((c) => c.startsWith('GET /api/inbox') && !c.includes('stamp'))).toHaveLength(1)
+  })
+
+  it('gemeinsamer Titel wird durchnummeriert', async () => {
+    const w = world()
+    await phoneSendsBatch(w, [1, 2, 3].map((i): [string, Buffer] => [`a${i}.png`, PNG(40 + i)]), {}, 25, 'Moodboard')
+    await w.sync.sync()
+    expect(w.board.cards().map((c) => c.title).sort()).toEqual(['Moodboard 1', 'Moodboard 2', 'Moodboard 3'])
+  })
+
+  it('mehr als eine Seite wartet (650 Einträge): ein Abgleich holt alle', async () => {
+    const w = world()
+    let t = Date.now() - 700_000
+    for (let i = 0; i < 650; i++) {
+      const id = `${(t += 1000).toString(36)}-${i.toString(16).padStart(16, '0')}`
+      await w.store.put(`inbox/entries/${id}.json`, Buffer.from(JSON.stringify({ id, createdAt: '', title: '', category: 'Coding', note: '', link: `https://ref.example/${i}` })), 'application/json', false)
+    }
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(650)
+    expect(cloudKeys(w)).toEqual([])
+    expect(w.calls.filter((c) => c.startsWith('GET /api/inbox?after='))).toHaveLength(2)
+    expect(w.sync.status().lastError).toBeUndefined()
+  }, 60_000)
+
+  it('scheitert eine Datei eines gesammelten Eintrags, kommt nur sie beim nächsten Mal, der Eintrag bleibt bis dahin', async () => {
+    const w = world()
+    await phoneSendsBatch(w, [0, 1, 2, 3, 4].map((i): [string, Buffer] => [`f${i}.png`, PNG(60 + i)]))
+    w.breakIf.fn = (_m, p) => p === '/api/file' && w.calls.at(-1)!.includes('n=2')
+    await w.sync.sync()
+    expect(w.board.cards()).toHaveLength(4)
+    expect(cloudKeys(w)).toHaveLength(6)
+    w.breakIf.fn = () => false
+    // Karte aus der Gruppe inzwischen weggeräumt: sie kommt nicht wieder.
+    w.board.remove(w.board.cards().find((c) => c.title === 'f0')!.id)
+    w.calls.length = 0
+    await w.sync.sync()
+    expect(w.calls.filter((c) => c.startsWith('GET /api/file'))).toEqual([expect.stringContaining('n=2')])
+    expect(w.board.cards().map((c) => c.title).sort()).toEqual(['f1', 'f2', 'f3', 'f4'])
+    expect(cloudKeys(w)).toEqual([])
+  })
+
+  it('viele Ablehnungen: fünf Zeilen, der Rest als Zahl', async () => {
+    const w = world()
+    await phoneSendsBatch(w, Array.from({ length: 7 }, (_, i): [string, Buffer] => [`kaputt${i}.png`, Buffer.from(`kein bild ${i}`)]))
+    await w.sync.sync()
+    const r = w.sync.status().rejected
+    expect(r).toHaveLength(5)
+    expect(r[0]).toContain('kaputt0.png')
+    expect(r[4]).toBe('Dazu 3 weitere.')
+    expect(rejectedSummary(['a', 'b'])).toEqual(['a', 'b'])
+    expect(cloudKeys(w)).toEqual([])
+  })
+
+  it('Lieferung über mehrere Abgleiche zählt zusammen, eine spätere neu', async () => {
+    const w = world()
+    let t = Date.now()
+    const sync = new CloudSync({ dir: join(w.root, 'cloud'), fetch: cloudFetch(w), board: w.board, key: () => KEY, now: () => t })
+    await phoneSendsBatch(w, [['a.png', PNG(80)]])
+    await sync.sync()
+    t += 30_000
+    await phoneSendsBatch(w, [['b.png', PNG(81)], ['c.png', PNG(82)]])
+    await sync.sync()
+    expect(sync.status().arrived?.count).toBe(3)
+    t += ARRIVAL_WINDOW_MS + 1
+    await phoneSendsBatch(w, [['d.png', PNG(83)]])
+    await sync.sync()
+    expect(sync.status().arrived?.count).toBe(1)
   })
 })
 
@@ -470,7 +581,10 @@ describe('Einrichtung über Vercel (nachgebaute API)', () => {
     ]
     const steps: string[] = []
     const v = new VercelCloud({ fetch, sync, token: () => saved.VERCEL_TOKEN, key: () => saved.CLOUD_INBOX_TOKEN, setKey: (k) => ((saved.CLOUD_INBOX_TOKEN = k), ''), files: () => files, sleep: async () => {}, onStep: (s) => s && steps.push(s) })
-    return { v, sync, calls, saved, steps, env: () => env }
+    /** Dieselbe Cloud mit anderen Programmdateien, wie nach einem Update von BaxOS. */
+    const updated = (next: { file: string; data: Buffer }[], token: () => string | undefined = () => saved.VERCEL_TOKEN): VercelCloud =>
+      new VercelCloud({ fetch, sync, token, key: () => saved.CLOUD_INBOX_TOKEN, setKey: (k) => ((saved.CLOUD_INBOX_TOKEN = k), ''), files: () => next, sleep: async () => {} })
+    return { v, sync, calls, saved, steps, env: () => env, files, updated }
   }
 
   it('legt Projekt, privaten Store samt Verbindung, Schlüssel und Deployment an', async () => {
@@ -556,6 +670,58 @@ describe('Einrichtung über Vercel (nachgebaute API)', () => {
     const failed = await disconnect({ sync: { wipe: async () => false, reset: () => {} }, vercel: { lockOut: async () => 'Vercel lehnt das Token ab.' }, hasToken: () => true, forget })
     expect(failed).toContain('Board-Auszug')
     expect(failed).toContain(DISCONNECT_OPEN)
+  })
+
+  it('nach einem Update von BaxOS: veraltete Seite erkannt, einmal von selbst neu ausgerollt', async () => {
+    const t = vercel()
+    expect(await t.v.setup()).toBe('')
+    expect(t.sync.config().deployedHash).toBe(cloudHash(t.files))
+    expect(t.v.stale()).toBe(false)
+    expect(t.v.autoUpdate()).toBeNull()
+    // Neue Programmdateien (andere app.js): die Cloud ist veraltet.
+    const next = [...t.files, { file: 'public/app.js', data: Buffer.from('neu') }]
+    const v2 = t.updated(next)
+    expect(v2.stale()).toBe(true)
+    expect(v2.status().stale).toBe(true)
+    t.calls.length = 0
+    expect(await v2.autoUpdate()).toBe('')
+    expect(t.calls.map((c) => `${c.method} ${c.path}`)).toEqual(['POST /v13/deployments', 'GET /v13/deployments/dpl_1'])
+    expect((t.calls[0].body as { files: { file: string }[] }).files.map((f) => f.file)).toContain('public/app.js')
+    expect(v2.stale()).toBe(false)
+    expect(v2.status().stale).toBeUndefined()
+    expect(t.sync.config().deployedHash).toBe(cloudHash(next))
+    // Gleiche Fassung: kein zweites Ausrollen.
+    expect(v2.autoUpdate()).toBeNull()
+  })
+
+  it('veraltete Seite ohne Token oder nach Fehlschlag: Hinweis bleibt, kein Ausrollen in Schleife', async () => {
+    const opts: { failDeploy?: boolean } = {}
+    const t = vercel(opts)
+    await t.v.setup()
+    // Einrichtung aus einer Fassung vor der Prüfsumme: zählt als veraltet.
+    t.sync.saveConfig({ deployedHash: undefined })
+    expect(t.v.stale()).toBe(true)
+    const noToken = t.updated(t.files, () => undefined)
+    expect(noToken.autoUpdate()).toBeNull()
+    expect(noToken.status().stale).toBe(true)
+    opts.failDeploy = true
+    const v2 = t.updated(t.files)
+    expect(await v2.autoUpdate()).toContain('nicht bauen')
+    expect(v2.stale()).toBe(true)
+    t.calls.length = 0
+    expect(v2.autoUpdate()).toBeNull()
+    expect(t.calls).toEqual([])
+    // Von Hand geht es weiter.
+    opts.failDeploy = false
+    expect(await v2.redeploy()).toBe('')
+    expect(v2.stale()).toBe(false)
+  })
+
+  it('Fassung hängt an Namen und Inhalt, nicht an der Reihenfolge', () => {
+    const a = [{ file: 'a.js', data: Buffer.from('1') }, { file: 'b.js', data: Buffer.from('2') }]
+    expect(cloudHash(a)).toBe(cloudHash([...a].reverse()))
+    expect(cloudHash(a)).not.toBe(cloudHash([{ file: 'a.js', data: Buffer.from('12') }, { file: 'b.js', data: Buffer.from('') }]))
+    expect(cloudHash(cloudFiles(join(__dirname, '..', 'cloud')))).toMatch(/^[a-f0-9]{16}$/)
   })
 
   it('wählt die kurze Produktionsadresse', () => {

@@ -182,6 +182,63 @@ textarea {
   align-items: center;
   gap: var(--space-3);
 }
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+fieldset:disabled {
+  opacity: 0.6;
+}
+.hint {
+  font-size: 12px;
+  margin: 0;
+}
+/* Stand aller Dateien: bleibt beim Hochladen oben stehen, auch wenn die Liste lang ist */
+.batch {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 2;
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-m);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+.batch[data-running='true'] {
+  border-color: var(--accent-line);
+}
+.batch-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+.batch-head strong {
+  font-size: 15px;
+}
+.batch-head span {
+  font-size: 13px;
+}
+.batch progress {
+  height: 6px;
+}
+.batch-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.batch-act .btn.primary {
+  margin-top: 0;
+  flex: 1 1 auto;
+}
+.batch-act:not(:has(:not([hidden]))) {
+  display: none;
+}
 /* Gewählte Dateien: je Zeile Vorschau, Name, Größe und Stand, Entfernen oder Erneut */
 .files {
   list-style: none;
@@ -240,6 +297,9 @@ textarea {
 }
 .file-meta.err {
   color: var(--error);
+}
+.file-meta.wait {
+  color: var(--text-soft);
 }
 .file-info progress {
   height: 4px;

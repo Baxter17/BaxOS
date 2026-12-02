@@ -1,6 +1,6 @@
 // Service Worker: hält die Seite offline bereit und nimmt „Teilen → BaxOS“ (Android) entgegen.
 // Schnittstellen (/api/) gehen nie in den Speicher.
-const VERSION = 'baxos-cloud-3'
+const VERSION = 'baxos-cloud-4'
 const SHELL = ['/', '/index.html', '/app.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png']
 const SHARE_CACHE = 'baxos-share'
 
@@ -23,16 +23,15 @@ self.addEventListener('activate', (e) => {
 })
 
 /**
- * Geteiltes zwischenlegen, die Seite holt es mit ?geteilt=1 ab. Mehrere Dateien (Android teilt bis zu 30 auf einmal)
- * liegen einzeln unter /geteilt/datei/<n>: die Seite lädt jede direkt von dort hoch und gibt sie danach frei.
+ * Geteiltes zwischenlegen, die Seite holt es mit ?geteilt=1 ab. Mehrere Dateien (ohne Obergrenze) liegen einzeln
+ * unter /geteilt/datei/<n>: die Seite lädt jede direkt von dort hoch und gibt sie danach frei.
  */
-const MAX_FILES = 30
 async function takeShare(request) {
   const form = await request.formData()
   // Alte, nie abgeholte Teilungen verwerfen, damit nichts doppelt Platz belegt.
   await caches.delete(SHARE_CACHE)
   const cache = await caches.open(SHARE_CACHE)
-  const files = form.getAll('file').filter((f) => f && typeof f === 'object' && f.size > 0).slice(0, MAX_FILES)
+  const files = form.getAll('file').filter((f) => f && typeof f === 'object' && f.size > 0)
   for (const [i, f] of files.entries()) {
     await cache.put(`/geteilt/datei/${i}`, new Response(f, { headers: { 'Content-Type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'geteilt'), 'x-size': String(f.size) } }))
   }
