@@ -111,6 +111,8 @@ Der Bereich „Bilder“ erzeugt bis zu vier Bilder pro Auftrag, wahlweise mit R
 
 Richtung: ein Leitstand bei Nacht. Dunkles Grau ist der Raum, Weinrot die eine Signallampe. Der Akzent steht nur für die Hauptaktion, den Fokus, eingeschaltete Schalter und offene Punkte im Master. Auswahl ist eine Flächenstufe mit Haarlinie, Status eine kleine Lampe vor ruhigem Text. Abstände liegen auf einem 4-Pixel-Raster, Bedienelemente sind 32 Pixel hoch, Symbole kommen aus einem Satz (Lucide, 16 Pixel, Strich 1,5). Alle Werte stehen in `src/renderer/src/tokens.css`, die Regeln in `docs/DESIGN.md`.
 
+Farbschema zum Ausprobieren (0.62): Unter Einstellungen → Allgemein → Farbschema gibt es neben Weinrot (Standard) „Nachtblau und Orange“ nach der 60-30-10-Regel: 60 % Nachtblau `#030f28` für Grund und Flächen, 30 % Kobalt `#0047ab` für aktive Zeile, Auswahl und Licht, 10 % Orange `#cc5500` für Lampen und Linien. Knöpfe mit Schrift nehmen `#c25000` (weiße Schrift 4,7:1 statt 4,3:1), Fehler wird Rot-Pink, damit er sich vom Akzent unterscheidet. Gilt sofort und nur auf diesem Rechner (`src/renderer/src/thema.css`, Kontraste in `tests/thema.test.ts`).
+
 Jeder Bereich ist über die Menüleiste und per Tastenkürzel erreichbar: Master Strg/Cmd+0, Teams 1 bis 5, Claude-App 6, Board 7, Bilder 8, Motion 9, Gedächtnis Strg/Cmd+Umschalt+G, Termine Strg/Cmd+Umschalt+T, Seitenleiste Strg/Cmd+B, Einstellungen Strg/Cmd+Komma.
 
 Der Gestaltungsdurchgang folgt den Regeln von [unslop](https://github.com/heydamir/unslop) von Damir Sokolovsky (CC BY 4.0) und dem [Apple Design Skill](https://github.com/dickwu/apple-design-skill).

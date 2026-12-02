@@ -7,6 +7,7 @@ import { checkNow } from './UpdateButton'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
 import { ImplementSettings } from './ImplementSettings'
+import { ladeThema, setzeThema, THEMEN, type Thema } from './thema'
 import { ProjektWissenFeld } from './ProjektWissen' // PROJEKTWISSEN
 import { CloudRow } from './Cloud' // Cloud-Eingang
 // REMOTE: Cloud-Server
@@ -33,6 +34,7 @@ const ROW_SECTION: Record<string, SettingsSection> = {
   pruefung: 'allgemein',
   diktat: 'allgemein',
   updates: 'allgemein',
+  farbschema: 'allgemein',
   modelle: 'teams',
   claude: 'verbindungen',
   github: 'verbindungen',
@@ -55,6 +57,7 @@ const DESC: Record<string, string> = {
   pruefung: 'Aus: Das Ergebnis kommt direkt. An: Prüfung und Kritik mit Nachbesserung, kostet mehr.',
   diktat: 'Wandelt Gesprochenes im Eingabefeld in Text um, wenn du auf das Mikrofon klickst.',
   updates: 'Neue Fassungen von BaxOS laden ohne Installer. Danach reicht ein Neustart.',
+  farbschema: 'Farben von BaxOS. Gilt sofort und nur auf diesem Rechner.',
   modelle: 'Legt fest, welches Modell plant, ausführt, prüft und kritisiert. Die Voreinstellung passt fast immer.',
   claude: 'Alle Teams arbeiten mit deiner Anmeldung bei Claude. Ohne sie startet keine Aufgabe.',
   github: 'Repos und Ordner, in denen das Coding-Team arbeitet, pusht und Pull Requests anlegt.',
@@ -273,6 +276,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
               <ReviewRow />
               <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
               <UpdatesRow />
+              <ThemaRow />
             </div>
           )}
 
@@ -369,6 +373,42 @@ function ReviewRow(): React.JSX.Element {
       title="Ergebnisse prüfen lassen"
       tip="Aus (empfohlen): Jede Aufgabe läuft einmal, das Ergebnis kommt direkt zu dir. An: Ein zweites Modell prüft das Ergebnis gegen Kriterien, Kritiker bewerten es, bei Mängeln wird bis zu zweimal nachgebessert. Das kostet deutlich mehr. Tests in Projekten laufen in beiden Fällen."
       action={<Switch checked={on} label="Ergebnisse prüfen lassen" onChange={(v) => void window.bax.setReview(v).then(setOn)} />}
+    />
+  )
+}
+
+/** Farbschema zum Ausprobieren: Weinrot (Standard) oder Nachtblau und Orange (60-30-10). Gilt sofort. */
+function ThemaRow(): React.JSX.Element {
+  const [thema, setThema] = useState<Thema>(ladeThema)
+  return (
+    <ConnRow
+      id="farbschema"
+      title="Farbschema"
+      tip="Weinrot ist der Standard. Nachtblau und Orange nach der 60-30-10-Regel: 60 % Nachtblau #030f28 für Grund und Flächen, 30 % Kobalt #0047ab für Auswahl und Licht, 10 % Orange #cc5500 für Hauptaktion und Lampen."
+      action={
+        <div className="segment" role="group" aria-label="Farbschema">
+          {THEMEN.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              aria-pressed={thema === t.id}
+              onClick={() => {
+                setzeThema(t.id, true)
+                setThema(t.id)
+              }}
+            >
+              <span className="thema-wahl">
+                <span className="thema-felder" aria-hidden="true">
+                  {t.farben.map((f) => (
+                    <span key={f} className="thema-feld" style={{ background: f }} />
+                  ))}
+                </span>
+                {t.label}
+              </span>
+            </button>
+          ))}
+        </div>
+      }
     />
   )
 }

@@ -1,0 +1,105 @@
+/*
+ * Farbschema „Nachtblau und Orange“ (60-30-10), wählbar unter Einstellungen → Allgemein. Ohne data-thema gilt Weinrot.
+ * 60 % #030f28: Grund, Seitenleiste, Flächen in Stufen mit wenig Kobalt. 30 % #0047ab: aktive Zeile der Seitenleiste,
+ * gewählte Segmente und Pillen, Auswahl, Überfahren, Licht und Kanten. 10 % #cc5500: Lampen, Linien, Balken; als
+ * Fläche mit Schrift #c25000, weil weiße Schrift auf #cc5500 nur 4,3:1 hätte (auf #c25000 4,7:1).
+ * Fehler wird Rot-Pink, damit er sich vom orangen Akzent unterscheidet. Kontraste: tests/thema.test.ts.
+ * Als letzte Datei geladen (main.tsx). Nur Tokens plus die wenigen Stellen, an denen Weinrot hell statt farbig ist.
+ */
+:root[data-thema='nachtblau'] {
+  --thema-60: #030f28;
+  --thema-30: #0047ab;
+  --thema-10: #cc5500;
+
+  --bg: #030f28;
+  --bg-nav: #041230;
+  --surface: #031638;
+  --surface-raised: #021a42;
+  --surface-active: #02204f;
+  --border: rgba(120, 160, 230, 0.1);
+  --border-strong: rgba(120, 160, 230, 0.16);
+  --border-hover: rgba(120, 160, 230, 0.26);
+  --border-focus-soft: rgba(120, 160, 230, 0.36);
+  --hover: rgba(0, 71, 171, 0.2);
+  --nav-hover: rgba(0, 71, 171, 0.16);
+  --nav-active: rgba(0, 71, 171, 0.32);
+  --row-hover: rgba(0, 71, 171, 0.16);
+  --selection: rgba(0, 71, 171, 0.6);
+
+  --text: #f3f6fc;
+  --text-soft: #d0d9ea;
+  --text-muted: #93a3c1;
+
+  --accent: #cc5500;
+  --accent-hover: #e0661a;
+  --accent-fill: #c25000;
+  --accent-fill-hover: #a84500;
+  --on-accent: #ffffff;
+  --on-light: #030f28;
+  --on-light-soft: #3a4a66;
+  --focus: #f2843f;
+  --accent-soft: rgba(204, 85, 0, 0.16);
+  --accent-line: rgba(204, 85, 0, 0.5);
+  --accent-text: #f2843f;
+  --btn-on-shimmer: rgba(3, 15, 40, 0.4);
+  --scrim: rgba(3, 15, 40, 0.8);
+  --backdrop: rgba(2, 8, 22, 0.62);
+  --edge-light: rgba(150, 185, 255, 0.08);
+
+  /* Licht: Kobalt oben, ein Hauch Orange als Wärme */
+  --glow-pink: rgba(0, 71, 171, 0.45);
+  --glow-mauve: rgba(204, 85, 0, 0.14);
+  --glow-faint: rgba(0, 71, 171, 0.12);
+  --accent-top: #c25000;
+  --accent-bottom: #a64400;
+  --accent-glow: 0 6px 18px -6px rgba(204, 85, 0, 0.55), 0 0 0 1px rgba(230, 120, 40, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --accent-glow-hover: 0 8px 24px -6px rgba(204, 85, 0, 0.7), 0 0 0 1px rgba(242, 132, 63, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+
+  --error: #ff7a8a;
+  --error-soft: rgba(255, 122, 138, 0.1);
+  --error-line: rgba(255, 122, 138, 0.32);
+  --role: #a9c4ff;
+
+  /* Board-Sprache (ui2.css) */
+  --bo-bg: #030f28;
+  --bo-glow: rgba(0, 71, 171, 0.35);
+  --bo-card: rgba(120, 160, 230, 0.05);
+  --bo-card-hover: rgba(120, 160, 230, 0.08);
+  --bo-line: rgba(120, 160, 230, 0.1);
+  --bo-line-strong: rgba(120, 160, 230, 0.15);
+  --bo-line-hover: rgba(120, 160, 230, 0.24);
+  --bo-field: rgba(120, 160, 230, 0.06);
+  --bo-raised: rgba(120, 160, 230, 0.12);
+  --bo-preview: #061a40;
+  --bo-stage: #041433;
+  --bo-preview-alt: #0a2250;
+  --bo-video-glow: #0b2a66;
+  --bo-model-glow: #0b1f4a;
+  --bo-meta: #93a3c1;
+  --bo-badge-base: rgba(3, 15, 40, 0.82);
+  --accent-grad-from: #c25000;
+  --accent-grad-to: #8f3a00;
+  --accent-grad-glow: 0 8px 24px rgba(204, 85, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  --accent-grad-glow-hover: 0 10px 30px rgba(204, 85, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  --bo-pill-on: rgba(0, 71, 171, 0.45);
+  --bo-pill-on-line: rgba(110, 160, 255, 0.55);
+}
+
+/* 30 %: Was gewählt ist, steht in Kobalt (statt der hellen Pille bzw. der dunklen Stufe im Weinrot-Schema). */
+:root[data-thema='nachtblau'] .nav-item[aria-current='page'],
+:root[data-thema='nachtblau'] .nav-chat[aria-current='page'] {
+  background: var(--thema-30);
+  color: var(--text);
+}
+:root[data-thema='nachtblau'] .segment button[aria-pressed='true'],
+:root[data-thema='nachtblau'] .segment button[aria-checked='true'],
+:root[data-thema='nachtblau'] .segment button[aria-selected='true'],
+:root[data-thema='nachtblau'] .pill[aria-pressed='true'] {
+  background: var(--thema-30);
+  color: var(--text);
+}
+
+/* Auswahl unter Einstellungen → Allgemein: je Schema drei Farbfelder (60, 30, 10) */
+.thema-wahl { display: inline-flex; align-items: center; gap: var(--space-2); }
+.thema-felder { display: inline-flex; gap: 2px; }
+.thema-feld { width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--border-strong); }
