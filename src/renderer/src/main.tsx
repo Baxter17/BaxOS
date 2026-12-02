@@ -9,7 +9,7 @@ import './akzent.css'
 import './licht.css'
 // Optik 0.30 (Board-Sprache app-weit, Übergänge): als letzte Datei, damit sie die älteren Schichten ablöst.
 import './ui2.css'
-// Farbschema zum Ausprobieren (Nachtblau und Orange), vor dem ersten Zeichnen gesetzt.
+// Farbschema zum Ausprobieren (Edelgrün, Grau mit Edelgrün), vor dem ersten Zeichnen gesetzt.
 import './thema.css'
 import { ladeThema, setzeThema } from './thema'
 

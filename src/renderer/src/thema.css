@@ -1,105 +1,178 @@
 /*
- * Farbschema „Nachtblau und Orange“ (60-30-10), wählbar unter Einstellungen → Allgemein. Ohne data-thema gilt Weinrot.
- * 60 % #030f28: Grund, Seitenleiste, Flächen in Stufen mit wenig Kobalt. 30 % #0047ab: aktive Zeile der Seitenleiste,
- * gewählte Segmente und Pillen, Auswahl, Überfahren, Licht und Kanten. 10 % #cc5500: Lampen, Linien, Balken; als
- * Fläche mit Schrift #c25000, weil weiße Schrift auf #cc5500 nur 4,3:1 hätte (auf #c25000 4,7:1).
- * Fehler wird Rot-Pink, damit er sich vom orangen Akzent unterscheidet. Kontraste: tests/thema.test.ts.
- * Als letzte Datei geladen (main.tsx). Nur Tokens plus die wenigen Stellen, an denen Weinrot hell statt farbig ist.
+ * Farbschemata zum Ausprobieren, wählbar unter Einstellungen → Allgemein. Ohne data-thema gilt Weinrot (tokens.css).
+ * Beide grünen Schemata bauen auf #0B2114. Das ist fast Schwarz: als Akzent auf dunklem Grund wäre es unsichtbar
+ * (1,1:1), darum zwei Wege:
+ * - edelgruen: #0B2114 ist der Grund, darüber hellere grau-grüne Flächen, Akzent ist Jade aus demselben Farbton.
+ * - grau-gruen: hellerer grauer Grund, #0B2114 ersetzt das Weinrot als Fläche (Hauptknopf, aktive Zeile, Auswahl,
+ *   Schalter) und trägt immer eine Jade-Kante (--thema-linie, 5:1 auf dem Grund), damit es auf Grau sichtbar bleibt.
+ * Kontraste: tests/thema.test.ts. Als letzte Datei geladen (main.tsx).
  */
-:root[data-thema='nachtblau'] {
-  --thema-60: #030f28;
-  --thema-30: #0047ab;
-  --thema-10: #cc5500;
 
-  --bg: #030f28;
-  --bg-nav: #041230;
-  --surface: #031638;
-  --surface-raised: #021a42;
-  --surface-active: #02204f;
-  --border: rgba(120, 160, 230, 0.1);
-  --border-strong: rgba(120, 160, 230, 0.16);
-  --border-hover: rgba(120, 160, 230, 0.26);
-  --border-focus-soft: rgba(120, 160, 230, 0.36);
-  --hover: rgba(0, 71, 171, 0.2);
-  --nav-hover: rgba(0, 71, 171, 0.16);
-  --nav-active: rgba(0, 71, 171, 0.32);
-  --row-hover: rgba(0, 71, 171, 0.16);
-  --selection: rgba(0, 71, 171, 0.6);
+/* ── Edelgrün: Grund #0B2114, Jade als Akzent ─────────────────────────────── */
+:root[data-thema='edelgruen'] {
+  --thema-basis: #0b2114;
+  --bg: #0b2114;
+  --bg-nav: #0d2617;
+  --surface: #14291d;
+  --surface-raised: #1b3125;
+  --surface-active: #243c2f;
+  --border: rgba(200, 240, 215, 0.08);
+  --border-strong: rgba(200, 240, 215, 0.13);
+  --border-hover: rgba(200, 240, 215, 0.22);
+  --border-focus-soft: rgba(200, 240, 215, 0.32);
+  --hover: rgba(200, 240, 215, 0.06);
+  --nav-hover: rgba(200, 240, 215, 0.05);
+  --nav-active: rgba(79, 184, 134, 0.16);
+  --row-hover: rgba(200, 240, 215, 0.05);
+  --selection: rgba(79, 184, 134, 0.35);
 
-  --text: #f3f6fc;
-  --text-soft: #d0d9ea;
-  --text-muted: #93a3c1;
+  --text: #f1f5f2;
+  --text-soft: #cfdad3;
+  --text-muted: #98ab9f;
 
-  --accent: #cc5500;
-  --accent-hover: #e0661a;
-  --accent-fill: #c25000;
-  --accent-fill-hover: #a84500;
+  --accent: #4fb886;
+  --accent-hover: #63c897;
+  --accent-fill: #23684a;
+  --accent-fill-hover: #2b7a52;
   --on-accent: #ffffff;
-  --on-light: #030f28;
-  --on-light-soft: #3a4a66;
-  --focus: #f2843f;
-  --accent-soft: rgba(204, 85, 0, 0.16);
-  --accent-line: rgba(204, 85, 0, 0.5);
-  --accent-text: #f2843f;
-  --btn-on-shimmer: rgba(3, 15, 40, 0.4);
-  --scrim: rgba(3, 15, 40, 0.8);
-  --backdrop: rgba(2, 8, 22, 0.62);
-  --edge-light: rgba(150, 185, 255, 0.08);
+  --on-light: #0b2114;
+  --on-light-soft: #3d5245;
+  --focus: #8fe0b8;
+  --accent-soft: rgba(79, 184, 134, 0.14);
+  --accent-line: rgba(79, 184, 134, 0.45);
+  --accent-text: #7fd3a8;
+  --btn-on-shimmer: rgba(11, 33, 20, 0.4);
+  --scrim: rgba(11, 33, 20, 0.8);
+  --backdrop: rgba(5, 15, 9, 0.62);
+  --edge-light: rgba(200, 240, 215, 0.07);
 
-  /* Licht: Kobalt oben, ein Hauch Orange als Wärme */
-  --glow-pink: rgba(0, 71, 171, 0.45);
-  --glow-mauve: rgba(204, 85, 0, 0.14);
-  --glow-faint: rgba(0, 71, 171, 0.12);
-  --accent-top: #c25000;
-  --accent-bottom: #a64400;
-  --accent-glow: 0 6px 18px -6px rgba(204, 85, 0, 0.55), 0 0 0 1px rgba(230, 120, 40, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  --accent-glow-hover: 0 8px 24px -6px rgba(204, 85, 0, 0.7), 0 0 0 1px rgba(242, 132, 63, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  --glow-pink: rgba(79, 184, 134, 0.18);
+  --glow-mauve: rgba(35, 104, 74, 0.3);
+  --glow-faint: rgba(79, 184, 134, 0.06);
+  --accent-top: #2b7a52;
+  --accent-bottom: #1f5c3c;
+  --accent-glow: 0 6px 18px -6px rgba(35, 104, 74, 0.6), 0 0 0 1px rgba(79, 184, 134, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --accent-glow-hover: 0 8px 24px -6px rgba(35, 104, 74, 0.72), 0 0 0 1px rgba(127, 211, 168, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.22);
 
-  --error: #ff7a8a;
-  --error-soft: rgba(255, 122, 138, 0.1);
-  --error-line: rgba(255, 122, 138, 0.32);
-  --role: #a9c4ff;
+  /* Erledigt wird Lindgrün, damit es sich vom Jade-Akzent abhebt */
+  --ok: #b9e38f;
+  --ok-soft: rgba(185, 227, 143, 0.08);
+  --ok-line: rgba(185, 227, 143, 0.28);
 
-  /* Board-Sprache (ui2.css) */
-  --bo-bg: #030f28;
-  --bo-glow: rgba(0, 71, 171, 0.35);
-  --bo-card: rgba(120, 160, 230, 0.05);
-  --bo-card-hover: rgba(120, 160, 230, 0.08);
-  --bo-line: rgba(120, 160, 230, 0.1);
-  --bo-line-strong: rgba(120, 160, 230, 0.15);
-  --bo-line-hover: rgba(120, 160, 230, 0.24);
-  --bo-field: rgba(120, 160, 230, 0.06);
-  --bo-raised: rgba(120, 160, 230, 0.12);
-  --bo-preview: #061a40;
-  --bo-stage: #041433;
-  --bo-preview-alt: #0a2250;
-  --bo-video-glow: #0b2a66;
-  --bo-model-glow: #0b1f4a;
-  --bo-meta: #93a3c1;
-  --bo-badge-base: rgba(3, 15, 40, 0.82);
-  --accent-grad-from: #c25000;
-  --accent-grad-to: #8f3a00;
-  --accent-grad-glow: 0 8px 24px rgba(204, 85, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.18);
-  --accent-grad-glow-hover: 0 10px 30px rgba(204, 85, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.24);
-  --bo-pill-on: rgba(0, 71, 171, 0.45);
-  --bo-pill-on-line: rgba(110, 160, 255, 0.55);
+  --bo-bg: #0b2114;
+  --bo-glow: rgba(79, 184, 134, 0.16);
+  --bo-card: rgba(200, 240, 215, 0.04);
+  --bo-card-hover: rgba(200, 240, 215, 0.06);
+  --bo-line: rgba(200, 240, 215, 0.08);
+  --bo-line-strong: rgba(200, 240, 215, 0.12);
+  --bo-line-hover: rgba(200, 240, 215, 0.2);
+  --bo-field: rgba(200, 240, 215, 0.05);
+  --bo-raised: rgba(200, 240, 215, 0.1);
+  --bo-preview: #10291b;
+  --bo-stage: #0d2417;
+  --bo-preview-alt: #173323;
+  --bo-video-glow: #1d4a33;
+  --bo-model-glow: #16301f;
+  --bo-meta: #98ab9f;
+  --bo-badge-base: rgba(11, 33, 20, 0.82);
+  --accent-grad-from: #2b7a52;
+  --accent-grad-to: #174f34;
+  --accent-grad-glow: 0 8px 24px rgba(35, 104, 74, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --accent-grad-glow-hover: 0 10px 30px rgba(35, 104, 74, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  --bo-pill-on: rgba(79, 184, 134, 0.18);
+  --bo-pill-on-line: rgba(127, 211, 168, 0.45);
 }
 
-/* 30 %: Was gewählt ist, steht in Kobalt (statt der hellen Pille bzw. der dunklen Stufe im Weinrot-Schema). */
-:root[data-thema='nachtblau'] .nav-item[aria-current='page'],
-:root[data-thema='nachtblau'] .nav-chat[aria-current='page'] {
-  background: var(--thema-30);
+/* ── Grau mit Edelgrün: hellerer grauer Grund, #0B2114 als Fläche mit Jade-Kante ── */
+:root[data-thema='grau-gruen'] {
+  --thema-basis: #0b2114;
+  --thema-linie: #3f9d6e;
+  --bg: #1c1d20;
+  --bg-nav: #202124;
+  --surface: #26272b;
+  --surface-raised: #2e3034;
+  --surface-active: #383a3f;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --border-hover: rgba(255, 255, 255, 0.2);
+  --border-focus-soft: rgba(255, 255, 255, 0.3);
+  --hover: rgba(255, 255, 255, 0.06);
+  --nav-hover: rgba(255, 255, 255, 0.05);
+  --nav-active: rgba(255, 255, 255, 0.08);
+  --row-hover: rgba(255, 255, 255, 0.05);
+  --selection: rgba(79, 184, 134, 0.35);
+
+  --text: #f4f4f5;
+  --text-soft: #d6d6da;
+  --text-muted: #a9aab3;
+
+  --accent: #4fb886;
+  --accent-hover: #63c897;
+  --accent-fill: #0b2114;
+  --accent-fill-hover: #123222;
+  --on-accent: #ffffff;
+  --on-light: #0b2114;
+  --on-light-soft: #3d5245;
+  --focus: #8fe0b8;
+  /* Schimmer: dunkles Grün über Grau, Kante in Jade */
+  --accent-soft: rgba(11, 33, 20, 0.55);
+  --accent-line: rgba(63, 157, 110, 0.6);
+  --accent-text: #7fd3a8;
+  --btn-on-shimmer: rgba(255, 255, 255, 0.06);
+  --scrim: rgba(20, 21, 23, 0.8);
+  --backdrop: rgba(10, 11, 12, 0.6);
+  --edge-light: rgba(255, 255, 255, 0.08);
+
+  --glow-pink: rgba(79, 184, 134, 0.1);
+  --glow-mauve: rgba(11, 33, 20, 0.35);
+  --glow-faint: rgba(79, 184, 134, 0.05);
+  --accent-top: #133523;
+  --accent-bottom: #0b2114;
+  --accent-glow: 0 6px 18px -6px rgba(0, 0, 0, 0.5), 0 0 0 1px #3f9d6e, inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --accent-glow-hover: 0 8px 24px -6px rgba(0, 0, 0, 0.6), 0 0 0 1px #4fb886, inset 0 1px 0 rgba(255, 255, 255, 0.14);
+
+  --ok: #b9e38f;
+  --ok-soft: rgba(185, 227, 143, 0.08);
+  --ok-line: rgba(185, 227, 143, 0.28);
+
+  --bo-bg: #1c1d20;
+  --bo-glow: rgba(79, 184, 134, 0.1);
+  --bo-card: rgba(255, 255, 255, 0.045);
+  --bo-card-hover: rgba(255, 255, 255, 0.065);
+  --bo-line: rgba(255, 255, 255, 0.08);
+  --bo-line-strong: rgba(255, 255, 255, 0.12);
+  --bo-line-hover: rgba(255, 255, 255, 0.2);
+  --bo-field: rgba(255, 255, 255, 0.05);
+  --bo-raised: rgba(255, 255, 255, 0.1);
+  --bo-preview: #26272b;
+  --bo-stage: #222327;
+  --bo-preview-alt: #2e3034;
+  --bo-video-glow: #1d3a2b;
+  --bo-model-glow: #2a2b30;
+  --bo-meta: #a9aab3;
+  --bo-badge-base: rgba(20, 21, 23, 0.8);
+  --accent-grad-from: #133523;
+  --accent-grad-to: #0b2114;
+  --accent-grad-glow: 0 0 0 1px #3f9d6e, 0 8px 24px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  --accent-grad-glow-hover: 0 0 0 1px #4fb886, 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --bo-pill-on: rgba(11, 33, 20, 0.75);
+  --bo-pill-on-line: rgba(63, 157, 110, 0.6);
+}
+
+/* Grau mit Edelgrün: Gewähltes steht in #0B2114 mit Jade-Kante (statt heller Pille bzw. dunkler Stufe). */
+:root[data-thema='grau-gruen'] .nav-item[aria-current='page'],
+:root[data-thema='grau-gruen'] .nav-chat[aria-current='page'],
+:root[data-thema='grau-gruen'] .segment button[aria-pressed='true'],
+:root[data-thema='grau-gruen'] .segment button[aria-checked='true'],
+:root[data-thema='grau-gruen'] .segment button[aria-selected='true'],
+:root[data-thema='grau-gruen'] .pill[aria-pressed='true'] {
+  background: var(--thema-basis);
   color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--thema-linie);
 }
-:root[data-thema='nachtblau'] .segment button[aria-pressed='true'],
-:root[data-thema='nachtblau'] .segment button[aria-checked='true'],
-:root[data-thema='nachtblau'] .segment button[aria-selected='true'],
-:root[data-thema='nachtblau'] .pill[aria-pressed='true'] {
-  background: var(--thema-30);
-  color: var(--text);
-}
+:root[data-thema='grau-gruen'] .switch[aria-checked='true'] { border-color: var(--thema-linie); }
 
-/* Auswahl unter Einstellungen → Allgemein: je Schema drei Farbfelder (60, 30, 10) */
+/* Auswahl unter Einstellungen → Allgemein: je Schema drei Farbfelder */
 .thema-wahl { display: inline-flex; align-items: center; gap: var(--space-2); }
 .thema-felder { display: inline-flex; gap: 2px; }
 .thema-feld { width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--border-strong); }

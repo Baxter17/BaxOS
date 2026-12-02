@@ -377,14 +377,14 @@ function ReviewRow(): React.JSX.Element {
   )
 }
 
-/** Farbschema zum Ausprobieren: Weinrot (Standard) oder Nachtblau und Orange (60-30-10). Gilt sofort. */
+/** Farbschema zum Ausprobieren: Weinrot (Standard), Edelgrün oder Grau mit Edelgrün. Gilt sofort. */
 function ThemaRow(): React.JSX.Element {
   const [thema, setThema] = useState<Thema>(ladeThema)
   return (
     <ConnRow
       id="farbschema"
       title="Farbschema"
-      tip="Weinrot ist der Standard. Nachtblau und Orange nach der 60-30-10-Regel: 60 % Nachtblau #030f28 für Grund und Flächen, 30 % Kobalt #0047ab für Auswahl und Licht, 10 % Orange #cc5500 für Hauptaktion und Lampen."
+      tip="Weinrot ist der Standard. Edelgrün: Grund in #0B2114, Akzent in Jade. Grau mit Edelgrün: hellerer grauer Grund, #0B2114 als Fläche für Hauptknopf, aktive Zeile und Auswahl, mit feiner Jade-Kante."
       action={
         <div className="segment" role="group" aria-label="Farbschema">
           {THEMEN.map((t) => (

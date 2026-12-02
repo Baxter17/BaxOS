@@ -1,21 +1,22 @@
 /*
- * Farbschema zum Ausprobieren. Weinrot ist der Standard (tokens.css). Nachtblau und Orange nach der 60-30-10-Regel:
- * 60 % Nachtblau #030f28 (Grund und Flächen), 30 % Kobaltblau #0047ab (Auswahl, aktive Zeile, Licht, Kanten),
- * 10 % Orange #cc5500 (Hauptaktion, Schalter, Lampen). Die Werte stehen in thema.css, die Kontraste prüft
- * tests/thema.test.ts. Gespeichert nur auf diesem Rechner (localStorage), gesetzt vor dem ersten Zeichnen (main.tsx).
+ * Farbschemata zum Ausprobieren. Weinrot ist der Standard (tokens.css). Edelgrün und Grau mit Edelgrün bauen auf
+ * #0B2114 (Werte in thema.css, Kontraste in tests/thema.test.ts). Gespeichert nur auf diesem Rechner (localStorage),
+ * gesetzt vor dem ersten Zeichnen (main.tsx). Unbekannte Werte (etwa das verworfene Nachtblau) fallen auf Weinrot.
  */
-export type Thema = 'weinrot' | 'nachtblau'
+export type Thema = 'weinrot' | 'edelgruen' | 'grau-gruen'
 
 export const THEMEN: { id: Thema; label: string; farben: [string, string, string] }[] = [
   { id: 'weinrot', label: 'Weinrot', farben: ['#0b0b0e', '#26262c', '#9a2140'] },
-  { id: 'nachtblau', label: 'Nachtblau und Orange', farben: ['#030f28', '#0047ab', '#cc5500'] }
+  { id: 'edelgruen', label: 'Edelgrün', farben: ['#0b2114', '#1b3125', '#4fb886'] },
+  { id: 'grau-gruen', label: 'Grau mit Edelgrün', farben: ['#2e3034', '#0b2114', '#4fb886'] }
 ]
 
 const KEY = 'baxos.thema'
 
 export function ladeThema(): Thema {
   try {
-    return localStorage.getItem(KEY) === 'nachtblau' ? 'nachtblau' : 'weinrot'
+    const t = localStorage.getItem(KEY)
+    return THEMEN.some((x) => x.id === t) ? (t as Thema) : 'weinrot'
   } catch {
     return 'weinrot'
   }
