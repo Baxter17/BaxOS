@@ -124,8 +124,9 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     p
       ? [
           `- Du arbeitest im Projekt ${p.name}${p.repo ? ` (GitHub ${p.repo})` : ''} unter ${p.path}. Das ist dein Arbeitsordner. Dateien änderst du mit Edit und Write, nur in diesem Ordner.`,
-          '- Du arbeitest auf dem Arbeits-Branch in dem Ordner, den dir der Auftrag nennt. Wechsle den Branch nicht. Ist es eine eigene Arbeitskopie, fehlen dort eventuell Abhängigkeiten (node_modules, .dart_tool): hol sie mit npm install oder flutter pub get, das wird nachgefragt.',
-          '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie, das löst Thomas selbst aus.',
+          // LIEFERN: Branch je Chat. Frühere Commits dieses Chats liegen schon auf dem Branch, Folgeaufgaben bauen darauf auf.
+          '- Du arbeitest auf dem Arbeits-Branch dieses Chats in dem Ordner, den dir der Auftrag nennt. Frühere Commits des Chats liegen schon darauf: bau darauf auf, statt neu anzufangen. Wechsle den Branch nicht und schreib keine Geschichte um (checkout, switch, rebase, reset --hard, commit --amend werden nachgefragt). Ist es eine eigene Arbeitskopie, fehlen dort eventuell Abhängigkeiten (node_modules, .dart_tool): hol sie mit npm install oder flutter pub get, das wird nachgefragt.',
+          '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie: nach der Freigabe durch Thomas holt BaxOS den neuesten Stand, führt zusammen, pusht und legt den Pull Request an.',
           '- Lass Tests und Analyse laufen, bevor du fertig meldest (zum Beispiel npm test oder flutter analyze und flutter test). Solche Befehle fragt BaxOS bei Thomas nach, warte die Antwort ab.',
           '- Befehle mit Umleitungen, $( ), Variablen oder mehreren Programmen werden nachgefragt. Nutze einfache Einzelbefehle.',
           '- .env-Dateien, Schlüssel und alles unter .git sind gesperrt. Versuch nicht, das zu umgehen.',

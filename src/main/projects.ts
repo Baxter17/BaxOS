@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Project, TeamId } from '../shared/types'
-import { isSensitive } from './policy'
+import { pushGeschuetzt } from './policy'
 import { Serial } from './serial'
 
 /*
@@ -402,14 +402,14 @@ export class Projects {
       const [a, r, ...p] = line.split('\t')
       const file = p.join('\t')
       // Geschützte Dateien werden genannt, damit niemand sie unbemerkt pusht, ihr Inhalt bleibt draußen.
-      if (isSensitive(file)) {
+      if (pushGeschuetzt(file)) {
         files.push({ path: file, added: 0, removed: 0, sensitive: true })
         continue
       }
       files.push(a === '-' ? { path: file, added: 0, removed: 0, binary: true } : { path: file, added: Number(a), removed: Number(r) })
     }
     const untracked = await this.git(['ls-files', '--others', '--exclude-standard'], path)
-    for (const f of untracked.stdout.split('\n').filter(Boolean)) if (!isSensitive(f)) files.push({ path: f, added: 0, removed: 0, untracked: true })
+    for (const f of untracked.stdout.split('\n').filter(Boolean)) if (!pushGeschuetzt(f)) files.push({ path: f, added: 0, removed: 0, untracked: true })
     const tracked = files.filter((f) => !f.untracked && !f.sensitive).slice(0, 400).map((f) => f.path)
     let diff = ''
     if (tracked.length) {
@@ -570,7 +570,7 @@ export class Projects {
     const ref = await this.baseRef(path, defaultBranch)
     const mb = await this.git(['merge-base', ref, `refs/heads/${branch}`], path)
     const names = await this.git(['diff', '--name-only', '--no-renames', '--diff-filter=d', mb.code === 0 ? mb.stdout.trim() : ref, `refs/heads/${branch}`, '--'], path)
-    const bad = names.stdout.split('\n').filter((f) => f && isSensitive(f))
+    const bad = names.stdout.split('\n').filter((f) => f && pushGeschuetzt(f))
     if (bad.length) return { fehler: `Der Branch enthält geschützte Dateien (${bad.slice(0, 3).join(', ')}). BaxOS pusht ihn nicht. Nimm sie aus den Commits, zum Beispiel mit git rm --cached und einem neuen Commit.` }
     const res = await this.exclusive(path, () => this.git(['push', '--set-upstream', 'origin', `refs/heads/${branch}:refs/heads/${branch}`], path, token, 5 * 60_000))
     if (res.code === 0) return 'ok'

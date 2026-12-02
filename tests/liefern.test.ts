@@ -1,3 +1,4 @@
+import { pushGeschuetzt } from '../src/main/policy'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -504,5 +505,25 @@ describe('LIEFERN: Aufräumen alter Arbeitskopien', () => {
     expect(git(w.project.path, 'branch', '--list', alt.branch)).toBe('')
     expect(existsSync(offen.path)).toBe(true)
     expect(existsSync(laeuft.path)).toBe(true)
+  })
+})
+
+describe('LIEFERN + PROJEKTWISSEN: Wissensdateien unter .claude gehen mit, Einstellungen nicht', () => {
+  it('pushGeschuetzt: Markdown in rules, skills, agents, commands und .claude/CLAUDE.md frei, Rest geschützt', () => {
+    for (const f of ['.claude/rules/frontend/buttons.md', '.claude/skills/impeccable/SKILL.md', '.claude/agents/code-reviewer.md', '.claude/commands/feature.md', '.claude/agent-memory/x/notiz.md', '.claude/CLAUDE.md']) expect(pushGeschuetzt(f)).toBe(false)
+    for (const f of ['.claude/settings.json', '.claude/settings.local.json', '.claude/hooks/log.ps1', '.claude/agenticos/run.mjs', '.claude/skills/x/script.sh', '.codex/config.toml', '.env', 'lib/keys/app.pem']) expect(pushGeschuetzt(f)).toBe(true)
+    expect(pushGeschuetzt('lib/app.dart')).toBe(false)
+  })
+
+  it('Branch mit geänderter Regel wird gepusht, Branch mit .claude/settings.json nicht', async () => {
+    const w = await welt()
+    const a = await w.ort('chat-mfa1x-cc33', 'Regel für Buttons ergänzen')
+    w.commit(w.project.path, '.claude/rules/frontend/buttons.md', '---\npaths: lib/**\n---\nButtons immer mit AppButton.\n', 'Regel Buttons')
+    expect(await w.projects.pushBranch(w.project.path, a.branch, TOKEN, 'main')).toBe('ok')
+    expect(w.remote(`refs/heads/${a.branch}`)).not.toBe('')
+    w.commit(w.project.path, '.claude/settings.json', '{"hooks":{}}\n', 'Hooks')
+    const r = await w.projects.pushBranch(w.project.path, a.branch, TOKEN, 'main')
+    expect(r).toMatchObject({ fehler: expect.stringContaining('.claude/settings.json') })
+    nieErzwungen(w)
   })
 })

@@ -16,7 +16,7 @@ Stand 02.12.2026. Ziel von Thomas: kein VS Code mehr. Das Coding-Team arbeitet d
 - „Das Team arbeitet noch“: „Ergebnis prüfen“ erscheint, bevor der Konsolidierer auf derselben Spur fertig ist (pipeline.ts approve). Im Modus „Im Projektordner“ belegt eine eingereihte Folgeaufgabe den Ordner und checkt ihren Branch aus.
 - „Branch hat neuere Commits“: BaxOS rät, den Branch auf GitHub zu aktualisieren („Update branch“, Konfliktlöser), das legt Commits auf den entfernten Branch; jeder weitere Versuch pusht ohne vorher zu holen. Dazu: schmutziger Ordner lässt den Agenten auf main oder einem alten Branch arbeiten, `commit --amend` nach einem Push.
 
-## Phase 1: zuverlässig ausliefern, Projektwissen laden
+## Phase 1: zuverlässig ausliefern, Projektwissen laden (umgesetzt in 0.60.0)
 
 **1a Arbeitsort und Ausliefern**
 - Branch je Chat im Projektordner (`baxos/<chat>`), Folgeaufgaben des Chats setzen darauf fort, bis zusammengeführt oder verworfen. Der Ordner bleibt belegt, bis der Chat ausgeliefert oder verworfen ist (nicht nur bis die Aufgabe endet). Zweiter Chat: Arbeitskopie.

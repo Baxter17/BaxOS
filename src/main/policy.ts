@@ -91,6 +91,18 @@ export function configLocked(path: string): string | null {
   return 'Einstellungen, Hooks und Skripte unter .claude ändert der Agent nicht.'
 }
 
+/**
+ * Für Diff und Push: wie isSensitive, aber die Wissensdateien eines Projekts unter .claude (Markdown in rules,
+ * skills, agents, commands, agent-memory und .claude/CLAUDE.md) gehören zum Code und gehen mit. Was der Agent dort
+ * schreiben darf, darf er also auch ausliefern. Einstellungen, Hooks, Skripte und Schlüssel bleiben geschützt.
+ */
+export function pushGeschuetzt(path: string): boolean {
+  if (!isSensitive(path)) return false
+  const parts = path.split(/[\\/]+/).filter(Boolean)
+  if (!parts.some((p) => p.toLowerCase() === '.claude')) return true
+  return isSecret(path) || configLocked(path) !== null
+}
+
 // ── Pfade ───────────────────────────────────────────────────────────────────
 
 /**
