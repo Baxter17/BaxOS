@@ -1,4 +1,5 @@
 import type { Project, Task } from '../shared/types'
+import { CODE_TEAMS } from './ablage'
 import { AM_BRANCH, type ChatArbeit } from './liefern'
 
 /*
@@ -32,22 +33,28 @@ export function ordnerWechselPruefen(p: Project, neu: OrdnerKandidat, l: Wechsel
   if (!p.repo) return 'Ordner wechseln geht nur bei Projekten mit GitHub-Repo. Verbinde den Ordner als neues Projekt.'
   if (!neu.repo) return `Der Ordner hat kein GitHub-Remote (origin). Wähle einen Klon von ${p.repo}.`
   if (neu.repo.toLowerCase() !== p.repo.toLowerCase()) return `Der Ordner ist ein Klon von ${neu.repo}, das Projekt ist ${p.repo}. Wähle einen Klon von ${p.repo}.`
-  // Offene Arbeit liegt im alten Klon (Branch, Arbeitskopie): erst ausliefern oder verwerfen, sonst ginge sie verloren.
+  // Nur Arbeit, die gerade läuft, hält, wartet oder in der Cloud ist, hält den Wechsel auf. Fertige Chats geben ihren
+  // Branch beim Wechsel frei (freigeben()); ihre Commits bleiben im alten Klon.
   const name = (chatId?: string): string => (chatId && l.chatTitel?.(chatId)) || 'ein Chat'
-  const halter = l.arbeit.filter((a) => a.projectId === p.id)
   const laufend = l.tasks.filter((t) => t.workspace?.projectId === p.id && AM_BRANCH.includes(t.status))
-  const offen = [...halter.map((a) => `„${name(a.chatId)}“ (${a.branch})`), ...laufend.filter((t) => !halter.some((a) => a.chatId === t.chatId)).map((t) => `„${name(t.chatId)}“ (${t.workspace!.branch})`)]
-  if (offen.length) {
-    const liste = [...new Set(offen)].slice(0, 3).join(', ')
-    return `Im alten Ordner wird noch gearbeitet: ${liste}. Liefere das erst aus oder verwirf es, dann noch einmal.`
+  if (laufend.length) {
+    const liste = [...new Set(laufend.map((t) => `„${name(t.chatId)}“ (${t.workspace!.branch})`))].slice(0, 3).join(', ')
+    return `Im alten Ordner wird gerade gearbeitet: ${liste}. Warte, bis das fertig ist, oder brich es ab, dann noch einmal.`
   }
   return ''
 }
 
-/** Hinweis nach dem Wechsel: freigegebene, nicht ausgelieferte Ergebnisse bleiben im alten Klon. */
-export function wechselHinweis(p: Project, alt: string, tasks: Task[]): string {
-  const liegen = tasks.filter((t) => t.workspace?.projectId === p.id && t.status === 'freigegeben' && !t.shipped?.merged && !t.shipped?.removed).length
+/** Chats, die beim Wechsel ihren Branch im alten Ordner freigeben (sie arbeiten gerade nicht). */
+export function freigeben(p: Project, arbeit: ChatArbeit[]): ChatArbeit[] {
+  return arbeit.filter((a) => a.projectId === p.id)
+}
+
+/** Hinweis nach dem Wechsel: freigegebene, nicht ausgelieferte Ergebnisse und Branches fertiger Chats bleiben im alten Klon. */
+export function wechselHinweis(p: Project, alt: string, tasks: Task[], frei: string[] = []): string {
+  // Nur Code-Teams liefern aus: ein fertiges Content-Ergebnis ist kein „nicht ausgeliefertes“.
+  const liegen = tasks.filter((t) => CODE_TEAMS.includes(t.team) && t.workspace?.projectId === p.id && t.status === 'freigegeben' && !t.shipped?.merged && !t.shipped?.removed).length
   const teile = [`Umgestellt. Der alte Klon unter ${alt} bleibt auf der Platte, du kannst ihn löschen, wenn du ihn nicht mehr brauchst.`]
+  if (frei.length) teile.push(`Fertige Chats arbeiten ab der nächsten Nachricht im neuen Ordner; ihre Branches bleiben im alten Klon: ${frei.slice(0, 3).join(', ')}${frei.length > 3 ? ' …' : ''}.`)
   if (liegen) teile.push(`${liegen === 1 ? '1 freigegebenes, nicht ausgeliefertes Ergebnis liegt' : `${liegen} freigegebene, nicht ausgelieferte Ergebnisse liegen`} dort auf ${liegen === 1 ? 'seinem' : 'ihren'} Branch.`)
   return teile.join(' ')
 }

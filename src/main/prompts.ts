@@ -1,4 +1,5 @@
 import { BAXOS_EXECUTOR_RULES, BAXOS_PLAN_RULE } from './baxosTeam'
+import { CODE_TEAMS } from './ablage'
 import { MAX_SEND_CARDS, type Account, type Plan, type SendOptions, type Task, type TeamDef } from '../shared/types'
 import { SUMMARY_RULE } from '../shared/facts'
 import { HANDOVER_CONSOLIDATOR_RULES, HANDOVER_EXECUTOR_RULE, HANDOVER_PLAN_RULES } from './handoverPrompts'
@@ -93,7 +94,7 @@ export function orchestratorPrompt(task: string, index: string, lastContext: str
 
 export interface ExecutorExtras {
   /** Verbundenes Projekt des Teams: der Agent arbeitet darin mit Schreibrechten. */
-  project?: { name: string; repo?: string; path: string; flutter?: boolean }
+  project?: { name: string; repo?: string; path: string; flutter?: boolean; ablage?: boolean }
   /** Konten, die das Team über Chrome bedienen darf. */
   accounts?: (Account & { id: string })[]
   /** Heute mit Wochentag und Zeitzone, z. B. „Samstag, 21. November 2026 (Europe/Berlin)“. */
@@ -121,17 +122,30 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     '- Antworte auf Deutsch, kurz und ohne Einleitung. Liefere das Ergebnis, keinen Bericht über deine Arbeit.',
     '- Arbeite token-sparsam: lies nur, was du für den Auftrag brauchst.',
     `- Das Gedächtnis liegt als Markdown-Vault unter ${vaultDir}. Suche dort mit Grep oder Glob und lies einzelne Notizen mit Read, bevor du etwas annimmst.`,
-    p
+    // ABLAGE: eigener Arbeitsordner des Teams, lokales Git ohne GitHub, direkt auf main.
+    p?.ablage
+      ? [
+          `- Du arbeitest in der Ablage des ${team.name}-Teams unter ${p.path}, einem lokalen Git ohne GitHub. Remotion-Projekte, Skripte, Musik und Voiceover liegen hier. Dateien änderst du mit Edit und Write, nur in diesem Ordner.`,
+          '- Du arbeitest direkt auf main, ohne eigenen Branch. Andere Chats des Teams arbeiten im selben Stand: sieh zuerst nach, was schon da ist, und bau darauf auf. Wechsle keinen Branch.',
+          '- Committe fertige Schritte mit kurzer deutscher Nachricht (git add, git commit -m "…"). Nichts geht nach GitHub, pushen gibt es hier nicht.',
+          '- Fehlen Abhängigkeiten (node_modules), hol sie mit npm install im Remotion-Projekt, das wird nachgefragt.',
+          '- Befehle mit Umleitungen, $( ), Variablen oder mehreren Programmen werden nachgefragt. Nutze einfache Einzelbefehle.',
+          '- .env-Dateien, Schlüssel und alles unter .git sind gesperrt. Versuch nicht, das zu umgehen.',
+          '- Nenne am Ende die geänderten Dateien.'
+        ].join('\n')
+      : p
       ? [
           `- Du arbeitest im Projekt ${p.name}${p.repo ? ` (GitHub ${p.repo})` : ''} unter ${p.path}. Das ist dein Arbeitsordner. Dateien änderst du mit Edit und Write, nur in diesem Ordner.`,
           // LIEFERN: Branch je Chat. Frühere Commits dieses Chats liegen schon auf dem Branch, Folgeaufgaben bauen darauf auf.
           '- Du arbeitest auf dem Arbeits-Branch dieses Chats in dem Ordner, den dir der Auftrag nennt. Frühere Commits des Chats liegen schon darauf: bau darauf auf, statt neu anzufangen. Wechsle den Branch nicht und schreib keine Geschichte um (checkout, switch, rebase, reset --hard, commit --amend werden nachgefragt). Ist es eine eigene Arbeitskopie, fehlen dort eventuell Abhängigkeiten (node_modules, .dart_tool): hol sie mit npm install oder flutter pub get, das wird nachgefragt.',
-          '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie: nach der Freigabe durch Thomas holt BaxOS den neuesten Stand, führt zusammen, pusht und legt den Pull Request an.',
+          CODE_TEAMS.includes(team.id)
+            ? '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie: nach der Freigabe durch Thomas holt BaxOS den neuesten Stand, führt zusammen, pusht und legt den Pull Request an.'
+            : '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie: die Arbeit dieses Teams geht nicht nach GitHub, sie bleibt auf dem Branch dieser Aufgabe.',
           '- Lass Tests und Analyse laufen, bevor du fertig meldest (zum Beispiel npm test oder flutter analyze und flutter test). Solche Befehle fragt BaxOS bei Thomas nach, warte die Antwort ab.',
           '- Befehle mit Umleitungen, $( ), Variablen oder mehreren Programmen werden nachgefragt. Nutze einfache Einzelbefehle.',
           '- .env-Dateien, Schlüssel und alles unter .git sind gesperrt. Versuch nicht, das zu umgehen.',
           PROJEKT_REGELN,
-          '- Deploy nur, wenn der Auftrag es ausdrücklich verlangt. Frontend: bauen (zum Beispiel flutter build web), dann firebase deploy --only hosting. Backend: gcloud run deploy. Immer Backend vor App. Vorher müssen Tests und Analyse grün sein und der Stand gemergt. Jeder Deploy-Befehl wird von Thomas einzeln freigegeben: nenne in der Antwort Ziel, Projekt und Dienst. Prüfe danach mit einem lesenden Befehl, ob Seite oder Dienst läuft. Meldet gcloud oder firebase eine abgelaufene Anmeldung (Reauthentication), sag das und hör auf: Thomas meldet sich selbst an.',
+          CODE_TEAMS.includes(team.id) ? '- Deploy nur, wenn der Auftrag es ausdrücklich verlangt. Frontend: bauen (zum Beispiel flutter build web), dann firebase deploy --only hosting. Backend: gcloud run deploy. Immer Backend vor App. Vorher müssen Tests und Analyse grün sein und der Stand gemergt. Jeder Deploy-Befehl wird von Thomas einzeln freigegeben: nenne in der Antwort Ziel, Projekt und Dienst. Prüfe danach mit einem lesenden Befehl, ob Seite oder Dienst läuft. Meldet gcloud oder firebase eine abgelaufene Anmeldung (Reauthentication), sag das und hör auf: Thomas meldet sich selbst an.' : '',
           '- Nenne am Ende die geänderten Dateien und die Commits.'
         ]
           .filter(Boolean)

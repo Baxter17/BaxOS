@@ -104,6 +104,8 @@ export interface PipelineDeps {
   prepare?(task: Task): Promise<Task['workspace'] | undefined>
   /** LIEFERN: vor jeder lokalen Ausführung: steht der Ordner noch auf dem Branch der Aufgabe? Hinweis oder ''; Fehler hält an. */
   vorAusfuehrung?(task: Task): Promise<string>
+  /** ABLAGE: Darf das Ergebnis nach GitHub (nur Code-Teams, nie aus einer Ablage)? Fehlt es, ja. */
+  ausliefern?(task: Task): boolean
   /** Heutiges Datum mit Wochentag und Zeitzone für die Planung. */
   today?(): string
   /** Bei Projekt-Aufgaben: Dateiliste und gekürzter Diff für Prüfung und Kritik. */
@@ -984,7 +986,8 @@ export class Pipeline {
     this.chatDone(task, consolidated, sessionNote)
     // LIEFERN (A1): „Ergebnis prüfen“ erst nach dem Gedächtnis-Pfleger. Vorher hielt ein Klick auf „Freigeben“ in
     // dieser Zeit mit „Das Team arbeitet noch“ an, weil der Pfleger noch auf derselben Spur lief.
-    if (task.workspace && changed && !handed) {
+    // ABLAGE: Arbeit von Content (und anderen Teams ohne Produktcode) geht nie nach GitHub, also kein „Ergebnis prüfen“ mit Push.
+    if (task.workspace && changed && !handed && (this.d.ausliefern?.(task) ?? true)) {
       this.ask(task, {
         team: task.team,
         taskId: task.id,

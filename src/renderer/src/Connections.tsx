@@ -827,6 +827,8 @@ function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; p
           Lokalen Ordner verbinden
         </button>
       </form>
+      {/* ABLAGE: Content gehört nicht in ein Produkt-Repo. */}
+      <AblageHinweis projects={projects} onDone={load} />
       {projects && projects.length > 0 && (
         <ul className="rows" aria-label="Verbundene Projekte">
           {projects.map((p) => (
@@ -836,6 +838,36 @@ function GitHub({ tokenSet, projects, issues, onChange }: { tokenSet: boolean; p
       )}
       {issues && <Connector c={issues} onChange={onChange} nested />}
     </ConnRow>
+  )
+}
+
+/** ABLAGE: Arbeitet Content noch in einem GitHub-Repo (ohne eigene Ablage), steht hier, wie es umzieht. */
+function AblageHinweis({ projects, onDone }: { projects: ProjectInfo[] | null; onDone: () => void }): React.JSX.Element | null {
+  const [r, setR] = useState<{ ok: boolean; text: string } | null>(null)
+  const [laeuft, setLaeuft] = useState(false)
+  const imRepo = projects?.find((p) => p.repo && !p.ablage && p.teams.includes('content'))
+  if (!projects || projects.some((p) => p.ablage && p.teams.includes('content')) || (!imRepo && !r)) return r ? <p className={r.ok ? 'muted' : 'error-text'} role={r.ok ? 'status' : 'alert'}>{r.text}</p> : null
+  return (
+    <div className="notice" role="status">
+      {imRepo && <span className="grow">Content arbeitet im Repo {imRepo.name}. Seine Arbeit gehört in eine eigene Ablage, sonst landet sie dort auf Branches.</span>}
+      {imRepo && (
+        <button
+          className="btn"
+          disabled={laeuft}
+          onClick={() => {
+            setLaeuft(true)
+            void window.bax.setupAblage('content').then((x) => {
+              setLaeuft(false)
+              setR(x)
+              onDone()
+            })
+          }}
+        >
+          Content-Ablage einrichten
+        </button>
+      )}
+      {r && <span className={r.ok ? 'muted' : 'error-text'}>{r.text}</span>}
+    </div>
   )
 }
 
@@ -904,25 +936,32 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
           {wechsel.text}
         </p>
       )}
-      <div className="secret">
-        <span className="field-label with-tip">
-          Arbeitsweise
-          <InfoTip label="Hinweis zur Arbeitsweise" text="Branch je Chat (Standard): jeder Chat arbeitet in deinem Projektordner auf seinem eigenen Branch, deine laufende App sieht die Änderungen sofort, Folgenachrichten bauen darauf auf. Belegt schon ein anderer Chat den Ordner oder liegen dort offene Änderungen, arbeitet der Chat in einer eigenen Arbeitskopie. Nach „Freigeben“ liefert BaxOS aus und räumt auf. Arbeitskopie je Aufgabe: jede Aufgabe bekommt eine Kopie unter ~/BaxOS/worktrees. Ordner je Aufgabe: jede Aufgabe einen eigenen Branch im Projektordner." />
-        </span>
-        <div className="segment wrap" role="group" aria-label={`Arbeitsweise für ${p.name}`}>
-          <button aria-pressed={mode === 'chat'} onClick={() => void window.bax.updateProject(p.id, { mode: 'chat' }).then(onChange)}>
-            Branch je Chat
-          </button>
-          <button aria-pressed={mode === 'worktree'} onClick={() => void window.bax.updateProject(p.id, { mode: 'worktree' }).then(onChange)}>
-            Arbeitskopie je Aufgabe
-          </button>
-          <button aria-pressed={mode === 'direkt'} onClick={() => void window.bax.updateProject(p.id, { mode: 'direkt' }).then(onChange)}>
-            Ordner je Aufgabe
-          </button>
+      {p.ablage && (
+        <p className="notice" role="note">
+          Ablage des Teams: lokal, ohne GitHub. Das Team arbeitet direkt auf main, alle Chats sehen denselben Stand. Nichts wird gepusht.
+        </p>
+      )}
+      {!p.ablage && (
+        <div className="secret">
+          <span className="field-label with-tip">
+            Arbeitsweise
+            <InfoTip label="Hinweis zur Arbeitsweise" text="Branch je Chat (Standard): jeder Chat arbeitet in deinem Projektordner auf seinem eigenen Branch, deine laufende App sieht die Änderungen sofort, Folgenachrichten bauen darauf auf. Belegt schon ein anderer Chat den Ordner oder liegen dort offene Änderungen, arbeitet der Chat in einer eigenen Arbeitskopie. Nach „Freigeben“ liefert BaxOS aus und räumt auf. Arbeitskopie je Aufgabe: jede Aufgabe bekommt eine Kopie unter ~/BaxOS/worktrees. Ordner je Aufgabe: jede Aufgabe einen eigenen Branch im Projektordner." />
+          </span>
+          <div className="segment wrap" role="group" aria-label={`Arbeitsweise für ${p.name}`}>
+            <button aria-pressed={mode === 'chat'} onClick={() => void window.bax.updateProject(p.id, { mode: 'chat' }).then(onChange)}>
+              Branch je Chat
+            </button>
+            <button aria-pressed={mode === 'worktree'} onClick={() => void window.bax.updateProject(p.id, { mode: 'worktree' }).then(onChange)}>
+              Arbeitskopie je Aufgabe
+            </button>
+            <button aria-pressed={mode === 'direkt'} onClick={() => void window.bax.updateProject(p.id, { mode: 'direkt' }).then(onChange)}>
+              Ordner je Aufgabe
+            </button>
+          </div>
         </div>
-      </div>
+      )}
       {/* LIEFERN: einmal aufräumen, was schon zusammengeführt ist. */}
-      {p.exists && (
+      {p.exists && !p.ablage && (
         <div className="notice" role="status">
           <Tip text="Entfernt Arbeitskopien und lokale Branches baxos/…, die schon zusammengeführt sind. Nichts mit offenen Änderungen, nichts, woran ein Chat gerade arbeitet.">
             <button className="btn ghost" disabled={aufraeumen === '…'} onClick={() => (setAufraeumen('…'), void window.bax.cleanupProject(p.id).then(setAufraeumen))}>
@@ -940,7 +979,7 @@ function ProjectRow({ p, onChange, editor }: { p: ProjectInfo; onChange: () => v
       )}
       {/* PROJEKTWISSEN: was das Team vom Projekt lädt, Einwilligung „Projekt-Hooks ausführen“. */}
       {p.exists && <ProjektWissenFeld projectId={p.id} />}
-      <ImplementSettings projectId={p.id} name={p.name} />
+      {!p.ablage && <ImplementSettings projectId={p.id} name={p.name} />}
       {p.repo && (
         <div className="secret">
           <span className="field-label with-tip">
