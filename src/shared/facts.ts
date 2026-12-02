@@ -290,3 +290,115 @@ function currentRole(task: Task): AgentRole {
   if (task.status === 'ausfuehrung' || task.status === 'nachbessern') return 'ausfuehrung'
   return 'pruefung'
 }
+
+// ── Ruhige Leiste: Gruppen, Kurzformen, Klappzustand ────────────────────────
+
+/** Agenten einer Rolle als eine Zeile der Leiste. Kritiker mit Blickwinkel stehen zusammen in einer Gruppe. */
+export interface AgentGroup {
+  key: string
+  role: AgentRole
+  label: string
+  /** Zustand der Gruppe: der wichtigste ihrer Mitglieder (Fehler vor Warten vor Arbeiten vor „kommt noch“). */
+  state: AgentViewState
+  members: AgentView[]
+  /** true, wenn die Mitglieder Blickwinkel haben (dann klappt die Zeile die Blickwinkel auf). */
+  angled: boolean
+}
+
+const STATE_RANK: AgentViewState[] = ['fehler', 'wartet auf dich', 'arbeitet', 'kommt noch', 'fertig', 'nicht gebraucht']
+
+/** Zustand mehrerer Agenten als einer: der wichtigste zuerst, „fertig“ vor „nicht gebraucht“. */
+export const groupState = (states: AgentViewState[]): AgentViewState => STATE_RANK.find((s) => states.includes(s)) ?? 'nicht gebraucht'
+
+/**
+ * Fasst aufeinanderfolgende Agenten derselben Rolle mit Blickwinkel (die Kritiker) zu einer Gruppe zusammen.
+ * Agenten ohne Blickwinkel bleiben je eine Zeile. Reihenfolge und Mitglieder bleiben vollständig erhalten.
+ */
+export function agentGroups(list: AgentView[]): AgentGroup[] {
+  const out: AgentGroup[] = []
+  for (const a of list) {
+    const last = out[out.length - 1]
+    if (a.angle && last?.angled && last.role === a.role) {
+      last.members.push(a)
+      last.state = groupState(last.members.map((m) => m.state))
+      continue
+    }
+    out.push({ key: a.key, role: a.role, label: a.label, state: a.state, members: [a], angled: !!a.angle })
+  }
+  return out
+}
+
+/** Blickwinkel in Kurzname und Frage: „Hook und Viralität: Trägt jedes Reel …?“. Ohne Doppelpunkt nur der Name. */
+export function splitAngle(angle: string): { name: string; question: string } {
+  const t = (angle ?? '').trim()
+  const i = t.indexOf(':')
+  if (i <= 0 || i > 60) return { name: t, question: '' }
+  return { name: t.slice(0, i).trim(), question: t.slice(i + 1).trim() }
+}
+
+/** Beschriftung einer Gruppe in einer Zeile: „Kritik · 3 Blickwinkel“ oder „Kritik · Hook und Viralität“. */
+export function groupLabel(g: AgentGroup): string {
+  if (!g.angled) return g.label
+  return g.members.length > 1 ? `${g.label} · ${g.members.length} Blickwinkel` : `${g.label} · ${splitAngle(g.members[0].angle ?? '').name}`
+}
+
+const counted = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
+
+/**
+ * Kurzform von „Benutzt“ für den zugeklappten Kopf: „4 Skills, keine Verbindung“. Canvas, Bausteine und Chats
+ * nur, wenn es sie gibt. Leer, wenn gar nichts benutzt wurde (dann fällt der Abschnitt weg).
+ */
+export function usedSummary(n: { skills: number; connections: number; canvas?: number; blocks?: number; chats?: number }): string {
+  const extra = [n.canvas ? counted(n.canvas, 'Canvas-Element', 'Canvas-Elemente') : '', n.blocks ? counted(n.blocks, 'Baustein', 'Bausteine') : '', n.chats ? counted(n.chats, 'Chat', 'Chats') : ''].filter(Boolean)
+  if (!n.skills && !n.connections && !extra.length) return ''
+  return [n.skills ? counted(n.skills, 'Skill', 'Skills') : 'keine Skills', n.connections ? counted(n.connections, 'Verbindung', 'Verbindungen') : 'keine Verbindung', ...extra].join(', ')
+}
+
+/**
+ * Verbrauch als dünner Balken: Kosten gegen das Budget in Dollar („1,20 $ von 5 $“), bei älteren Aufgaben ohne
+ * Dollar-Budget die Token. level: ab 80 % knapp, ab 100 % voll (für die Farbe des Balkens).
+ */
+export function budgetLine(t: Pick<Task, 'costUsd' | 'budgetUsd' | 'tokens' | 'budget'>): { label: 'Kosten' | 'Token'; share: number; text: string; level: 'ok' | 'knapp' | 'voll' } {
+  const usd = (v: number, whole = false): string => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: whole ? 0 : 2 }).format(v)
+  const num = new Intl.NumberFormat('de-DE')
+  const level = (s: number): 'ok' | 'knapp' | 'voll' => (s >= 1 ? 'voll' : s >= 0.8 ? 'knapp' : 'ok')
+  if (typeof t.budgetUsd === 'number' && t.budgetUsd > 0) {
+    const cost = t.costUsd ?? 0
+    const share = Math.min(1, Math.max(0, cost / t.budgetUsd))
+    return { label: 'Kosten', share, text: `${usd(cost)} von ${usd(t.budgetUsd, Number.isInteger(t.budgetUsd))}`, level: level(share) }
+  }
+  const share = Math.min(1, Math.max(0, (t.tokens ?? 0) / Math.max(1, t.budget ?? 0)))
+  return { label: 'Token', share, text: `${num.format(t.tokens ?? 0)} von ${num.format(t.budget ?? 0)}`, level: level(share) }
+}
+
+/** Wie lange etwas schon läuft oder wartet: „seit 14 Min.“, „seit 1 Std. 5 Min.“, „seit 2 Tagen“. */
+export function sinceLabel(iso: string | undefined, now: number = Date.now()): string {
+  const start = iso ? new Date(iso).getTime() : NaN
+  if (Number.isNaN(start)) return ''
+  const min = Math.max(0, Math.floor((now - start) / 60_000))
+  if (min < 1) return 'gerade eben'
+  if (min < 60) return `seit ${min} Min.`
+  const h = Math.floor(min / 60)
+  if (h < 24) return min % 60 ? `seit ${h} Std. ${min % 60} Min.` : `seit ${h} Std.`
+  const d = Math.floor(h / 24)
+  return d === 1 ? 'seit 1 Tag' : `seit ${d} Tagen`
+}
+
+/**
+ * Klappzustand der Abschnitte, je Team gemerkt. Gespeichert wird nur, was vom Standard abweicht: „id“ heißt
+ * zugeklappt (Standard offen, wie bisher), „+id“ heißt aufgeklappt (Standard zu, etwa „Benutzt“).
+ */
+export function sectionOpen(stored: ReadonlySet<string>, id: string, defaultOpen = true): boolean {
+  return defaultOpen ? !stored.has(id) : stored.has(`+${id}`)
+}
+
+/** Klappt einen Abschnitt um und gibt die neue Menge zum Speichern zurück. */
+export function toggleSection(stored: ReadonlySet<string>, id: string, defaultOpen = true): Set<string> {
+  const open = sectionOpen(stored, id, defaultOpen)
+  const next = new Set(stored)
+  next.delete(id)
+  next.delete(`+${id}`)
+  if (open && defaultOpen) next.add(id)
+  if (!open && !defaultOpen) next.add(`+${id}`)
+  return next
+}
