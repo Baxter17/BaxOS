@@ -36,7 +36,7 @@ import { FRAME_SCHEME, frameResponse } from './canvasFrame'
 import { gitRunner, projectFor, Projects } from './projects'
 import { mergeArt } from './github'
 // LIEFERN: Branch je Chat und Ausliefern nach „Freigeben“
-import { AM_BRANCH, aufChatBranch, aufraeumenAlt, ChatArbeitStore, chatArbeitsort, Lieferung, lieferSperre, mitGeliefert, type LieferHalt } from './liefern'
+import { AM_BRANCH, aufChatBranch, aufraeumenAlt, ChatArbeitStore, chatArbeitsort, Lieferung, lieferSperre, mitGeliefert, samePath, type LieferHalt } from './liefern'
 import { DEFAULT_TITLE } from '../shared/chats'
 import { Ledger, SessionTotals, usageCost, type SessionUsage } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
@@ -72,7 +72,8 @@ import { registerImplement } from './implementIpc'
 import { registerSkillImport } from './skillImportIpc'
 // PROJEKTWISSEN: CLAUDE.md, Regeln, Skills, Agenten und Befehle des Projekts; Standard-Skills je Team.
 import { registerProjektwissen, type ProjektwissenHub } from './projektwissenIpc'
-import { projektLauf } from './projektwissen'
+import { projektLauf, ProbeStore } from './projektwissen'
+import { ordnerWechselPruefen, wechselHinweis } from './ordnerWechsel'
 import { checkEnv, execCheck, runChecks, scanProject, validChecks } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
@@ -1027,7 +1028,9 @@ async function projectInfos(): Promise<ProjectInfo[]> {
         // Ein später angelegtes GitHub-Repo (origin) zeigt die Liste gleich an.
         await repoNachtragen(p)
         const st = await projects.status(p.path)
-        return { ...p, exists: true, branch: st.branch, clean: st.clean, dirty: st.dirty, shadowed }
+        // ORDNER WECHSELN: liegt das Projekt im eigenen Klon von BaxOS, bietet die Karte den Wechsel an.
+        const baxosKlon = samePath(dirname(p.path), join(ROOT, 'projects'))
+        return { ...p, exists: true, branch: st.branch, clean: st.clean, dirty: st.dirty, shadowed, ...(baxosKlon ? { baxosKlon } : {}) }
       } catch (err) {
         return { ...p, exists: true, branch: '', clean: false, dirty: 0, shadowed, error: err instanceof Error ? err.message : String(err) }
       }
@@ -4228,6 +4231,31 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!p || typeof command !== 'string' || !p.allowedCommands?.includes(command)) return
     p.allowedCommands = p.allowedCommands.filter((c) => c !== command)
     saveSettings(SETTINGS_FILE, st)
+  })
+  // ORDNER WECHSELN: auf einen anderen lokalen Klon desselben Repos, Kennung und Einstellungen bleiben.
+  ipcMain.handle('projects:changeFolder', async (_e, id: unknown): Promise<{ ok: boolean; text: string }> => {
+    const p0 = loadSettings(SETTINGS_FILE).projects.find((x) => x.id === id)
+    if (!win || !p0) return { ok: false, text: 'Projekt nicht gefunden.' }
+    const pick = await dialog.showOpenDialog(win, { title: `Deinen lokalen Klon von ${p0.repo ?? p0.name} wählen`, properties: ['openDirectory'] })
+    const dir = pick.filePaths[0]
+    if (pick.canceled || !dir) return { ok: true, text: '' }
+    try {
+      const neu = await projects.connectFolder(dir)
+      // Nach dem Warten frisch laden: dazwischen kann sich etwas geändert haben.
+      const st = loadSettings(SETTINGS_FILE)
+      const p = st.projects.find((x) => x.id === id)
+      if (!p) return { ok: false, text: 'Projekt nicht gefunden.' }
+      const fehler = ordnerWechselPruefen(p, neu, { projekte: st.projects, arbeit: chatArbeit.all(), tasks: pipeline.all(), gleich: samePath, chatTitel: (c) => chats.get(c)?.title })
+      if (fehler) return { ok: false, text: fehler }
+      const alt = p.path
+      p.path = neu.path
+      p.defaultBranch = neu.defaultBranch
+      saveSettings(SETTINGS_FILE, st)
+      new ProbeStore(join(ROOT, 'projektwissen.json')).remove(p.id)
+      return { ok: true, text: wechselHinweis(p, alt, pipeline.all()) }
+    } catch (err) {
+      return { ok: false, text: err instanceof Error ? err.message : String(err) }
+    }
   })
   ipcMain.handle('projects:remove', (_e, id: unknown) => {
     const st = loadSettings(SETTINGS_FILE)

@@ -37,7 +37,7 @@ export interface ChatArbeit {
 
 const isArbeit = (v: unknown): v is ChatArbeit => isObject(v) && typeof v.chatId === 'string' && typeof v.projectId === 'string' && typeof v.branch === 'string' && WORK_BRANCH.test(v.branch) && typeof v.path === 'string' && typeof v.worktree === 'boolean'
 
-const samePath = (a: string, b: string): boolean => {
+export const samePath = (a: string, b: string): boolean => {
   const real = (p: string): string => {
     try {
       return realpathSync.native(p)
