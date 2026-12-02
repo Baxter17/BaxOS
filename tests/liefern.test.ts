@@ -1,6 +1,6 @@
 import { pushGeschuetzt } from '../src/main/policy'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -18,7 +18,9 @@ import { NOTE, PASS, PLAN, setup } from './pipelineSetup'
 
 const TOKEN = 'ghp_LIEFERNTOKEN0123456789abc'
 const REPO = 'baxter17/app'
-const tmp = (): string => mkdtempSync(join(tmpdir(), 'baxos-liefern-'))
+// Echter Pfad: macOS legt tmpdir unter /var an (Link auf /private/var), Windows nutzt Kurznamen wie RUNNER~1.
+// git meldet immer den echten Pfad, die Tests vergleichen deshalb mit ihm.
+const tmp = (): string => realpathSync.native(mkdtempSync(join(tmpdir(), 'baxos-liefern-')))
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=t@example.com', ...args], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1', HOME: cwd } }).trim()
 
 function redirected(bare: string, seen: { args: string[] }[]): Runner {

@@ -338,6 +338,8 @@ export class Projects {
         return { path: get('worktree'), branch: get('branch').replace(/^refs\/heads\//, ''), head: get('HEAD') }
       })
       .filter((w) => w.path)
+      // git schreibt unter Windows „C:/…“: wie bei connectFolder in die Schreibweise des Systems bringen.
+      .map((w) => ({ ...w, path: resolve(w.path) }))
   }
 
   /**

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -8,7 +8,8 @@ import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProj
 import { commandRules } from '../src/main/policy'
 
 function arbeitsordner() {
-  const root = mkdtempSync(join(tmpdir(), 'remotion-'))
+  // Echter Pfad (macOS: /var ist ein Link auf /private/var); remotionProjekt gibt den echten Pfad zurück.
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'remotion-')))
   const film = join(root, 'film')
   mkdirSync(join(film, 'node_modules', '@remotion', 'cli'), { recursive: true })
   writeFileSync(join(film, 'package.json'), JSON.stringify({ dependencies: { remotion: '4.0.0', '@remotion/cli': '4.0.0' } }))
