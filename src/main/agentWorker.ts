@@ -1,4 +1,4 @@
-import { createSdkMcpServer, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
+import { createSdkMcpServer, getSessionInfo, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
 import { agentEnv, draftLockVerdict, mcpReadOnly, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
@@ -166,6 +166,16 @@ async function run(req: RunRequest): Promise<void> {
   // Ohne Angaben darf ein Lauf nur in seinem Arbeitsordner und im Vault lesen.
   const roots: Roots = { cwd: req.cwd, read: req.roots?.read ?? [req.cwd, req.vaultDir], write: req.roots?.write ?? [] }
   try {
+    // ANHALTEN: Fehlt die Sitzung im Arbeitsordner (gelöscht, anderer Ordner), läuft der Lauf frisch mit dem Ersatz-Prompt.
+    let resume = req.sessionId
+    let prompt = req.prompt
+    if (resume && req.fallbackPrompt) {
+      const found = await getSessionInfo(resume, { dir: req.cwd }).catch(() => 'unklar' as const)
+      if (!found) {
+        resume = undefined
+        prompt = req.fallbackPrompt
+      }
+    }
     const options: Options = {
       model: req.model,
       systemPrompt: req.systemPrompt,
@@ -181,7 +191,7 @@ async function run(req: RunRequest): Promise<void> {
       ...(req.maxBudgetUsd && req.maxBudgetUsd > 0 ? { maxBudgetUsd: req.maxBudgetUsd } : {}),
       includePartialMessages: req.stream,
       abortController: own,
-      resume: req.sessionId,
+      resume,
       mcpServers: { ...(req.mcpServers as Options['mcpServers']), ...(req.boardTools ? boardServer(runId, { blender: req.blender }) : {}) },
       extraArgs: req.extraArgs,
       // Ersetzt die Umgebung des Claude-Code-Prozesses vollständig: ohne Zugangsdaten anderer Dienste.
@@ -248,8 +258,11 @@ async function run(req: RunRequest): Promise<void> {
         cacheWriteTokens: u.cacheCreationInputTokens,
         costUsd: u.costUSD
       }))
-    for await (const msg of query({ prompt: req.prompt, options })) {
-      if (msg.type === 'assistant') {
+    for await (const msg of query({ prompt, options })) {
+      if (msg.type === 'system' && msg.subtype === 'init') {
+        // ANHALTEN: Die Sitzung ist ab jetzt bekannt, nicht erst am Ende des Laufs.
+        port.postMessage({ type: 'session', runId, sessionId: msg.session_id, resumed: !!resume && msg.session_id === resume })
+      } else if (msg.type === 'assistant') {
         for (const b of msg.message.content) {
           if (b.type !== 'tool_use') continue
           used.add(b.name)
@@ -311,9 +324,14 @@ async function run(req: RunRequest): Promise<void> {
   }
 }
 
+/** Zähler der Abbrüche: ein Lauf, der vor einem Abbruch eingereiht war und noch wartet, startet nicht mehr. */
+let cancels = 0
+
 port.on('message', ({ data }) => {
-  if (data.type === 'cancel') abort?.abort()
-  else if (data.type === 'permission-reply') {
+  if (data.type === 'cancel') {
+    cancels++
+    abort?.abort()
+  } else if (data.type === 'permission-reply') {
     pending.get(data.permId)?.(data.allow)
     pending.delete(data.permId)
   } else if (data.type === 'rpc-reply') {
@@ -332,10 +350,13 @@ const CLEANUP_WAIT_MS = 15_000
 let last: Promise<void> = Promise.resolve()
 function enqueue(req: RunRequest): void {
   const before = last
+  const seq = cancels
   last = (async () => {
     let timer: NodeJS.Timeout | undefined
     await Promise.race([before, new Promise<void>((r) => (timer = setTimeout(r, CLEANUP_WAIT_MS)))])
     clearTimeout(timer)
+    // Abbrechen oder Anhalten kam, während dieser Lauf noch auf das Aufräumen des vorigen wartete.
+    if (cancels !== seq) return port.postMessage({ type: 'error', runId: req.runId, message: 'Abgebrochen.' })
     await run(req)
   })().catch((err) => {
     port.postMessage({ type: 'error', runId: req.runId, message: err instanceof Error ? err.message : String(err) })

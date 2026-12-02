@@ -170,6 +170,9 @@
 .tl .tech { margin-top: var(--space-0); }
 .tl .sev { vertical-align: 0; }
 .routed-line .tl { flex: 1; min-width: 0; }
+/* ANHALTEN: angehaltene Aufgabe im Verlauf, mit „Fortsetzen“ und „Verwerfen“ */
+.halt-line .tl-icon { color: var(--warn); }
+.halt-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
 
 /* Ergebnis der Ausführung: klar abgesetzte Karte, Lesetext 14 in voller Helligkeit */
 .msg.reply.result { padding: var(--space-4) var(--space-5) var(--space-5); border-radius: var(--radius-card); background: var(--surface); border: 1px solid var(--border-strong); box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-card); gap: var(--space-3); }

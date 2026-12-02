@@ -66,8 +66,9 @@ describe('Aufgaben über einen Neustart', () => {
     expect(r.add).toHaveLength(2)
     expect(r.add[0]).toMatchObject({ kind: 'neustart', title: 'Durch Neustart beendet', taskId: 'r' })
     expect(r.add[0].detail).toContain('baxos/r bleibt erhalten')
-    expect(r.add[0].actions.map((a) => a.id)).toEqual(['restart', 'push', 'discard'])
-    expect(r.add[1].actions.map((a) => a.id)).toEqual(['restart', 'discard'])
+    // ANHALTEN: unterbrochene Aufgaben bleiben fortsetzbar, „Fortsetzen“ steht vorn.
+    expect(r.add[0].actions.map((a) => a.id)).toEqual(['resume', 'restart', 'push', 'discard'])
+    expect(r.add[1].actions.map((a) => a.id)).toEqual(['resume', 'restart', 'discard'])
   })
   it('nach dem Neustart bleiben eskalierte Aufgaben im Master bedienbar', async () => {
     const s = setup({ executor: ['v2'], analyzer: ['{"pass": true, "verletzt": [], "hinweise": "", "kritik": {"urteil": "ok", "punkte": []}}'], consolidator: ['{}'] })

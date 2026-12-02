@@ -42,6 +42,9 @@ const api: BaxApi = {
   attachmentToBoard: (path) => ipcRenderer.invoke('chat:attachmentToBoard', path),
   cancel: (team, chatId) => ipcRenderer.invoke('chat:cancel', team, chatId),
   ask: (team, text, chatId) => ipcRenderer.invoke('chat:ask', team, text, chatId),
+  // ANHALTEN: laufende Aufgabe anhalten und später fortsetzen.
+  halt: (team, chatId) => ipcRenderer.invoke('chat:halt', team, chatId),
+  resume: (team, chatId) => ipcRenderer.invoke('chat:resume', team, chatId),
   chats: () => ipcRenderer.invoke('chats:list'),
   chatHistory: (chatId) => ipcRenderer.invoke('chats:history', chatId),
   chatTask: (chatId) => ipcRenderer.invoke('chats:task', chatId),

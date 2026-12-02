@@ -57,6 +57,8 @@ export function executionStarted(task: Task | null): boolean {
   if (!task || task.status === 'verworfen') return false
   if (task.status === 'planung') return false
   if (task.status === 'wartet' && task.plan?.rueckfrage) return false
+  // ANHALTEN: beim Planen angehalten, noch ohne Plan.
+  if (task.status === 'angehalten' && !task.plan) return false
   return true
 }
 
@@ -77,7 +79,8 @@ export function chatLamp(chat: ChatInfo, d: LampInput): ChatLamp {
   if (!chat.team) return chat.routing ? 'arbeitet' : chat.pending ? 'wartet' : 'ruhig'
   // AUFTRAG: wartet auf ein anderes Team, nicht auf Thomas: gilt als „arbeitet“ (mit Stopp-Knopf).
   if (task?.status === 'wartet' && task.auftragWarten && !task.paused) return 'arbeitet'
-  if (task?.paused || d.needs.has(chat.id) || (task && (task.status === 'wartet' || task.status === 'eskaliert'))) return 'wartet'
+  // ANHALTEN: Eine angehaltene Aufgabe wartet auf „Fortsetzen“ von dir.
+  if (task?.paused || d.needs.has(chat.id) || (task && (task.status === 'wartet' || task.status === 'eskaliert' || task.status === 'angehalten'))) return 'wartet'
   if (chat.team && d.running.get(chat.team)?.includes(chat.id) && task && RUNNING.has(task.status)) return 'arbeitet'
   if (d.queue.some((q) => q.chatId === chat.id)) return 'eingereiht'
   if (chat.unread) return 'neu'

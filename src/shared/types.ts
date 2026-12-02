@@ -70,7 +70,8 @@ export interface BlenderScene {
 export type Role = 'orchestrator' | 'executor' | 'analyzer' | 'critic' | 'consolidator' | 'categorizer'
 
 // REMOTE: 'cloud' = die Ausführung läuft als Job auf dem Server, kein lokaler Lauf (nicht in RUNNING).
-export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' | 'freigegeben' | 'wartet' | 'eskaliert' | 'verworfen' | 'fehler' | 'cloud'
+// ANHALTEN: 'angehalten' = von Thomas angehalten, belegt keine Spur, geht mit „Fortsetzen“ weiter (nicht in RUNNING).
+export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' | 'freigegeben' | 'wartet' | 'eskaliert' | 'verworfen' | 'fehler' | 'cloud' | 'angehalten'
 
 export interface Plan {
   rueckfrage?: string
@@ -155,6 +156,8 @@ export interface Task {
   paused?: { reason: string; since: string }
   /** true = durch einen Neustart von BaxOS beendet. */
   interrupted?: boolean
+  /** ANHALTEN: Stand zum Fortsetzen, nach „Anhalten“ oder nach einem Neustart mitten im Lauf (anhalten.ts). */
+  halt?: TaskHalt
   // ── AUFTRAG: Aufträge an andere Teams mit Rückweg (auftraege.ts) ──
   /** Aufträge dieser Aufgabe an andere Teams (auftrag_an_team). */
   auftraege?: TeamAuftrag[]
@@ -194,6 +197,16 @@ export interface Task {
   // ── REMOTE: Cloud-Coding auf dem eigenen Server (remote.ts) ──
   /** Gesetzt beim Start, wenn im Chat „Cloud“ gewählt war. Danach Stand des Jobs auf dem Server. */
   remote?: RemoteTaskState
+}
+
+/** ANHALTEN: Wo eine angehaltene oder unterbrochene Aufgabe stand. Dort geht „Fortsetzen“ weiter. */
+export interface TaskHalt {
+  step: TaskStep
+  at: string
+  /** du = „Anhalten“ im Chat, neustart = BaxOS wurde mitten im Lauf beendet. */
+  by: 'du' | 'neustart'
+  /** true = angehalten, bevor ein neuer Versuch der Ausführung begann: Fortsetzen startet ihn wie gewohnt. */
+  neu?: boolean
 }
 
 /** Rolle eines Agenten in Alltagssprache: Plan, Ausführung, Prüfung, Kritik, Gedächtnis (Sitzungsnotiz). */
@@ -250,7 +263,7 @@ export interface QueuedMessage {
   at: string
 }
 
-export type AttentionKind = 'rueckfrage' | 'eskalation' | 'budget' | 'freigabe' | 'fehler' | 'ergebnis' | 'neustart'
+export type AttentionKind = 'rueckfrage' | 'eskalation' | 'budget' | 'freigabe' | 'fehler' | 'ergebnis' | 'neustart' | 'angehalten'
 
 export interface AttentionItem {
   id: string
@@ -756,6 +769,10 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   cancel(team: TeamId, chatId?: string): Promise<void>
   /** ZWISCHENFRAGE: Frage an den Master zur laufenden Aufgabe des Chats. Die Antwort kommt als Zeile im Chat. Fehlersatz oder ''. */
   ask(team: TeamId, text: string, chatId: string): Promise<string>
+  /** ANHALTEN: Laufende Aufgabe des Chats anhalten, sie lässt sich später fortsetzen. Fehlersatz oder ''. */
+  halt(team: TeamId, chatId: string): Promise<string>
+  /** ANHALTEN: Angehaltene oder durch einen Neustart unterbrochene Aufgabe des Chats fortsetzen. Fehlersatz oder ''. */
+  resume(team: TeamId, chatId: string): Promise<string>
   chats(): Promise<ChatView[]>
   chatHistory(chatId: string): Promise<ChatMessage[]>
   /** Jüngste Aufgabe des Chats. */
@@ -910,6 +927,8 @@ export interface RunRequest {
   maxBudgetUsd?: number
   /** 3D: der Lauf bekommt die Blender-Werkzeuge (nur das 3D-Team). */
   blender?: boolean
+  /** ANHALTEN: Fehlt die Sitzung sessionId in cwd, läuft der Lauf ohne Fortsetzen mit diesem Prompt. */
+  fallbackPrompt?: string
 }
 
 export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permission-reply'; permId: string; allow: boolean } | { type: 'rpc-reply'; rpcId: string; result: string }
@@ -918,6 +937,8 @@ export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
   /** ZWISCHENFRAGE: ein Werkzeugaufruf mit kurzem Hinweis (Datei, Befehl), für das Lagebild des Masters. */
   | { type: 'tool'; runId: string; name: string; hint: string }
+  /** ANHALTEN: Sitzung des Laufs, sobald das SDK sie meldet. resumed = eine vorhandene Sitzung wird fortgesetzt. */
+  | { type: 'session'; runId: string; sessionId: string; resumed: boolean }
   | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' | 'turns'; skills?: string[]; reads?: string[] }
