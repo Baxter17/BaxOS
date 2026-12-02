@@ -1,6 +1,6 @@
 # BaxOS: Gestaltungsrichtung
 
-> **Ab 0.62: Grau mit edelgrünen Akzenten.** Grund und Flächen sind Grau (`#1c1d20` bis `#383a3f`), der Akzent ist Edelgrün `#0B2114` als Fläche (immer mit Jade-Kante `#3f9d6e`) und Jade `#4fb886` als Lampe und Schrift, das Licht ein edelgrünes Schimmern. Wo unten noch Weinrot oder Pink steht, gilt Edelgrün in derselben Rolle. Werte: `src/renderer/src/tokens.css`, Kontraste: `tests/akzent.test.ts`, `tests/licht.test.ts`, `tests/edelgruen.test.ts`. Logo: Knoten in Grüntönen, als App-Symbol auf einer edelgrünen Kachel (`resources/logo/baxos-logo.svg`), in der Oberfläche eng zugeschnitten (`baxos-zeichen.svg`).
+> **Ab 0.62: Grau mit edelgrünen Akzenten.** Grund und Flächen sind Grau (`#1c1d20` bis `#383a3f`), der Akzent ist Edelgrün `#0B2114` als Fläche (immer mit Jade-Kante `#3f9d6e`) und Jade `#4fb886` als Lampe und Schrift, das Licht ein edelgrünes Schimmern. Wo unten noch Weinrot oder Pink steht, gilt Edelgrün in derselben Rolle. Werte: `src/renderer/src/tokens.css`, Kontraste: `tests/akzent.test.ts`, `tests/licht.test.ts`, `tests/edelgruen.test.ts`. Logo: verschlungener Knoten einfarbig in Jade `#4FB886` (abwechselnd verflochten, Lücken an den Unterkreuzungen, ohne Kontur), als App-Symbol auf einer edelgrünen Kachel (`resources/logo/baxos-logo.svg`), in der Oberfläche eng zugeschnitten (`baxos-zeichen.svg`).
 
 Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/renderer/src/tokens.css`.
 
