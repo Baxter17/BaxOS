@@ -189,7 +189,8 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
   const chip = task.interrupted ? 'durch Neustart beendet' : task.paused ? 'wartet auf dich' : task.status === 'freigegeben' && task.approval !== 'nutzer' ? 'Prüfung bestanden' : STATUS_LABEL[task.status]
   const at = currentStep(steps)
   const step = at >= 0 ? steps[at] : null
-  const since = task.paused ? sinceLabel(task.paused.since) : step?.state === 'now' ? sinceLabel(task.status === 'cloud' ? (task.remote?.since ?? task.createdAt) : task.createdAt) : ''
+  // ANHALTEN: seit wann sie angehalten ist, nicht seit wann sie lief.
+  const since = task.status === 'angehalten' ? sinceLabel(task.halt?.at) : task.paused ? sinceLabel(task.paused.since) : step?.state === 'now' ? sinceLabel(task.status === 'cloud' ? (task.remote?.since ?? task.createdAt) : task.createdAt) : ''
   // Den Grund einer Pause nennt „Offen“ schon ganz; am Schritt reicht dann die Kurzform.
   const note = task.paused && open.some((o) => o.source === 'wartet') ? 'wartet auf dich' : step?.note
   const tech = [use.detail, task.plan && `Stufe ${task.plan.komplexitaet}`, task.model && `Modell ${task.model}`, task.workspace && `Branch ${task.workspace.branch}`].filter(Boolean).join(' · ')
@@ -418,7 +419,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
 /** Ton der Zustands-Pille im Kopf der Leiste: läuft, wartet, bestanden, Fehler. */
 function pillTone(task: Task): PillTone {
   if (task.interrupted || task.status === 'fehler') return 'error'
-  if (task.paused || task.status === 'wartet' || task.status === 'eskaliert') return 'wait'
+  if (task.paused || task.status === 'wartet' || task.status === 'eskaliert' || task.status === 'angehalten') return 'wait'
   if (task.status === 'freigegeben') return 'ok'
   if (task.status === 'verworfen') return 'idle'
   return 'live'
