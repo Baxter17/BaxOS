@@ -833,10 +833,9 @@ function Videos({ videos, onOpenCard }: { videos: Card[]; onOpenCard: (id: strin
       {videos.slice(0, 60).map((c) => (
         <figure key={c.id} className="ve-video">
           <video src={asset(c.asset!)} poster={c.poster ? asset(c.poster) : undefined} controls playsInline preload="none" />
+          {/* Ganzer Name über dem Knopf: in einer Zeile schnitt der Knopf ihn ab. */}
           <figcaption>
-            <span className="grow" title={c.title}>
-              {c.title}
-            </span>
+            <span className="ve-video-title">{c.title}</span>
             <button type="button" className="btn compact" onClick={() => onOpenCard(c.id)}>
               Im Board öffnen
             </button>

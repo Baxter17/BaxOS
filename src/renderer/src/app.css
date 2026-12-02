@@ -246,7 +246,7 @@ textarea.tall { min-height: 120px; max-height: 360px; }
 .pills, .team-checks, .swatches { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .pill { height: 28px; padding: 0 var(--space-3); border-radius: var(--radius-m); border: 1px solid var(--border); color: var(--text-muted); transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease); }
 .pill:hover { color: var(--text); }
-.pill[aria-pressed='true'] { background: var(--surface-active); border-color: var(--border-strong); color: var(--text); }
+.pill[aria-pressed='true'] { background: var(--select-fill); border-color: var(--select-line); color: var(--text); }
 .tabs { display: flex; gap: var(--space-1); overflow-x: auto; border-bottom: 1px solid var(--border); flex: none; }
 .tab-wrap { display: flex; align-items: center; gap: var(--space-0); }
 .tab { height: 32px; max-width: 220px; padding: 0 var(--space-3); color: var(--text-muted); border-bottom: 2px solid transparent; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

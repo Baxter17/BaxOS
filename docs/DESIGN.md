@@ -1,14 +1,16 @@
 # BaxOS: Gestaltungsrichtung
 
+> **Ab 0.62: Grau mit edelgrünen Akzenten.** Grund und Flächen sind Grau (`#1c1d20` bis `#383a3f`), der Akzent ist Edelgrün `#0B2114` als Fläche (immer mit Jade-Kante `#3f9d6e`) und Jade `#4fb886` als Lampe und Schrift, das Licht ein edelgrünes Schimmern. Wo unten noch Weinrot oder Pink steht, gilt Edelgrün in derselben Rolle. Werte: `src/renderer/src/tokens.css`, Kontraste: `tests/akzent.test.ts`, `tests/licht.test.ts`, `tests/edelgruen.test.ts`. Logo: verschlungener Knoten einfarbig in Jade `#4FB886` (abwechselnd verflochten, Lücken an den Unterkreuzungen, ohne Kontur), als App-Symbol auf einer edelgrünen Kachel (`resources/logo/baxos-logo.svg`), in der Oberfläche eng zugeschnitten (`baxos-zeichen.svg`).
+
 Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/renderer/src/tokens.css`.
 
 ## Optik 0.30 (gilt vor den älteren Angaben unten)
 
 Die Sprache des Referenz-Boards gilt in der ganzen App (`ui2.css`, zuletzt geladen):
 
-- **Grund und Flächen:** fast schwarzer Grund `--bg` #0b0b0e mit weichem Weinrot-Licht oben rechts, Seitenleiste `--bg-nav`, Karten `--surface` mit Haarlinie und Radius 18 (`--radius-tile`), Bühne und Eingabekarten 22 (`--radius-stage`). Kein schwerer Schatten, nur die Lichtkante.
+- **Grund und Flächen:** grauer Grund `--bg` #1c1d20 mit edelgrünem Schimmer oben, Seitenleiste `--bg-nav`, Karten `--surface` mit Haarlinie und Radius 18 (`--radius-tile`), Bühne und Eingabekarten 22 (`--radius-stage`). Kein schwerer Schatten, nur die Lichtkante.
 - **Schrift:** Inter (Text) und Inter Tight (Titel, 700), lokal gebündelt (`fonts.css`). Gleich breite Ziffern nur mit `.num`.
-- **Knöpfe:** Feldfläche mit Haarlinie, Höhe 34, Radius 10; Hauptaktion als Weinrot-Verlauf mit Leuchten.
+- **Knöpfe:** Feldfläche mit Haarlinie, Höhe 34, Radius 10; Hauptaktion als Edelgrün-Verlauf (#133523 zu #0B2114) mit Jade-Kante und grünem Schimmer.
 - **Seitenleiste:** am Fensterrand, Teams als Farbpunkte, gewählte Zeile als leichte Fläche mit Innenkante (keine helle Pille).
 - **Master:** kleines Abzeichen mit eigener Figur oben rechts („Master ist ruhig“ oder „N warten“ in Akzentschrift).
 - **Übergänge:** Bereich und Tab blenden ein und gleiten 6 px hoch (`--view-in` 200 ms), Karten im Board wachsen aus der Kachel (`--open-in` 220 ms), die Info-Leiste im Chat gleitet von rechts. Bei „weniger Bewegung“ entfällt alles.
@@ -26,7 +28,7 @@ Die Sprache des Referenz-Boards gilt in der ganzen App (`ui2.css`, zuletzt gelad
 ## Regeln
 
 1. **Abstände:** alles auf dem 4-Pixel-Raster. Gleiches ist gleich groß. Abstand in einer Gruppe ist kleiner als zwischen Gruppen. Navigation ist am dichtesten (Zeilen 36, Abstand 2), Karten 16 bis 24, Seitenrand 24 bis 32.
-2. **Farbe:** eine neutrale Grauskala in fünf sichtbaren Stufen (Grund `--bg` #18181b, Navigation `--bg-nav`, Karte `--surface` #222226, erhöht `--surface-raised` #2b2b30, aktiv `--surface-active` #35353b), nie Schwarz. Drei Textrollen, mehr Text in voller Helligkeit, Grau nur für Nebensächliches. Ein Akzent (Weinrot `#9A2140`) in drei Stärken plus Leuchten, siehe „Akzente und Licht“. Farbe trägt Orientierung: Teamkacheln in der Teamfarbe, getönte Zustands-Pillen, farbige Fortschrittsbalken. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent (eine Ausnahme siehe unten). Bedeutungsfarben als Symbol, Text, Tönung, Balken oder kleine Zählermarke, nie als große gefüllte Fläche. Verläufe nur als Leuchten an den festen Orten und im Hauptknopf, nie als Dekoration auf beliebigen Karten, nie bunt.
+2. **Farbe:** eine neutrale Grauskala in fünf sichtbaren Stufen (Grund `--bg` #18181b, Navigation `--bg-nav`, Karte `--surface` #222226, erhöht `--surface-raised` #2b2b30, aktiv `--surface-active` #35353b), nie Schwarz. Drei Textrollen, mehr Text in voller Helligkeit, Grau nur für Nebensächliches. Ein Akzent (Edelgrün `#0B2114` mit Jade `#4fb886`) in drei Stärken plus Schimmern, siehe „Akzente und Licht“. Farbe trägt Orientierung: Teamkacheln in der Teamfarbe, getönte Zustands-Pillen, farbige Fortschrittsbalken. Auswahl ist eine Flächenstufe mit Haarlinie, kein Akzent (eine Ausnahme siehe unten). Bedeutungsfarben als Symbol, Text, Tönung, Balken oder kleine Zählermarke, nie als große gefüllte Fläche. Verläufe nur als Leuchten an den festen Orten und im Hauptknopf, nie als Dekoration auf beliebigen Karten, nie bunt.
 3. **Symbole:** ein Satz (Lucide), 16 Pixel, Strich 1,5, in der Farbe ihrer Textrolle. Keine Emoji.
 4. **Texte:** kurz, deutsch, Du-Form. Beschriftungen sagen, was passiert. Keine Ausrufezeichen, kein Schlusspunkt auf kurzen Beschriftungen, keine Auslassungspunkte in Platzhaltern, keine Werbewörter. Fehler sagen, was schiefging und was zu tun ist.
 5. **Schrift:** Systemschrift, Skala 11 / 12 / 13 / 14 / 15 / 20 / 24 / 28 (Tokens `--text-11` bis `--text-28`). Seitentitel 24/600, Begrüßung der Übersicht 28/600, Abschnittstitel 15/600, Kennzahlen 28/600 mit gleich breiten Ziffern, Inhalt 13 bis 14 in voller oder weicher Helligkeit, Beschriftungen 12 gedämpft, 11 nur für Meta in kleinen Pillen. Gewichte 400 (Text), 500 (Bedienung, Zeilentitel), 600 (`--weight-strong`: Seiten- und Abschnittstitel, Kennzahlen, Teamnamen in Tabellen, Hauptknopf). Hierarchie über Größe, Gewicht und Helligkeit. Ziffern in der Systemschrift mit gleich breiten Ziffern (`tabular-nums`, Klasse `.num`), auch Zähler und Messwerte. Mono nur für Code, Befehle, Pfade und Kennungen (`code`, `.code`).
@@ -43,13 +45,13 @@ Der Blick soll das Wichtige in einer Sekunde finden, und der Raum soll eine Stim
 
 | Stärke | Token | Wofür | Beispiele |
 |---|---|---|---|
-| 1. Volles Weinrot | Verlauf `--accent-top` zu `--accent-bottom` mit Schein `--accent-glow`, Schrift `--on-accent` 600 | die eine Hauptaktion je Ansicht | Senden, „Für diese Anfrage freigeben“ im obersten Master-Eintrag, „Übernehmen“ der obersten Frage in der Leiste, eingeschalteter Schalter (ohne Schein), aktueller Schritt (Ziffer) |
-| 2. Weinroter Schimmer | Fläche `--accent-soft` (16 %), Haarlinie `--accent-line` (40 %) | das, was jetzt zählt | Ergebnis einer Aufgabe nach bestandener Prüfung, der gerade arbeitende Agent, der oberste offene Master-Eintrag, „Braucht dich“ größer null (Block und Kennzahl), Pille „arbeitet“, offene Skill-Vorschläge, ein Zähler größer null in der Kopfleiste, ein wiederverwendbarer Baustein im Board |
-| 3. Weinrote Schrift oder Marke | `--accent` als Text oder Symbol auf dunkler Fläche, auf Schimmer und erhöhten Flächen `--accent-text` | einzelne Schlüsselwerte und Zähler | Name in der Begrüßung, Zähler neben einem Titel, Lampe „arbeitet“, Zustand eines arbeitenden Agenten, Symbole der Beispiel-Chips |
+| 1. Volles Edelgrün | Verlauf `--accent-top` zu `--accent-bottom` mit Schein `--accent-glow`, Schrift `--on-accent` 600 | die eine Hauptaktion je Ansicht | Senden, „Für diese Anfrage freigeben“ im obersten Master-Eintrag, „Übernehmen“ der obersten Frage in der Leiste, eingeschalteter Schalter (ohne Schein), aktueller Schritt (Ziffer) |
+| 2. Edelgrüner Schimmer | Fläche `--accent-soft` (28 %), Haarlinie `--accent-line` (60 %) | das, was jetzt zählt | Ergebnis einer Aufgabe nach bestandener Prüfung, der gerade arbeitende Agent, der oberste offene Master-Eintrag, „Braucht dich“ größer null (Block und Kennzahl), Pille „arbeitet“, offene Skill-Vorschläge, ein Zähler größer null in der Kopfleiste, ein wiederverwendbarer Baustein im Board |
+| 3. Jade-Schrift oder Marke | `--accent` als Text oder Symbol auf dunkler Fläche, auf Schimmer und erhöhten Flächen `--accent-text` | einzelne Schlüsselwerte und Zähler | Name in der Begrüßung, Zähler neben einem Titel, Lampe „arbeitet“, Zustand eines arbeitenden Agenten, Symbole der Beispiel-Chips |
 
-**Farbtöne des Akzents:** Weinrot hat drei Töne, weil dunkles Weinrot auf dunklem Grund als Schrift nicht lesbar ist: `--accent-fill` `#9a2140` für Flächen (Hauptknopf mit Verlauf `--accent-top` zu `--accent-bottom`, Schalter, Marke; Schrift darauf hell, `--on-accent`), `--accent` `#e05f7a` für Lampen, Balken und Linien, `--accent-text` `#ec8a9d` für Schrift und Zähler. Fehler ist orange-rot (`--error` `#ff9466`), damit er sich vom Akzent unterscheidet.
+**Farbtöne des Akzents:** Edelgrün hat drei Töne, weil `#0B2114` auf Grau als Schrift oder Lampe nicht zu sehen ist (1,1:1): `--accent-fill` `#0b2114` für Flächen (Hauptknopf mit Verlauf `--accent-top` zu `--accent-bottom`, Schalter, Auswahl `--select-fill`; immer mit Jade-Kante `--select-line` `#3f9d6e`, ab 3,4:1; Schrift darauf hell, `--on-accent`), `--accent` `#4fb886` für Lampen, Balken und Linien, `--accent-text` `#7fd3a8` für Schrift und Zähler. Erledigt ist Lindgrün (`--ok` `#b9e38f`), Fehler orange-rot (`--error` `#ff9466`), damit beide sich vom Akzent unterscheiden.
 
-**Leuchten** (`--glow-pink`, `--glow-mauve`, höchstens 24 % Deckkraft) ist Stimmung, keine Stärke. Es steht nur an vier festen Orten, immer als radialer Verlauf im Hintergrund, nie als `blur`-Filter und nie auf einer rollenden Fläche:
+**Schimmern** (`--glow-pink`, `--glow-mauve`, Namen aus der Weinrot-Zeit, in Edelgrün höchstens 50 % Deckkraft) ist Stimmung, keine Stärke. Es steht nur an vier festen Orten, immer als radialer Verlauf im Hintergrund, nie als `blur`-Filter und nie auf einer rollenden Fläche:
 
 1. hinter dem Kopf der Übersicht (Begrüßung, `.main.lit-main::before`),
 2. in der Karte „Dein Tag“ (`.glow`),
@@ -127,7 +129,7 @@ Ein Satz Bausteine, der überall gilt. Komponenten in `src/renderer/src/ui.tsx`,
 
 Drei Stellen folgen bewusst dem Aufbau der Referenzen und nicht den Regeln 2 und 7:
 
-1. **Aktive Zeile der Seitenleiste:** eine voll gefüllte Pille in der Kontrastfarbe des dunklen Themas, helle Fläche `--text` mit dunkler Schrift `--on-light` (16,0:1), Symbole, Zähler und Status in `--on-light-soft` (7,9:1). Eine Zustands-Pille darauf wird dunkel getönt (`--on-light-fill`, `--on-light-line`). Neutral, nie pink. Alle anderen Auswahlzustände bleiben Flächenstufe mit Haarlinie.
+1. **Aktive Zeile der Seitenleiste (ab 0.62):** Fläche Edelgrün `--select-fill` mit Jade-Kante `--select-line` und heller Schrift; ebenso gewählte Segmente, Pillen und der Bereich in den Einstellungen. Edelgrün ohne Kante ist auf Grau nicht zu sehen.
 2. **Pillenform** gibt es nur an zwei Stellen: Zeilen der Seitenleiste (36 hoch, `--radius-pill`) und Chips und runde Knöpfe in der Leiste eines Eingabefelds (Chat, Bilder, Schnellfeld; 32 hoch, Senden 36). Gewählter Modus und gewähltes Modell sind als Flächenstufe mit Haarlinie hervorgehoben, nicht pink. Überall sonst bleiben Bedienelemente bei Radius 8. Zähler-Marken (`.count.open`), Schalter und Rollbalken-Griffe sind rund, weil sie Marken sind, keine Bedienflächen. Beispiel-Chips im leeren Chat sind Pillen wie die Chips der Eingabekarte, weil sie Text in sie setzen.
 3. **Marke BaxOS:** das Logo (`resources/logo/baxos-logo.svg`, 28 px) in der Identitätszeile behält seine eigenen Farben. Alle Icon-Dateien erzeugt `scripts/build-logo.mjs` daraus. Es ist Marke, keine Aktion, und zählt nicht als Hauptaktion der Ansicht.
 

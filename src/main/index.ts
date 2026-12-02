@@ -2642,7 +2642,7 @@ function createWindow(): void {
     height: 860,
     minWidth: 900,
     minHeight: 600,
-    backgroundColor: '#0b0b0e',
+    backgroundColor: '#1c1d20',
     icon: fensterIcon(app.getAppPath(), process.platform),
     // Keine eigene Titelleiste: die Tab-Leiste der App ersetzt sie, die Fensterknöpfe zeichnet das System darüber.
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',

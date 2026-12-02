@@ -4,7 +4,7 @@
  */
 
 /* Baustein der Marke: wiederverwendbar, daher mit Schimmer-Kante wie im Board */
-.mnode-baustein { border-color: var(--accent-line, rgba(217, 80, 110, 0.4)); }
+.mnode-baustein { border-color: var(--accent-line, rgba(63, 157, 110, 0.6)); }
 
 /* Auslöser im Knoten: Vorschau in fester Größe, der Titel darunter */
 .mnode-pick { display: flex; flex-direction: column; gap: var(--space-2); width: 100%; padding: 0; border-radius: var(--radius-m); color: var(--text); text-align: left; }

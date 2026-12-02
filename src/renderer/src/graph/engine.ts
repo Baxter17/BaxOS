@@ -159,7 +159,7 @@ export class GraphEngine {
       label: v('--graph-label', '#d0d0d5'),
       labelMuted: v('--graph-label-muted', '#9a9aa3'),
       halo: v('--graph-bg', '#111113'),
-      ring: v('--graph-ring', '#e05f7a'),
+      ring: v('--graph-ring', '#4fb886'),
       hover: v('--graph-hover', '#f2f2f3'),
       font: cs.fontFamily || 'system-ui, sans-serif'
     }

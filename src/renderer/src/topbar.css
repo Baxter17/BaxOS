@@ -23,9 +23,9 @@
 .top-chip svg { flex: none; color: var(--text-muted); }
 .top-chip:hover, .top-chip[aria-expanded='true'] { background: var(--surface-raised); border-color: var(--border-strong); color: var(--text); }
 /* Stufe 2: pinker Schimmer, wenn ein Zähler größer null ist und zählt. Es leuchtet höchstens einer. */
-.top-chip.lit { background: var(--accent-soft, rgba(205, 60, 95, 0.16)); border-color: var(--accent-line, rgba(217, 80, 110, 0.4)); color: var(--text); }
+.top-chip.lit { background: var(--accent-soft, rgba(35, 104, 74, 0.28)); border-color: var(--accent-line, rgba(63, 157, 110, 0.6)); color: var(--text); }
 .top-chip.lit svg { color: var(--text-soft); }
-.top-chip.lit:hover { background: var(--accent-soft, rgba(205, 60, 95, 0.16)); border-color: var(--accent, #e05f7a); }
+.top-chip.lit:hover { background: var(--accent-soft, rgba(35, 104, 74, 0.28)); border-color: var(--accent, #4fb886); }
 .top-chip .count { min-width: 12px; justify-content: center; color: var(--text-soft); }
 .top-chip.lit .count { color: var(--text); }
 /* Ruhig mit Zahl in Pink: dort, wo derselbe Hinweis schon als Block leuchtet (Übersicht) */
@@ -92,7 +92,7 @@
 /* Statuslampe eines Chats: Form und Farbe je Zustand, Text für Vorleser steht daneben. */
 .chat-lamp { width: 6px; height: 6px; flex: none; border-radius: 50%; }
 .chat-lamp.lamp-ruhig { background: transparent; }
-.chat-lamp.lamp-arbeitet { background: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft, rgba(205, 60, 95, 0.16)); }
+.chat-lamp.lamp-arbeitet { background: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft, rgba(35, 104, 74, 0.28)); }
 .chat-lamp.lamp-wartet { width: 7px; height: 7px; border-radius: 1px; transform: rotate(45deg); background: var(--warn); }
 .chat-lamp.lamp-eingereiht { background: transparent; border: 1.5px solid var(--text-muted); }
 .chat-lamp.lamp-neu { background: var(--text-soft); }

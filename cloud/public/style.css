@@ -1,31 +1,33 @@
 /* Farben und Maße aus src/renderer/src/tokens.css von BaxOS (Weinrot auf fast schwarzem Grund, Optik 0.30). */
 :root {
   color-scheme: dark;
-  --bg: #0b0b0e;
-  --surface: #141418;
-  --surface-raised: #1c1c21;
-  --surface-active: #26262c;
-  --border: rgba(255, 255, 255, 0.07);
-  --border-strong: rgba(255, 255, 255, 0.11);
+  --bg: #1c1d20;
+  --surface: #26272b;
+  --surface-raised: #2e3034;
+  --surface-active: #383a3f;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.12);
   --text: #f4f4f5;
-  --text-soft: #d4d4d8;
-  --text-muted: #a8a8b2;
-  --accent: #e05f7a;
-  --accent-fill: #9a2140;
-  --accent-fill-hover: #c23659;
-  --accent-top: #b02a4c;
-  --accent-bottom: #8a1c38;
-  --accent-text: #ec8a9d;
-  --accent-soft: rgba(205, 60, 95, 0.16);
-  --accent-line: rgba(217, 80, 110, 0.4);
-  --on-accent: #fff4f6;
-  --focus: #ec8a9d;
-  --scrim: rgba(17, 17, 19, 0.78);
-  --backdrop: rgba(8, 8, 10, 0.6);
-  --edge-light: rgba(255, 255, 255, 0.07);
+  --text-soft: #d6d6da;
+  --text-muted: #b4b5bd;
+  --accent: #4fb886;
+  /* Edelgrün auf Grau braucht die Jade-Kante, sonst verschwindet der Hauptknopf (wie in BaxOS) */
+  --select-line: #3f9d6e;
+  --accent-fill: #0b2114;
+  --accent-fill-hover: #123222;
+  --accent-top: #133523;
+  --accent-bottom: #0b2114;
+  --accent-text: #7fd3a8;
+  --accent-soft: rgba(35, 104, 74, 0.28);
+  --accent-line: rgba(63, 157, 110, 0.6);
+  --on-accent: #ffffff;
+  --focus: #8fe0b8;
+  --scrim: rgba(20, 21, 23, 0.8);
+  --backdrop: rgba(10, 11, 12, 0.6);
+  --edge-light: rgba(255, 255, 255, 0.08);
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.24), 0 8px 24px rgba(0, 0, 0, 0.18);
-  --glow-pink: rgba(200, 45, 80, 0.24);
-  --ok: #8fe0b0;
+  --glow-pink: rgba(35, 104, 74, 0.44);
+  --ok: #b9e38f;
   --error: #ff9466;
   --space-1: 4px;
   --space-2: 8px;
@@ -160,7 +162,7 @@ textarea {
 }
 .btn.primary {
   background: linear-gradient(var(--accent-top), var(--accent-bottom));
-  border-color: var(--accent-line);
+  border-color: var(--select-line);
   color: var(--on-accent);
   margin-top: var(--space-2);
 }

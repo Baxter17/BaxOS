@@ -298,7 +298,7 @@ textarea.bo-note:focus { border-color: var(--border-focus-soft); }
 .bo-block { display: flex; flex-direction: column; text-align: left; border-radius: var(--radius-tile); background: var(--bo-card); border: 1px solid var(--bo-line); overflow: hidden; transition: transform var(--slow) var(--ease), border-color var(--slow) var(--ease), box-shadow var(--slow) var(--ease); }
 .bo-block:hover { transform: translateY(-2px); border-color: var(--bo-line-hover); box-shadow: var(--shadow-lift); }
 .bo-block:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.bo-block.standard { border-color: var(--accent-line, rgba(217, 80, 110, 0.4)); }
+.bo-block.standard { border-color: var(--accent-line, rgba(63, 157, 110, 0.6)); }
 .bo-mosaic { display: grid; gap: var(--space-0); aspect-ratio: 16 / 11; background: var(--bo-preview); overflow: hidden; grid-template-rows: minmax(0, 1fr); }
 .bo-mosaic > * { min-width: 0; min-height: 0; }
 .bo-mosaic.n2 { grid-template-columns: 1fr 1fr; }
@@ -341,7 +341,7 @@ textarea.bo-note:focus { border-color: var(--border-focus-soft); }
 
 /* Gewählte Bausteine (Bilder) */
 .bo-chosen { display: flex; flex-wrap: wrap; gap: var(--space-2); padding: 0 var(--space-1); }
-.bo-chosen-chip { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-1); border-radius: var(--radius-m); background: var(--accent-soft, rgba(205, 60, 95, 0.16)); border: 1px solid var(--accent-line, rgba(217, 80, 110, 0.4)); }
+.bo-chosen-chip { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-1) var(--space-1) var(--space-1); border-radius: var(--radius-m); background: var(--accent-soft, rgba(35, 104, 74, 0.28)); border: 1px solid var(--accent-line, rgba(63, 157, 110, 0.6)); }
 .bo-chosen-chip .bo-thumb { width: 32px; height: 32px; }
 .bo-chosen-text { display: flex; flex-direction: column; line-height: 1.25; font-size: var(--text-12); }
 .bo-chosen-name { color: var(--text); font-weight: 500; }
