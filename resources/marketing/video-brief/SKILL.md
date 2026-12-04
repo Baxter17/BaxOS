@@ -164,7 +164,7 @@ So genau, dass ein Motion Designer ohne Rückfrage bauen kann.
 
 ## Wünsche von Thomas zu einer fertigen Fassung
 
-Gefällt Thomas eine Fassung nicht, schickt er sie im Board mit „Verbessern lassen“ und seinen Wünschen direkt an das Team, das sie gebaut hat. Der Kritiker macht daraus Änderungen und prüft die neue Fassung dagegen. Du musst dafür keinen neuen Brief schreiben, außer Thomas will eine andere Geschichte.
+Gefällt Thomas eine Fassung nicht, schickt er sie in den Medien mit „Verbessern lassen“ und seinen Wünschen direkt an das Team, das sie gebaut hat. Der Kritiker macht daraus Änderungen und prüft die neue Fassung dagegen. Du musst dafür keinen neuen Brief schreiben, außer Thomas will eine andere Geschichte.
 
 ## Vergleichs-Bibliothek
 

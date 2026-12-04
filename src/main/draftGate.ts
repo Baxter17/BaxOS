@@ -11,6 +11,14 @@ import type { Plan, Task, TeamId } from '../shared/types'
 /** Teams, für die die Reihenfolge Entwurf → Freigabe → Umsetzung gilt. */
 export const UI_TEAMS: TeamId[] = ['coding', 'design', 'baxos']
 
+/**
+ * ENTWURF: Teams, die nur entwerfen. Sie schreiben nie Code im Projekt (lesen dürfen sie es), bekommen keine
+ * Arbeitskopie und liefern nichts nach GitHub. Nach der Freigabe durch Thomas setzt das Coding-Team den Entwurf um.
+ * Hintergrund: Design setzte nach der Freigabe selbst Code um und brach am Ende ab, weil es nicht pushen darf.
+ */
+export const ENTWURF_TEAMS: readonly TeamId[] = ['design']
+export const nurEntwurf = (team: TeamId | undefined): boolean => !!team && ENTWURF_TEAMS.includes(team)
+
 const UI_TERMS = [
   /\b(ui|ux|gui|frontend|front-end|layout|screen|screens|widget|widgets|button|buttons|dialog|modal|navbar|sidebar|toolbar|dashboard|onboarding|landing ?page|css|scss|tailwind|stylesheet|theme|dark ?mode|design-?system)\b/i,
   /oberfläche|bildschirm|ansicht|seitenleiste|knopf|knöpfe|schaltfläche|eingabefeld|formular|maske|menü|kopfleiste|fußleiste|kachel|karte(?:n)?-?(?:design|layout)|farbe|farben|schrift|abstände|abstand|rundung|aussehen|gestaltung|optik|darstellung|animation|symbol|icon/i,
@@ -42,16 +50,26 @@ export function planUiFlag(value: unknown, task: string): boolean {
 
 /** Fester Prüfpunkt für die Prüfung bei Oberflächen-Aufgaben. */
 export const UI_CRITERION = 'Die Umsetzung entspricht dem freigegebenen Entwurf auf dem Canvas (mit allen Handänderungen von Thomas) und benutzt nur Tokens des Design-Systems.'
+/** ENTWURF: Prüfpunkt für Teams, die nur entwerfen. */
+export const ENTWURF_CRITERION = 'Der Entwurf liegt auf dem Canvas, ist von Thomas freigegeben (mit allen seinen Handänderungen) und benutzt nur Tokens des Design-Systems.'
+
+export function uiCriterion(team: TeamId | undefined): string {
+  return nurEntwurf(team) ? ENTWURF_CRITERION : UI_CRITERION
+}
 
 /** Satz im Orchestrator-Prompt (fester Systemprompt je Team). */
 export function uiPlanRule(team: TeamId): string {
   if (!UI_TEAMS.includes(team)) return ''
+  if (nurEntwurf(team))
+    return '- Zusätzliches Feld "oberflaeche": true, wenn die Aufgabe neue Oberfläche entwirft oder bestehende sichtbar ändert (dann gilt: Entwurf auf dem Canvas, Freigabe durch Thomas; den Code schreibt danach das Coding-Team), sonst false.\n- Dieses Team entwirft nur. Plane nie Code im Projekt, Commits, Push oder Pull Requests; das Ergebnis ist der freigegebene Entwurf auf dem Canvas.'
   return '- Zusätzliches Feld "oberflaeche": true, wenn die Aufgabe neue Oberfläche baut oder bestehende sichtbar ändert (dann gilt: erst Entwurf auf dem Canvas, Freigabe durch Thomas, dann Code), sonst false.'
 }
 
 /** Regel im festen Systemprompt des Ausführers. */
 export function canvasRule(team: TeamId): string {
   if (!UI_TEAMS.includes(team)) return ''
+  if (nurEntwurf(team))
+    return '- Du entwirfst nur, auf dem Canvas im Referenz-Board (canvas_list, canvas_get, canvas_add, canvas_set). Code im Projekt schreibst du nie, du committest und pushst nichts; das Projekt liest du nur, um vorhandene Oberfläche und Tokens zu kennen. Nach der Freigabe durch Thomas setzt das Coding-Team den Entwurf um. Freigegebene Elemente änderst du danach nicht mehr; neue Wünsche gehen als neuer Entwurf wieder zur Freigabe. Was Thomas auf dem Canvas von Hand ändert, gilt; überschreib es nie.'
   return '- Der Canvas im Referenz-Board ist die verbindliche Vorlage für Oberfläche (canvas_list, canvas_get). Was Thomas dort von Hand ändert, gilt und wird im Code nachgezogen; überschreib es nie.'
 }
 
@@ -63,6 +81,19 @@ export const UI_STEPS = [
   '3. Frag mit ask_approval um Freigabe und nenne darin die Element-IDs. Warte die Antwort ab.',
   '4. Nach „Freigegeben“: lies jedes Element mit canvas_get (es kann Handänderungen von Thomas enthalten) und setze genau diese Fassung im Code um. Bei „Ändern“: überarbeite mit canvas_set und frag erneut.'
 ].join('\n')
+
+/** ENTWURF: Schritte für Teams, die nur entwerfen. Die Umsetzung startet BaxOS nach der Freigabe im Coding. */
+export const ENTWURF_STEPS = [
+  'Diese Aufgabe entwirft Oberfläche. Du schreibst keinen Code: den setzt nach der Freigabe das Coding-Team um, BaxOS startet das selbst.',
+  '1. Lies das Design-System mit design_get und vorhandene Elemente mit canvas_list.',
+  '2. Lege den Entwurf als HTML und CSS mit canvas_add an (nur Tokens des Systems als var(--name)); bei größeren Dingen zwei bis drei Varianten nebeneinander (variante_von).',
+  '3. Frag mit ask_approval um Freigabe und nenne darin die Element-IDs. Warte die Antwort ab.',
+  '4. Nach „Freigegeben“ bist du fertig: fasse in zwei, drei Sätzen zusammen, was freigegeben ist (Element-IDs und wofür). Bei „Ändern“: überarbeite mit canvas_set und frag erneut.'
+].join('\n')
+
+export function uiSteps(team: TeamId): string {
+  return nurEntwurf(team) ? ENTWURF_STEPS : UI_STEPS
+}
 
 export interface GateEntry {
   taskId: string

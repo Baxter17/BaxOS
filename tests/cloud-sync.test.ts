@@ -462,7 +462,11 @@ describe('Board-Auszug', () => {
     const img = w.board.addImage('a.png', PNG(10), 'drop', { category: 'Motion' })!
     w.board.triage([img.id], 'keep')
     w.board.update(img.id, { note: 'n'.repeat(900), tags: ['bewegung'] })
-    const text = w.board.addText('Ton', 'Sehr geheimer langer Text', 'agent', { category: 'Content' })
+    const text = w.board.addText('Ton', 'Sehr geheimer langer Text', 'chat', { category: 'Content' })
+    // MEDIEN: Ergebnisse der Teams gehen nicht aufs Handy, außer Thomas hat sie als Referenz gemerkt.
+    w.board.addText('Ergebnis', 'Vom Team', 'agent', { category: 'Content' })
+    const gemerkt = w.board.addText('Gemerkt', 'Vom Team, gemerkt', 'agent', { category: 'Content' })
+    w.board.update(gemerkt.id, { referenz: true })
     const gone = w.board.addUrl('https://archiv.de/x', 'agent')!
     w.board.remove(gone.id)
     w.board.addUrl('https://eingang.de/x', 'url')
@@ -470,10 +474,10 @@ describe('Board-Auszug', () => {
     return w
   }
 
-  it('ohne Archiv, ohne Eingang, ohne Originale und Volltext, Notiz gekürzt', () => {
+  it('ohne Archiv, ohne Eingang, ohne Medien der Teams, ohne Originale und Volltext, Notiz gekürzt', () => {
     const w = seeded()
     const { cards, needs } = w.sync.excerpt()
-    expect(cards.map((c) => c.title).sort()).toEqual(['Ton', 'a'])
+    expect(cards.map((c) => c.title).sort()).toEqual(['Gemerkt', 'Ton', 'a'])
     const img = cards.find((c) => c.kind === 'image')!
     expect(img.note).toHaveLength(300)
     expect(JSON.stringify(cards)).not.toContain('Sehr geheimer')
@@ -505,11 +509,16 @@ describe('Board-Auszug', () => {
     await w.sync.pushBoard()
     expect(w.calls).toEqual([])
     // Neue Karte: nur der JSON geht hoch, das Vorschaubild liegt schon dort.
-    const t = w.board.addText('Neu', 'x', 'agent', { category: 'Coding' })
+    const t = w.board.addText('Neu', 'x', 'chat', { category: 'Coding' })
     void t
     await w.sync.pushBoard()
     expect(w.calls.filter((c) => c.startsWith('PUT /api/thumb'))).toEqual([])
     expect(w.calls.filter((c) => c.startsWith('PUT /api/board'))).toHaveLength(1)
+    // MEDIEN: Ein neues Ergebnis eines Teams ändert den Auszug nicht, also kein Upload.
+    w.calls.length = 0
+    w.board.addText('Ergebnis', 'x', 'agent', { category: 'Coding' })
+    await w.sync.pushBoard()
+    expect(w.calls).toEqual([])
   })
 
   it('Drosselung: viele Änderungen ergeben einen Upload, danach frühestens nach 30 s', async () => {
@@ -517,14 +526,14 @@ describe('Board-Auszug', () => {
     const w = seeded()
     const pushes = (): number => w.calls.filter((c) => c.startsWith('PUT /api/board')).length
     for (let i = 0; i < 5; i++) {
-      w.board.addText(`T${i}`, 'x', 'agent', { category: 'Coding' })
+      w.board.addText(`T${i}`, 'x', 'chat', { category: 'Coding' })
       w.sync.boardChanged()
     }
     await vi.advanceTimersByTimeAsync(BOARD_DEBOUNCE_MS - 1)
     expect(pushes()).toBe(0)
     await vi.advanceTimersByTimeAsync(1)
     expect(pushes()).toBe(1)
-    w.board.addText('später', 'x', 'agent', { category: 'Coding' })
+    w.board.addText('später', 'x', 'chat', { category: 'Coding' })
     w.sync.boardChanged()
     await vi.advanceTimersByTimeAsync(BOARD_GAP_MS - 1000)
     expect(pushes()).toBe(1)

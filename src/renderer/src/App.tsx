@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, Clapperboard, ChevronRight, FileCog, FolderOpen, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
+import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, Clapperboard, ChevronRight, FileCog, FolderOpen, GalleryThumbnails, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
+import { istMedium } from '../../shared/boardShared'
 // Zeichen ohne Kachel und ohne Rand: in der Seitenleiste so groß wie möglich (das App-Symbol ist die Kachel).
 import logoUrl from '../../../resources/logo/baxos-zeichen.svg'
 import { Board } from './Board'
@@ -95,6 +96,8 @@ export function App(): React.JSX.Element {
   const [navOpen, setNavOpen] = useState<Set<string>>(loadNavOpen)
   const chats = useChats()
   const chatsRef = useRef<ChatView[] | null>(null)
+  // MEDIEN: die Marke an „Medien“ nur für neue Ergebnisse der Teams und nur, wenn „Medien“ nicht schon offen ist.
+  const screenKind = useRef<string>('overview')
   chatsRef.current = chats
   const itemsRef = useRef<AttentionItem[]>([])
   /** Teams, bei denen etwas auf Thomas wartet (Rückfrage, Freigabe, Ergebnis). */
@@ -134,9 +137,16 @@ export function App(): React.JSX.Element {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  // MEDIEN: Karten der Teams öffnen in „Medien“, gesammelte Referenzen im Referenz-Board.
   const openCard = useCallback((id: string) => {
     setBoardFocus({ id, at: Date.now() })
-    setScreen({ kind: 'board' })
+    void window.bax.cards('', '').then(
+      (all) => {
+        const c = all.find((x) => x.id === id)
+        setScreen({ kind: c && istMedium(c) ? 'medien' : 'board' })
+      },
+      () => setScreen({ kind: 'board' })
+    )
   }, [])
   const openChat = useCallback((chatId: string) => setScreen({ kind: 'chat', chatId }), [])
   /** Team öffnen: der angegebene Chat, sonst der zuletzt benutzte. */
@@ -188,7 +198,13 @@ export function App(): React.JSX.Element {
     const loadProposals = (): void => void window.bax.suggestions().then((x) => setProposals(x.filter((i) => i.status === 'offen').length))
     loadProposals()
     const offLibrary = window.bax.onLibraryChanged(loadProposals)
-    const offBoard = window.bax.onBoardChanged((opened) => opened && setNewArtifact(true))
+    const offBoard = window.bax.onBoardChanged((opened) => {
+      if (!opened) return
+      void window.bax.cards('', '').then((all) => {
+        const c = all.find((x) => x.id === opened)
+        if (c && istMedium(c) && screenKind.current !== 'medien') setNewArtifact(true)
+      })
+    })
     return () => {
       offAgent()
       offAttention()
@@ -204,8 +220,9 @@ export function App(): React.JSX.Element {
   }, [screen, navHidden, chats])
 
   useEffect(() => {
+    screenKind.current = screen.kind
     if (screen.kind === 'claude') setClaudeUsed(true)
-    if (screen.kind === 'board') setNewArtifact(false)
+    if (screen.kind === 'medien') setNewArtifact(false)
   }, [screen])
 
   const markBusy = useCallback((team: TeamId) => setBusy((b) => ({ ...b, [team]: true })), [])
@@ -365,7 +382,8 @@ export function App(): React.JSX.Element {
             <div className="nav-head" id="nav-tools">
               Werkzeuge
             </div>
-            {item('board', 'Referenz-Board', LayoutGrid, newArtifact && screen.kind !== 'board' ? 1 : 0)}
+            {item('board', 'Referenz-Board', LayoutGrid)}
+            {item('medien', 'Medien', GalleryThumbnails, newArtifact && screen.kind !== 'medien' ? 1 : 0)}
             {item('images', 'Bilder', ImageIcon)}
             {item('video', 'Video', Clapperboard)}
             {item('motion', 'Motion', Workflow)}
@@ -378,7 +396,7 @@ export function App(): React.JSX.Element {
           <UpdateButton />
         </div>
       </nav>
-      <main className={`${PAGES.has(screen.kind) ? 'main page' : 'main'}${screen.kind === 'overview' ? ' lit-main' : ''}${screen.kind === 'board' ? ' bo-main' : ''}`}>
+      <main className={`${PAGES.has(screen.kind) ? 'main page' : 'main'}${screen.kind === 'overview' ? ' lit-main' : ''}${screen.kind === 'board' || screen.kind === 'medien' ? ' bo-main' : ''}`}>
         <TopBar calm={screen.kind === 'overview'} newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
         {screen.kind === 'chat' && (shownTeam || shown) && <Chat key={shown?.id ?? `neu-${shownTeam?.id}`} team={shownTeam} chat={shown} onSend={markBusy} onOpenConnections={openConnections} />}
         {screen.kind === 'chats' && <ChatsScreen team={TEAMS.find((t) => t.id === screen.team)!} chats={chats} onOpen={openChat} onNew={() => setNewChat(true)} />}
@@ -387,7 +405,8 @@ export function App(): React.JSX.Element {
         {screen.kind === 'memory' && <Memory />}
         {screen.kind === 'master' && <Master onOpenTeam={openFromMaster} />}
         {screen.kind === 'connections' && <Connections focus={connFocus} />}
-        {screen.kind === 'board' && <Board focus={boardFocus} inboxAt={boardInbox} onOpenTeam={openTeam} />}
+        {screen.kind === 'board' && <Board key="board" focus={boardFocus} inboxAt={boardInbox} onOpenTeam={openTeam} />}
+        {screen.kind === 'medien' && <Board key="medien" medien focus={boardFocus} onOpenTeam={openTeam} />}
         {screen.kind === 'images' && <Images onOpenConnections={() => openConnections('bilder')} onOpenCard={openCard} onOpenTeam={openTeam} onSent={markBusy} />}
         {screen.kind === 'skills' && <SkillsScreen onOpenTeam={openTeam} />}
         {screen.kind === 'video' && <VideoEditor onOpenCard={openCard} />}

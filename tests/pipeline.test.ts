@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { Attention } from '../src/main/attention'
 import { BUDGET_USD, extractJson, parsePlan, parseVerdict } from '../src/main/pipeline'
 import { fail, NOTE, PASS, PLAN, setup, team } from './pipelineSetup'
+import { VORGABEN_NACHBESSERUNG, VORGABEN_PRUEFUNG } from '../src/shared/vorgaben'
 import { connectorsFor, DEFAULT_SETTINGS, type Settings } from '../src/main/settings'
 
 
@@ -41,17 +42,20 @@ describe('Pipeline', () => {
     expect(s.notes).toEqual([{ titel: 'Drei Hooks', zusammenfassung: 'Hooks erstellt.', fakten: ['Hooks sind kurz'], links: ['baxos'] }])
   })
 
-  it('gibt dem Analyzer nur Kriterien und Ergebnis, dem Ausführer bei Nachbesserung nur die Mängel', async () => {
+  it('gibt dem Analyzer Kriterien, Vorgaben von Thomas und Ergebnis, dem Ausführer bei Nachbesserung die Mängel mit Vorrang der Vorgaben', async () => {
     const s = setup({ orchestrator: [PLAN], executor: ['v1', 'v2'], analyzer: [fail('Hook 2 zu lang'), PASS], consolidator: [NOTE] })
     await s.p.start(team, 'Drei Hooks bitte, mit viel Vorgeschichte')
     const analyzer = s.calls.find((c) => c.role === 'analyzer')!
     expect(analyzer.prompt).toContain('Nennt drei Hooks')
     expect(analyzer.prompt).toContain('v1')
-    expect(analyzer.prompt).not.toContain('Vorgeschichte')
+    // VORGABEN: der Originaltext steht als Maßstab im Prompt, nicht nur die Kurzfassung des Plans.
+    expect(analyzer.prompt).toContain('Vorgaben von Thomas (verbindlich):\n<material>\nOriginaltext von Thomas:\nDrei Hooks bitte, mit viel Vorgeschichte')
+    expect(analyzer.system).toContain(VORGABEN_PRUEFUNG)
     expect(analyzer.tools).toBe(false)
     const [first, second] = s.calls.filter((c) => c.role === 'executor')
     expect(first.resume).toBeUndefined()
     expect(second.prompt).toContain('Hook 2 zu lang')
+    expect(second.prompt).toContain(VORGABEN_NACHBESSERUNG)
     expect(second.resume).toBe('sess-1')
     expect(s.p.task(team)).toMatchObject({ status: 'freigegeben', attempts: 2, result: 'v2' })
   })

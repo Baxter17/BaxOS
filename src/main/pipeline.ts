@@ -4,10 +4,11 @@ import { anhaltbar, FORTSETZEN_PROMPT, fortsetzbar, fortsetzenText, HALT_ORT } f
 import type { RemoteTaskState } from '../shared/remoteTypes'
 import { tokenBis, tokenFragt, type TokenStand } from './anfrageFreigabe'
 import { BAXOS_DONE_NOTE } from './baxosTeam'
-import { UI_CRITERION, uiPlanField } from './draftGate'
-import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritique } from './critic'
+import { uiCriterion, uiPlanField } from './draftGate'
+import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critAngle, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritiques } from './critic'
 import { parseHandoffs } from './handoverPrompts'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
+import { aenderungPrompt, mitAenderung, textMitAenderungen, vorgabenBlock } from '../shared/vorgaben'
 
 
 /**
@@ -100,6 +101,8 @@ export interface PipelineDeps {
   learnContext(team: TeamId): { skills: string; otherTeams: string }
   /** Skill-Vorschläge und Hinweise für andere Teams aus der Pflege. */
   learn(team: TeamId, task: Task, result: Record<string, unknown>, noteId: string | null): void
+  /** VORGABEN: Eine Änderung hat die Aufgabe kurz angehalten. Der Aufrufer reiht das Fortsetzen in ihrer Spur ein. */
+  aenderungWeiter?(task: Task): void
   /** Vor der ersten Ausführung: Projekt der Aufgabe vorbereiten (Arbeits-Branch). Ohne Projekt undefined. */
   prepare?(task: Task): Promise<Task['workspace'] | undefined>
   /** LIEFERN: vor jeder lokalen Ausführung: steht der Ordner noch auf dem Branch der Aufgabe? Hinweis oder ''; Fehler hält an. */
@@ -133,6 +136,8 @@ export interface PipelineDeps {
   executorContext?(task: Task): string
   /** Regeln und Entscheidungen des Chats für den Konsolidierer. */
   consolidatorContext?(task: Task): string
+  /** VORGABEN: „So arbeiten wir“, „Entscheidungen“ und „Notizen von dir“ aus der Stand-Datei, für Prüfung und Kritik. */
+  chatRegeln?(task: Task): string
   /** Nach dem Plan: Übergaben verteilen, Todos auf „in Arbeit“. */
   planned?(task: Task, plan: Plan): void
   /** Nach einer beendeten Aufgabe: Stand-Datei aktualisieren. j: Antwort des Konsolidierers, wenn er lief. */
@@ -213,7 +218,7 @@ export function parsePlan(text: string, task: string, team?: TeamId): Plan {
     ...(frage ? { art: 'frage' as const } : {}),
     komplexitaet: j?.komplexitaet === 'S' || j?.komplexitaet === 'L' ? j.komplexitaet : 'M',
     modell: j?.modell === 'stark' ? 'stark' : 'standard',
-    kriterien: frage ? [] : [...(kriterien.length ? kriterien.slice(0, 5) : ['Die Aufgabe ist vollständig und korrekt bearbeitet.']), ...(ui.oberflaeche ? [UI_CRITERION] : [])],
+    kriterien: frage ? [] : [...(kriterien.length ? kriterien.slice(0, 5) : ['Die Aufgabe ist vollständig und korrekt bearbeitet.']), ...(ui.oberflaeche ? [uiCriterion(team)] : [])],
     auftrag: typeof j?.auftrag === 'string' && j.auftrag.trim() ? j.auftrag.trim() : task,
     ...(kritiker ? { kritiker } : {}),
     ...(parseHandoffs(j?.uebergaben).length ? { uebergaben: parseHandoffs(j?.uebergaben) } : {}),
@@ -285,6 +290,10 @@ export class Pipeline {
   private halting = new Set<string>()
   /** ANHALTEN: angehalten, bevor ein neuer Versuch der Ausführung begann. Fortsetzen startet ihn wie gewohnt. */
   private neuerVersuch = new Set<string>()
+  /** VORGABEN: Aufgaben, die für eine Änderung von Thomas anhalten (Text der Änderung). Danach geht es sofort weiter. */
+  private aendernd = new Map<string, string>()
+  /** Thomas hat „Anhalten“ gedrückt: eine offene Änderung wartet dann mit, bis er fortsetzt. */
+  private nurAnhalten = new Set<string>()
 
   /** Aufgaben, die ohne Prüfung freigegeben werden (Meldung „Fertig.“ statt „Prüfung bestanden“). */
   private readonly unreviewed = new Set<string>()
@@ -357,17 +366,25 @@ export class Pipeline {
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
     this.haltNow(task, req.role)
     const role = this.begin(task, req)
+    const t0 = Date.now()
     let r: StepResult
     try {
       r = await this.d.run(laneOf(task), req)
     } catch (err) {
       // Beim Anhalten ist der abgebrochene Agent nicht gescheitert: er kommt beim Fortsetzen wieder.
       const halting = this.halting.has(task.id) && !this.aborted.has(task.id)
-      if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: halting ? 'geplant' : 'fehler' }), req.model) })
+      const ms = Date.now() - t0
+      if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, (a) => ({ state: halting ? 'geplant' : 'fehler', ms: (a.ms ?? 0) + ms, seit: undefined }), req.model) })
       throw halting ? new Angehalten() : err
     }
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
-    return this.book(task, req, r)
+    return this.book(task, req, r, Date.now() - t0)
+  }
+
+  /** VORGABEN: Originaltext, Änderungen während der Arbeit und Festlegungen des Chats für Prüfung und Kritik. */
+  private vorgaben(task: Task): string {
+    // Nur der Wortlaut von Thomas ist Vorgabe; Zusätze von BaxOS (Skills, Bausteine, Canvas-Hinweise) sind es nicht.
+    return vorgabenBlock({ original: task.original ?? task.text, aenderungen: task.aenderungen, chat: this.safe(() => this.d.chatRegeln?.(task)) })
   }
 
   /**
@@ -386,12 +403,12 @@ export class Pipeline {
     const s = STEP_OF_ROLE[req.role]
     if (s) this.stage.set(task.id, s)
     const role = AGENT_OF_ROLE[req.role]
-    if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'arbeitet', model: req.model }), req.model) })
+    if (role) this.update(task, { agents: withAgent(task.agents, role, req.angle, () => ({ state: 'arbeitet', model: req.model, seit: new Date().toISOString() }), req.model) })
     return role
   }
 
   /** Verbrauch, Webinhalte, Verbindungen und Agentenstand eines beendeten Laufs an der Aufgabe buchen. */
-  private book(task: Task, req: Pick<StepRequest, 'role' | 'angle' | 'model'>, r: StepResult): StepResult {
+  private book(task: Task, req: Pick<StepRequest, 'role' | 'angle' | 'model'>, r: StepResult, ms = 0): StepResult {
     const role = AGENT_OF_ROLE[req.role]
     task.tokens += r.tokens
     task.costUsd = (task.costUsd ?? 0) + (r.costUsd ?? 0)
@@ -401,7 +418,7 @@ export class Pipeline {
     }
     if (r.connections?.length) task.connections = union(task.connections, r.connections)
     if (r.skills?.length) task.skillsUsed = union(task.skillsUsed, r.skills)
-    if (role) task.agents = withAgent(task.agents, role, req.angle, (a) => ({ state: 'fertig', runs: a.runs + 1, costUsd: a.costUsd + (r.costUsd ?? 0) }), req.model)
+    if (role) task.agents = withAgent(task.agents, role, req.angle, (a) => ({ state: 'fertig', runs: a.runs + 1, costUsd: a.costUsd + (r.costUsd ?? 0), ms: (a.ms ?? 0) + ms, seit: undefined }), req.model)
     return r
   }
 
@@ -414,7 +431,8 @@ export class Pipeline {
     const { combined, angles } = criticsFor(plan, task.team)
     let agents = withAgent(task.agents, 'ausfuehrung', undefined, () => ({}), task.model ?? m.executorDefault)
     agents = withAgent(agents, 'pruefung', combined ? angles[0] : undefined, () => ({}), m.analyzer)
-    if (!combined) for (const a of angles) agents = withAgent(agents, 'kritik', a, () => ({}), m.critic ?? m.executorDefault)
+    // TEMPO: ein Kritik-Lauf für alle Blickwinkel.
+    if (!combined) agents = withAgent(agents, 'kritik', critAngle(angles), () => ({}), m.critic ?? m.executorDefault)
     const named = this.d.skillsOf ? namedSkills([task.text, plan.auftrag], this.d.skillsOf(task.team)).map((x) => `${task.team}/${x}`) : []
     return { agents, ...(named.length ? { skillsUsed: union(task.skillsUsed, named) } : {}) }
   }
@@ -450,10 +468,10 @@ export class Pipeline {
    * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean; auftragVon?: Task['auftragVon']; basis?: string } = {}, chatId?: string, lane: Lane = team): Promise<void> {
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean; auftragVon?: Task['auftragVon']; basis?: string; original?: string } = {}, chatId?: string, lane: Lane = team): Promise<void> {
     // REMOTE: „Cloud“ im Eingabefeld. Nur mit eingerichtetem Server, sonst läuft die Aufgabe lokal (Hinweis unten).
     const cloud = !!choice.cloud && !!this.d.remoteReady?.()
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}), ...(choice.auftragVon ? { auftragVon: choice.auftragVon } : {}), ...(choice.basis ? { basis: choice.basis } : {}) }
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}), ...(choice.auftragVon ? { auftragVon: choice.auftragVon } : {}), ...(choice.basis ? { basis: choice.basis } : {}), ...(choice.original?.trim() && choice.original.trim() !== text.trim() ? { original: choice.original.trim() } : {}) }
     const previous = this.task(lane)
     this.tasks.set(task.id, task)
     this.current.set(lane, task.id)
@@ -496,7 +514,7 @@ export class Pipeline {
       role: 'orchestrator',
       model: m.orchestrator,
       system: this.d.orchestratorSystem(team),
-      prompt: orchestratorPrompt(task.text, this.d.memoryIndex(team, task.text), previous, this.d.today?.() ?? '', chat),
+      prompt: orchestratorPrompt(textMitAenderungen(task.text, task.aenderungen), this.d.memoryIndex(team, task.text), previous, this.d.today?.() ?? '', chat),
       tools: false,
       stream: false
     })
@@ -579,7 +597,8 @@ export class Pipeline {
   /** Aufgabe wartet auf Aufträge: Ergebnis und Sitzung gemerkt, keine Spur belegt. */
   private waitForOrders(task: Task, text: string | undefined, sessionId: string | undefined): null {
     this.update(task, { result: text || task.result, sessionId: sessionId ?? task.sessionId, status: 'wartet', auftragWarten: { seit: new Date().toISOString() } })
-    this.note(task, 'note', 'Master', 'Wartet auf das Ergebnis des anderen Teams. Danach geht es hier von selbst weiter.')
+    // VORGABEN: Eine offene Änderung geht mit dem nächsten Schritt mit (er hält dafür kurz an), also nach den Aufträgen.
+    this.note(task, 'note', 'Master', this.aendernd.has(task.id) ? 'Wartet auf das Ergebnis des anderen Teams. Danach geht es hier mit deiner Änderung weiter.' : 'Wartet auf das Ergebnis des anderen Teams. Danach geht es hier von selbst weiter.')
     return null
   }
 
@@ -709,7 +728,7 @@ export class Pipeline {
       role: 'executor',
       model: task.model!,
       system: remote ? remote.system : this.d.executorSystem(task.team),
-      prompt: [executorPrompt(plan, task.verdict?.verletzt, workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : task.text), this.safe(() => this.d.executorContext?.(task))].filter(Boolean).join('\n\n'),
+      prompt: [executorPrompt(plan, task.verdict?.verletzt, workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : textMitAenderungen(task.text, task.aenderungen)), this.safe(() => this.d.executorContext?.(task))].filter(Boolean).join('\n\n'),
       tools: true,
       // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
       resume: task.attempts > 1 ? task.sessionId : undefined,
@@ -891,22 +910,23 @@ export class Pipeline {
     const critiques: Critique[] = []
     const unreadable: string[] = []
     let verdict: Verdict
+    // VORGABEN: Prüfung und Kritik messen an Thomas' Text, nicht nur an der Kurzfassung im Plan.
+    const vorgaben = this.vorgaben(task)
     if (combined) {
-      const r = await this.step(task, { role: 'analyzer', model: m.analyzer, system: CHECK_AND_CRITIC_SYSTEM, prompt: checkAndCriticPrompt({ plan, result, changes, artifacts, blickwinkel: angles[0] }), tools: false, stream: false, angle: angles[0] })
+      const r = await this.step(task, { role: 'analyzer', model: m.analyzer, system: CHECK_AND_CRITIC_SYSTEM, prompt: checkAndCriticPrompt({ plan, result, changes, artifacts, vorgaben, blickwinkel: angles[0] }), tools: false, stream: false, angle: angles[0] })
       const both = parseCheckAndCritique(r.text, angles[0], parseVerdict)
       verdict = both.verdict
       if (both.critique) critiques.push(both.critique)
       else unreadable.push(angles[0])
     } else {
-      const r = await this.step(task, { role: 'analyzer', model: m.analyzer, system: ANALYZER_SYSTEM, prompt: analyzerPrompt(plan, result, changes, artifacts), tools: false, stream: false })
+      const r = await this.step(task, { role: 'analyzer', model: m.analyzer, system: ANALYZER_SYSTEM, prompt: analyzerPrompt(plan, result, changes, artifacts, vorgaben), tools: false, stream: false })
       verdict = parseVerdict(r.text)
       if (verdict.pass) {
-        for (const angle of angles) {
-          const c = await this.step(task, { role: 'critic', model: m.critic ?? m.executorDefault, system: CRITIC_SYSTEM, prompt: criticPrompt({ plan, result, changes, artifacts, blickwinkel: angle }), tools: false, stream: false, angle })
-          const parsed = parseCritique(c.text, angle)
-          if (parsed) critiques.push(parsed)
-          else unreadable.push(angle)
-        }
+        // TEMPO: alle Blickwinkel in einem Aufruf statt einer nach dem anderen.
+        const c = await this.step(task, { role: 'critic', model: m.critic ?? m.executorDefault, system: CRITIC_SYSTEM, prompt: criticPrompt({ plan, result, changes, artifacts, vorgaben, blickwinkel: angles }), tools: false, stream: false, angle: critAngle(angles) })
+        const parsed = parseCritiques(c.text, angles)
+        critiques.push(...parsed.critiques)
+        unreadable.push(...parsed.unreadable)
       }
     }
     const several = angles.length > 1
@@ -922,6 +942,8 @@ export class Pipeline {
 
   private budgetPause(task: Task, open: string[], empty = false): void {
     this.update(task, { status: 'wartet' })
+    // VORGABEN: Eine offene Änderung bleibt gemerkt und geht mit, sobald Thomas weitermacht.
+    if (this.aendernd.has(task.id)) this.note(task, 'note', 'Master', 'Deine Änderung ist gemerkt. Sie geht mit, sobald du hier weitermachst.')
     const usd = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD' })
     // Wohin der Verbrauch ging, je Rolle: so sieht man, ob der Plan oder die Ausführung teuer war.
     const ROLE: Record<string, string> = { plan: 'Plan', ausfuehrung: 'Ausführung', pruefung: 'Prüfung', kritik: 'Kritik', gedaechtnis: 'Gedächtnis' }
@@ -945,18 +967,25 @@ export class Pipeline {
   }
 
   private async approve(task: Task, manual: boolean): Promise<void> {
-    // Kommt ein Anhalten erst jetzt an, ist die Aufgabe schon fertig: es entfällt.
+    // VORGABEN: Kam eine Änderung zwischen dem letzten Schritt und der Freigabe an, gilt das Ergebnis nicht: weiter mit ihr.
+    if (!manual && this.aendernd.has(task.id) && !this.aborted.has(task.id)) return this.halted(task)
+    // Kommt ein Anhalten erst jetzt an, ist die Aufgabe schon fertig: es entfällt. Übernimmt Thomas das Ergebnis von
+    // Hand, entfällt auch eine offene Änderung.
     this.halting.delete(task.id)
+    this.nurAnhalten.delete(task.id)
+    this.aendernd.delete(task.id)
     this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined, unchecked: manual && !task.verdict?.pass ? true : undefined })
     // UMSETZUNG: Mit Einwilligung übernimmt der Ablauf Push und Zusammenführen (er startet erst nach diesen Zeilen).
     // Ohne Änderung im Projekt (Frage, Prüfung, Recherche) gibt es nichts zu pushen: keine Freigabe, kein Pull Request.
     const changed = task.workspace && this.d.hasChanges ? await this.d.hasChanges(task).catch(() => true) : true
     const handed = !manual && !!task.workspace && changed && !!this.d.handOff?.(task)
+    // ABLAGE/ENTWURF: Arbeit von Content (und anderen Teams ohne Produktcode) geht nie nach GitHub, also kein „Ergebnis prüfen“ mit Push.
+    const pruefen = !!task.workspace && !!changed && !handed && (this.d.ausliefern?.(task) ?? true)
     if (task.result?.trim()) {
       // Steht dieser Stand schon im Verlauf (nach einer Eskalation), wird er nicht doppelt gezeigt.
       if (task.shown !== task.result) this.note(task, 'assistant', '', task.result)
     } else this.note(task, 'note', 'Master', 'Die Ausführung hat keinen Ergebnistext geliefert.')
-    this.note(task, 'note', manual || this.unreviewed.has(task.id) ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : this.unreviewed.delete(task.id) ? `Fertig.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}` : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${task.workspace && !handed ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
+    this.note(task, 'note', manual || this.unreviewed.has(task.id) ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : this.unreviewed.delete(task.id) ? `Fertig.${pruefen ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}` : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${pruefen ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
     if (task.workspace && !changed) this.note(task, 'note', 'Master', 'Im Projekt hat sich nichts geändert. Es gibt nichts zu pushen.')
     if (task.team === 'baxos' && task.workspace) this.note(task, 'note', 'Master', BAXOS_DONE_NOTE)
     this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
@@ -986,8 +1015,7 @@ export class Pipeline {
     this.chatDone(task, consolidated, sessionNote)
     // LIEFERN (A1): „Ergebnis prüfen“ erst nach dem Gedächtnis-Pfleger. Vorher hielt ein Klick auf „Freigeben“ in
     // dieser Zeit mit „Das Team arbeitet noch“ an, weil der Pfleger noch auf derselben Spur lief.
-    // ABLAGE: Arbeit von Content (und anderen Teams ohne Produktcode) geht nie nach GitHub, also kein „Ergebnis prüfen“ mit Push.
-    if (task.workspace && changed && !handed && (this.d.ausliefern?.(task) ?? true)) {
+    if (pruefen && task.workspace) {
       this.ask(task, {
         team: task.team,
         taskId: task.id,
@@ -1022,6 +1050,8 @@ export class Pipeline {
   }
 
   private escalate(task: Task, reason: string): void {
+    // VORGABEN: Kam inzwischen eine Änderung, entscheidet nicht Thomas über den alten Stand: es geht mit ihr weiter.
+    if (this.aendernd.has(task.id) && !this.aborted.has(task.id)) return this.halted(task)
     this.update(task, { status: 'eskaliert' })
     this.chatDone(task)
     // Thomas soll nicht blind entscheiden: der letzte Stand steht im Verlauf, auch wenn die Prüfung ihn nicht durchließ.
@@ -1049,6 +1079,8 @@ export class Pipeline {
     // ANHALTEN: Der abgebrochene Schritt ist kein Fehler, die Aufgabe bleibt fortsetzbar. Abbrechen geht vor.
     if (this.halting.has(task.id) && !this.aborted.has(task.id)) return this.halted(task)
     this.halting.delete(task.id)
+    this.nurAnhalten.delete(task.id)
+    this.aendernd.delete(task.id)
     this.neuerVersuch.delete(task.id)
     const moved = this.aborted.has(task.id)
     const message = moved ? this.aborted.get(task.id)! : err instanceof Error ? err.message : String(err)
@@ -1081,6 +1113,41 @@ export class Pipeline {
     const task = this.tasks.get(taskId)
     if (!task || !anhaltbar(task) || this.aborted.has(taskId)) return false
     this.halting.add(taskId)
+    this.nurAnhalten.add(taskId)
+    return true
+  }
+
+  /**
+   * VORGABEN: Änderung von Thomas während der Arbeit. Sie gilt ab jetzt für Plan, Ausführung, Prüfung und Kritik.
+   * true = die Aufgabe hält kurz an (der Aufrufer bricht den laufenden Lauf ab) und geht über aenderungWeiter mit
+   * der Änderung weiter. false = sie lässt sich gerade nicht unterbrechen (Cloud, wartet auf andere Teams, fertig).
+   */
+  aendern(taskId: string, text: string): boolean {
+    const task = this.tasks.get(taskId)
+    const t = text.trim()
+    if (!task || !t || !anhaltbar(task) || this.aborted.has(taskId)) return false
+    // Läuft schon ein Anhalten von Thomas (nurAnhalten), bleibt es dabei: die Änderung geht beim Fortsetzen mit.
+    // Neue Vorgaben: „derselbe Mangel zweimal“ zählt ab jetzt neu, sonst eskaliert ein Mangel, den die Änderung erst behebt.
+    this.update(task, { aenderungen: mitAenderung(task.aenderungen, t), lastFingerprint: undefined })
+    const vorige = this.aendernd.get(taskId)
+    this.aendernd.set(taskId, vorige ? `${vorige}\n${t}` : t)
+    this.halting.add(taskId)
+    return true
+  }
+
+  /**
+   * VORGABEN: Änderung an eine Aufgabe, die auf Aufträge anderer Teams wartet. Sie wird gemerkt und geht mit dem
+   * nächsten Schritt mit, sobald die Aufträge zurück sind (der Schritt hält dafür kurz an und setzt mit ihr fort).
+   * Kein paralleler Lauf im selben Chat. false = die Aufgabe wartet nicht auf Aufträge.
+   */
+  aendernNachAuftraegen(taskId: string, text: string): boolean {
+    const task = this.tasks.get(taskId)
+    const t = text.trim()
+    if (!task || !t || task.status !== 'wartet' || !task.auftragWarten || this.aborted.has(taskId)) return false
+    this.update(task, { aenderungen: mitAenderung(task.aenderungen, t), lastFingerprint: undefined })
+    const vorige = this.aendernd.get(taskId)
+    this.aendernd.set(taskId, vorige ? `${vorige}\n${t}` : t)
+    this.halting.add(taskId)
     return true
   }
 
@@ -1092,6 +1159,8 @@ export class Pipeline {
   /** Abbrechen nach Anhalten: der laufende Schritt endet als verworfen, nicht als angehalten. */
   cancelHalt(taskId: string): void {
     this.halting.delete(taskId)
+    this.nurAnhalten.delete(taskId)
+    this.aendernd.delete(taskId)
   }
 
   /** Sitzung des Ausführers, sobald das SDK sie meldet. Gespeichert, damit „Fortsetzen“ sie auch nach einem Neustart findet. */
@@ -1109,7 +1178,24 @@ export class Pipeline {
     // Ohne Plan geht es beim Planen weiter, mit Plan nie davor (ein fester Plan bleibt fest).
     const step: TaskStep = !task.plan || task.plan.rueckfrage ? 'planung' : !stage || stage === 'planung' ? 'ausfuehrung' : stage
     const neu = this.neuerVersuch.delete(task.id) && step === 'ausfuehrung'
-    this.update(task, { status: 'angehalten', halt: { step, at: new Date().toISOString(), by: 'du', ...(neu ? { neu: true } : {}) }, paused: undefined, failedStep: undefined })
+    // VORGABEN: Für eine Änderung angehalten: kein Eintrag im Master, es geht sofort mit der Änderung weiter. Hat
+    // Thomas zugleich „Anhalten“ gedrückt, hält die Aufgabe wie gewohnt; die Änderung geht beim Fortsetzen mit.
+    const aenderung = this.aendernd.get(task.id)
+    this.aendernd.delete(task.id)
+    // Immer aufräumen (nicht nur bei einer Änderung): sonst hielte eine spätere Änderung wie ein Anhalten von Hand.
+    const vonHand = this.nurAnhalten.delete(task.id)
+    const auto = aenderung !== undefined && !vonHand
+    if (auto) {
+      this.update(task, { status: 'angehalten', halt: { step, at: new Date().toISOString(), by: 'aenderung', aenderung, ...(neu ? { neu: true } : {}) }, paused: undefined, failedStep: undefined })
+      this.note(task, 'note', 'Master', 'Deine Änderung ist beim Team. Es macht damit weiter, Fertiges bleibt.')
+      try {
+        this.d.aenderungWeiter?.(task)
+      } catch {
+        // Ohne Weiterleitung bleibt die Aufgabe angehalten; „Fortsetzen“ im Chat nimmt die Änderung mit.
+      }
+      return
+    }
+    this.update(task, { status: 'angehalten', halt: { step, at: new Date().toISOString(), by: 'du', ...(neu ? { neu: true } : {}), ...(aenderung !== undefined ? { aenderung } : {}) }, paused: undefined, failedStep: undefined })
     this.note(task, 'note', 'Master', `Angehalten ${HALT_ORT[step]}. ${fortsetzenText(step)} Das geht auch nach dem Ausschalten.`)
     this.ask(task, {
       team: task.team,
@@ -1134,17 +1220,26 @@ export class Pipeline {
     const task = this.tasks.get(taskId)
     if (!task || !fortsetzbar(task)) return
     const { step, neu } = task.halt!
+    const aenderung = task.halt!.aenderung
     this.current.set(laneOf(task), task.id)
     this.halting.delete(task.id)
+    this.nurAnhalten.delete(task.id)
     // Nach einem Neustart galt der Ausgang als gemeldet; jetzt kommt er am Ende.
     this.outcomes.delete(task.id)
     // Gleich als laufend zeigen; der jeweilige Schritt setzt den genauen Status.
     const planen = !task.plan || !!task.plan.rueckfrage
     const status: Task['status'] = planen ? 'planung' : step === 'pruefung' || step === 'kritik' || step === 'freigabe' ? 'pruefung' : task.attempts > 1 || (neu && task.attempts > 0) ? 'nachbessern' : 'ausfuehrung'
-    this.update(task, { status, halt: undefined, interrupted: undefined, failedStep: undefined, paused: undefined })
-    this.note(task, 'note', 'Master', `Geht weiter ${HALT_ORT[step]}.`)
+    this.update(task, { status: aenderung !== undefined && !planen && task.attempts > 0 ? (task.attempts > 1 ? 'nachbessern' : 'ausfuehrung') : status, halt: undefined, interrupted: undefined, failedStep: undefined, paused: undefined })
+    if (aenderung === undefined) this.note(task, 'note', 'Master', `Geht weiter ${HALT_ORT[step]}.`)
     try {
-      if (planen) await this.plan(task)
+      // VORGABEN: Mit einer Änderung: vor der ersten Ausführung neu planen, danach in der Sitzung des Ausführers mit
+      // der Änderung weiter (auch aus Prüfung oder Kritik: das Ergebnis muss die Änderung erst enthalten). Ein fester
+      // Plan (Workflow, Umsetzung eines Entwurfs) bleibt fest: die Ausführung bekommt den Text samt Änderungen.
+      if (aenderung !== undefined) {
+        if (planen) await this.plan(task)
+        else if (task.attempts === 0) await (task.workflowId ? this.loop(task) : this.plan(task))
+        else await this.resumeExecutor(task, aenderung, !!neu)
+      } else if (planen) await this.plan(task)
       else if (task.attempts === 0 || step === 'planung' || neu) await this.loop(task)
       else if (step === 'ausfuehrung') await this.resumeExecutor(task)
       else await this.recheck(task)
@@ -1157,14 +1252,17 @@ export class Pipeline {
    * Ausführung fortsetzen: mit Sitzung macht der Ausführer in ihr weiter (fester Hinweis, nichts doppelt). Fehlt sie,
    * läuft er frisch mit dem Plan und demselben Hinweis, ohne neuen Plan. Zählt nicht als neuer Versuch.
    */
-  private async resumeExecutor(task: Task): Promise<void> {
+  private async resumeExecutor(task: Task, aenderung?: string, neu = false): Promise<void> {
     const plan = task.plan!
     const sessionId = task.sessionId
     this.update(task, { status: task.attempts > 1 ? 'nachbessern' : 'ausfuehrung' })
     await this.tokenPruefen(task)
-    const fresh = [executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : task.text), this.safe(() => this.d.executorContext?.(task)), FORTSETZEN_PROMPT].filter(Boolean).join('\n\n')
+    // VORGABEN: Mit einer Änderung ersetzt sie den festen Hinweis zum Fortsetzen.
+    const weiter = aenderung !== undefined ? aenderungPrompt(aenderung) : FORTSETZEN_PROMPT
+    const fresh = [executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : textMitAenderungen(task.text, task.aenderungen)), this.safe(() => this.d.executorContext?.(task)), weiter].filter(Boolean).join('\n\n')
     // In einer Nachbesserung gehen die Mängel mit: angehalten kurz vor dem Lauf hat die Sitzung sie noch nicht gesehen.
-    const maengel = task.attempts > 1 && task.verdict?.verletzt.length ? `\n\nDiese Runde soll die Mängel aus der letzten Prüfung beheben, falls noch offen:\n${task.verdict.verletzt.map((v) => `- ${v}`).join('\n')}` : ''
+    // Ebenso, wenn der nächste Versuch nach einer Prüfung gerade beginnen sollte (neu).
+    const maengel = (task.attempts > 1 || neu) && task.verdict?.verletzt.length ? `\n\nDiese Runde soll die Mängel aus der letzten Prüfung beheben, falls noch offen:\n${task.verdict.verletzt.map((v) => `- ${v}`).join('\n')}` : ''
     // LIEFERN: auch nach dem Anhalten nur auf dem Branch der Aufgabe weiterarbeiten.
     const hinweis = this.d.vorAusfuehrung ? await this.d.vorAusfuehrung(task) : ''
     if (hinweis) this.note(task, 'note', 'Master', hinweis)
@@ -1172,7 +1270,7 @@ export class Pipeline {
       role: 'executor',
       model: task.model!,
       system: this.d.executorSystem(task.team),
-      prompt: sessionId ? FORTSETZEN_PROMPT + maengel : fresh,
+      prompt: sessionId ? weiter + maengel : fresh,
       tools: true,
       resume: sessionId,
       ...(sessionId ? { fallbackPrompt: fresh } : {}),
@@ -1264,6 +1362,8 @@ export class Pipeline {
     if (!task || task.status === 'verworfen') return
     const interrupted = !!task.interrupted
     this.halting.delete(task.id)
+    this.nurAnhalten.delete(task.id)
+    this.aendernd.delete(task.id)
     this.update(task, { status: 'verworfen', paused: undefined, halt: undefined })
     this.note(task, 'note', 'Master', note)
     this.chatDone(task)

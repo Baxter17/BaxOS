@@ -103,6 +103,11 @@ export interface RoleModels {
 }
 
 /** VIDEO: Zustand des Renders (videoTool.ts). */
+/** VORGABEN: Format eines Skripts. Fehlt es, ist es ein Reel. */
+export type SkriptFormat = 'reel' | 'beitrag' | 'karussell' | 'story'
+export const SKRIPT_FORMATE: SkriptFormat[] = ['reel', 'beitrag', 'karussell', 'story']
+export const SKRIPT_FORMAT_NAME: Record<SkriptFormat, string> = { reel: 'Reel', beitrag: 'Beitrag', karussell: 'Karussell', story: 'Story' }
+
 /** VIDEO-EDITOR: ein Skript im Reiter „Skripte“ (eine Zeile pro Szene). */
 export interface VideoSkript {
   id: string
@@ -111,6 +116,8 @@ export interface VideoSkript {
   /** 'du' oder die Team-ID, die es abgelegt hat. */
   von: string
   notiz?: string
+  /** VORGABEN: Reel (Standard), Beitrag, Karussell oder Story. Beiträge sind Text und Bild, kein Video. */
+  format?: SkriptFormat
   erstellt: number
   geaendert: number
 }

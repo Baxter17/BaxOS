@@ -226,6 +226,10 @@ export interface AgentView {
   runs: number
   /** Anteil an den Kosten der Aufgabe in Prozent, gerundet. */
   share: number
+  /** TEMPO: Summe der abgeschlossenen Läufe in Millisekunden. */
+  ms?: number
+  /** TEMPO: Start des laufenden Laufs (ISO), nur solange der Agent wirklich arbeitet. */
+  seit?: string
 }
 
 const ROLE_LABEL: Record<AgentRole, string> = { plan: 'Plan', ausfuehrung: 'Ausführung', pruefung: 'Prüfung', kritik: 'Kritik', gedaechtnis: 'Gedächtnis' }
@@ -265,7 +269,7 @@ export function teamAgents(task: Task, models: ModelsByRole | null = null): Agen
     else if (a.state === 'geplant') state = running || halted ? 'kommt noch' : 'nicht gebraucht'
     else state = a.state
     const label = a.role === 'pruefung' && a.angle ? 'Prüfung und Kritik' : ROLE_LABEL[a.role]
-    return { key: `${a.role}:${a.angle ?? ''}`, role: a.role, label, angle: a.angle, model: a.model || undefined, state, runs: a.runs, share: total > 0 ? Math.round((a.costUsd / total) * 100) : 0 }
+    return { key: `${a.role}:${a.angle ?? ''}`, role: a.role, label, angle: a.angle, model: a.model || undefined, state, runs: a.runs, share: total > 0 ? Math.round((a.costUsd / total) * 100) : 0, ...(a.ms ? { ms: a.ms } : {}), ...(state === 'arbeitet' && a.seit ? { seit: a.seit } : {}) }
   }
   for (const role of ORDER) {
     const own = list.filter((a) => a.role === role)
@@ -375,6 +379,24 @@ export function budgetLine(t: Pick<Task, 'costUsd' | 'budgetUsd' | 'tokens' | 'b
   }
   const share = Math.min(1, Math.max(0, (t.tokens ?? 0) / Math.max(1, t.budget ?? 0)))
   return { label: 'Token', share, text: `${num.format(t.tokens ?? 0)} von ${num.format(t.budget ?? 0)}`, level: level(share) }
+}
+
+/** TEMPO: Laufzeit eines Agenten bis jetzt: abgeschlossene Läufe plus der laufende. 0, wenn nichts lief. */
+export function agentMs(a: Pick<AgentView, 'ms' | 'seit'>, now: number = Date.now()): number {
+  const start = a.seit ? Date.parse(a.seit) : NaN
+  return (a.ms ?? 0) + (Number.isNaN(start) ? 0 : Math.max(0, now - start))
+}
+
+/** TEMPO: Dauer knapp und lesbar: „8 s“, „2 Min. 5 s“, „14 Min.“, „1 Std. 3 Min.“. Leer unter einer Sekunde. */
+export function dauerLabel(ms: number): string {
+  const sek = Math.floor(ms / 1000)
+  if (sek < 1) return ''
+  if (sek < 60) return `${sek} s`
+  const min = Math.floor(sek / 60)
+  if (min < 10) return sek % 60 ? `${min} Min. ${sek % 60} s` : `${min} Min.`
+  if (min < 60) return `${min} Min.`
+  const h = Math.floor(min / 60)
+  return min % 60 ? `${h} Std. ${min % 60} Min.` : `${h} Std.`
 }
 
 /** Wie lange etwas schon läuft oder wartet: „seit 14 Min.“, „seit 1 Std. 5 Min.“, „seit 2 Tagen“. */

@@ -1,6 +1,7 @@
 import { readJson, writeJson } from './store'
 import type { AttentionItem, QueuedMessage, SendOptions, Task, TaskStep, TeamId } from '../shared/types'
 import { fortsetzbar, HALT_ORT } from '../shared/anhalten'
+import { CODE_TEAMS } from './ablage'
 
 /*
  * Aufgaben über einen Neustart hinweg: tasks.json mit den letzten Aufgaben und der Warteschlange.
@@ -93,13 +94,17 @@ export interface Reconciled {
   close: string[]
 }
 
-/** Aktionen für eine Aufgabe, die durch einen Neustart beendet wurde. ANHALTEN: „Fortsetzen“ vorn, wenn es geht. */
-export function restartActions(task: Task): AttentionItem['actions'] {
+/**
+ * Aktionen für eine Aufgabe, die durch einen Neustart beendet wurde. ANHALTEN: „Fortsetzen“ vorn, wenn es geht.
+ * ausliefern: dieselbe Regel wie beim Ausliefern (Code-Team und kein Ablage-Projekt). Ohne Projektwissen nur das Team.
+ */
+export function restartActions(task: Task, ausliefern: (t: Task) => boolean = (t) => CODE_TEAMS.includes(t.team)): AttentionItem['actions'] {
   const resume = fortsetzbar(task)
   return [
     ...(resume ? [{ id: 'resume', label: 'Fortsetzen', primary: true }] : []),
     { id: 'restart', label: 'Neu starten', ...(resume ? {} : { primary: true }) },
-    ...(task.workspace && !task.shipped?.pushed && !task.shipped?.removed ? [{ id: 'push', label: 'Bisherige Änderungen pushen' }] : []),
+    // ABLAGE/ENTWURF: Pushen nur bei Code-Teams (Content und Design gehen nie nach GitHub).
+    ...(task.workspace && ausliefern(task) && !task.shipped?.pushed && !task.shipped?.removed ? [{ id: 'push', label: 'Bisherige Änderungen pushen' }] : []),
     { id: 'discard', label: 'Verwerfen' }
   ]
 }
@@ -111,7 +116,7 @@ export function restartActions(task: Task): AttentionItem['actions'] {
  * Offene Einträge, deren Gegenüber im Speicher lag (Werkzeug-Freigaben, ask_approval, Kalender), sind nicht
  * mehr bedienbar und werden geschlossen. Einträge zu Aufgaben, die nicht mehr gespeichert sind, ebenso.
  */
-export function reconcile(tasks: Task[], items: AttentionItem[], now = new Date().toISOString()): Reconciled {
+export function reconcile(tasks: Task[], items: AttentionItem[], now = new Date().toISOString(), ausliefern?: (t: Task) => boolean): Reconciled {
   const byId = new Map(tasks.map((t) => [t.id, t]))
   const out: Reconciled = { tasks: [], add: [], close: [] }
   const ended = new Set<string>()
@@ -126,7 +131,7 @@ export function reconcile(tasks: Task[], items: AttentionItem[], now = new Date(
     ended.add(t.id)
     const ws = t.workspace ? `\nDie Arbeitskopie mit dem Branch ${t.workspace.branch} bleibt erhalten.` : ''
     const weiter = fortsetzbar(next) ? `\n„Fortsetzen“ macht dort weiter, mit dem bisherigen Stand des Agenten. „Neu starten“ beginnt mit einem neuen Plan.` : ''
-    out.add.push({ team: t.team, taskId: t.id, ...(t.chatId ? { chatId: t.chatId } : {}), kind: 'neustart', title: 'Durch Neustart beendet', detail: `„${t.text.slice(0, 120)}“\nBaxOS wurde ${HALT_ORT[step]} beendet. Dabei ging nichts an Dateien verloren.${ws}${weiter}`, actions: restartActions(next) })
+    out.add.push({ team: t.team, taskId: t.id, ...(t.chatId ? { chatId: t.chatId } : {}), kind: 'neustart', title: 'Durch Neustart beendet', detail: `„${t.text.slice(0, 120)}“\nBaxOS wurde ${HALT_ORT[step]} beendet. Dabei ging nichts an Dateien verloren.${ws}${weiter}`, actions: restartActions(next, ausliefern) })
   }
   for (const i of items) {
     if (i.resolved) continue

@@ -55,6 +55,7 @@ button.fk-chip:hover { color: var(--text); }
 .fk-agent-name { overflow-wrap: anywhere; }
 .fk-lamp { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 1px solid var(--text-muted); }
 .fk-state { flex: none; font-size: var(--text-12); color: var(--text-muted); }
+.fk-dur { flex: none; font-size: var(--text-12); color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .fk-agent.live { color: var(--text); }
 .fk-agent.live .fk-lamp { background: var(--accent); border-color: var(--accent); }
 .fk-agent.live .fk-state { color: var(--text); }
@@ -171,7 +172,8 @@ button.fk-chip:hover { color: var(--text); }
 .fk-group-toggle { gap: 0; padding-right: 0; max-width: calc(100% - var(--space-4)); }
 .fk-group-toggle .fk-chev { margin-right: calc(-1 * var(--space-1)); }
 .fk-group-toggle .fk-agent-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fk-group-row > .fk-state { margin-left: auto; padding-left: var(--space-2); }
+.fk-group-row > .fk-state, .fk-group-end { margin-left: auto; padding-left: var(--space-2); }
+.fk-group-end { display: inline-flex; align-items: center; gap: var(--space-2); flex: none; }
 .fk-group-toggle:hover { background: var(--hover); }
 .fk-group-toggle[aria-expanded='true'] .fk-chev { transform: rotate(90deg); }
 /* Blickwinkel: Kurzname und Frage, eingerückt unter der Zeile an einer Haarlinie */

@@ -308,13 +308,14 @@ export const CARD_KIND: Record<Card['kind'], string> = { image: 'Bild', url: 'Li
 export const CARD_SOURCE: Record<Card['source'], string> = { drop: 'hineingezogen', paste: 'eingefügt', url: 'Link', chat: 'aus dem Chat', agent: 'von einem Team', claude: 'aus der Claude-App', generiert: 'erzeugt', cloud: 'vom Handy' }
 
 /** Bereiche der App, in der Reihenfolge der Navigation. */
-export type Area = 'overview' | 'master' | 'claude' | 'termine' | 'board' | 'images' | 'video' | 'motion' | 'memory' | 'skills' | 'connections'
+export type Area = 'overview' | 'master' | 'claude' | 'termine' | 'board' | 'medien' | 'images' | 'video' | 'motion' | 'memory' | 'skills' | 'connections'
 export const AREA_LABEL: Record<Area, string> = {
   overview: 'Übersicht',
   master: 'Master',
   claude: 'Claude-App',
   termine: 'Termine',
   board: 'Referenz-Board',
+  medien: 'Medien',
   images: 'Bilder',
   video: 'Video',
   motion: 'Motion',

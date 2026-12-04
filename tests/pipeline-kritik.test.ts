@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { BREAKS_EXISTING, CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, artifactDigest, cleanAngles, criticsFor, parseCheckAndCritique, parseCritique } from '../src/main/critic'
 import { BUDGET_USD, namedSkills, parsePlan, parseVerdict } from '../src/main/pipeline'
 import { loadSettings } from '../src/main/settings'
-import { critique, fail, NOTE, PASS, passWith, PLAN, PLAN_L, PLAN_M, setup, team } from './pipelineSetup'
+import { critique, fail, kritiken, NOTE, PASS, passWith, PLAN, PLAN_L, PLAN_M, setup, team } from './pipelineSetup'
 
 const plan = (k: 'S' | 'M' | 'L', kritiker?: { blickwinkel: string }[]) => ({ komplexitaet: k, modell: 'standard' as const, kriterien: ['a'], auftrag: 'x', ...(kritiker ? { kritiker } : {}) })
 
@@ -75,10 +75,14 @@ describe('Kritiker in der Pipeline', () => {
     await s.p.start(team, 'x')
     expect(s.calls.map((c) => c.role)).toEqual(['orchestrator', 'executor', 'analyzer', 'executor', 'analyzer', 'critic', 'consolidator'])
   })
-  it('L: Blickwinkel aus dem Plan, bei mehreren mit Blickwinkel in der Notiz', async () => {
-    const s = setup({ orchestrator: [PLAN_L([{ blickwinkel: 'Sicherheit' }, { blickwinkel: 'Nutzen' }])], executor: ['v1'], analyzer: [PASS], critic: [critique(['mittel', 'Rate-Limit fehlt']), critique()], consolidator: [NOTE] })
+  it('L: Blickwinkel aus dem Plan in einem gemeinsamen Aufruf, bei mehreren mit Blickwinkel in der Notiz', async () => {
+    const s = setup({ orchestrator: [PLAN_L([{ blickwinkel: 'Sicherheit' }, { blickwinkel: 'Nutzen' }])], executor: ['v1'], analyzer: [PASS], critic: [kritiken(critique(['mittel', 'Rate-Limit fehlt']), critique())], consolidator: [NOTE] })
     await s.p.start(team, 'x')
-    expect(s.calls.filter((c) => c.role === 'critic').map((c) => c.prompt.split('\n')[0])).toEqual(['Blickwinkel: Sicherheit', 'Blickwinkel: Nutzen'])
+    // TEMPO: ein Kritik-Lauf für beide Blickwinkel statt zwei nacheinander.
+    const crit = s.calls.filter((c) => c.role === 'critic')
+    expect(crit).toHaveLength(1)
+    expect(crit[0].prompt.split('\n').slice(0, 3)).toEqual(['Blickwinkel (je einer ein Eintrag):', '1. Sicherheit', '2. Nutzen'])
+    expect(s.p.task(team)?.agents?.filter((a) => a.role === 'kritik').map((a) => a.angle)).toEqual(['Sicherheit · Nutzen'])
     expect(s.said.some((x) => x.startsWith('note:Kritik:Blickwinkel „Sicherheit“') && x.includes('mittel: Rate-Limit fehlt'))).toBe(true)
     expect(s.said.some((x) => x.startsWith('note:Kritik:Blickwinkel „Nutzen“'))).toBe(false)
     expect(s.said.some((x) => x.startsWith('note:Fable:') && x.includes('Kritik: „Sicherheit“, „Nutzen“.'))).toBe(true)

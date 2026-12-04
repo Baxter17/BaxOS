@@ -1,11 +1,12 @@
 import type { Critique, CritiquePoint, Plan, TeamId, Verdict } from '../shared/types'
+import { VORGABEN_KRITIK, VORGABEN_PRUEFUNG } from '../shared/vorgaben'
 
 /*
  * Der Kritiker: fragt nicht, ob die Kriterien abgehakt sind (das macht die Prüfung), sondern ob das
  * Ergebnis gut ist. Staffelung nach Größe der Aufgabe, damit Kritik kaum zusätzliche Token kostet:
  *   S: kein eigener Aufruf, die Prüfung liefert Urteil und Kritik in einer Antwort.
  *   M: ein Kritiker nach bestandener Prüfung.
- *   L: zwei bis drei Kritiker mit verschiedenen Blickwinkeln, vom Plan festgelegt.
+ *   L: zwei bis drei Blickwinkel, vom Plan festgelegt. TEMPO: alle in einem Aufruf statt nacheinander.
  * Beim BaxOS-Team ist ab M immer der Blickwinkel „Bricht das etwas Bestehendes?“ dabei.
  * Systemprompts sind fest (Prompt-Cache), alles Wechselnde steht in der Nutzernachricht.
  */
@@ -61,27 +62,30 @@ export function criticsFor(plan: Plan, team: TeamId): { combined: boolean; angle
 
 const RULES = [
   'Regeln:',
-  '- Du siehst Auftrag, Kriterien, Ergebnis, die in diesem Lauf entstandenen Inhalte und bei Projekten den Diff. Du hast keine Werkzeuge.',
-  '- Frag, was ein strenger Fachkollege bemängeln würde: Was fehlt, was ist falsch oder riskant, was hilft Thomas nicht wirklich. Bleib bei deinem Blickwinkel.',
+  '- Du siehst Auftrag, Kriterien, die Vorgaben von Thomas, Ergebnis, die in diesem Lauf entstandenen Inhalte und bei Projekten den Diff. Du hast keine Werkzeuge.',
+  '- Frag, was ein strenger Fachkollege bemängeln würde: Was fehlt, was ist falsch oder riskant, was hilft Thomas nicht wirklich. Bleib beim jeweiligen Blickwinkel.',
+  VORGABEN_KRITIK,
   '- schwere „hoch“ nur, wenn das Ergebnis so nicht verwendet werden sollte (falsch, gefährlich, bricht etwas, verfehlt den Zweck). Stil und Kleinigkeiten sind „niedrig“.',
   '- Höchstens 5 Punkte, jeder mit einem konkreten Vorschlag. Keine Punkte, nur um etwas zu sagen. Ist das Ergebnis gut, ist punkte leer.',
   '- urteil: ein Satz.'
 ]
 
 export const CRITIC_SYSTEM = [
-  'Du bist der Kritiker in BaxOS, dem Arbeits-OS von Thomas. Du prüfst die Qualität eines Ergebnisses aus einem vorgegebenen Blickwinkel.',
+  'Du bist der Kritiker in BaxOS, dem Arbeits-OS von Thomas. Du prüfst die Qualität eines Ergebnisses aus einem oder mehreren vorgegebenen Blickwinkeln, jeden für sich.',
   'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
-  '{"urteil": string, "punkte": [{"schwere": "hoch" | "mittel" | "niedrig", "befund": string, "vorschlag": string}]}',
+  '{"kritiken": [{"blickwinkel": string, "urteil": string, "punkte": [{"schwere": "hoch" | "mittel" | "niedrig", "befund": string, "vorschlag": string}]}]}',
+  '- kritiken: je genanntem Blickwinkel genau ein Eintrag, in der genannten Reihenfolge, blickwinkel wörtlich übernommen.',
   ...RULES
 ].join('\n')
 
 /** Prüfung und Kritik in einem Aufruf (Stufe S): kostet keinen zusätzlichen Modellaufruf. */
 export const CHECK_AND_CRITIC_SYSTEM = [
   'Du bist Prüfer und Kritiker in BaxOS. Du machst zwei Dinge in einer Antwort.',
-  '1. Prüfung: das Ergebnis ausschließlich gegen die genannten Akzeptanzkriterien. pass ist true, wenn kein Kriterium in der Sache verletzt ist. Ein Kriterium ist nur verletzt, wenn das Ergebnis es in der Sache nicht erfüllt: Verlangtes fehlt, ist falsch oder widerspricht sich. Länge, Aufbau, Wortwahl und zusätzliche Abschnitte verletzen kein Kriterium; nenne so etwas höchstens unter hinweise. Sagt das Ergebnis offen, was es nicht prüfen konnte und warum, ist das eine erfüllte Auskunft, kein Mangel. Im Zweifel gilt ein Kriterium als erfüllt. verletzt: je verletztem Kriterium ein kurzer Satz. hinweise: höchstens ein Satz, sonst leer.',
+  '1. Prüfung: das Ergebnis gegen die genannten Akzeptanzkriterien und die ausdrücklichen Vorgaben von Thomas. pass ist true, wenn kein Kriterium in der Sache verletzt ist. Ein Kriterium ist nur verletzt, wenn das Ergebnis es in der Sache nicht erfüllt: Verlangtes fehlt, ist falsch oder widerspricht sich. Länge, Aufbau, Wortwahl und zusätzliche Abschnitte verletzen kein Kriterium; nenne so etwas höchstens unter hinweise. Sagt das Ergebnis offen, was es nicht prüfen konnte und warum, ist das eine erfüllte Auskunft, kein Mangel. Im Zweifel gilt ein Kriterium als erfüllt. verletzt: je verletztem Kriterium ein kurzer Satz. hinweise: höchstens ein Satz, sonst leer.',
   '2. Kritik: unabhängig von den Kriterien, ob das Ergebnis gut ist, aus dem genannten Blickwinkel.',
   'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
   '{"pass": boolean, "verletzt": string[], "hinweise": string, "kritik": {"urteil": string, "punkte": [{"schwere": "hoch" | "mittel" | "niedrig", "befund": string, "vorschlag": string}]}}',
+  VORGABEN_PRUEFUNG,
   ...RULES
 ].join('\n')
 
@@ -92,14 +96,18 @@ export interface CriticInput {
   artifacts?: string
   /** Bei Projekten: Dateiliste und gekürzter Diff. */
   changes?: string
+  /** VORGABEN: Block „Vorgaben von Thomas“ (vorgabenBlock). */
+  vorgaben?: string
   blickwinkel: string
 }
 
-export function criticPrompt(i: CriticInput): string {
+/** TEMPO: ein Aufruf für alle Blickwinkel (früher je Blickwinkel ein Lauf nacheinander). */
+export function criticPrompt(i: Omit<CriticInput, 'blickwinkel'> & { blickwinkel: string[] }): string {
   return [
-    `Blickwinkel: ${i.blickwinkel}`,
+    i.blickwinkel.length > 1 ? `Blickwinkel (je einer ein Eintrag):\n${i.blickwinkel.map((b, n) => `${n + 1}. ${b}`).join('\n')}` : `Blickwinkel: ${i.blickwinkel[0] ?? ''}`,
     `Auftrag:\n${i.plan.auftrag.slice(0, 3000)}`,
     `Akzeptanzkriterien:\n${i.plan.kriterien.map((k, n) => `${n + 1}. ${k}`).join('\n')}`,
+    i.vorgaben ?? '',
     `Ergebnis:\n${i.result.slice(0, 12000)}`,
     i.artifacts ? i.artifacts.slice(0, 20000) : '',
     i.changes ? i.changes.slice(0, 30000) : ''
@@ -114,6 +122,7 @@ export function checkAndCriticPrompt(i: CriticInput): string {
     `Akzeptanzkriterien:\n${i.plan.kriterien.map((k, n) => `${n + 1}. ${k}`).join('\n')}`,
     `Blickwinkel der Kritik: ${i.blickwinkel}`,
     `Auftrag:\n${i.plan.auftrag.slice(0, 3000)}`,
+    i.vorgaben ?? '',
     `Ergebnis:\n${i.result.slice(0, 12000)}`,
     i.artifacts ? i.artifacts.slice(0, 20000) : '',
     i.changes ? i.changes.slice(0, 30000) : ''
@@ -163,6 +172,46 @@ function firstJson(text: string): Record<string, unknown> | null {
 /** Antwort eines Kritikers. null = unlesbar, das hält die Aufgabe nicht auf. */
 export function parseCritique(text: string, blickwinkel: string): Critique | null {
   return critiqueFrom(firstJson(text), blickwinkel)
+}
+
+/** Anzeige-Name des einen Kritik-Laufs über alle Blickwinkel. */
+export const critAngle = (angles: string[]): string => angles.join(' · ')
+
+/**
+ * TEMPO: Antwort des gemeinsamen Kritik-Aufrufs. Zuordnung je Blickwinkel über den Namen, sonst über die Reihenfolge.
+ * Eine einzelne Kritik ohne „kritiken“ (altes Format) gilt für den ersten Blickwinkel. Was fehlt, ist unlesbar.
+ */
+export function parseCritiques(text: string, angles: string[]): { critiques: Critique[]; unreadable: string[] } {
+  const j = firstJson(text)
+  const raw: unknown[] | null = Array.isArray(j?.kritiken) ? (j!.kritiken as unknown[]) : j && (typeof j.urteil === 'string' || Array.isArray(j.punkte)) ? [j] : null
+  if (!raw) return { critiques: [], unreadable: [...angles] }
+  const name = (x: unknown): string => (x && typeof x === 'object' ? clean((x as Record<string, unknown>).blickwinkel, 120).toLowerCase() : '')
+  const used = new Set<number>()
+  const assigned = new Map<number, number>()
+  // Erst alle über den Namen, dann der Rest: gleiche Stelle, sonst jeder freie Eintrag, der nicht nach einem anderen
+  // Blickwinkel benannt ist. So geht keine Kritik verloren, weil ein Name leicht abweicht.
+  angles.forEach((angle, n) => {
+    const k = raw.findIndex((x, i) => !used.has(i) && name(x) === angle.toLowerCase())
+    if (k < 0) return
+    used.add(k)
+    assigned.set(n, k)
+  })
+  const free = (k: number): boolean => k >= 0 && k < raw.length && !used.has(k) && !angles.some((a) => a.toLowerCase() === name(raw[k]))
+  angles.forEach((_, n) => {
+    if (assigned.has(n)) return
+    const k = free(n) ? n : raw.findIndex((_, i) => free(i))
+    if (k < 0) return
+    used.add(k)
+    assigned.set(n, k)
+  })
+  const critiques: Critique[] = []
+  const unreadable: string[] = []
+  angles.forEach((angle, n) => {
+    const c = critiqueFrom(assigned.has(n) ? raw[assigned.get(n)!] : null, angle)
+    if (c) critiques.push(c)
+    else unreadable.push(angle)
+  })
+  return { critiques, unreadable }
 }
 
 /**

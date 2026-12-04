@@ -1175,7 +1175,7 @@ function ImageSettings({ img, ready, onChange, onJump }: { img: ImageStatus; rea
     <ConnRow
       id="bilder"
       title="Bildgenerierung"
-      tip="Ergebnisse landen im Referenz-Board."
+      tip="Ergebnisse landen in den Medien."
       state={
         <>
           <span className="muted">
@@ -1345,7 +1345,7 @@ function VideoRow(): React.JSX.Element {
     <ConnRow
       id="video"
       title="Video"
-      tip="Das Content-Team schreibt ein Drehbuch nach festem Schema, BaxOS rendert daraus die MP4 mit Untertiteln und legt sie im Board ab. ffmpeg findet BaxOS in deinen Brag-Werkzeugen (~/.brag-tools) oder im PATH. Ohne ElevenLabs-Schlüssel entsteht das Video ohne Erzähler. Der Schlüssel bleibt in BaxOS und geht an keinen Agenten."
+      tip="Das Content-Team schreibt ein Drehbuch nach festem Schema, BaxOS rendert daraus die MP4 mit Untertiteln und legt sie in den Medien ab. ffmpeg findet BaxOS in deinen Brag-Werkzeugen (~/.brag-tools) oder im PATH. Ohne ElevenLabs-Schlüssel entsteht das Video ohne Erzähler. Der Schlüssel bleibt in BaxOS und geht an keinen Agenten."
       state={<span className={ready ? 'chip ok' : 'chip state-wartet'}>{ready ? (st?.key ? 'bereit' : 'ohne Erzähler') : 'ffmpeg fehlt'}</span>}
     >
       <div className="secret">

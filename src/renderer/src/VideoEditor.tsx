@@ -3,7 +3,7 @@ import { Clapperboard, Crop, FileText, Plus, Save, Search, Trash2, X } from 'luc
 import { Dialog, IconButton, MenuButton, PageHeader, Select, teamName } from './ui'
 import { asset } from './boardMedia'
 import type { Card } from '../../shared/types'
-import type { EditorCanvasElement, VideoSkript, VideoStatus, VideoVorlage } from '../../shared/uiTypes'
+import { SKRIPT_FORMAT_NAME, type EditorCanvasElement, type VideoSkript, type VideoStatus, type VideoVorlage } from '../../shared/uiTypes'
 import { ALLE_SYMBOLE, EDITOR_TYPEN, editorPlan, geschaetzteDauer, skriptZeilen, STANDARD_STIL, type EditorEingabe, type EditorStil, type EditorSzene, type EditorTyp, type SzenenWahl } from '../../shared/videoEditor'
 import type { Symbol as VSymbol } from '../../shared/video'
 import './video-editor.css'
@@ -357,7 +357,7 @@ function Editor({ z, setZ, skripte, cards, status, onCards, onOpenCard }: { z: Z
             <Clapperboard size={16} strokeWidth={1.5} aria-hidden="true" /> {busy ? 'Video entsteht …' : 'Video erstellen'}
           </button>
           <p className="muted ve-small" role="status">
-            {busy ? progress || 'Läuft' : 'Rendert in BaxOS (einige Minuten) und landet im Board unter Content.'}
+            {busy ? progress || 'Läuft' : 'Rendert in BaxOS (einige Minuten) und landet in den Medien.'}
           </p>
           {result && (
             <div className="ve-result">
@@ -365,7 +365,7 @@ function Editor({ z, setZ, skripte, cards, status, onCards, onOpenCard }: { z: Z
                 <>
                   <video src={asset(result.card.asset)} poster={result.card.poster ? asset(result.card.poster) : undefined} controls playsInline preload="metadata" />
                   <button type="button" className="btn compact" onClick={() => onOpenCard(result.card!.id)}>
-                    Im Board öffnen
+                    In den Medien öffnen
                   </button>
                 </>
               ) : (
@@ -768,7 +768,7 @@ function Skripte({ skripte, onOpen }: { skripte: VideoSkript[]; onOpen: (s: Vide
               <div className="grow">
                 <div className="ve-skript-title">{s.titel}</div>
                 <div className="muted ve-small">
-                  {n} Zeilen · Hook „{skriptZeilen(s.text)[0] ?? ''}“{s.notiz ? ` · ${s.notiz}` : ''}
+                  {SKRIPT_FORMAT_NAME[s.format ?? 'reel']} · {n} {s.format && s.format !== 'reel' ? 'Zeilen' : 'Szenen'} · {s.format && s.format !== 'reel' ? 'Anfang' : 'Hook'} „{skriptZeilen(s.text)[0] ?? ''}“{s.notiz ? ` · ${s.notiz}` : ''}
                 </div>
               </div>
               <span className="muted ve-small">{von(s.von)}</span>
@@ -837,7 +837,7 @@ function Videos({ videos, onOpenCard }: { videos: Card[]; onOpenCard: (id: strin
           <figcaption>
             <span className="ve-video-title">{c.title}</span>
             <button type="button" className="btn compact" onClick={() => onOpenCard(c.id)}>
-              Im Board öffnen
+              In den Medien öffnen
             </button>
           </figcaption>
         </figure>

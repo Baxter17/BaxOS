@@ -82,7 +82,7 @@ PRÜFEN, BEVOR DU RENDERST
    - Der Faden ist sichtbar.
    - Das Logo ist unverändert.
 3. Beheben und noch einmal prüfen.
-4. Rendern mit remotion_rendern (projekt <ordner>, komposition <Komposition>). Das Werkzeug legt die Video-Karte selbst ins Board.
+4. Rendern mit remotion_rendern (projekt <ordner>, komposition <Komposition>). Das Werkzeug legt die Video-Karte selbst in die Medien.
 
 ABGABE
 - Mit video_bewerten (karte von remotion_rendern, brief: <ID dieses Briefs>) bewerten lassen.

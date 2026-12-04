@@ -437,6 +437,24 @@ export class Handover {
       .join('\n\n')
   }
 
+  /**
+   * VORGABEN: Festlegungen des Chats für Prüfung und Kritik: „So arbeiten wir“, „Entscheidungen“ und „Notizen von dir“.
+   * Leer ohne Chat oder ohne Einträge.
+   */
+  chatRegeln(task: Task): string {
+    const s = task.chatId ? this.stand(task.chatId) : null
+    if (!s) return ''
+    const teile: [string, string[]][] = [
+      ['So arbeiten wir', items(section(s.doc, 'arbeitsweise'))],
+      ['Entscheidungen', items(section(s.doc, 'entscheidungen'))],
+      ['Notizen von Thomas', items(section(s.doc, 'notizen'))]
+    ]
+    return teile
+      .filter(([, l]) => l.length)
+      .map(([t, l]) => `${t}:\n${l.map((x) => `- ${x}`).join('\n')}`)
+      .join('\n')
+  }
+
   /** Für den Konsolidierer: vorhandene Regeln und Entscheidungen, und ob er verdichten soll. */
   consolidatorContext(task: Task): string {
     const s = task.chatId ? this.stand(task.chatId) : null

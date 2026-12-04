@@ -1,4 +1,13 @@
-import type { BlockKind } from './types'
+import type { BlockKind, Card } from './types'
+
+/**
+ * MEDIEN: Was Agenten erzeugen oder für eine Aufgabe holen (Bilder, Videos, 3D, Canvas-Screens, Texte, Artifacts),
+ * liegt in „Medien“, nicht im Referenz-Board. Ins Board kommt nur, was Thomas sammelt (Ziehen, Einfügen, Link,
+ * Handy, Claude) oder ausdrücklich „Als Referenz merken“ lässt. Abgeleitet aus der Quelle: alte Karten sortieren
+ * sich ohne Umzug ein.
+ */
+export const MEDIEN_QUELLEN: readonly Card['source'][] = ['agent', 'generiert']
+export const istMedium = (c: Pick<Card, 'source' | 'referenz'>): boolean => MEDIEN_QUELLEN.includes(c.source) && !c.referenz
 
 /** Gemeinsam für Main und Oberfläche: Namen der Herkünfte und Bausteinarten, Links in eingefügtem Text. */
 
