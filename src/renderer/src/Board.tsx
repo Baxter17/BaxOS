@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Check, ChevronLeft, ChevronRight, ExternalLink, FolderInput, FolderOpen, Layers, Maximize2, Plus, Search, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, Bookmark, Check, ChevronLeft, ChevronRight, ExternalLink, FolderInput, FolderOpen, Layers, Maximize2, Plus, Search, Sparkles, X } from 'lucide-react'
 import { CATEGORIES, TEAMS, type ArtifactView, type Block, type Card, type Category, type TeamId } from '../../shared/types'
-import { BLOCK_LABEL, MAIN_ORIGINS, linksIn, originLabel } from '../../shared/boardShared'
+import { BLOCK_LABEL, istMedium, MAIN_ORIGINS, linksIn, originLabel } from '../../shared/boardShared'
 import { MAX_SEND_CARDS } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { categoryFromTeam } from './labels'
@@ -21,6 +21,10 @@ import './board.css'
 import { prefillChat } from './Chat'
 
 /*
+ * MEDIEN: Dieselbe Ansicht mit medien=true zeigt, was die Teams erzeugt haben (Bilder, Videos, 3D, Canvas-Screens,
+ * Texte, Artifacts), ohne Bereichs-Leiste, ohne Hinzufügen. „Als Referenz merken“ holt eine Karte ins Referenz-Board.
+ * Das Referenz-Board zeigt nur, was Thomas sammelt (shared/boardShared.ts, istMedium).
+ *
  * Referenz-Board (0.29, freigegebener Entwurf „Sammlung“ und „Karte geöffnet“): Kopf mit Zahlen und Bereichs-Leiste,
  * „Neu im Eingang“, Sammlung mit Kategorie-Pillen und Karten mit großer Vorschau (16:11), geöffnete Karte mit
  * Bühne, Filmstreifen und Seitenfeld. Funktionen wie zuvor: Auswahl, Einordnen, Bausteine, Ziehen und Einfügen,
@@ -49,7 +53,7 @@ const VIEW_LABEL: Record<View, string> = { sammlung: 'Sammlung', eingang: 'Einga
 /** Wo die zuletzt geöffnete Karte im Raster lag: Ausgangspunkt der Öffnen-Bewegung. */
 let openOrigin: DOMRect | null = null
 
-export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at: number }; /** Zeitpunkt: Eingang zeigen (Meldung „neu vom Handy“) */ inboxAt?: number; onOpenTeam?: (team: TeamId, chatId?: string) => void }): React.JSX.Element {
+export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: { id: string; at: number }; /** Zeitpunkt: Eingang zeigen (Meldung „neu vom Handy“) */ inboxAt?: number; onOpenTeam?: (team: TeamId, chatId?: string) => void; /** MEDIEN: Ergebnisse der Teams statt Referenzen. */ medien?: boolean }): React.JSX.Element {
   const [all, setAll] = useState<Card[] | null>(null)
   const [blocks, setBlocks] = useState<Block[]>([])
   const [view, setView] = useState<View>('sammlung')
@@ -100,46 +104,60 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
       void window.bax.updateCard(c.id, { category: cat })
     }
   }, [all])
+  // Sprung zu einer Karte: nur, wenn sie in diesen Bereich gehört (Referenz oder Medium).
+  const focused = useRef(0)
   useEffect(() => {
-    if (focus) open(focus.id)
-  }, [focus, open])
+    if (!focus || !all || focused.current === focus.at) return
+    focused.current = focus.at
+    const c = all.find((x) => x.id === focus.id)
+    if (c && istMedium(c) === medien) open(c.id)
+  }, [focus, all, medien, open])
   useEffect(() => {
     // Nur ein frischer Sprung (nicht ein alter Wert beim erneuten Öffnen des Boards).
-    if (!inboxAt || Date.now() - inboxAt > 5000) return
+    if (medien || !inboxAt || Date.now() - inboxAt > 5000) return
     setActive(null)
     setView('eingang')
-  }, [inboxAt])
+  }, [inboxAt, medien])
   // Sprung aus dem Master („Entwurf ansehen“): Canvas zeigen und das Element wählen.
   useEffect(
     () =>
       window.bax.onCanvasReveal((id) => {
+        if (medien) return
         setActive(null)
         setView('canvas')
         setReveal({ id, at: Date.now() })
       }),
-    []
+    [medien]
   )
   useEffect(
     () =>
       window.bax.onBoardScene((id) => {
+        if (medien) return
         setActive(null)
         setView('dreid')
         setScenePick({ id, at: Date.now() })
       }),
-    []
+    [medien]
   )
   useEffect(
     () =>
       window.bax.onBoardChanged((opened) => {
-        load()
-        if (opened) open(opened)
+        void window.bax.cards('', '').then((list) => {
+          setAll(list)
+          // Ein neues Artifact eines Teams öffnet sich in „Medien“, nicht im Referenz-Board.
+          const c = opened ? list.find((x) => x.id === opened) : undefined
+          if (c && istMedium(c) === medien) open(c.id)
+        })
+        void window.bax.blocks().then(setBlocks)
       }),
-    [load, open]
+    [medien, open]
   )
 
   const cards = useMemo(() => all ?? [], [all])
   const byId = useCallback((id: string): Card | undefined => cards.find((c) => c.id === id), [cards])
-  const inbox = useMemo(() => cards.filter((c) => c.inbox), [cards])
+  // MEDIEN: Karten dieses Bereichs (Referenzen oder Medien); Bausteine, Canvas und 3D sehen weiter alle Karten.
+  const mine = useMemo(() => cards.filter((c) => istMedium(c) === medien), [cards, medien])
+  const inbox = useMemo(() => (medien ? [] : mine.filter((c) => c.inbox)), [mine, medien])
   const blockOf = useMemo(() => {
     const m = new Map<string, Block[]>()
     for (const b of blocks) for (const id of b.cards) m.set(id, [...(m.get(id) ?? []), b])
@@ -147,25 +165,25 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
   }, [blocks])
   const origins = useMemo(() => {
     const count = new Map<string, number>()
-    for (const c of cards) if (c.origin && !(MAIN_ORIGINS as readonly string[]).includes(c.origin)) count.set(c.origin, (count.get(c.origin) ?? 0) + 1)
+    for (const c of mine) if (c.origin && !(MAIN_ORIGINS as readonly string[]).includes(c.origin)) count.set(c.origin, (count.get(c.origin) ?? 0) + 1)
     const extra = [...count.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, 4)
       .map(([o]) => o)
     return ['alle', ...MAIN_ORIGINS, ...extra, 'datei']
-  }, [cards])
+  }, [mine])
 
   // Alles außer der Kategorie: Grundlage für die Zähler der Kategorie-Pillen.
   const base = useMemo(() => {
     const terms = query.toLowerCase().split(/\s+/).filter(Boolean)
-    return cards.filter((c) => {
-      if (view === 'eingang' ? !c.inbox : c.inbox) return false
+    return mine.filter((c) => {
+      if (!medien && (view === 'eingang' ? !c.inbox : c.inbox)) return false
       if (origin === 'datei' ? !!c.origin || c.kind === 'text' || c.kind === 'artifact' : origin !== 'alle' && c.origin !== origin) return false
       if (kind !== 'alle' && c.kind !== kind) return false
       const hay = `${c.title} ${c.note} ${c.tags.join(' ')} ${c.text ?? ''} ${c.url ?? ''} ${originLabel(c.origin)}`.toLowerCase()
       return terms.every((t) => hay.includes(t))
     })
-  }, [cards, view, origin, kind, query])
+  }, [mine, medien, view, origin, kind, query])
   const visible = useMemo(() => base.filter((c) => (category === 'Zu prüfen' ? c.review : category === 'Alle' || c.category === category)), [base, category])
   const catPills = useMemo(() => {
     const list = [{ id: 'Alle', count: base.length }, ...CATEGORIES.map((c) => ({ id: c as string, count: base.filter((x) => x.category === c).length }))].filter((p) => p.id === 'Alle' || p.count > 0 || p.id === category)
@@ -232,7 +250,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
 
   // Einfügen überall im Board: Dateien, Bilder, ein oder mehrere Links. In Eingabefeldern nur Dateien.
   useEffect(() => {
-    if (active || editing) return
+    if (medien || active || editing) return
     const onPaste = (e: ClipboardEvent): void => {
       const data = e.clipboardData
       if (!data) return
@@ -252,7 +270,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
     }
     document.addEventListener('paste', onPaste)
     return () => document.removeEventListener('paste', onPaste)
-  }, [active, editing, collect, addLinks])
+  }, [medien, active, editing, collect, addLinks])
 
   const toggle = (id: string): void => setSelected((s) => (s.includes(id) ? s.filter((x) => x !== id) : [...s, id]))
   const close = (id: string): void => {
@@ -289,12 +307,22 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
     { id: 'canvas', label: 'Canvas', count: 0 },
     { id: 'dreid', label: '3D', count: 0 }
   ]
-  const kept = cards.length - inbox.length
+  const kept = mine.length - inbox.length
   const fromPhone = inbox.filter((c) => c.source === 'cloud').length
-  const stats = [n(kept, 'Referenz', 'Referenzen'), inbox.length ? `${inbox.length} neu ${fromPhone === inbox.length ? 'vom Handy' : 'im Eingang'}` : 'Eingang leer', n(blocks.length, 'Baustein', 'Bausteine')].join(' · ')
+  const stats = medien
+    ? `${n(mine.length, 'Ergebnis', 'Ergebnisse')} der Teams`
+    : [n(kept, 'Referenz', 'Referenzen'), inbox.length ? `${inbox.length} neu ${fromPhone === inbox.length ? 'vom Handy' : 'im Eingang'}` : 'Eingang leer', n(blocks.length, 'Baustein', 'Bausteine')].join(' · ')
+  // MEDIEN: „Als Referenz merken“ holt Karten ins Referenz-Board.
+  const merken = async (ids: string[]): Promise<void> => {
+    for (const id of ids) await window.bax.updateCard(id, { referenz: true })
+    setSelected((s) => s.filter((id) => !ids.includes(id)))
+    if (active && ids.includes(active)) close(active)
+    load()
+    say(`${ids.length === 1 ? 'Eine Karte' : `${ids.length} Karten`} im Referenz-Board`)
+  }
 
   // Geöffnete Karte: blättern in der Liste, aus der sie kam (sonst in allen Karten ihres Bereichs).
-  const navList = current ? (visible.some((c) => c.id === current.id) ? visible : cards.filter((c) => !!c.inbox === !!current.inbox)) : []
+  const navList = current ? (visible.some((c) => c.id === current.id) ? visible : mine.filter((c) => medien || !!c.inbox === !!current.inbox)) : []
   const navIndex = current ? navList.findIndex((c) => c.id === current.id) : -1
   const navTo = (id: string): void => {
     if (!active) return
@@ -320,11 +348,12 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
     <>
       {!current && (
         <header className="bo-head">
-          <h1 className="bo-title">Referenz-Board</h1>
+          <h1 className="bo-title">{medien ? 'Medien' : 'Referenz-Board'}</h1>
           <p className="bo-stats num">{stats}</p>
         </header>
       )}
-      {!current && (
+      {!current && medien && tabChips && <div className="bo-nav">{tabChips}</div>}
+      {!current && !medien && (
         <div className="bo-nav">
           <div className="bo-seg" role="tablist" aria-label="Bereiche">
             {views.map((v) => (
@@ -383,22 +412,24 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
           blocks={blockOf.get(current.id) ?? []}
           list={navList}
           index={navIndex}
-          backLabel={VIEW_LABEL[view === 'canvas' || view === 'dreid' || view === 'bausteine' ? view : current.inbox ? 'eingang' : 'sammlung']}
+          backLabel={medien ? 'Medien' : VIEW_LABEL[view === 'canvas' || view === 'dreid' || view === 'bausteine' ? view : current.inbox ? 'eingang' : 'sammlung']}
           tabs={tabChips || null}
           onBack={() => setActive(null)}
           onNav={navTo}
           onRemoved={() => close(current.id)}
           onBlock={() => setEditing({ name: '', kind: 'figur', cards: [current.id] })}
           onGive={(t) => void give(current, t)}
+          onMerken={istMedium(current) ? () => void merken([current.id]) : undefined}
         />
-      ) : view === 'dreid' ? (
+      ) : !medien && view === 'dreid' ? (
         <Viewer3D cards={cards} onOpenCard={open} pick={scenePick} onOpenChat={onOpenTeam ? (team, chatId) => onOpenTeam(team, chatId) : undefined} />
-      ) : view === 'canvas' ? (
+      ) : !medien && view === 'canvas' ? (
         <CanvasView reveal={reveal} cards={cards} onOpenCard={open} onOpenTeam={onOpenTeam} />
       ) : (
         <div
           className={over ? 'board bo drop' : 'board bo'}
           onDragOver={(e) => {
+            if (medien) return
             e.preventDefault()
             setOver(true)
           }}
@@ -406,6 +437,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
             if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false)
           }}
           onDrop={(e) => {
+            if (medien) return
             e.preventDefault()
             setOver(false)
             const files = [...e.dataTransfer.files]
@@ -414,7 +446,16 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
             if (links.length) void addLinks(links)
           }}
         >
-          {view !== 'bausteine' && (
+          {medien && (
+            <div className="bo-bar">
+              <label className="bo-field bo-search">
+                <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                <input type="search" aria-label="Medien durchsuchen" placeholder="Medien durchsuchen…" value={query} onChange={(e) => setQuery(e.target.value)} />
+              </label>
+              <InfoTip label="Was in den Medien liegt" text="Hier liegt, was die Teams erzeugt oder geholt haben: Bilder, Videos, 3D-Modelle, Canvas-Screens, Texte und Artifacts. Das Referenz-Board bleibt für deine eigenen Referenzen. Gefällt dir ein Ergebnis als Vorlage, hol es mit „Als Referenz merken“ ins Board." />
+            </div>
+          )}
+          {!medien && view !== 'bausteine' && (
             <form
               className="bo-bar"
               onSubmit={(e) => {
@@ -438,7 +479,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
               <InfoTip label="So kommt etwas ins Board" text="Bilder, Videos und 3D-Dateien ziehst du auf diese Fläche oder fügst sie überall mit Einfügen ein, auch mehrere Links auf einmal. Dateien kommen erst mit „Zum Board hinzufügen“ in den Eingang. Referenzen sind Inspiration: Teams übernehmen den Stil, das Design kommt aus ImmoMVP. Ein Klick öffnet eine Karte; im Eingang wählt er aus, Doppelklick oder Enter öffnet die große Ansicht. Leertaste wählt aus, Alt und Klick zeigt jede Karte groß." />
             </form>
           )}
-          {view === 'eingang' && <CloudNote />} {/* Cloud-Eingang */}
+          {!medien && view === 'eingang' && <CloudNote />} {/* Cloud-Eingang */}
           {hint && (
             <p className={hint.error ? 'bo-hint error-text' : 'bo-hint muted'} role={hint.error ? 'alert' : 'status'}>
               {hint.text}
@@ -449,14 +490,14 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
               )}
             </p>
           )}
-          {view === 'sammlung' && inbox.length > 0 && <InboxStrip cards={inbox.slice(0, 3)} onOpen={open} onSort={() => setView('eingang')} onFile={(c, cat) => void triage('keep', cat, [c.id])} />}
-          {view === 'bausteine' ? (
+          {!medien && view === 'sammlung' && inbox.length > 0 && <InboxStrip cards={inbox.slice(0, 3)} onOpen={open} onSort={() => setView('eingang')} onFile={(c, cat) => void triage('keep', cat, [c.id])} />}
+          {!medien && view === 'bausteine' ? (
             <BlocksView blocks={blocks} cards={cards} onEdit={(b) => setEditing(b)} onNew={() => setEditing({ name: '', kind: 'figur', cards: [] })} />
           ) : (
             <section className="bo-section" aria-labelledby="bo-list-title">
               <div className="bo-section-head">
                 <h2 id="bo-list-title" className="bo-h2">
-                  {view === 'eingang' ? 'Eingang' : 'Sammlung'}
+                  {medien ? 'Medien' : view === 'eingang' ? 'Eingang' : 'Sammlung'}
                 </h2>
                 <div className="bo-pills" role="group" aria-label="Kategorie">
                   {catPills.map((p) => (
@@ -476,7 +517,9 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
                 </p>
               ) : visible.length === 0 ? (
                 <p className="bo-empty">
-                  {view === 'eingang'
+                  {medien && !(query || origin !== 'alle' || kind !== 'alle' || category !== 'Alle')
+                    ? 'Noch keine Medien. Was die Teams erzeugen (Bilder, Videos, 3D, Texte), landet hier.'
+                    : !medien && view === 'eingang'
                     ? inbox.length
                       ? 'Nichts im Eingang zu diesem Filter.'
                       : 'Der Eingang ist leer. Füg Links ein oder zieh Dateien hierher.'
@@ -488,7 +531,7 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
                 <Grid
                   cards={visible}
                   selected={selected}
-                  selecting={view === 'eingang' || selected.length > 0}
+                  selecting={(!medien && view === 'eingang') || selected.length > 0}
                   blockOf={blockOf}
                   onToggle={toggle}
                   onDetail={open}
@@ -506,12 +549,18 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
               )}
             </section>
           )}
-          {selected.length > 0 && view !== 'bausteine' && (
+          {selected.length > 0 && (medien || view !== 'bausteine') && (
             <div className="bo-select" role="toolbar" aria-label="Auswahl">
               <span className="bo-select-count">
                 <span className="num">{selected.length}</span> ausgewählt
               </span>
-              {view === 'eingang' && (
+              {medien && (
+                <button className="bo-btn-main" onClick={() => void merken(selected)}>
+                  <Bookmark size={16} strokeWidth={2} aria-hidden="true" />
+                  Als Referenz merken
+                </button>
+              )}
+              {!medien && view === 'eingang' && (
                 <button className="bo-btn-main" onClick={() => void triage('keep')}>
                   <Check size={16} strokeWidth={2} aria-hidden="true" />
                   In die Sammlung
@@ -522,12 +571,14 @@ export function Board({ focus, inboxAt, onOpenTeam }: { focus?: { id: string; at
                 <Layers size={16} strokeWidth={1.5} aria-hidden="true" />
                 Baustein anlegen
               </button>
-              <Tip text="Das Design-Team schlägt aus diesen Karten einen Stil-Baustein vor. Du bestätigst ihn danach.">
-                <button className="bo-btn" onClick={() => void deriveStyle()}>
-                  <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />
-                  Stil ableiten
-                </button>
-              </Tip>
+              {!medien && (
+                <Tip text="Das Design-Team schlägt aus diesen Karten einen Stil-Baustein vor. Du bestätigst ihn danach.">
+                  <button className="bo-btn" onClick={() => void deriveStyle()}>
+                    <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />
+                    Stil ableiten
+                  </button>
+                </Tip>
+              )}
               <span className="grow" />
               {confirmDiscard ? (
                 <button className="btn danger" onClick={() => void triage('discard')}>
@@ -920,7 +971,8 @@ function Detail({
   onNav,
   onRemoved,
   onBlock,
-  onGive
+  onGive,
+  onMerken
 }: {
   card: Card
   blocks: Block[]
@@ -933,6 +985,8 @@ function Detail({
   onRemoved: () => void
   onBlock: () => void
   onGive: (team: TeamId) => void
+  /** MEDIEN: nur bei einem Medium, holt die Karte ins Referenz-Board. */
+  onMerken?: () => void
 }): React.JSX.Element {
   const [view, setView] = useState<ArtifactView | null>(null)
   const [version, setVersion] = useState<number | undefined>(undefined)
@@ -1100,6 +1154,14 @@ function Detail({
         </div>
 
         <div className="bo-side-actions">
+          {onMerken && (
+            <Tip text="Holt das Ergebnis ins Referenz-Board. Dort gilt es als deine Referenz, die Teams als Vorlage nutzen.">
+              <button type="button" className="bo-btn wide" onClick={onMerken}>
+                <Bookmark size={16} strokeWidth={1.5} aria-hidden="true" />
+                Als Referenz merken
+              </button>
+            </Tip>
+          )}
           {canRebuild && <RebuildButton card={card} label="Auf dem Canvas weiterbauen" className="bo-btn-main wide" icon={<Plus size={16} strokeWidth={2} aria-hidden="true" />} />}
           <div className="bo-side-pair">
             <MenuButton text="Einem Team geben" label="Einem Team geben" className="bo-btn" items={TEAMS.map((t) => ({ id: t.id, label: t.name }))} onSelect={(t) => onGive(t as TeamId)} tip="Öffnet den Chat des Teams mit einem vorausgefüllten Auftrag zu dieser Karte. Gesendet wird erst, wenn du willst." />

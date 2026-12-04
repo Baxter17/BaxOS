@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentGroups, budgetLine, connectionName, connectionNames, firstSentences, groupLabel, groupState, neededConnections, openItems, parseSummary, restingAgents, sectionOpen, sinceLabel, skillRead, splitAngle, SUMMARY_RULE, teamAgents, toggleSection, usedSummary } from '../src/shared/facts'
+import { agentGroups, agentMs, budgetLine, dauerLabel, connectionName, connectionNames, firstSentences, groupLabel, groupState, neededConnections, openItems, parseSummary, restingAgents, sectionOpen, sinceLabel, skillRead, splitAngle, SUMMARY_RULE, teamAgents, toggleSection, usedSummary } from '../src/shared/facts'
 import type { Task } from '../src/shared/types'
 import { executorSystem } from '../src/main/prompts'
 import { TEAMS } from '../src/shared/types'
@@ -285,5 +285,37 @@ describe('Schlussform im Verlauf', () => {
     expect(splitSummary('Drei Hooks\n\n1. A\n\nErledigt:\n- A\n\nOffen:\n- B')).toEqual({ main: 'Drei Hooks\n\n1. A', summary: 'Erledigt:\n- A\n\nOffen:\n- B' })
     expect(splitSummary('Erledigt:\n- A')).toEqual({ main: 'Erledigt:\n- A', summary: '' })
     expect(splitSummary('Nur Text ohne Form.')).toEqual({ main: 'Nur Text ohne Form.', summary: '' })
+  })
+})
+
+describe('Tempo: Dauer je Agent', () => {
+  it('Dauer knapp und lesbar', () => {
+    expect(dauerLabel(400)).toBe('')
+    expect(dauerLabel(8_400)).toBe('8 s')
+    expect(dauerLabel(125_000)).toBe('2 Min. 5 s')
+    expect(dauerLabel(180_000)).toBe('3 Min.')
+    expect(dauerLabel(14 * 60_000 + 30_000)).toBe('14 Min.')
+    expect(dauerLabel(63 * 60_000)).toBe('1 Std. 3 Min.')
+    expect(dauerLabel(120 * 60_000)).toBe('2 Std.')
+  })
+  it('zählt abgeschlossene Läufe und den laufenden', () => {
+    const now = Date.parse('2026-12-04T10:01:00Z')
+    expect(agentMs({}, now)).toBe(0)
+    expect(agentMs({ ms: 5_000 }, now)).toBe(5_000)
+    expect(agentMs({ ms: 5_000, seit: '2026-12-04T10:00:00Z' }, now)).toBe(65_000)
+    expect(agentMs({ seit: 'kaputt' }, now)).toBe(0)
+  })
+  it('die Leiste bekommt die Dauer; der laufende Start nur, solange der Agent wirklich arbeitet', () => {
+    let agents = withAgent(undefined, 'plan', undefined, () => ({ state: 'fertig', runs: 1, ms: 12_000 }), 'fable')
+    agents = withAgent(agents, 'ausfuehrung', undefined, () => ({ state: 'arbeitet', ms: 30_000, seit: '2026-12-04T10:00:00Z' }), 'sonnet')
+    const running = teamAgents(base({ status: 'ausfuehrung', agents }))
+    expect(running[0]).toMatchObject({ ms: 12_000 })
+    expect(running[0].seit).toBeUndefined()
+    expect(running[1]).toMatchObject({ ms: 30_000, seit: '2026-12-04T10:00:00Z' })
+    // Pausiert oder beendet: die Zeit steht, sie läuft nicht weiter.
+    expect(teamAgents(base({ status: 'ausfuehrung', agents, paused: { reason: 'x', since: '' } }))[1].seit).toBeUndefined()
+    const ended = teamAgents(base({ status: 'freigegeben', agents }))[1]
+    expect(ended.ms).toBe(30_000)
+    expect(ended.seit).toBeUndefined()
   })
 })

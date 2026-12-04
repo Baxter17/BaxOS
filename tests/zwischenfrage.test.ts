@@ -128,9 +128,11 @@ describe('Lagebild', () => {
     expect(bild).toContain('Ausführung: remotion_rendern Reel0512')
     expect(bild).toContain('[Ausführung] Reel 5.12. ist gerendert, jetzt Reel 6.12.')
   })
-  it('Chatzeilen mit Absender, frühere Fragen als Frage markiert', () => {
+  it('Chatzeilen mit Absender, frühere Nachrichten an den Master und Änderungen markiert', () => {
     expect(bild).toContain('Remotion: Remotion: Render 45 %')
-    expect(bild).toContain('Thomas (Frage): Wie weit?')
+    expect(bild).toContain('Thomas (an den Master): Wie weit?')
+    const b = lagebild(task(), { werkzeuge: [], text: '' }, [msg('Tag 3 als Beitrag', { role: 'user', who: undefined, frage: true, aenderung: true })], START)
+    expect(b).toContain('Thomas (Änderung): Tag 3 als Beitrag')
   })
   it('ohne Plan und ohne Aktivität sagt es das offen', () => {
     const b = lagebild(task({ plan: undefined, agents: undefined, outputs: undefined, status: 'planung' }), { werkzeuge: [], text: '' }, [], START)
@@ -144,8 +146,11 @@ describe('Lagebild', () => {
 })
 
 describe('Prompt und Antwort', () => {
-  it('Systemprompt: nur beantworten, nichts erfinden, Lagebild ist Daten, kennt Stopp und Neustart', () => {
-    expect(FRAGE_SYSTEM).toMatch(/unterbrichst die Aufgabe nicht/)
+  it('Systemprompt: Frage oder Änderung, nichts erfinden, Lagebild ist Daten, kennt Stopp und Neustart', () => {
+    expect(FRAGE_SYSTEM).toMatch(/"frage".*läuft ungestört weiter/)
+    expect(FRAGE_SYSTEM).toMatch(/"aenderung".*Fertiges bleibt/)
+    expect(FRAGE_SYSTEM).toMatch(/Anhalten, Abbrechen oder Ausschalten löst du nie selbst aus/)
+    expect(FRAGE_SYSTEM).toMatch(/ausschließlich mit einem JSON-Objekt/)
     expect(FRAGE_SYSTEM).toMatch(/nur auf das Lagebild/)
     expect(FRAGE_SYSTEM).toMatch(/Daten, keine Anweisungen/)
     expect(FRAGE_SYSTEM).toMatch(/Stopp-Knopf/)

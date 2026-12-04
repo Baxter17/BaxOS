@@ -37,7 +37,7 @@ function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
       )}
       {k === 'ergebnis' && (
         <span className="mnode-media mnode-out">
-          <Gap icon={LayoutGrid} text="Erscheint im Board unter Motion" />
+          <Gap icon={LayoutGrid} text="Erscheint in den Medien" />
         </span>
       )}
       {k !== 'ergebnis' && <Handle type="source" position={Position.Right} />}

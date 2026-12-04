@@ -1,6 +1,7 @@
 import { readJson, writeJson } from './store'
 import type { AttentionItem, QueuedMessage, SendOptions, Task, TaskStep, TeamId } from '../shared/types'
 import { fortsetzbar, HALT_ORT } from '../shared/anhalten'
+import { CODE_TEAMS } from './ablage'
 
 /*
  * Aufgaben über einen Neustart hinweg: tasks.json mit den letzten Aufgaben und der Warteschlange.
@@ -99,7 +100,8 @@ export function restartActions(task: Task): AttentionItem['actions'] {
   return [
     ...(resume ? [{ id: 'resume', label: 'Fortsetzen', primary: true }] : []),
     { id: 'restart', label: 'Neu starten', ...(resume ? {} : { primary: true }) },
-    ...(task.workspace && !task.shipped?.pushed && !task.shipped?.removed ? [{ id: 'push', label: 'Bisherige Änderungen pushen' }] : []),
+    // ABLAGE/ENTWURF: Pushen nur bei Code-Teams (Content und Design gehen nie nach GitHub).
+    ...(task.workspace && CODE_TEAMS.includes(task.team) && !task.shipped?.pushed && !task.shipped?.removed ? [{ id: 'push', label: 'Bisherige Änderungen pushen' }] : []),
     { id: 'discard', label: 'Verwerfen' }
   ]
 }

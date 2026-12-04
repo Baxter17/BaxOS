@@ -49,6 +49,13 @@ const MODELS: { id: Model; label: string; hint: string }[] = [
 ]
 
 /** Symbole für Verbindungen und Konten. Unbekanntes bekommt den Stecker. */
+/** Modus des Eingabefelds, solange eine Aufgabe dieses Chats läuft, pausiert oder wartet. */
+type Modus = 'master' | 'aenderung' | 'auftrag'
+const MODI: Record<Modus, { label: string; icon: LucideIcon; hint: string }> = {
+  master: { label: 'Master', icon: MessageCircleQuestion, hint: 'antwortet, gibt Änderungen ans Team' },
+  aenderung: { label: 'Änderung', icon: Pencil, hint: 'geht sofort ans Team, Fertiges bleibt' },
+  auftrag: { label: 'Auftrag', icon: MessageSquareText, hint: 'startet nach der laufenden Aufgabe' }
+}
 const LINK_ICON: Record<string, LucideIcon> = { meta: Megaphone, lexware: Receipt, motion: Clapperboard, chrome: Globe, github: GitBranch, instagram: Camera, tiktok: Music2, youtube: Play, chatgpt: Bot, gemini: Bot }
 const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: ImageIcon, url: Link2, text: FileText, artifact: FileText, video: ImageIcon, model: FileText }
 
@@ -123,13 +130,15 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const running = chat?.state === 'arbeitet'
   // Auch eine pausierte Aufgabe (wartet auf deine Freigabe) läuft noch: neue Nachrichten reihen sich dahinter ein.
   const occupied = running || !!task?.paused
-  // ZWISCHENFRAGE: Läuft, pausiert oder wartet die Aufgabe dieses Chats, geht eine Nachricht als Frage an den
-  // Master (die Aufgabe läuft weiter). Mit „Auftrag“ im Modus-Menü reiht sie sich wie bisher ein.
+  // ZWISCHENFRAGE: Läuft, pausiert oder wartet die Aufgabe dieses Chats, geht eine Nachricht an den Master. Er
+  // beantwortet Fragen und gibt Änderungen selbst ans Team (die Aufgabe macht damit weiter). „Änderung“ geht ohne
+  // den Master direkt ans Team, „Auftrag“ reiht sich wie bisher ein.
   const canAsk = !!chatId && (occupied || frageMoeglich(task))
-  const [askChoice, setAskChoice] = useState<boolean | null>(null)
-  // Neue Aufgabe oder Aufgabe vorbei: der Modus fällt auf den Standard zurück (Frage, solange sie läuft).
-  useEffect(() => setAskChoice(null), [canAsk, task?.id])
-  const asking = canAsk && (askChoice ?? true)
+  const [modeChoice, setModeChoice] = useState<Modus | null>(null)
+  // Neue Aufgabe oder Aufgabe vorbei: der Modus fällt auf den Standard zurück (Master, solange sie läuft).
+  useEffect(() => setModeChoice(null), [canAsk, task?.id])
+  const modus: Modus = canAsk ? (modeChoice ?? 'master') : 'auftrag'
+  const asking = modus !== 'auftrag'
   // ANHALTEN: Die Aufgabe dieses Chats ist angehalten oder nach einem Neustart fortsetzbar. Neues reiht sich ein.
   const halted = fortsetzbar(task)
   // „Anhalten“ gedrückt, der laufende Schritt läuft noch aus.
@@ -288,8 +297,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     setError('')
     setFileError('')
     if (asking && chatId) {
-      if (files.length || attached.length) return setFileError('Anhänge und Karten gehen mit einem Auftrag, nicht mit einer Frage.')
-      void window.bax.ask(team.id, text, chatId).then((err) => err && setError(err))
+      if (files.length || attached.length) return setFileError('Anhänge und Karten gehen mit einem Auftrag, nicht an den Master.')
+      void window.bax.ask(team.id, text, chatId, modus === 'aenderung' ? 'aenderung' : undefined).then((err) => err && setError(err))
       setDraft('')
       input.current?.focus()
       return
@@ -455,7 +464,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                 ) : m.role === 'user' ? (
                   <div key={m.id} className={m.frage ? 'msg mine frage' : 'msg mine'}>
                     <span className="sr-only">Du: </span>
-                    {m.frage && <span className="msg-frage">Frage an den Master</span>}
+                    {m.frage && <span className="msg-frage">{m.aenderung ? 'Änderung an das Team' : 'An den Master'}</span>}
                     <div className="msg-text">{withCommands(ownText(m.text))}</div>
                     <AttachedCards text={m.text} />
                     <SentFiles text={m.text} />
@@ -535,8 +544,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
             halted={halted}
             onResume={() => void resume()}
             canAsk={canAsk}
-            asking={asking}
-            setAsking={setAskChoice}
+            modus={modus}
+            setModus={setModeChoice}
             commands={commands}
             skills={skills}
             projekt={projSkills}
@@ -776,8 +785,8 @@ interface ComposerProps {
   /** ZWISCHENFRAGE: Fragen an den Master sind möglich (Aufgabe läuft, pausiert oder wartet). */
   canAsk: boolean
   /** Modus „Frage“ ist gewählt. */
-  asking: boolean
-  setAsking: (v: boolean) => void
+  modus: Modus
+  setModus: (v: Modus) => void
   commands: Command[]
   skills: SkillInfo[]
   /** PROJEKTWISSEN: Skills und Befehle des Projekts für das Skills-Menü. */
@@ -872,8 +881,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
   }
   parts.push(p.draft.slice(last), '​')
 
-  const mode = p.asking ? 'Frage' : 'Auftrag'
-  const ModeIcon = p.asking ? MessageCircleQuestion : MessageSquareText
+  const { label: mode, icon: ModeIcon } = MODI[p.modus]
   const current = MODELS.find((m) => m.id === p.model)!
   return (
     <form
@@ -982,7 +990,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           aria-autocomplete="list"
           aria-controls={suggest ? `slash-${p.team.id}` : undefined}
           aria-activedescendant={suggest ? `slash-${p.team.id}-${pick}` : undefined}
-          placeholder={p.asking ? 'Frage an den Master, z. B. Wie weit bist du?' : p.busy || p.halted ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
+          placeholder={p.modus === 'master' ? 'An den Master: Frage oder Änderung, z. B. Wie weit bist du?' : p.modus === 'aenderung' ? 'Änderung für das Team, z. B. Tag 3 und 4 als Beiträge' : p.busy || p.halted ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
           rows={1}
           spellCheck={false}
           value={p.draft}
@@ -1147,15 +1155,14 @@ function Composer(p: ComposerProps): React.JSX.Element {
                 label="Modus"
                 className="up wide"
                 items={[
-                  ...(p.canAsk ? [{ id: 'frage', label: 'Frage', icon: MessageCircleQuestion, checked: p.asking, hint: 'an den Master, Aufgabe läuft weiter' }] : []),
-                  { id: 'auftrag', label: 'Auftrag', icon: MessageSquareText, checked: !p.asking, ...(p.canAsk ? { hint: 'startet nach der laufenden Aufgabe' } : {}) },
+                  ...(p.canAsk ? (['master', 'aenderung'] as const).map((id) => ({ id, label: MODI[id].label, icon: MODI[id].icon, checked: p.modus === id, hint: MODI[id].hint })) : []),
+                  { id: 'auftrag', label: 'Auftrag', icon: MessageSquareText, checked: p.modus === 'auftrag', ...(p.canAsk ? { hint: MODI.auftrag.hint } : {}) },
                   ...(p.project ? [{ id: 'debug', label: 'Fehler untersuchen', icon: Bug, checked: false, hint: p.project }] : [])
                 ]}
                 onClose={close}
                 onSelect={(id) => {
                   close(id !== 'debug')
-                  if (id === 'frage') p.setAsking(true)
-                  if (id === 'auftrag') p.setAsking(false)
+                  if (id === 'master' || id === 'aenderung' || id === 'auftrag') p.setModus(id)
                   if (id === 'debug') p.onDebug()
                 }}
               />
@@ -1211,8 +1218,8 @@ function Composer(p: ComposerProps): React.JSX.Element {
           </Tip>
         ) : (
           (!p.busy || p.draft.trim()) && (
-            <Tip text={p.asking ? 'Fragen (Enter), die Aufgabe läuft weiter' : p.halted ? 'Einreihen, startet nach der angehaltenen Aufgabe (Enter)' : p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
-              <button type="submit" className="send" aria-label={p.asking ? 'Fragen' : p.busy || p.halted ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
+            <Tip text={p.modus === 'master' ? 'An den Master (Enter): er antwortet oder gibt die Änderung ans Team' : p.modus === 'aenderung' ? 'Ans Team (Enter): es macht mit der Änderung weiter, Fertiges bleibt' : p.halted ? 'Einreihen, startet nach der angehaltenen Aufgabe (Enter)' : p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
+              <button type="submit" className="send" aria-label={p.modus === 'master' ? 'An den Master' : p.modus === 'aenderung' ? 'Änderung senden' : p.busy || p.halted ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
                 <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
               </button>
             </Tip>
@@ -1385,7 +1392,7 @@ function Changes({ task }: { task: Task }): React.JSX.Element {
             {c.worktree ? 'Arbeitskopie in VS Code öffnen' : 'In VS Code öffnen'}
           </button>
         )}
-        {c.approved && !c.pushed && c.files.length > 0 && (
+        {c.approved && !c.pushed && c.files.length > 0 && c.ausliefern !== false && (
           <button className="btn primary" disabled={!!working} onClick={() => act('Wird gepusht', () => window.bax.pushTask(task.team, task.id))}>
             Zu GitHub pushen
           </button>
@@ -1758,7 +1765,7 @@ function ChatVideos({ text }: { text: string }): React.JSX.Element | null {
           <figcaption className="muted">
             {c.title}
             <button className="btn compact" onClick={() => void window.bax.openInApp({ kind: 'card', id: c.id })}>
-              Im Board öffnen
+              In den Medien öffnen
             </button>
           </figcaption>
         </figure>

@@ -122,7 +122,7 @@ describe('Skripte-Ablage', () => {
     if (typeof a2 === 'string') throw new Error(a2)
     expect(a2).toMatchObject({ id: a.id, titel: 'Neu', von: 'content', erstellt: 1000, geaendert: 3000 })
     expect(s.save({ id: 'gibtsnicht1', text: 'x' }, 'du')).toMatch(/gibt es nicht/)
-    expect(s.listText()).toMatch(/Neu \(3 Zeilen, von content\)/)
+    expect(s.listText()).toMatch(/Neu \(Reel, 3 Zeilen, von content\)/)
     expect(s.remove(a.id)).toBe(true)
     expect(s.get(a.id)).toBeNull()
     expect(s.remove('../../etc')).toBe(false)

@@ -6,7 +6,7 @@ import type { AssetSource, CanvasElement, DraftAnswerInput, ElementPatch } from 
 import { STATE_LABEL } from '../shared/canvasTypes'
 import { Canvas, ELEMENT_ID, type WriteCtx } from './canvas'
 import { DesignSystems, findTokenFile, systemBrief, systemDetail } from './designSystem'
-import { DraftGate, UI_STEPS, UI_TEAMS } from './draftGate'
+import { DraftGate, nurEntwurf, UI_TEAMS, uiSteps } from './draftGate'
 import type { Board } from './board'
 
 /*
@@ -26,6 +26,8 @@ export interface HubDeps {
   unpauseIfIdle(team: Lane): void
   /** Thomas hat einen Entwurf freigegeben: gilt als Freigabe der Anfrage. */
   freigegeben?(taskId: string): void
+  /** ENTWURF: Entwurf eines Teams, das nur entwirft, ist freigegeben: BaxOS startet die Umsetzung im Coding. */
+  umsetzen?(elementIds: string[], from: { team: TeamId; chatId?: string }): void
   say(team: TeamId, role: 'note' | 'error', who: string, text: string, chatId?: string): void
   /** Nachricht ans Fenster. */
   emit(channel: string, ...args: unknown[]): void
@@ -179,7 +181,7 @@ export function createCanvasHub(d: HubDeps) {
       ...(t?.chatId ? { chatId: t.chatId } : {}),
       kind: 'freigabe',
       title: 'Entwurf ansehen',
-      detail: `Das ${teamName(team)}-Team hat einen Entwurf auf dem Canvas angelegt und setzt erst nach deiner Freigabe um:\n${list}${str(p.inhalt, 600).trim() ? `\n\n${str(p.inhalt, 600).trim()}` : ''}`,
+      detail: `Das ${teamName(team)}-Team hat einen Entwurf auf dem Canvas angelegt. ${nurEntwurf(team) ? 'Nach deiner Freigabe setzt das Coding-Team ihn um' : 'Es setzt erst nach deiner Freigabe um'}:\n${list}${str(p.inhalt, 600).trim() ? `\n\n${str(p.inhalt, 600).trim()}` : ''}`,
       actions: [
         { id: `draft-open:${els[0].id}`, label: 'Entwurf ansehen' },
         { id: 'draft-approve', label: 'Freigeben', primary: true },
@@ -215,8 +217,15 @@ export function createCanvasHub(d: HubDeps) {
       if (input.action === 'skip' && pending.taskId) gate.exempt(pending.taskId, pending.team)
       if (input.action === 'approve' && pending.taskId) d.freigegeben?.(pending.taskId)
       canvas.setState(pending.elements, 'freigegeben')
-      pending.reply(`Freigegeben. Setze jetzt die Fassung um, die auf dem Canvas liegt: lies jedes Element (${ids}) mit canvas_get, es kann Handänderungen von Thomas enthalten. Oberflächen-Dateien sind ab jetzt freigegeben.`)
-      d.say(pending.team, 'note', 'Master', 'Entwurf freigegeben. Das Team setzt ihn jetzt um.', chatId)
+      if (nurEntwurf(pending.team)) {
+        // ENTWURF: Design ist fertig, die Umsetzung macht Coding (eigener Chat, Prüfung, Ausliefern nach Einwilligung).
+        pending.reply(`Freigegeben. Du bist fertig: schreib keinen Code und ändere die freigegebenen Elemente (${ids}) nicht mehr. Fasse in zwei, drei Sätzen zusammen, was freigegeben ist. Das Coding-Team setzt den Entwurf jetzt um.`)
+        d.say(pending.team, 'note', 'Master', 'Entwurf freigegeben. Das Coding-Team setzt ihn um.', chatId)
+        d.umsetzen?.(pending.elements, { team: pending.team, chatId })
+      } else {
+        pending.reply(`Freigegeben. Setze jetzt die Fassung um, die auf dem Canvas liegt: lies jedes Element (${ids}) mit canvas_get, es kann Handänderungen von Thomas enthalten. Oberflächen-Dateien sind ab jetzt freigegeben.`)
+        d.say(pending.team, 'note', 'Master', 'Entwurf freigegeben. Das Team setzt ihn jetzt um.', chatId)
+      }
     } else if (input.action === 'change') {
       const how = (input.text ?? '').trim().slice(0, 1000)
       pending.reply(`Nicht freigegeben. Thomas möchte Änderungen am Entwurf (${ids}): ${how || 'siehe angeheftete Notizen'}. Lies die Elemente mit canvas_get, überarbeite mit canvas_set und frag dann erneut mit ask_approval.`)
@@ -282,11 +291,15 @@ export function createCanvasHub(d: HubDeps) {
     const exempt = gate.get(task.id)?.exempt
     const refs = approvedRefs(task)
     return [
-      exempt
-        ? 'Thomas hat für diese Aufgabe „Ohne Entwurf“ erlaubt: du darfst Oberfläche direkt ändern, halte dich trotzdem an das Design-System.'
-        : refs.length
-          ? `Der Entwurf ist schon freigegeben (${refs.join(', ')}). Lies jedes Element mit canvas_get und setze genau diese Fassung im Code um.`
-          : UI_STEPS,
+      nurEntwurf(task.team)
+        ? refs.length
+          ? `Der Entwurf ist schon freigegeben (${refs.join(', ')}), das Coding-Team setzt ihn um. Ändere diese Elemente nicht; neue Wünsche legst du als neuen Entwurf an und fragst wieder um Freigabe.`
+          : uiSteps(task.team)
+        : exempt
+          ? 'Thomas hat für diese Aufgabe „Ohne Entwurf“ erlaubt: du darfst Oberfläche direkt ändern, halte dich trotzdem an das Design-System.'
+          : refs.length
+            ? `Der Entwurf ist schon freigegeben (${refs.join(', ')}). Lies jedes Element mit canvas_get und setze genau diese Fassung im Code um.`
+            : uiSteps(task.team),
       s ? systemBrief(s, canvas.list(), !!proj?.flutter) : 'Es gibt noch kein Design-System. Benutze vorhandene Farben des Projekts als CSS-Variablen im Entwurf.',
       teamBrief(task.team)
     ]

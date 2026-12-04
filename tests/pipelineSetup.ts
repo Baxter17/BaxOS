@@ -9,6 +9,8 @@ export const PASS = '{"pass": true, "verletzt": [], "hinweise": "", "kritik": {"
 export const fail = (...v: string[]): string => JSON.stringify({ pass: false, verletzt: v, hinweise: '', kritik: { urteil: 'Mängel.', punkte: [] } })
 export const NOTE = '{"titel": "Drei Hooks", "zusammenfassung": "Hooks erstellt.", "fakten": ["Hooks sind kurz"], "links": ["baxos"]}'
 export const critique = (...p: [string, string][]): string => JSON.stringify({ urteil: p.length ? 'Einwände.' : 'Gut.', punkte: p.map(([schwere, befund]) => ({ schwere, befund, vorschlag: 'Besser machen.' })) })
+/** TEMPO: Antwort des gemeinsamen Kritik-Aufrufs, Zuordnung über die Reihenfolge. */
+export const kritiken = (...cs: string[]): string => JSON.stringify({ kritiken: cs.map((c) => ({ blickwinkel: '', ...JSON.parse(c) })) })
 export const passWith = (...p: [string, string][]): string => JSON.stringify({ pass: true, verletzt: [], hinweise: '', kritik: JSON.parse(critique(...p)) })
 
 /** Pipeline mit vorgegebenen Modellantworten je Rolle, in Reihenfolge. */

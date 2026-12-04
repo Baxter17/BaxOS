@@ -3,7 +3,7 @@ import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleCheck, CircleSlas
 import { TEAMS, type Card, type SkillInfo, type Suggestion, type Task, type TeamDef } from '../../shared/types'
 import { ownText } from '../../shared/attachments'
 import type { RoleModels } from '../../shared/uiTypes'
-import { agentGroups, budgetLine, connectorName, groupLabel, openItems, parseSummary, restingAgents, sectionOpen, sinceLabel, splitAngle, teamAgents, toggleSection, usedSummary, type AgentGroup, type AgentView, type OpenItem } from '../../shared/facts'
+import { agentGroups, agentMs, budgetLine, connectorName, dauerLabel, groupLabel, openItems, parseSummary, restingAgents, sectionOpen, sinceLabel, splitAngle, teamAgents, toggleSection, usedSummary, type AgentGroup, type AgentView, type OpenItem } from '../../shared/facts'
 import { Disclosure, ProgressBar, StatePill, STATUS_LABEL, Tip, type PillTone } from './ui'
 import { budgetUse, taskSteps, type StepView } from './labels'
 import { factsFocus, isRunning } from './accent'
@@ -292,7 +292,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
                   const Icon = KIND_ICON[o.kind] ?? FileText
                   return (
                     <li key={o.cardId}>
-                      <Tip text="Im Board öffnen">
+                      <Tip text="Öffnen">
                         <button className="fk-row fk-out" onClick={() => void window.bax.openInApp({ kind: 'card', id: o.cardId })}>
                           <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
                           <span className="grow ellipsis">{o.title || 'Ohne Titel'}</span>
@@ -470,24 +470,43 @@ const Mark = ({ state }: { state: AgentView['state'] }): React.JSX.Element =>
  */
 function Agents({ list, live }: { list: AgentView[]; live: boolean }): React.JSX.Element {
   const groups = agentGroups(list)
+  // TEMPO: Solange ein Agent arbeitet, läuft seine Dauer sichtbar mit (einmal je Sekunde).
+  const [now, setNow] = useState(() => Date.now())
+  const ticking = list.some((a) => a.seit)
+  useEffect(() => {
+    if (!ticking) return
+    setNow(Date.now())
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [ticking])
+  const gesamt = dauerLabel(list.reduce((k, a) => k + agentMs(a, now), 0))
   return (
     <>
-      <ul className="fk-agents">{groups.map((g) => (g.angled ? <AgentGroupRow key={g.key} group={g} live={live} /> : <AgentRow key={g.key} a={g.members[0]} live={live} />))}</ul>
+      <ul className="fk-agents">{groups.map((g) => (g.angled ? <AgentGroupRow key={g.key} group={g} live={live} now={now} /> : <AgentRow key={g.key} a={g.members[0]} live={live} now={now} />))}</ul>
       <Disclosure small className="tech" summary="Details">
         <div className="tech-body">
-          <span className="code">{list.filter((a) => a.model).map((a) => `${a.label}${a.angle ? ` (${splitAngle(a.angle).name})` : ''}: ${a.model}${a.runs ? `, ${a.runs}×, ${a.share} %` : ''}`).join(' · ')}</span>
+          <span className="code">{list.filter((a) => a.model).map((a) => `${a.label}${a.angle ? ` (${splitAngle(a.angle).name})` : ''}: ${a.model}${a.runs ? `, ${a.runs}×, ${a.share} %` : ''}${agentMs(a, now) >= 1000 ? `, ${dauerLabel(agentMs(a, now))}` : ''}`).join(' · ')}</span>
+          {gesamt && <span className="code">Agenten zusammen: {gesamt}</span>}
         </div>
       </Disclosure>
     </>
   )
 }
 
-function AgentRow({ a, live }: { a: AgentView; live: boolean }): React.JSX.Element {
+/** TEMPO: Dauer eines Agenten oder einer Gruppe neben dem Zustand, ruhig und in Ziffern gleicher Breite. */
+const Dauer = ({ ms }: { ms: number }): React.JSX.Element | null => {
+  const t = dauerLabel(ms)
+  return t ? <span className="fk-dur num">{t}</span> : null
+}
+
+function AgentRow({ a, live, now }: { a: AgentView; live: boolean; now: number }): React.JSX.Element {
+  const ms = agentMs(a, now)
   return (
-    <Tip text={[a.model && `Modell ${a.model}`, a.runs ? `${a.runs} ${a.runs === 1 ? 'Lauf' : 'Läufe'}` : '', a.share ? `${a.share} % der Kosten` : ''].filter(Boolean).join(' · ') || a.state} describe={false}>
+    <Tip text={[a.model && `Modell ${a.model}`, a.runs ? `${a.runs} ${a.runs === 1 ? 'Lauf' : 'Läufe'}` : '', ms >= 1000 ? `${dauerLabel(ms)} Laufzeit` : '', a.share ? `${a.share} % der Kosten` : ''].filter(Boolean).join(' · ') || a.state} describe={false}>
       <li className={`fk-agent ${STATE_CLASS[a.state]}${live && a.state === 'arbeitet' ? ' now' : ''}`}>
         <Mark state={a.state} />
         <span className="grow fk-agent-name">{a.label}</span>
+        <Dauer ms={ms} />
         <span className="fk-state">{a.state}</span>
       </li>
     </Tip>
@@ -495,7 +514,7 @@ function AgentRow({ a, live }: { a: AgentView; live: boolean }): React.JSX.Eleme
 }
 
 /** Kritiker (oder Prüfung mit Blickwinkel) als eine Zeile; der Knopf klappt Blickwinkel und Fragen auf. */
-function AgentGroupRow({ group, live }: { group: AgentGroup; live: boolean }): React.JSX.Element {
+function AgentGroupRow({ group, live, now }: { group: AgentGroup; live: boolean; now: number }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const listId = useId()
   const parts = group.members.map((m) => ({ m, ...splitAngle(m.angle ?? '') }))
@@ -512,7 +531,11 @@ function AgentGroupRow({ group, live }: { group: AgentGroup; live: boolean }): R
       <div className="fk-group-row">
         <Mark state={group.state} />
         {parts.length > 1 ? <Tip text={parts.map((p) => p.name).join(' · ')}>{button}</Tip> : button}
-        <span className="fk-state">{group.state}</span>
+        {/* Dauer und Zustand bleiben zusammen, auch wenn ein langer Blickwinkel die Zeile umbricht. */}
+        <span className="fk-group-end">
+          <Dauer ms={group.members.reduce((k, m) => k + agentMs(m, now), 0)} />
+          <span className="fk-state">{group.state}</span>
+        </span>
       </div>
       <ul id={listId} className="fk-angles" hidden={!open} aria-label="Blickwinkel">
         {parts.map(({ m, name, question }) => (

@@ -151,7 +151,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
       {status && (
         <div className="muted with-tip studio-count">
           Heute <span className="num">{status.usedToday}</span> von <span className="num">{status.dailyLimit}</span> Bildern
-          <InfoTip label="Hinweis zu Ergebnissen" text="Ergebnisse landen im Referenz-Board." />
+          <InfoTip label="Hinweis zu Ergebnissen" text="Ergebnisse landen in den Medien. Mit „Als Referenz merken“ holst du ein Bild ins Referenz-Board." />
         </div>
       )}
       {jobs.length > 0 && (
@@ -238,7 +238,7 @@ function Lightbox({ job, card, onClose, onOpenCard, onVariant, onGive }: { job: 
         <>
           <button className="btn" onClick={onOpenCard}>
             <LayoutGrid size={16} strokeWidth={1.5} aria-hidden="true" />
-            Im Board öffnen
+            In den Medien öffnen
           </button>
           <button className="btn" onClick={onVariant}>
             <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />

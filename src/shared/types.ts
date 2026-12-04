@@ -51,8 +51,10 @@ export interface ChatMessage {
   images?: { asset: string; label: string }[]
   /** 3D: Szene, zu der die Bilder gehören („In Blender öffnen“, „Im Board unter 3D“). */
   scene?: string
-  /** ZWISCHENFRAGE: Frage an den Master während einer laufenden Aufgabe, kein Auftrag an das Team. */
+  /** ZWISCHENFRAGE: Nachricht an den Master während einer laufenden Aufgabe, kein neuer Auftrag an das Team. */
   frage?: boolean
+  /** VORGABEN: Änderung, die der Master an die laufende Aufgabe gegeben hat. */
+  aenderung?: boolean
 }
 
 /** 3D: Szene aus Blender im Board (Reiter 3D). karte = aktuelle .glb-Karte der Szene. */
@@ -121,6 +123,8 @@ export interface Task {
   /** PARALLEL: Spur, in der die Aufgabe läuft (fehlt = erste Spur des Teams). */
   lane?: string
   text: string
+  /** VORGABEN: Änderungen von Thomas während der Arbeit (über den Master). Gelten für Plan, Ausführung, Prüfung und Kritik. */
+  aenderungen?: { at: string; text: string }[]
   status: TaskStatus
   plan?: Plan
   model?: string
@@ -207,8 +211,10 @@ export interface Task {
 export interface TaskHalt {
   step: TaskStep
   at: string
-  /** du = „Anhalten“ im Chat, neustart = BaxOS wurde mitten im Lauf beendet. */
-  by: 'du' | 'neustart'
+  /** du = „Anhalten“ im Chat, neustart = BaxOS wurde mitten im Lauf beendet, aenderung = Änderung über den Master. */
+  by: 'du' | 'neustart' | 'aenderung'
+  /** VORGABEN: die Änderung, mit der es gleich weitergeht (bei by 'aenderung'). */
+  aenderung?: string
   /** true = angehalten, bevor ein neuer Versuch der Ausführung begann: Fortsetzen startet ihn wie gewohnt. */
   neu?: boolean
 }
@@ -226,6 +232,10 @@ export interface TaskAgent {
   state: 'geplant' | 'arbeitet' | 'fertig' | 'fehler'
   runs: number
   costUsd: number
+  /** TEMPO: Summe der Laufzeiten dieses Agenten in Millisekunden (vom Start des Laufs bis zur Antwort). */
+  ms?: number
+  /** Start des laufenden Laufs (ISO), für die Live-Dauer in der Leiste. */
+  seit?: string
 }
 
 /** Etwas, das in der Aufgabe entstanden ist, als Karte im Board. */
@@ -329,6 +339,8 @@ export interface Card {
   watch?: CardWatch
   /** VERBESSERN: Woher ein Video kommt (Team, Remotion-Projekt, Brief, letzte Bewertung, Fassung davor). */
   herkunft?: VideoHerkunft
+  /** MEDIEN: Thomas hat diese Karte eines Agenten „Als Referenz merken“ lassen; sie steht dann im Referenz-Board. */
+  referenz?: boolean
 }
 
 /** Herkunft einer Video-Karte, damit Thomas sie mit Wünschen zurück an Kritiker und Team geben kann. */
@@ -543,6 +555,8 @@ export interface TaskChanges {
   unpushed?: number
   /** Arbeitskopie wurde entfernt. */
   removed?: boolean
+  /** ABLAGE/ENTWURF: Darf diese Arbeit nach GitHub? false = kein Push-Knopf (Content, Design). Fehlt = wie bisher. */
+  ausliefern?: boolean
 }
 
 export const ACCOUNT_IDS = ['instagram', 'tiktok', 'youtube', 'chatgpt', 'gemini'] as const
@@ -785,7 +799,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   /** Mit chatId bricht nur ab, wenn gerade die Aufgabe dieses Chats läuft. */
   cancel(team: TeamId, chatId?: string): Promise<void>
   /** ZWISCHENFRAGE: Frage an den Master zur laufenden Aufgabe des Chats. Die Antwort kommt als Zeile im Chat. Fehlersatz oder ''. */
-  ask(team: TeamId, text: string, chatId: string): Promise<string>
+  /** art 'aenderung': direkt als Änderung an das Team, ohne dass der Master entscheidet. */
+  ask(team: TeamId, text: string, chatId: string, art?: 'aenderung'): Promise<string>
   /** ANHALTEN: Laufende Aufgabe des Chats anhalten, sie lässt sich später fortsetzen. Fehlersatz oder ''. */
   halt(team: TeamId, chatId: string): Promise<string>
   /** ANHALTEN: Angehaltene oder durch einen Neustart unterbrochene Aufgabe des Chats fortsetzen. Fehlersatz oder ''. */
@@ -835,7 +850,7 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   addText(title: string, text: string, source: Card['source'], team?: TeamId): Promise<Card>
   addUrl(url: string): Promise<Card | null>
   addImage(name: string, data: ArrayBuffer, source: Card['source']): Promise<Card | null>
-  updateCard(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags'>>): Promise<void>
+  updateCard(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags' | 'referenz'>>): Promise<void>
   removeCard(id: string): Promise<void>
   /** Video, 3D-Modell oder Bild; die Art erkennt BaxOS am Inhalt. Gibt die Karte oder einen Fehlersatz zurück. */
   addFile(name: string, data: ArrayBuffer, source: Card['source'], extra?: { poster?: ArrayBuffer; ratio?: number }): Promise<Card | string>

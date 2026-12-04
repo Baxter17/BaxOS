@@ -6,6 +6,7 @@ import { isObject, readJson, writeFileAtomic, writeJson } from './store'
 import { CATEGORIES, TEAMS, type Artifact, type ArtifactKind, type ArtifactView, type Block, type Card, type Category, type TeamId, type VideoHerkunft } from '../shared/types'
 import { BLOCK_LABEL, blockDetail, blocksFor, isBlockKind, normalizeBlock } from './blocks'
 import { checkMedia, imageSize, isAnimated, KNOWN_EXT, linkOrigin, MEDIA_LIMIT_TEXT, MEDIA_MAX, ratioOf, READ_WHOLE_MAX, sniffMedia, type MediaKind } from './media'
+import { istMedium, MEDIEN_QUELLEN } from '../shared/boardShared'
 
 const KIND_NAME: Record<MediaKind, string> = { image: 'kein Bild', video: 'kein Video', model: 'kein 3D-Modell' }
 
@@ -86,6 +87,14 @@ export class Board {
     return name
   }
 
+  /** MEDIEN: Sammelt Thomas selbst, was schon als Medium da ist (gleiche Datei, gleicher Link), wird es eine Referenz. */
+  private alsReferenz(c: Card, source: Card['source']): Card {
+    if (!istMedium(c) || MEDIEN_QUELLEN.includes(source)) return c
+    c.referenz = true
+    this.save()
+    return c
+  }
+
   private add(card: Omit<Card, 'id' | 'createdAt'>): Card {
     const full: Card = { ...card, id: this.id(), createdAt: new Date().toISOString() }
     this.store.cards.push(full)
@@ -127,7 +136,7 @@ export class Board {
     }
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return null
     const existing = this.store.cards.find((c) => !c.archived && c.url === u.href)
-    if (existing) return existing
+    if (existing) return this.alsReferenz(existing, source)
     const origin = linkOrigin(u.href)
     return this.add({ kind: 'url', title: opts.title?.trim().slice(0, 120) || u.hostname + (u.pathname.length > 1 ? u.pathname : ''), note: '', url: u.href, category: opts.category ?? 'Sonstiges', tags: cleanTags(opts.tags), source, team: opts.team, review: !opts.category, ...(origin ? { origin } : {}), ...(INBOX_SOURCES.has(source) ? { inbox: true } : {}) })
   }
@@ -240,7 +249,7 @@ export class Board {
   private fileCard(name: string, asset: string, kind: MediaKind, data: Buffer | null, size: number, source: Card['source'], opts: FileOpts): Card {
     const m = { kind }
     const existing = this.store.cards.find((c) => !c.archived && c.asset === asset)
-    if (existing) return existing
+    if (existing) return this.alsReferenz(existing, source)
     const fallback = m.kind === 'image' ? 'Bild' : m.kind === 'video' ? 'Video' : '3D-Modell'
     const title = opts.title?.trim().slice(0, 120) || name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim().slice(0, 120) || fallback
     const extra: Partial<Card> = {}
@@ -375,7 +384,7 @@ export class Board {
     return c
   }
 
-  update(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags' | 'review'>>): Card | null {
+  update(id: string, patch: Partial<Pick<Card, 'title' | 'note' | 'category' | 'tags' | 'review' | 'referenz'>>): Card | null {
     const c = this.card(id)
     if (!c) return null
     if (typeof patch.title === 'string' && patch.title.trim()) c.title = patch.title.trim().slice(0, 120)
@@ -386,6 +395,11 @@ export class Board {
       c.review = false
     }
     if (typeof patch.review === 'boolean') c.review = patch.review
+    // MEDIEN: „Als Referenz merken“ (true) oder zurück in die Medien (false, nur bei Karten von Agenten).
+    if (typeof patch.referenz === 'boolean') {
+      if (patch.referenz) c.referenz = true
+      else delete c.referenz
+    }
     const a = c.artifactId ? this.store.artifacts.find((x) => x.id === c.artifactId) : null
     if (a) a.title = c.title
     this.save()
@@ -410,10 +424,10 @@ export class Board {
     this.save()
   }
 
-  saveArtifact(title: string, kind: ArtifactKind, content: string, opts: { team?: TeamId; category?: Category } = {}): { artifact: Artifact; card: Card } {
+  saveArtifact(title: string, kind: ArtifactKind, content: string, opts: { team?: TeamId; category?: Category; source?: Card['source'] } = {}): { artifact: Artifact; card: Card } {
     const artifact: Artifact = { id: this.id(), title: title.trim().slice(0, 120) || 'Artifact', kind, team: opts.team, cardId: '', versions: [{ n: 1, file: this.putAsset(content, ARTIFACT_EXT[kind]), at: new Date().toISOString() }] }
     this.store.artifacts.push(artifact)
-    const card = this.add({ kind: 'artifact', title: artifact.title, note: '', artifactId: artifact.id, category: opts.category ?? 'Sonstiges', tags: [], source: 'agent', team: opts.team, review: !opts.category })
+    const card = this.add({ kind: 'artifact', title: artifact.title, note: '', artifactId: artifact.id, category: opts.category ?? 'Sonstiges', tags: [], source: opts.source ?? 'agent', team: opts.team, review: !opts.category })
     artifact.cardId = card.id
     this.save()
     return { artifact, card }
@@ -444,9 +458,13 @@ export class Board {
     const str = (k: string): string => (typeof p[k] === 'string' ? (p[k] as string) : '')
     const category = isCategory(p.kategorie) ? p.kategorie : undefined
     if (method === 'board_search') {
-      const hits = this.cards(str('suche'), category ?? '').slice(0, 12)
+      // MEDIEN: Referenzen (von Thomas gesammelt) und Medien (von Teams erzeugt) getrennt suchbar, Standard beide.
+      const ablage = p.ablage === 'referenzen' || p.ablage === 'medien' ? p.ablage : 'alle'
+      const hits = this.cards(str('suche'), category ?? '')
+        .filter((c) => ablage === 'alle' || (ablage === 'medien') === istMedium(c))
+        .slice(0, 12)
       if (!hits.length) return { text: 'Keine Karten gefunden.' }
-      return { text: hits.map((c) => `${c.id} | ${c.kind} | ${c.category} | ${c.title}${c.tags.length ? ` | ${c.tags.join(', ')}` : ''}${c.note ? ` | ${c.note.slice(0, 80)}` : ''}`).join('\n') }
+      return { text: hits.map((c) => `${c.id} | ${istMedium(c) ? `Medium${c.team ? ` von ${c.team}` : ''}` : 'Referenz'} | ${c.kind} | ${c.category} | ${c.title}${c.tags.length ? ` | ${c.tags.join(', ')}` : ''}${c.note ? ` | ${c.note.slice(0, 80)}` : ''}`).join('\n') }
     }
     if (method === 'board_get') {
       const c = this.cardOrArtifact(str('id'))

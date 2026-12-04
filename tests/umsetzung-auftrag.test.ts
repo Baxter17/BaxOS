@@ -9,7 +9,7 @@ import { criticsFor } from '../src/main/critic'
 import { flowSteps } from '../src/shared/implementFlow'
 import { openFolderIfFound } from '../src/main/editor'
 import { Projects } from '../src/main/projects'
-import { critique, NOTE, setup } from './pipelineSetup'
+import { critique, kritiken, NOTE, setup } from './pipelineSetup'
 
 const PASS_L = '{"pass": true, "verletzt": [], "hinweise": ""}'
 const im = (patch: Partial<ImplementState> = {}): ImplementState => ({ elements: [{ id: 'el-login', name: 'Login-Karte' }], projectId: 'p1', merge: true, target: 'main', ...patch })
@@ -46,9 +46,9 @@ describe('Projektprüfung in der Pipeline', () => {
   it('rot geht ohne Modellaufruf als Mangel zurück, grün läuft zu Prüfung und Kritik, danach übernimmt der Ablauf', async () => {
     const gates = [['Projektprüfung rot: „flutter test“ endet mit Code 1.'], []]
     const handed: Task[] = []
-    const s = setup({ executor: ['v1\n\nOffen: nichts', 'v2\n\nOffen: nichts'], analyzer: [PASS_L], critic: [critique(), critique()], consolidator: [NOTE] }, 10, { prepare: async () => ws, review: async () => '', gate: async () => gates.shift()!, handOff: (t) => (handed.push(t), true) })
+    const s = setup({ executor: ['v1\n\nOffen: nichts', 'v2\n\nOffen: nichts'], analyzer: [PASS_L], critic: [kritiken(critique(), critique())], consolidator: [NOTE] }, 10, { prepare: async () => ws, review: async () => '', gate: async () => gates.shift()!, handOff: (t) => (handed.push(t), true) })
     await s.p.start('coding', 'Umsetzung: Login-Karte', preset, {}, 'chat-um')
-    expect(s.calls.map((c) => c.role)).toEqual(['executor', 'executor', 'analyzer', 'critic', 'critic', 'consolidator'])
+    expect(s.calls.map((c) => c.role)).toEqual(['executor', 'executor', 'analyzer', 'critic', 'consolidator'])
     expect(s.calls[1].prompt).toContain('Projektprüfung rot: „flutter test“')
     expect(s.said.some((x) => x.startsWith('note:BaxOS:Nachbesserung nötig'))).toBe(true)
     expect(handed).toHaveLength(1)
@@ -75,9 +75,9 @@ describe('Projektprüfung in der Pipeline', () => {
   })
   it('Kritik mit Schwere hoch: keine Übergabe, Nachbesserung', async () => {
     let handed = 0
-    const s = setup({ executor: ['v1', 'v2'], analyzer: [PASS_L, PASS_L], critic: [critique(['hoch', 'Fehlerfall ohne Anzeige']), critique(), critique(), critique()], consolidator: [NOTE] }, 10, { prepare: async () => ws, review: async () => '', gate: async () => [], handOff: () => (handed++, true) })
+    const s = setup({ executor: ['v1', 'v2'], analyzer: [PASS_L, PASS_L], critic: [kritiken(critique(['hoch', 'Fehlerfall ohne Anzeige']), critique()), kritiken(critique(), critique())], consolidator: [NOTE] }, 10, { prepare: async () => ws, review: async () => '', gate: async () => [], handOff: () => (handed++, true) })
     await s.p.start('coding', 'Umsetzung', preset, {}, 'chat-um')
-    expect(s.calls.map((c) => c.role)).toEqual(['executor', 'analyzer', 'critic', 'critic', 'executor', 'analyzer', 'critic', 'critic', 'consolidator'])
+    expect(s.calls.map((c) => c.role)).toEqual(['executor', 'analyzer', 'critic', 'executor', 'analyzer', 'critic', 'consolidator'])
     expect(handed).toBe(1)
   })
   it('von dir nach einer Eskalation freigegeben: keine Übergabe', async () => {

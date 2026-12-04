@@ -9,6 +9,7 @@ import type { Board } from './board'
 import { ASSET_NAME } from './board'
 import { MEDIA_MAX } from './media'
 import { isObject, readJson, writeFileAtomic, writeJson } from './store'
+import { istMedium } from '../shared/boardShared'
 
 /*
  * Cloud-Eingang (Vercel). Zwei Teile:
@@ -522,7 +523,8 @@ export class CloudSync {
     const needs: string[] = []
     const cards = this.d.board
       .cards()
-      .filter((c) => !c.archived && !c.inbox)
+      // MEDIEN: aufs Handy nur das Referenz-Board, nicht die Ergebnisse der Teams.
+      .filter((c) => !c.archived && !c.inbox && !istMedium(c))
       .slice(0, EXCERPT_MAX)
       .map((c): ExcerptCard => {
         const src = c.kind === 'image' ? c.asset : c.poster

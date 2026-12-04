@@ -166,7 +166,8 @@ export function lagebild(task: Task, lauf: Lauf, chat: ChatMessage[], now = Date
     out.push(`Plan (Stufe ${p.komplexitaet}${p.modell === 'stark' ? ', starkes Modell' : ''}):\n${kurzText(p.auftrag, 1500)}`)
     if (p.kriterien.length) out.push(`Kriterien der Prüfung:\n${p.kriterien.slice(0, 10).map((k) => `- ${kurz(k, 200)}`).join('\n')}`)
   } else out.push('Plan: noch nicht fertig.')
-  if (task.agents?.length) out.push(`Team: ${task.agents.map((a) => `${a.role}${a.angle ? ` (${kurz(a.angle, 60)})` : ''} ${a.state}`).join(', ')}`)
+  if (task.aenderungen?.length) out.push(`Änderungen von Thomas während der Arbeit (schon beim Team):\n${task.aenderungen.map((a) => `- ${uhr(a.at)} ${kurz(a.text, 300)}`).join('\n')}`)
+  if (task.agents?.length) out.push(`Team: ${task.agents.map((a) => `${a.role}${a.angle ? ` (${kurz(a.angle, 60)})` : ''} ${a.state}${a.ms ? ` ${dauer(a.ms)}` : ''}`).join(', ')}`)
   if (task.outputs?.length) out.push(`Schon entstanden (Karten im Board): ${task.outputs.slice(-12).map((o) => kurz(o.title, 60)).join('; ')}`)
   if (task.auftraege?.length) out.push(`Aufträge an andere Teams: ${task.auftraege.map((a) => `${a.nr} ${a.team}`).join(', ')}`)
   if (task.queued?.length) out.push(`Danach in der Warteschlange: ${task.queued.map((q) => `„${kurz(q.text, 80)}“`).join(', ')}`)
@@ -175,7 +176,7 @@ export function lagebild(task: Task, lauf: Lauf, chat: ChatMessage[], now = Date
   if (lauf.werkzeuge.length) out.push(`Letzte Werkzeuge (älteste zuerst):\n${lauf.werkzeuge.map((w) => `- ${uhr(w.at)} ${ROLLE[w.rolle]}: ${w.werkzeug}${w.hinweis ? ` ${w.hinweis}` : ''}`).join('\n')}`)
   else out.push('Letzte Werkzeuge: keine bekannt.')
   if (lauf.text.trim()) out.push(`Zuletzt geschriebener Text der Agenten:\n<<<\n${lauf.text.trim()}\n>>>`)
-  const zeilen = chat.slice(-10).map((m) => `- ${uhr(m.at)} ${m.role === 'user' ? (m.frage ? 'Thomas (Frage)' : 'Thomas') : m.role === 'error' ? 'Fehler' : (m.who ?? 'Ausführung')}: ${kurz(m.text, 300)}`)
+  const zeilen = chat.slice(-10).map((m) => `- ${uhr(m.at)} ${m.role === 'user' ? (m.aenderung ? 'Thomas (Änderung)' : m.frage ? 'Thomas (an den Master)' : 'Thomas') : m.role === 'error' ? 'Fehler' : (m.who ?? 'Ausführung')}: ${kurz(m.text, 300)}`)
   if (zeilen.length) out.push(`Letzte Zeilen im Chat:\n${zeilen.join('\n')}`)
   return out.join('\n\n')
 }
@@ -186,9 +187,13 @@ function kurzText(s: string, n: number): string {
 }
 
 export const FRAGE_SYSTEM = [
-  'Du bist der Master von BaxOS und koordinierst die Teams. Thomas stellt dir eine Zwischenfrage zu einer Aufgabe, die gerade läuft.',
-  'Du unterbrichst die Aufgabe nicht und gibst dem Team keine Anweisungen. Du beantwortest nur die Frage.',
-  'Antworte auf Deutsch, kurz und klar, höchstens vier kurze Sätze, ohne Überschriften und ohne Aufzählungszeichen. Die Statuszeile mit Schritt, Dauer und Kosten hängt BaxOS selbst an: wiederhole sie nicht.',
+  'Du bist der Master von BaxOS und koordinierst die Teams. Thomas schreibt dir zu einer Aufgabe, die gerade läuft.',
+  'Entscheide zuerst, was er will:',
+  '- "aenderung": Das Team soll etwas anders machen als bisher (korrigieren, ergänzen, weglassen, eine Vorgabe ändern oder zurückholen, zum Beispiel „Behalte die Beiträge, abwechselnd Reels und Beiträge“). Dann gibst du die Änderung an das Team weiter: es macht in seiner Sitzung damit weiter, Fertiges bleibt. aenderung ist die Änderung als klare Anweisung an das Team, vollständig und in seinen Worten, ohne etwas dazuzuerfinden. antwort ist ein kurzer Satz an Thomas, was du weitergibst; steckt auch eine Frage darin, beantworte sie mit.',
+  '- "frage": alles andere (Stand, Dauer, Kosten, Meinung, ob sich Abbrechen lohnt). Dann beantwortest du nur die Frage und die Aufgabe läuft ungestört weiter.',
+  '- Anhalten, Abbrechen oder Ausschalten löst du nie selbst aus: das ist eine "frage", erkläre die Knöpfe.',
+  'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach: {"art": "frage" | "aenderung", "antwort": string, "aenderung": string | null}',
+  'antwort auf Deutsch, kurz und klar, höchstens vier kurze Sätze, ohne Überschriften und ohne Aufzählungszeichen. Die Statuszeile mit Schritt, Dauer und Kosten hängt BaxOS selbst an: wiederhole sie nicht.',
   'Stütze dich nur auf das Lagebild. Was dort nicht steht, weißt du nicht: sag das offen, statt zu raten.',
   'Restdauer nur schätzen, wenn das Lagebild Fortschritt zeigt (fertige Teile, Karten, Werkzeuge, Text der Agenten), grob und als Schätzung gekennzeichnet. Rechne nie aus den Kosten auf den Fortschritt hoch. Ohne Anhaltspunkt sag, dass du es nicht abschätzen kannst.',
   'Hintergrund, wenn Thomas nach Anhalten, Abbrechen oder Ausschalten fragt:',
@@ -201,6 +206,36 @@ export const FRAGE_SYSTEM = [
 
 export function fragePrompt(frage: string, bild: string): string {
   return `Lagebild:\n${bild}\n\nFrage von Thomas:\n<<<\n${frage.trim().slice(0, FRAGE_MAX)}\n>>>`
+}
+
+/** Was der Master aus einer Nachricht gemacht hat: Antwort an Thomas und, bei einer Änderung, die Anweisung ans Team. */
+export interface MasterUrteil {
+  art: 'frage' | 'aenderung'
+  antwort: string
+  aenderung?: string
+}
+
+/**
+ * Antwort des Masters lesen. Kein JSON (alte Antwortform, Modell hält sich nicht daran): reine Antwort auf eine Frage,
+ * es geht nichts ans Team. Eine Änderung ohne Text wird mit dem Text von Thomas weitergegeben.
+ */
+export function masterUrteil(raw: string, frage: string): MasterUrteil {
+  const a = raw.indexOf('{')
+  const b = raw.lastIndexOf('}')
+  let j: Record<string, unknown> | null = null
+  if (a >= 0 && b > a) {
+    try {
+      const v = JSON.parse(raw.slice(a, b + 1)) as unknown
+      j = v && typeof v === 'object' ? (v as Record<string, unknown>) : null
+    } catch {
+      j = null
+    }
+  }
+  if (!j) return { art: 'frage', antwort: antwortText(raw) }
+  const antwort = antwortText(typeof j.antwort === 'string' ? j.antwort : '')
+  if (j.art !== 'aenderung') return { art: 'frage', antwort }
+  const aenderung = (typeof j.aenderung === 'string' && j.aenderung.trim() ? j.aenderung : frage).trim().slice(0, FRAGE_MAX)
+  return { art: 'aenderung', antwort, aenderung }
 }
 
 /** Antwort des Modells säubern: ohne Leerzeilen-Wüste, höchstens 1200 Zeichen. */

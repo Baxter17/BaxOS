@@ -61,7 +61,7 @@ import { ChatStore, migrateTasks, ownText, planMove } from './chats'
 import { insideAttachments, parseAttachments, saveAttachments } from './attachments'
 import { attachmentSection } from '../shared/attachments'
 import { chatViews, isChatId } from '../shared/chats'
-import { Aktivitaeten, ANTWORT_MS, antwortText, FRAGE_MAX, FRAGE_SYSTEM, fragePrompt, lagebild, statusZeile } from '../shared/zwischenfrage'
+import { Aktivitaeten, ANTWORT_MS, FRAGE_MAX, FRAGE_SYSTEM, fragePrompt, lagebild, masterUrteil, statusZeile } from '../shared/zwischenfrage'
 import { fortsetzbar } from '../shared/anhalten'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
 import { Handover } from './handover'
@@ -75,6 +75,7 @@ import { registerProjektwissen, type ProjektwissenHub } from './projektwissenIpc
 import { projektLauf, ProbeStore } from './projektwissen'
 import { freigeben, ordnerWechselPruefen, wechselHinweis } from './ordnerWechsel'
 import { ABLAGE_TEAMS, ablageEinrichten, chatModusFuer, darfAusliefern } from './ablage'
+import { nurEntwurf } from './draftGate'
 import { checkEnv, execCheck, runChecks, scanProject, validChecks } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
@@ -93,7 +94,7 @@ import { FolderHolder, freeLane, LaneBook, LaneJobs, pickLane } from './lanes'
 import { Serial } from './serial'
 import { parseDrehbuch } from '../shared/video'
 import { STANDARD_STIL } from '../shared/videoEditor'
-import type { VideoVorlage } from '../shared/uiTypes'
+import { SKRIPT_FORMAT_NAME, type VideoVorlage } from '../shared/uiTypes'
 import { GLB_SCHEME, openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
@@ -295,7 +296,7 @@ function say(team: TeamId, role: ChatMessage['role'], who: string, text: string,
 }
 
 /** Zeile in einem bestimmten Chat, auch in einem ohne Team (Rückfrage des Masters). */
-function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene' | 'frage'> = {}): ChatMessage {
+function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene' | 'frage' | 'aenderung'> = {}): ChatMessage {
   const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString(), ...extra }
   chats.push(chatId, message)
   const team = chats.get(chatId)?.team
@@ -439,16 +440,16 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     // VIDEO-EDITOR: Skripte im eigenen Reiter statt im Referenz-Board.
     if (ev.method === 'skript_speichern') {
       const p = ev.params as Record<string, unknown>
-      const r = skripte.save({ id: typeof p.id === 'string' && p.id ? p.id : undefined, titel: p.titel, text: p.text, notiz: p.notiz }, team)
+      const r = skripte.save({ id: typeof p.id === 'string' && p.id ? p.id : undefined, titel: p.titel, text: p.text, notiz: p.notiz, format: p.format }, team)
       if (typeof r === 'string') return reply(r)
       win?.webContents.send('video:skripteChanged')
-      return reply(`Skript gespeichert (${r.id}, ${r.text.split('\n').filter((z) => z.trim()).length} Zeilen). Thomas findet es im Video-Editor unter „Skripte“.`)
+      return reply(`Skript gespeichert (${r.id}, ${SKRIPT_FORMAT_NAME[r.format ?? 'reel']}, ${r.text.split('\n').filter((z) => z.trim()).length} Zeilen). Thomas findet es im Video-Editor unter „Skripte“.`)
     }
     if (ev.method === 'skript_liste') return reply(skripte.listText())
     if (ev.method === 'skript_lesen') {
       const id = String((ev.params as Record<string, unknown>).id ?? '')
       const s = skripte.get(id)
-      return reply(s ? `${s.titel}\n\n${s.text}${s.notiz ? `\n\nNotiz: ${s.notiz}` : ''}` : `Das Skript ${id} gibt es nicht.`)
+      return reply(s ? `${s.titel} (${SKRIPT_FORMAT_NAME[s.format ?? 'reel']})\n\n${s.text}${s.notiz ? `\n\nNotiz: ${s.notiz}` : ''}` : `Das Skript ${id} gibt es nicht.`)
     }
     if (ev.method === 'musik_suchen') {
       const p = ev.params as Record<string, unknown>
@@ -626,10 +627,12 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
       const project = step.role === 'executor' ? activeProject(laneTeam(team), st) : null
       const dir = workPath(pipeline.task(team), project)
       if (dir && !existsSync(dir)) return reject(new Error(`Die Arbeitskopie ${dir} fehlt. Starte die Aufgabe neu.`))
+      // ENTWURF: Design liest das Projekt nur (vorhandene Oberfläche, Tokens) und schreibt nie Code.
+      const schreiben = !!dir && !nurEntwurf(laneTeam(team))
       Object.assign(req, {
         cwd: dir ?? work,
-        tools: dir ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep'],
-        roots: { read: [...(dir ? [dir] : []), VAULT_DIR, board.assets, work], write: dir ? [dir] : [] },
+        tools: schreiben ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep'],
+        roots: { read: [...(dir ? [dir] : []), VAULT_DIR, board.assets, work], write: schreiben && dir ? [dir] : [] },
         // Browser-Arbeit (ChatGPT, Canvas) braucht viele kleine Schritte; 25 reichten dafür nicht.
         maxTurns: step.maxTurns ?? 60,
         mcpServers: c.mcpServers,
@@ -642,7 +645,8 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         extraDirs: [board.assets, work]
       })
       // PROJEKTWISSEN: im Projekt lädt das SDK CLAUDE.md, Regeln, Skills, Agenten und Befehle; dazu Skill und Agent.
-      if (dir && project) {
+      // Nur beim Schreiben im Projekt: Projekt-Hooks laufen sonst nicht im Ordner von Thomas.
+      if (dir && project && schreiben) {
         const lauf = projektLauf(dir, project)
         if (lauf.projekt) {
           Object.assign(req, { projekt: lauf.projekt, tools: [...req.tools, ...lauf.tools] })
@@ -1345,7 +1349,7 @@ function importModel(lane: Lane, p: Record<string, unknown>): string {
     if (typeof card === 'string') return `Nicht abgelegt: ${card}`
     remember(lane, card.id)
     boardChanged()
-    return `Im Board abgelegt, Thomas sieht es im Reiter 3D. Karte: ${card.id}.`
+    return `In den Medien abgelegt, Thomas sieht es im Reiter 3D. Karte: ${card.id}.`
   } catch (err) {
     return `Nicht abgelegt: ${err instanceof Error ? err.message : String(err)}`
   }
@@ -1409,14 +1413,15 @@ async function figmaForAgent(lane: Lane, p: Record<string, unknown>): Promise<st
   if (typeof imgs === 'string') return imgs
   const ids: string[] = []
   for (const im of imgs) {
-    const r = board.addFile(`${im.name}.png`, im.data, 'url', { title: im.name, url, origin: 'figma', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['figma'] })
+    // MEDIEN: vom Agenten geholt, also Medium (vorher landete es als „Link“ im Eingang des Referenz-Boards).
+    const r = board.addFile(`${im.name}.png`, im.data, 'agent', { title: im.name, url, origin: 'figma', only: 'image', team, category: isCategory(p.kategorie) ? p.kategorie : 'Content', tags: ['figma'] })
     if (typeof r !== 'string') {
       ids.push(`${r.id} (${im.name})`)
       remember(lane, r.id)
     }
   }
   boardChanged()
-  return ids.length ? `Im Board abgelegt: ${ids.join(', ')}.` : 'Figma lieferte keine Bilder.'
+  return ids.length ? `In den Medien abgelegt: ${ids.join(', ')}.` : 'Figma lieferte keine Bilder.'
 }
 
 /** Werkzeug image_import: Bild von einer https-Adresse laden und als Karte ablegen. */
@@ -1452,7 +1457,7 @@ async function importClip(lane: Lane, p: Record<string, unknown>): Promise<strin
     if (typeof card === 'string') return `Nicht abgelegt: ${card}`
     remember(lane, card.id)
     boardChanged()
-    return `Clip im Board abgelegt. Karte: ${card.id}. Im Drehbuch: {"typ": "clip", "karte": "${card.id}", …} oder als Hintergrund einer freien Szene.`
+    return `Clip in den Medien abgelegt. Karte: ${card.id}. Im Drehbuch: {"typ": "clip", "karte": "${card.id}", …} oder als Hintergrund einer freien Szene.`
   } catch (err) {
     return `Nicht importiert: ${err instanceof Error ? err.message : String(err)}`
   }
@@ -1467,7 +1472,7 @@ async function importImage(lane: Lane, p: Record<string, unknown>): Promise<stri
     if (!card) return 'Das Bild ließ sich nicht ablegen.'
     remember(lane, card.id)
     boardChanged()
-    return `Im Board abgelegt. Karte: ${card.id}.`
+    return `In den Medien abgelegt. Karte: ${card.id}.`
   } catch (err) {
     return `Nicht importiert: ${err instanceof Error ? err.message : String(err)}`
   }
@@ -1482,7 +1487,7 @@ async function agentImages(lane: Lane, p: Record<string, unknown>): Promise<stri
     const label = IMAGE_PROVIDERS[st.images.provider]
     const id = st.images.provider === 'chatgpt-browser' ? 'chatgpt' : 'gemini'
     return accountsFor(st, team).some((a) => a.id === id)
-      ? `Eingestellt ist ${label}. Erzeuge die Bilder selbst im Browser über die Chrome-Erweiterung und lege sie mit image_import im Board ab.${Array.isArray(p.bausteine) && p.bausteine.length ? ' Dieser Weg nimmt Bausteine nicht als Referenzbilder an: lies sie mit baustein_get und lade ihre Bilder im Browser selbst hoch oder beschreibe sie im Prompt.' : ''}`
+      ? `Eingestellt ist ${label}. Erzeuge die Bilder selbst im Browser über die Chrome-Erweiterung und lege sie mit image_import in den Medien ab.${Array.isArray(p.bausteine) && p.bausteine.length ? ' Dieser Weg nimmt Bausteine nicht als Referenzbilder an: lies sie mit baustein_get und lade ihre Bilder im Browser selbst hoch oder beschreibe sie im Prompt.' : ''}`
       : `Eingestellt ist ${label}, das Konto ist für dein Team aber nicht verbunden. Sag Thomas, dass er unter Verbindungen das Konto und Chrome für dein Team anschalten muss.`
   }
   // Bausteine als Vorlage: nur die, die das Team sehen darf.
@@ -1508,7 +1513,7 @@ async function agentImages(lane: Lane, p: Record<string, unknown>): Promise<stri
     for (const c of job.cards) remember(lane, c.id)
     boardChanged()
     if (job.status === 'fehler') return `Fehlgeschlagen: ${job.error}`
-    return `${job.cards.length} Bild(er) erzeugt und im Board abgelegt. Karten: ${job.cards.map((c) => c.id).join(', ')}.${job.error ? ` ${job.error}` : ''}`
+    return `${job.cards.length} Bild(er) erzeugt und in den Medien abgelegt. Karten: ${job.cards.map((c) => c.id).join(', ')}.${job.error ? ` ${job.error}` : ''}`
   } catch (err) {
     return `Nicht gestartet: ${err instanceof Error ? err.message : String(err)}`
   }
@@ -1921,6 +1926,36 @@ function chatHalted(chatId: string): boolean {
  * Die laufende Aufgabe des Chats hält an: ihr Lauf im Agent-Prozess bricht ab (mit Render und Blender der Spur),
  * sie bleibt fortsetzbar und gibt die Spur frei. Eingereihte Nachrichten des Chats warten. Fehlersatz oder ''.
  */
+/**
+ * ENTWURF: Ein Team, das nur entwirft (Design), hat seinen Entwurf freigegeben bekommen. BaxOS startet die Umsetzung
+ * im Coding wie „Umsetzen lassen“ auf dem Canvas: eigener Chat, Prüfung, Ausliefern nach Einwilligung. Fehlt eine Wahl
+ * (mehrere Projekte, Einwilligung zum Zusammenführen offen), fragt BaxOS einmal im Master.
+ */
+async function entwurfUmsetzen(ids: string[], from: { team: TeamId; chatId?: string }): Promise<void> {
+  let r: Awaited<ReturnType<Implementer['request']>>
+  try {
+    r = await implementer.request({ elementIds: ids })
+  } catch (err) {
+    r = { error: err instanceof Error ? err.message : String(err) }
+  }
+  if (r.chatId) {
+    say(from.team, 'note', 'Master', `Die Umsetzung läuft im Coding, im Chat „${chats.get(r.chatId)?.title ?? 'Umsetzung'}“.`, from.chatId)
+    return
+  }
+  if (r.ask) {
+    attention.add({
+      team: 'coding',
+      kind: 'rueckfrage',
+      title: 'Entwurf umsetzen',
+      detail: `Das ${teamDef(from.team).name}-Team hat einen Entwurf freigegeben bekommen. Für die Umsetzung im Coding fehlt noch deine Wahl: welches Projekt, und ob BaxOS danach zusammenführen darf.`,
+      actions: [{ id: `umsetzen:${ids.join(',')}`, label: 'Umsetzung starten', primary: true }]
+    })
+    say(from.team, 'note', 'Master', 'Für die Umsetzung im Coding fehlt noch deine Wahl (Projekt oder Zusammenführen). Sie steht im Master unter „Entwurf umsetzen“.', from.chatId)
+    return
+  }
+  say(from.team, 'note', 'Master', `Die Umsetzung im Coding startet nicht: ${r.error ?? 'unbekannter Grund.'} Auf dem Canvas geht es später mit „Umsetzen lassen“.`, from.chatId)
+}
+
 function anhalten(team: TeamId, chatId: string): string {
   const lane = laneOfChat(team, chatId)
   const task = lane ? pipeline.task(lane) : null
@@ -2488,15 +2523,43 @@ function systemAsk(role: 'categorizer', system: string, prompt: string): Promise
 let frageQueue: Promise<void> = Promise.resolve()
 
 /**
- * Frage an den Master zur jüngsten Aufgabe eines Chats. Die Frage steht sofort im Chat, die Antwort folgt als
- * Zeile des Masters mit der Statuszeile darunter. Die Aufgabe läuft ungestört weiter: nichts wird eingereiht,
- * keine Rückfrage beantwortet, der Ausführer bekommt die Frage nicht. Rückgabe: Fehlersatz oder ''.
+ * VORGABEN: Änderung an die laufende Aufgabe. Lässt sie sich unterbrechen, hält sie kurz an und geht in derselben
+ * Sitzung mit der Änderung weiter (aenderungWeiter). Sonst (Cloud, wartet auf ein anderes Team, schon fertig) geht
+ * die Änderung als nächste Nachricht in diesen Chat. Rückgabe: Satz für die Antwort des Masters.
  */
-function zwischenfrage(chatId: string, text: string): string {
+function aenderungAnTeam(chatId: string, taskId: string, text: string): string {
+  const t = pipeline.byId(taskId)
+  // Wie beim Anhalten: nur die Aufgabe, die gerade in der Spur dieses Chats arbeitet, nie eine andere.
+  const lane = t ? laneOfChat(t.team, chatId) : undefined
+  if (t && lane && pipeline.task(lane)?.id === t.id && pipeline.aendern(t.id, text)) {
+    // Läuft gerade ein Agent, bricht er ab; sonst greift die Änderung vor dem nächsten Schritt.
+    workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    tokenFrageSchliessen(lane)
+    return 'Ist beim Team, es macht gleich damit weiter.'
+  }
+  const team = chats.get(chatId)?.team
+  if (!team) return 'Ich konnte die Änderung keinem Team zuordnen.'
+  // „move“: die Nachricht steht schon im Chat (als Nachricht an den Master), sie wird nicht doppelt gezeigt.
+  void send(team, text, undefined, {}, 'move', chatId)
+  return t && !['freigegeben', 'verworfen', 'fehler', 'eskaliert'].includes(t.status) ? 'Die Aufgabe lässt sich gerade nicht unterbrechen. Die Änderung steht als nächste Nachricht in diesem Chat und startet danach.' : 'Die Aufgabe war schon fertig. Die Änderung läuft als neue Nachricht in diesem Chat.'
+}
+
+/**
+ * Nachricht an den Master zur jüngsten Aufgabe eines Chats. Sie steht sofort im Chat. Der Master entscheidet mit
+ * einem Aufruf des kleinen Modells: eine Frage beantwortet er (die Aufgabe läuft ungestört weiter), eine Änderung
+ * gibt er an das Team (aenderungAnTeam). Mit art 'aenderung' geht sie ohne Modell direkt ans Team.
+ * Rückgabe: Fehlersatz oder ''.
+ */
+function zwischenfrage(chatId: string, text: string, art?: 'aenderung'): string {
   const frage = text.trim().slice(0, FRAGE_MAX)
   if (!frage) return ''
   const task = pipeline.byChat(chatId)
   if (!task) return 'In diesem Chat läuft noch keine Aufgabe. Schick die Nachricht als Auftrag.'
+  if (art === 'aenderung') {
+    sayTo(chatId, 'user', '', frage, { frage: true, aenderung: true })
+    sayTo(chatId, 'assistant', 'Master', aenderungAnTeam(chatId, task.id, frage), { frage: true })
+    return ''
+  }
   const gestellt = sayTo(chatId, 'user', '', frage, { frage: true })
   const antworten = async (): Promise<void> => {
     // Lagebild zum Zeitpunkt der Antwort, ohne die eigene Frage (die steht im Prompt).
@@ -2511,8 +2574,14 @@ function zwischenfrage(chatId: string, text: string): string {
     })
     try {
       const r = await Promise.race([runStep('frage', { role: 'orchestrator', model: loadSettings(SETTINGS_FILE).models.analyzer, system: FRAGE_SYSTEM, prompt: fragePrompt(frage, bild), tools: false, stream: false }), frist])
-      const antwort = antwortText(r.text)
-      sayTo(chatId, 'assistant', 'Master', `${antwort || 'Dazu kann ich aus dem Stand der Aufgabe nichts sagen.'}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
+      const u = masterUrteil(r.text, frage)
+      // VORGABEN: Der Master gibt Änderungen an das Team, statt sie nur zu kommentieren.
+      if (u.art === 'aenderung' && u.aenderung) {
+        const weiter = aenderungAnTeam(chatId, t.id, u.aenderung)
+        sayTo(chatId, 'assistant', 'Master', `${u.antwort ? `${u.antwort}\n\n` : ''}An das Team: „${u.aenderung}“\n${weiter}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
+        return
+      }
+      sayTo(chatId, 'assistant', 'Master', `${u.antwort || 'Dazu kann ich aus dem Stand der Aufgabe nichts sagen.'}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       sayTo(chatId, 'assistant', 'Master', `Ich konnte gerade nicht antworten (${why.slice(0, 160)}). Die Aufgabe läuft davon unberührt weiter.\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
@@ -2916,6 +2985,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   canvasHub = createCanvasHub({
     root: ROOT,
     freigegeben: (taskId) => anfragen.erteilen(taskId),
+    umsetzen: (ids, from) => void entwurfUmsetzen(ids, from),
     board,
     attention,
     task: (team) => pipeline.task(team),
@@ -3017,6 +3087,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Vor der ersten Ausführung: Arbeits-Branch im Projekt des Teams anlegen.
     // Vor der ersten Ausführung: eigene Arbeitskopie (Standard) oder Arbeits-Branch im Projektordner.
     prepare: async (task) => {
+      // ENTWURF: Design entwirft nur. Keine Arbeitskopie, kein Branch, nichts zum Ausliefern; das Projekt liest es nur.
+      if (nurEntwurf(task.team) && !task.implement) return undefined
       const p = (task.implement && loadSettings(SETTINGS_FILE).projects.find((x) => x.id === task.implement?.projectId)) || projectFor(loadSettings(SETTINGS_FILE).projects, task.team)
       if (!p) return undefined
       if (!existsSync(p.path)) throw new Error(`Der Projektordner ${p.path} fehlt. Verbinde das Projekt unter Verbindungen neu oder trenne es.`)
@@ -3196,6 +3268,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // PROJEKTWISSEN: Standard-Skills des Teams und des Projekts stehen in jedem neuen Ausführer-Lauf.
     executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? ''].filter(Boolean).join('\n\n'),
     consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
+    chatRegeln: (task) => handover?.chatRegeln(task) ?? '',
+    // VORGABEN: nach dem kurzen Anhalten für eine Änderung sofort weiter, in der Spur der Aufgabe.
+    aenderungWeiter: (task) => {
+      const why = fortsetzen(task.id)
+      if (why) say(task.team, 'note', 'Master', `${why} Mit „Fortsetzen“ geht es mit deiner Änderung weiter.`, task.chatId)
+    },
     planned: (task, plan) => handover?.planned(task, plan),
     chatDone: (task, j, noteId) => handover?.afterTask(task, j, noteId),
     // ── REMOTE: Cloud-Coding (remote.ts) ──
@@ -3400,9 +3478,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return t ? fortsetzen(t.id) : 'In diesem Chat gibt es nichts fortzusetzen.'
   })
   // ZWISCHENFRAGE: Frage an den Master, die laufende Aufgabe bleibt unberührt.
-  ipcMain.handle('chat:ask', (_e, team: unknown, text: unknown, chatId: unknown) => {
+  ipcMain.handle('chat:ask', (_e, team: unknown, text: unknown, chatId: unknown, art: unknown) => {
     if (!isTeam(team) || typeof text !== 'string' || !isChatId(chatId) || chats.get(chatId)?.team !== team) return 'Unbekannter Chat.'
-    return zwischenfrage(chatId, text)
+    return zwischenfrage(chatId, text, art === 'aenderung' ? 'aenderung' : undefined)
   })
   ipcMain.handle('chats:list', () => {
     const running = new Map<TeamId, (string | undefined)[]>()
@@ -3470,6 +3548,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const item = attention.resolve(id, action)
     if (!item) return
     if (action.startsWith('umsetzung:')) return implementer.resolve(item, action)
+    // ENTWURF: „Umsetzung starten“ öffnet das Fenster der Umsetzung im Fenster (Master.tsx), hier ist nichts zu tun.
+    if (action.startsWith('umsetzen:')) return
     // LIEFERN: Folgeaufträge und neuer Versuch nach einem Halt beim Ausliefern.
     if (action.startsWith('liefern:')) return lieferAktion(item, action)
     if (canvasHub.resolveFromMaster(item, action)) return
@@ -4125,7 +4205,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const from = url.slice(0, 300)
     let artifactId = known?.artifactId
     if (!(artifactId && board.addVersion(artifactId, page))) {
-      const saved = board.saveArtifact(title, 'html', page)
+      // Von Thomas aus Claude geholt: eine Referenz, kein Medium.
+      const saved = board.saveArtifact(title, 'html', page, { source: 'claude' })
       board.update(saved.card.id, { note: `Aus Claude: ${from}`, tags: ['claude'] })
       artifactId = saved.artifact.id
     }
@@ -4339,7 +4420,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!task?.workspace) return null
     const p = projectOf(task)
     const s0 = task.shipped ?? { pushed: false }
-    const base: TaskChanges = { project: task.workspace.project, branch: task.workspace.branch, base: p?.defaultBranch ?? '', note: task.workspace.note, files: [], diff: '', truncated: false, uncommitted: 0, approved: task.status === 'freigegeben', pushed: s0.pushed, prUrl: s0.prUrl, tokenSet: !!githubToken(), repo: p?.repo }
+    const base: TaskChanges = { project: task.workspace.project, branch: task.workspace.branch, base: p?.defaultBranch ?? '', note: task.workspace.note, files: [], diff: '', truncated: false, uncommitted: 0, approved: task.status === 'freigegeben', pushed: s0.pushed, prUrl: s0.prUrl, tokenSet: !!githubToken(), repo: p?.repo, ausliefern: darfAusliefern(task.team, p) }
     const dir = workPath(task, p)
     if (!p || !dir || !existsSync(dir)) return { ...base, error: task.workspace.worktree && task.shipped?.removed ? '' : 'Das Projekt ist nicht mehr verbunden oder der Ordner fehlt.', removed: !!task.shipped?.removed }
     try {

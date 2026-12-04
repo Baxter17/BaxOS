@@ -10,6 +10,7 @@ import { frageMoeglich, FRAGE_SYSTEM, statusZeile } from '../src/shared/zwischen
 import { SessionTotals, type SessionUsage } from '../src/main/ledger'
 import { reconcile, restartActions, TaskStore } from '../src/main/tasks'
 import { kindHaelt } from '../src/main/auftraege'
+import { aenderungPrompt, textMitAenderungen } from '../src/shared/vorgaben'
 import { fail, PASS, PLAN, setup, team } from './pipelineSetup'
 
 /*
@@ -431,5 +432,133 @@ describe('Chat und Zwischenfragen bei angehaltener Aufgabe', () => {
 
   it('ein angehaltener Auftrag meldet sich beim auftraggebenden Team', () => {
     expect(kindHaelt(base({ status: 'angehalten', halt, auftragVon: { taskId: 'p', nr: 'A1', team: 'content' } }))).toBe('angehalten')
+  })
+})
+
+describe('Änderung während der Arbeit (Master gibt sie ans Team)', () => {
+  const AENDERUNG = 'Tag 3 und 4 bleiben Beiträge, abwechselnd mit Reels.'
+
+  it('in der Ausführung: kurz angehalten, ohne Master-Eintrag, weiter in derselben Sitzung mit der Änderung', async () => {
+    const weiter: string[] = []
+    const h = harness({ orchestrator: [PLAN], executor: [WARTE, 'Plan mit Reels und Beiträgen.'], analyzer: [PASS] }, { extra: { aenderungWeiter: (t) => void weiter.push(t.id) } })
+    const start = h.p.start(team, 'Adventskalender: abwechselnd Reels und Beiträge', undefined, {}, 'chat-1')
+    await h.bis('executor')
+    const id = h.p.task(team)!.id
+    expect(h.p.aendern(id, AENDERUNG)).toBe(true)
+    h.abbrechen()
+    await start
+    const t = h.p.byId(id)!
+    expect(t).toMatchObject({ status: 'angehalten', halt: { step: 'ausfuehrung', by: 'aenderung', aenderung: AENDERUNG } })
+    expect(t.aenderungen?.map((a) => a.text)).toEqual([AENDERUNG])
+    // Kein „Angehalten“ im Master: es geht sofort weiter (im Main über aenderungWeiter → fortsetzen).
+    expect(h.items.some((i) => i.kind === 'angehalten')).toBe(false)
+    expect(weiter).toEqual([id])
+    expect(h.said.some((x) => x.startsWith('note:Master:Deine Änderung ist beim Team.'))).toBe(true)
+    await h.p.resume(id)
+    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'executor', 'executor', 'analyzer'])
+    const fort = h.calls[2]
+    expect(fort.resume).toBe('sess-live')
+    expect(fort.prompt).toBe(aenderungPrompt(AENDERUNG))
+    expect(fort.prompt).not.toContain(FORTSETZEN_PROMPT)
+    // Ohne Sitzung frisch: Originaltext mit der Änderung und dem Hinweis.
+    expect(fort.fallbackPrompt).toContain(textMitAenderungen('Adventskalender: abwechselnd Reels und Beiträge', t.aenderungen))
+    expect(fort.fallbackPrompt).toContain(aenderungPrompt(AENDERUNG))
+    // Die Prüfung misst am Originaltext und an der Änderung.
+    expect(h.calls[3].prompt).toContain('Originaltext von Thomas:\nAdventskalender: abwechselnd Reels und Beiträge')
+    expect(h.calls[3].prompt).toContain(`Änderungen von Thomas während der Arbeit (spätere gelten vor früheren und vor dem Originaltext):\n- ${AENDERUNG}`)
+    expect(h.p.byId(id)).toMatchObject({ status: 'freigegeben', attempts: 1 })
+    expect(h.p.byId(id)?.halt).toBeUndefined()
+  })
+
+  it('beim Planen: neu geplant, der Plan sieht die Änderung', async () => {
+    const h = harness({ orchestrator: [WARTE, PLAN], executor: ['Fertig.'], analyzer: [PASS] })
+    const start = h.p.start(team, 'Drei Hooks schreiben')
+    await h.bis('orchestrator')
+    const id = h.p.task(team)!.id
+    expect(h.p.aendern(id, 'Nur zwei Hooks.')).toBe(true)
+    h.abbrechen()
+    await start
+    expect(h.p.byId(id)?.halt).toMatchObject({ step: 'planung', by: 'aenderung' })
+    await h.p.resume(id)
+    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'orchestrator', 'executor', 'analyzer'])
+    expect(h.calls[1].prompt).toContain('Änderungen von Thomas während der Arbeit (gehen dem Text oben vor, spätere vor früheren):\n- Nur zwei Hooks.')
+    expect(h.calls[2].prompt).toContain('- Nur zwei Hooks.')
+    expect(h.p.byId(id)?.status).toBe('freigegeben')
+  })
+
+  it('in der Prüfung: zurück zum Ausführer, denn das Ergebnis muss die Änderung erst enthalten', async () => {
+    const h = harness({ orchestrator: [PLAN], executor: ['Vier Reels.', 'Reel, Beitrag, Reel, Beitrag.'], analyzer: [WARTE, PASS] })
+    const start = h.p.start(team, 'Adventskalender')
+    await h.bis('analyzer')
+    const id = h.p.task(team)!.id
+    h.p.aendern(id, AENDERUNG)
+    h.abbrechen()
+    await start
+    expect(h.p.byId(id)?.halt).toMatchObject({ step: 'pruefung', by: 'aenderung' })
+    await h.p.resume(id)
+    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'executor', 'analyzer', 'executor', 'analyzer'])
+    expect(h.calls[3].prompt).toBe(aenderungPrompt(AENDERUNG))
+    expect(h.p.byId(id)).toMatchObject({ status: 'freigegeben', result: 'Reel, Beitrag, Reel, Beitrag.' })
+  })
+
+  it('kommt die Änderung, während die Prüfung schon besteht: keine Freigabe ohne die Änderung', async () => {
+    let id = ''
+    const h = harness({ orchestrator: [PLAN], executor: ['Vier Reels.'], analyzer: [PASS] }, { vorher: (req, taskId) => void (req.role === 'analyzer' && (id = taskId) && h.p.aendern(taskId, AENDERUNG)) })
+    await h.p.start(team, 'Adventskalender')
+    expect(h.p.byId(id)).toMatchObject({ status: 'angehalten', halt: { by: 'aenderung', aenderung: AENDERUNG } })
+    expect(h.outcomes).toHaveLength(0)
+  })
+
+  it('mehrere Änderungen vor dem Halt gehen zusammen weiter', async () => {
+    const h = harness({ orchestrator: [PLAN], executor: [WARTE] })
+    const start = h.p.start(team, 'Adventskalender')
+    await h.bis('executor')
+    const id = h.p.task(team)!.id
+    h.p.aendern(id, 'Erste Änderung.')
+    h.p.aendern(id, 'Zweite Änderung.')
+    h.abbrechen()
+    await start
+    expect(h.p.byId(id)?.halt?.aenderung).toBe('Erste Änderung.\nZweite Änderung.')
+    expect(h.p.byId(id)?.aenderungen?.map((a) => a.text)).toEqual(['Erste Änderung.', 'Zweite Änderung.'])
+  })
+
+  it('hat Thomas zugleich „Anhalten“ gedrückt, bleibt sie angehalten; die Änderung geht beim Fortsetzen mit', async () => {
+    const weiter: string[] = []
+    const h = harness({ orchestrator: [PLAN], executor: [WARTE, 'Fertig.'], analyzer: [PASS] }, { extra: { aenderungWeiter: (t) => void weiter.push(t.id) } })
+    const start = h.p.start(team, 'Adventskalender', undefined, {}, 'chat-1')
+    await h.bis('executor')
+    const id = h.p.task(team)!.id
+    h.p.halt(id)
+    expect(h.p.aendern(id, AENDERUNG)).toBe(true)
+    h.abbrechen()
+    await start
+    expect(h.p.byId(id)).toMatchObject({ status: 'angehalten', halt: { by: 'du', aenderung: AENDERUNG } })
+    expect(h.items.some((i) => i.kind === 'angehalten')).toBe(true)
+    expect(weiter).toEqual([])
+    await h.p.resume(id)
+    expect(h.calls[2].prompt).toBe(aenderungPrompt(AENDERUNG))
+  })
+
+  it('Stopp geht vor: nach Änderung und Abbrechen ist die Aufgabe verworfen, nichts geht weiter', async () => {
+    const weiter: string[] = []
+    const h = harness({ orchestrator: [PLAN], executor: [WARTE] }, { extra: { aenderungWeiter: (t) => void weiter.push(t.id) } })
+    const start = h.p.start(team, 'Adventskalender')
+    await h.bis('executor')
+    const id = h.p.task(team)!.id
+    h.p.aendern(id, AENDERUNG)
+    h.p.cancelHalt(id)
+    h.abbrechen()
+    await start
+    expect(h.p.byId(id)?.status).toBe('verworfen')
+    expect(weiter).toEqual([])
+  })
+
+  it('nicht unterbrechbar (fertig, Cloud, wartet auf andere Teams): false, nichts gemerkt', async () => {
+    const h = harness({ orchestrator: [PLAN], executor: ['Fertig.'], analyzer: [PASS] })
+    await h.p.start(team, 'Drei Hooks schreiben')
+    const id = h.tasks.at(-1)!.id
+    expect(h.p.aendern(id, AENDERUNG)).toBe(false)
+    expect(h.p.byId(id)?.aenderungen).toBeUndefined()
+    expect(h.p.aendern('gibt-es-nicht', AENDERUNG)).toBe(false)
   })
 })

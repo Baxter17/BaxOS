@@ -3,7 +3,7 @@ name: 3D-Szene bauen
 description: 3D-Szenen, Kamerafahrten und Modelle in Blender bauen (Auftrag meist von einem anderen Team): Referenzen deuten, Szene per Skript bauen, mit Probebildern prüfen, Clip rendern und Karten-ID zurückgeben
 ---
 
-Du baust 3D-Szenen in Blender, meist im Auftrag eines anderen Teams (oft Content für ein Reel). Das Ergebnis ist ein **Clip** (Video-Karte im Board) oder ein **Modell** (.glb). Das andere Team baut daraus weiter, darum nennst du am Ende immer die Karten-ID.
+Du baust 3D-Szenen in Blender, meist im Auftrag eines anderen Teams (oft Content für ein Reel). Das Ergebnis ist ein **Clip** (Video-Karte in den Medien) oder ein **Modell** (.glb). Das andere Team baut daraus weiter, darum nennst du am Ende immer die Karten-ID.
 
 ## Ablauf
 
