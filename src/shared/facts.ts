@@ -381,7 +381,6 @@ export function budgetLine(t: Pick<Task, 'costUsd' | 'budgetUsd' | 'tokens' | 'b
   return { label: 'Token', share, text: `${num.format(t.tokens ?? 0)} von ${num.format(t.budget ?? 0)}`, level: level(share) }
 }
 
-/** Wie lange etwas schon läuft oder wartet: „seit 14 Min.“, „seit 1 Std. 5 Min.“, „seit 2 Tagen“. */
 /** TEMPO: Laufzeit eines Agenten bis jetzt: abgeschlossene Läufe plus der laufende. 0, wenn nichts lief. */
 export function agentMs(a: Pick<AgentView, 'ms' | 'seit'>, now: number = Date.now()): number {
   const start = a.seit ? Date.parse(a.seit) : NaN
@@ -400,6 +399,7 @@ export function dauerLabel(ms: number): string {
   return min % 60 ? `${h} Std. ${min % 60} Min.` : `${h} Std.`
 }
 
+/** Wie lange etwas schon läuft oder wartet: „seit 14 Min.“, „seit 1 Std. 5 Min.“, „seit 2 Tagen“. */
 export function sinceLabel(iso: string | undefined, now: number = Date.now()): string {
   const start = iso ? new Date(iso).getTime() : NaN
   if (Number.isNaN(start)) return ''

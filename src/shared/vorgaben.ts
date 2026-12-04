@@ -25,6 +25,23 @@ const kurz = (s: string, n: number): string => {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t
 }
 
+/** Längster Wortlaut von Thomas neben der Fassung des Masters. */
+export const WORTLAUT_MAX = 600
+
+/**
+ * Änderung, die der Master aus einer Nachricht von Thomas gemacht hat, mit dem Wortlaut von Thomas daneben. So prüfen
+ * Prüfung und Kritik gegen das, was Thomas wirklich geschrieben hat, nicht nur gegen die Fassung des Masters.
+ * Gleicher Text (bis auf Leerzeichen und Groß-/Kleinschreibung): nur einmal.
+ */
+export function aenderungMitWortlaut(aenderung: string, wortlaut: string): string {
+  const a = aenderung.trim()
+  const w = kurz(wortlaut, WORTLAUT_MAX)
+  const norm = (s: string): string => s.replace(/\s+/g, ' ').toLowerCase()
+  if (!a || !w || norm(a) === norm(wortlaut.trim())) return kurz(a || wortlaut, AENDERUNG_MAX)
+  const zusatz = `\n(Wortlaut von Thomas: „${w}“)`
+  return `${kurz(a, AENDERUNG_MAX - zusatz.length)}${zusatz}`
+}
+
 /** Neue Änderung anhängen, gekürzt und auf die neuesten AENDERUNGEN_MAX begrenzt. */
 export function mitAenderung(list: Aenderung[] | undefined, text: string, at = new Date().toISOString()): Aenderung[] {
   const t = kurz(text, AENDERUNG_MAX)

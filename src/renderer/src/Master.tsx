@@ -51,7 +51,8 @@ export function AttentionCard({ item, onOpenTeam, compact, lead = false, inChat 
     if (id.startsWith('draft-open:')) return void window.bax.canvasReveal(id.slice('draft-open:'.length))
     if (id === 'draft-change') return setChange((c) => (c === null ? '' : c))
     // ENTWURF: freigegebener Entwurf von Design, für die Umsetzung fehlt eine Wahl: das Fenster der Umsetzung öffnen.
-    if (id.startsWith('umsetzen:')) window.dispatchEvent(new CustomEvent('bax-umsetzen', { detail: id.slice('umsetzen:'.length).split(',').filter(Boolean) }))
+    // Der Eintrag bleibt offen, bis die Umsetzung wirklich startet (bricht Thomas das Fenster ab, steht er weiter da).
+    if (id.startsWith('umsetzen:')) return void window.dispatchEvent(new CustomEvent('bax-umsetzen', { detail: id.slice('umsetzen:'.length).split(',').filter(Boolean) }))
     setPending(id)
     setError('')
     window.bax.resolveAttention(item.id, id).then(

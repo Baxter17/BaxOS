@@ -383,7 +383,8 @@ export class Pipeline {
 
   /** VORGABEN: Originaltext, Änderungen während der Arbeit und Festlegungen des Chats für Prüfung und Kritik. */
   private vorgaben(task: Task): string {
-    return vorgabenBlock({ original: task.text, aenderungen: task.aenderungen, chat: this.safe(() => this.d.chatRegeln?.(task)) })
+    // Nur der Wortlaut von Thomas ist Vorgabe; Zusätze von BaxOS (Skills, Bausteine, Canvas-Hinweise) sind es nicht.
+    return vorgabenBlock({ original: task.original ?? task.text, aenderungen: task.aenderungen, chat: this.safe(() => this.d.chatRegeln?.(task)) })
   }
 
   /**
@@ -467,10 +468,10 @@ export class Pipeline {
    * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean; auftragVon?: Task['auftragVon']; basis?: string } = {}, chatId?: string, lane: Lane = team): Promise<void> {
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean; auftragVon?: Task['auftragVon']; basis?: string; original?: string } = {}, chatId?: string, lane: Lane = team): Promise<void> {
     // REMOTE: „Cloud“ im Eingabefeld. Nur mit eingerichtetem Server, sonst läuft die Aufgabe lokal (Hinweis unten).
     const cloud = !!choice.cloud && !!this.d.remoteReady?.()
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}), ...(choice.auftragVon ? { auftragVon: choice.auftragVon } : {}), ...(choice.basis ? { basis: choice.basis } : {}) }
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}), ...(choice.auftragVon ? { auftragVon: choice.auftragVon } : {}), ...(choice.basis ? { basis: choice.basis } : {}), ...(choice.original?.trim() && choice.original.trim() !== text.trim() ? { original: choice.original.trim() } : {}) }
     const previous = this.task(lane)
     this.tasks.set(task.id, task)
     this.current.set(lane, task.id)
@@ -596,7 +597,8 @@ export class Pipeline {
   /** Aufgabe wartet auf Aufträge: Ergebnis und Sitzung gemerkt, keine Spur belegt. */
   private waitForOrders(task: Task, text: string | undefined, sessionId: string | undefined): null {
     this.update(task, { result: text || task.result, sessionId: sessionId ?? task.sessionId, status: 'wartet', auftragWarten: { seit: new Date().toISOString() } })
-    this.note(task, 'note', 'Master', 'Wartet auf das Ergebnis des anderen Teams. Danach geht es hier von selbst weiter.')
+    // VORGABEN: Eine offene Änderung geht mit dem nächsten Schritt mit (er hält dafür kurz an), also nach den Aufträgen.
+    this.note(task, 'note', 'Master', this.aendernd.has(task.id) ? 'Wartet auf das Ergebnis des anderen Teams. Danach geht es hier mit deiner Änderung weiter.' : 'Wartet auf das Ergebnis des anderen Teams. Danach geht es hier von selbst weiter.')
     return null
   }
 
@@ -940,6 +942,8 @@ export class Pipeline {
 
   private budgetPause(task: Task, open: string[], empty = false): void {
     this.update(task, { status: 'wartet' })
+    // VORGABEN: Eine offene Änderung bleibt gemerkt und geht mit, sobald Thomas weitermacht.
+    if (this.aendernd.has(task.id)) this.note(task, 'note', 'Master', 'Deine Änderung ist gemerkt. Sie geht mit, sobald du hier weitermachst.')
     const usd = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD' })
     // Wohin der Verbrauch ging, je Rolle: so sieht man, ob der Plan oder die Ausführung teuer war.
     const ROLE: Record<string, string> = { plan: 'Plan', ausfuehrung: 'Ausführung', pruefung: 'Prüfung', kritik: 'Kritik', gedaechtnis: 'Gedächtnis' }
@@ -965,9 +969,11 @@ export class Pipeline {
   private async approve(task: Task, manual: boolean): Promise<void> {
     // VORGABEN: Kam eine Änderung zwischen dem letzten Schritt und der Freigabe an, gilt das Ergebnis nicht: weiter mit ihr.
     if (!manual && this.aendernd.has(task.id) && !this.aborted.has(task.id)) return this.halted(task)
-    // Kommt ein Anhalten erst jetzt an, ist die Aufgabe schon fertig: es entfällt.
+    // Kommt ein Anhalten erst jetzt an, ist die Aufgabe schon fertig: es entfällt. Übernimmt Thomas das Ergebnis von
+    // Hand, entfällt auch eine offene Änderung.
     this.halting.delete(task.id)
     this.nurAnhalten.delete(task.id)
+    this.aendernd.delete(task.id)
     this.update(task, { status: 'freigegeben', approval: manual ? 'nutzer' : 'pruefung', failedStep: undefined, unchecked: manual && !task.verdict?.pass ? true : undefined })
     // UMSETZUNG: Mit Einwilligung übernimmt der Ablauf Push und Zusammenführen (er startet erst nach diesen Zeilen).
     // Ohne Änderung im Projekt (Frage, Prüfung, Recherche) gibt es nichts zu pushen: keine Freigabe, kein Pull Request.
@@ -1044,6 +1050,8 @@ export class Pipeline {
   }
 
   private escalate(task: Task, reason: string): void {
+    // VORGABEN: Kam inzwischen eine Änderung, entscheidet nicht Thomas über den alten Stand: es geht mit ihr weiter.
+    if (this.aendernd.has(task.id) && !this.aborted.has(task.id)) return this.halted(task)
     this.update(task, { status: 'eskaliert' })
     this.chatDone(task)
     // Thomas soll nicht blind entscheiden: der letzte Stand steht im Verlauf, auch wenn die Prüfung ihn nicht durchließ.
@@ -1119,7 +1127,24 @@ export class Pipeline {
     const t = text.trim()
     if (!task || !t || !anhaltbar(task) || this.aborted.has(taskId)) return false
     // Läuft schon ein Anhalten von Thomas (nurAnhalten), bleibt es dabei: die Änderung geht beim Fortsetzen mit.
-    this.update(task, { aenderungen: mitAenderung(task.aenderungen, t) })
+    // Neue Vorgaben: „derselbe Mangel zweimal“ zählt ab jetzt neu, sonst eskaliert ein Mangel, den die Änderung erst behebt.
+    this.update(task, { aenderungen: mitAenderung(task.aenderungen, t), lastFingerprint: undefined })
+    const vorige = this.aendernd.get(taskId)
+    this.aendernd.set(taskId, vorige ? `${vorige}\n${t}` : t)
+    this.halting.add(taskId)
+    return true
+  }
+
+  /**
+   * VORGABEN: Änderung an eine Aufgabe, die auf Aufträge anderer Teams wartet. Sie wird gemerkt und geht mit dem
+   * nächsten Schritt mit, sobald die Aufträge zurück sind (der Schritt hält dafür kurz an und setzt mit ihr fort).
+   * Kein paralleler Lauf im selben Chat. false = die Aufgabe wartet nicht auf Aufträge.
+   */
+  aendernNachAuftraegen(taskId: string, text: string): boolean {
+    const task = this.tasks.get(taskId)
+    const t = text.trim()
+    if (!task || !t || task.status !== 'wartet' || !task.auftragWarten || this.aborted.has(taskId)) return false
+    this.update(task, { aenderungen: mitAenderung(task.aenderungen, t), lastFingerprint: undefined })
     const vorige = this.aendernd.get(taskId)
     this.aendernd.set(taskId, vorige ? `${vorige}\n${t}` : t)
     this.halting.add(taskId)
@@ -1157,7 +1182,9 @@ export class Pipeline {
     // Thomas zugleich „Anhalten“ gedrückt, hält die Aufgabe wie gewohnt; die Änderung geht beim Fortsetzen mit.
     const aenderung = this.aendernd.get(task.id)
     this.aendernd.delete(task.id)
-    const auto = aenderung !== undefined && !this.nurAnhalten.delete(task.id)
+    // Immer aufräumen (nicht nur bei einer Änderung): sonst hielte eine spätere Änderung wie ein Anhalten von Hand.
+    const vonHand = this.nurAnhalten.delete(task.id)
+    const auto = aenderung !== undefined && !vonHand
     if (auto) {
       this.update(task, { status: 'angehalten', halt: { step, at: new Date().toISOString(), by: 'aenderung', aenderung, ...(neu ? { neu: true } : {}) }, paused: undefined, failedStep: undefined })
       this.note(task, 'note', 'Master', 'Deine Änderung ist beim Team. Es macht damit weiter, Fertiges bleibt.')
@@ -1196,6 +1223,7 @@ export class Pipeline {
     const aenderung = task.halt!.aenderung
     this.current.set(laneOf(task), task.id)
     this.halting.delete(task.id)
+    this.nurAnhalten.delete(task.id)
     // Nach einem Neustart galt der Ausgang als gemeldet; jetzt kommt er am Ende.
     this.outcomes.delete(task.id)
     // Gleich als laufend zeigen; der jeweilige Schritt setzt den genauen Status.
@@ -1205,10 +1233,12 @@ export class Pipeline {
     if (aenderung === undefined) this.note(task, 'note', 'Master', `Geht weiter ${HALT_ORT[step]}.`)
     try {
       // VORGABEN: Mit einer Änderung: vor der ersten Ausführung neu planen, danach in der Sitzung des Ausführers mit
-      // der Änderung weiter (auch aus Prüfung oder Kritik: das Ergebnis muss die Änderung erst enthalten).
+      // der Änderung weiter (auch aus Prüfung oder Kritik: das Ergebnis muss die Änderung erst enthalten). Ein fester
+      // Plan (Workflow, Umsetzung eines Entwurfs) bleibt fest: die Ausführung bekommt den Text samt Änderungen.
       if (aenderung !== undefined) {
-        if (planen || task.attempts === 0) await this.plan(task)
-        else await this.resumeExecutor(task, aenderung)
+        if (planen) await this.plan(task)
+        else if (task.attempts === 0) await (task.workflowId ? this.loop(task) : this.plan(task))
+        else await this.resumeExecutor(task, aenderung, !!neu)
       } else if (planen) await this.plan(task)
       else if (task.attempts === 0 || step === 'planung' || neu) await this.loop(task)
       else if (step === 'ausfuehrung') await this.resumeExecutor(task)
@@ -1222,7 +1252,7 @@ export class Pipeline {
    * Ausführung fortsetzen: mit Sitzung macht der Ausführer in ihr weiter (fester Hinweis, nichts doppelt). Fehlt sie,
    * läuft er frisch mit dem Plan und demselben Hinweis, ohne neuen Plan. Zählt nicht als neuer Versuch.
    */
-  private async resumeExecutor(task: Task, aenderung?: string): Promise<void> {
+  private async resumeExecutor(task: Task, aenderung?: string, neu = false): Promise<void> {
     const plan = task.plan!
     const sessionId = task.sessionId
     this.update(task, { status: task.attempts > 1 ? 'nachbessern' : 'ausfuehrung' })
@@ -1231,7 +1261,8 @@ export class Pipeline {
     const weiter = aenderung !== undefined ? aenderungPrompt(aenderung) : FORTSETZEN_PROMPT
     const fresh = [executorPrompt(plan, task.verdict?.verletzt, task.workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : textMitAenderungen(task.text, task.aenderungen)), this.safe(() => this.d.executorContext?.(task)), weiter].filter(Boolean).join('\n\n')
     // In einer Nachbesserung gehen die Mängel mit: angehalten kurz vor dem Lauf hat die Sitzung sie noch nicht gesehen.
-    const maengel = task.attempts > 1 && task.verdict?.verletzt.length ? `\n\nDiese Runde soll die Mängel aus der letzten Prüfung beheben, falls noch offen:\n${task.verdict.verletzt.map((v) => `- ${v}`).join('\n')}` : ''
+    // Ebenso, wenn der nächste Versuch nach einer Prüfung gerade beginnen sollte (neu).
+    const maengel = (task.attempts > 1 || neu) && task.verdict?.verletzt.length ? `\n\nDiese Runde soll die Mängel aus der letzten Prüfung beheben, falls noch offen:\n${task.verdict.verletzt.map((v) => `- ${v}`).join('\n')}` : ''
     // LIEFERN: auch nach dem Anhalten nur auf dem Branch der Aufgabe weiterarbeiten.
     const hinweis = this.d.vorAusfuehrung ? await this.d.vorAusfuehrung(task) : ''
     if (hinweis) this.note(task, 'note', 'Master', hinweis)

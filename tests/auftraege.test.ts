@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, teamAus, WARTEN_GESAMT_MS, WARTEN_MAX_MS, zustandAus } from '../src/main/auftraege'
 import { TEAMS, type Task, type TeamAuftrag } from '../src/shared/types'
-import type { Delegation } from '../src/main/pipeline'
+import type { Delegation, PipelineDeps } from '../src/main/pipeline'
+import { aenderungPrompt } from '../src/shared/vorgaben'
 import { NOTE, PASS, PLAN, setup } from './pipelineSetup'
 
 const task = (patch: Partial<Task> = {}): Task => ({ id: 't1', team: 'content', text: 'Reel', status: 'ausfuehrung', attempts: 1, tokens: 0, budget: 1, createdAt: '2026-11-25T10:00:00Z', ...patch }) as Task
@@ -84,11 +85,12 @@ describe('Aufträge an Teams: Regeln', () => {
  * Pipeline mit einer kleinen Welt wie in index.ts: nach dem ersten Lauf des Ausführers gibt es einen Auftrag A1,
  * dessen Stand der Test setzt. delegation rechnet mit den echten Regeln (naechsterSchritt), gemeldet erst nach dem Lauf.
  */
-function welt(script: Parameters<typeof setup>[0], erstLaufend = true) {
+function welt(script: Parameters<typeof setup>[0], erstLaufend = true, extra: Partial<PipelineDeps> = {}) {
   const items: TeamAuftrag[] = []
   let s: ReturnType<typeof setup> | null = null
   const ausfuehrungen = (): number => s!.calls.filter((c) => c.role === 'executor').length
   s = setup(script, 1000, {
+    ...extra,
     delegation: (): Delegation => {
       if (ausfuehrungen() >= 1 && !items.length) items.push(item({ state: erstLaufend ? 'laeuft' : 'fertig', ergebnis: erstLaufend ? undefined : 'Clip c9', ergebnisKarten: erstLaufend ? undefined : ['c9'] }))
       const step = naechsterSchritt(items)
@@ -173,6 +175,32 @@ describe('Aufträge an Teams: Ablauf in der Pipeline', () => {
     fertig()
     await s.p.continueOrders(t.id)
     expect(s.calls.filter((c) => c.role === 'executor')).toHaveLength(1)
+  })
+  it('Änderung, während die Aufgabe auf ein anderes Team wartet: gemerkt, danach geht es mit ihr weiter', async () => {
+    const weiter: string[] = []
+    const { s, items, fertig } = welt({ orchestrator: [PLAN], executor: ['Zwischenstand', 'Mit Beiträgen angepasst', 'Fertig mit c9'], analyzer: [PASS], consolidator: [NOTE] }, true, { aenderungWeiter: (t) => void weiter.push(t.id) })
+    await s.p.start('content', 'Adventskalender')
+    const t = s.p.task('content')!
+    expect(t.status).toBe('wartet')
+    expect(s.p.aendernNachAuftraegen(t.id, 'Tag 3 als Beitrag.')).toBe(true)
+    expect(s.p.byId(t.id)?.aenderungen?.map((a) => a.text)).toEqual(['Tag 3 als Beitrag.'])
+    // Nur wartende Aufgaben: sonst false, nichts gemerkt.
+    expect(s.p.aendernNachAuftraegen('gibt-es-nicht', 'x')).toBe(false)
+    fertig()
+    await s.p.continueOrders(t.id)
+    // Der nächste Schritt hält kurz an und geht mit der Änderung weiter (kein zweiter Lauf daneben).
+    expect(s.p.byId(t.id)).toMatchObject({ status: 'angehalten', halt: { by: 'aenderung', aenderung: 'Tag 3 als Beitrag.' } })
+    expect(weiter).toEqual([t.id])
+    expect(s.calls.filter((c) => c.role === 'executor')).toHaveLength(1)
+    await s.p.resume(t.id)
+    const ex = s.calls.filter((c) => c.role === 'executor')
+    expect(ex[1].prompt).toBe(aenderungPrompt('Tag 3 als Beitrag.'))
+    // Die Ergebnisse des anderen Teams gehen danach mit, sie gehen nicht verloren.
+    expect(ex[2].prompt).toContain('Clip c9')
+    expect(items[0].gemeldet).toBe(true)
+    expect(s.p.byId(t.id)).toMatchObject({ status: 'freigegeben', result: 'Fertig mit c9' })
+    // Fertig: keine Änderung mehr über diesen Weg.
+    expect(s.p.aendernNachAuftraegen(t.id, 'y')).toBe(false)
   })
   it('übernimmt auftragVon in die neue Aufgabe', async () => {
     const s = setup({ orchestrator: [PLAN], executor: ['Clip c9'], analyzer: [PASS], consolidator: [NOTE] })

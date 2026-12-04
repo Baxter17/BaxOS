@@ -553,6 +553,86 @@ describe('Änderung während der Arbeit (Master gibt sie ans Team)', () => {
     expect(weiter).toEqual([])
   })
 
+  it('nach Anhalten und Fortsetzen hält eine spätere Änderung nicht mehr wie ein Anhalten von Hand', async () => {
+    const weiter: string[] = []
+    const h = harness({ orchestrator: [PLAN], executor: [WARTE, WARTE] }, { extra: { aenderungWeiter: (t) => void weiter.push(t.id) } })
+    const start = h.p.start(team, 'Adventskalender', undefined, {}, 'chat-1')
+    await h.bis('executor')
+    const id = h.p.task(team)!.id
+    h.p.halt(id)
+    h.abbrechen()
+    await start
+    expect(h.p.byId(id)?.halt?.by).toBe('du')
+    const fort = h.p.resume(id)
+    await h.bis('executor')
+    expect(h.p.aendern(id, AENDERUNG)).toBe(true)
+    h.abbrechen()
+    await fort
+    expect(h.p.byId(id)).toMatchObject({ status: 'angehalten', halt: { by: 'aenderung', aenderung: AENDERUNG } })
+    expect(weiter).toEqual([id])
+    expect(h.items.filter((i) => i.kind === 'angehalten')).toHaveLength(1)
+  })
+
+  it('fester Plan (Workflow): eine Änderung vor der ersten Ausführung plant nicht neu', async () => {
+    // Die Änderung kommt, während die Frage nach dem Token-Verbrauch vor dem ersten Lauf offen ist: noch kein Versuch.
+    let gefragt = 0
+    const h = harness(
+      { executor: ['Fertig mit Beiträgen.'], analyzer: [PASS] },
+      { extra: { tokenSchwelle: () => 1, tokenFreigabe: async (t) => (++gefragt === 1 ? (h.p.aendern(t.id, AENDERUNG), true) : true) } }
+    )
+    const preset = { workflowId: 'w1', name: 'Kalender', plan: { komplexitaet: 'S' as const, modell: 'standard' as const, kriterien: ['24 Tage'], auftrag: 'Vorlage Kalender' } }
+    await h.p.start(team, 'Adventskalender', preset, {}, 'chat-1')
+    const id = h.tasks.at(-1)!.id
+    expect(h.p.byId(id)).toMatchObject({ status: 'angehalten', attempts: 0, halt: { by: 'aenderung' } })
+    expect(h.calls).toHaveLength(0)
+    await h.p.resume(id)
+    // Kein Planer: der feste Plan bleibt, die Ausführung bekommt den Text samt Änderung.
+    expect(h.calls.map((c) => c.role)).toEqual(['executor', 'analyzer'])
+    expect(h.calls[0].prompt).toContain(`- ${AENDERUNG}`)
+    expect(h.p.byId(id)).toMatchObject({ status: 'freigegeben', workflowId: 'w1' })
+  })
+
+  it('Änderung nach einer Prüfung mit Mängeln: der nächste Versuch bekommt Änderung und Mängel', async () => {
+    let id = ''
+    const h = harness({ orchestrator: [PLAN], executor: ['Vier Reels.', 'Reel, Beitrag, Reel, Beitrag.'], analyzer: [fail('Tag 3 ist kein Beitrag.'), PASS] }, { vorher: (req, taskId) => void (req.role === 'analyzer' && !id && (id = taskId) && h.p.aendern(taskId, AENDERUNG)) })
+    await h.p.start(team, 'Adventskalender')
+    const t = h.p.byId(id)!
+    expect(t).toMatchObject({ status: 'angehalten', halt: { by: 'aenderung' } })
+    await h.p.resume(id)
+    const ex = h.calls.filter((c) => c.role === 'executor')
+    expect(ex).toHaveLength(2)
+    expect(ex[1].prompt).toContain(aenderungPrompt(AENDERUNG))
+    expect(ex[1].prompt).toContain('- Tag 3 ist kein Beitrag.')
+    expect(h.p.byId(id)?.status).toBe('freigegeben')
+  })
+
+  it('kommt die Änderung im letzten Versuch, eskaliert die Aufgabe nicht mit dem alten Stand', async () => {
+    let n = 0
+    const weiter: string[] = []
+    const h = harness(
+      { orchestrator: [PLAN], executor: ['a', 'b', 'c'], analyzer: [fail('x1'), fail('x2'), fail('x3')] },
+      { extra: { aenderungWeiter: (t) => void weiter.push(t.id) }, vorher: (req, taskId) => void (req.role === 'analyzer' && ++n === 3 && h.p.aendern(taskId, AENDERUNG)) }
+    )
+    await h.p.start(team, 'Adventskalender')
+    const t = h.tasks.at(-1)!
+    expect(h.p.byId(t.id)).toMatchObject({ status: 'angehalten', halt: { by: 'aenderung', aenderung: AENDERUNG } })
+    expect(h.items.some((i) => i.kind === 'eskalation')).toBe(false)
+    expect(weiter).toEqual([t.id])
+  })
+
+  it('Prüfung und Kritik messen am Wortlaut von Thomas, nicht an den Zusätzen von BaxOS', async () => {
+    const h = harness({ orchestrator: [PLAN], executor: ['Fertig.'], analyzer: [PASS] })
+    await h.p.start(team, 'Adventskalender: abwechselnd Reels und Beiträge\n\n[Skill: adventskalender]', undefined, { original: 'Adventskalender: abwechselnd Reels und Beiträge' })
+    const pruefung = h.calls.find((c) => c.role === 'analyzer')!
+    expect(pruefung.prompt).toContain('Originaltext von Thomas:\nAdventskalender: abwechselnd Reels und Beiträge\n')
+    expect(pruefung.prompt).not.toContain('Originaltext von Thomas:\nAdventskalender: abwechselnd Reels und Beiträge\n\n[Skill')
+    expect(h.tasks.at(-1)?.original).toBe('Adventskalender: abwechselnd Reels und Beiträge')
+    // Ohne Zusätze bleibt es beim Text, original wird nicht doppelt gespeichert.
+    const g = harness({ orchestrator: [PLAN], executor: ['Fertig.'], analyzer: [PASS] })
+    await g.p.start(team, 'Drei Hooks', undefined, { original: 'Drei Hooks' })
+    expect(g.tasks.at(-1)?.original).toBeUndefined()
+  })
+
   it('nicht unterbrechbar (fertig, Cloud, wartet auf andere Teams): false, nichts gemerkt', async () => {
     const h = harness({ orchestrator: [PLAN], executor: ['Fertig.'], analyzer: [PASS] })
     await h.p.start(team, 'Drei Hooks schreiben')

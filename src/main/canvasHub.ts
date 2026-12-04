@@ -281,7 +281,8 @@ export function createCanvasHub(d: HubDeps) {
     if (!UI_TEAMS.includes(team)) return ''
     const list = canvas.unseenHandChanges(team)
     if (!list.length) return ''
-    return `Handänderungen von Thomas auf dem Canvas, die dein Team noch nicht kennt: ${list.slice(0, 8).map((e) => `${e.name} (${e.id})`).join(', ')}${list.length > 8 ? ` und ${list.length - 8} weitere` : ''}. Lies sie mit canvas_get und zieh sie im Code nach.`
+    // ENTWURF: Design zieht sie im Entwurf nach, Coding im Code.
+    return `Handänderungen von Thomas auf dem Canvas, die dein Team noch nicht kennt: ${list.slice(0, 8).map((e) => `${e.name} (${e.id})`).join(', ')}${list.length > 8 ? ` und ${list.length - 8} weitere` : ''}. Lies sie mit canvas_get und ${nurEntwurf(team) ? 'übernimm sie in deinen Entwurf' : 'zieh sie im Code nach'}.`
   }
 
   /** Für den Ausführer einer Oberflächen-Aufgabe: System, Handänderungen, feste Schritte. */

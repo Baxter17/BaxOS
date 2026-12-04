@@ -2,7 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { AENDERUNG_MAX, AENDERUNGEN_MAX, aenderungPrompt, CHAT_REGELN_MAX, mitAenderung, ORIGINAL_MAX, textMitAenderungen, vorgabenBlock, VORGABEN_KRITIK, VORGABEN_PRUEFUNG } from '../src/shared/vorgaben'
+import { AENDERUNG_MAX, AENDERUNGEN_MAX, aenderungMitWortlaut, aenderungPrompt, CHAT_REGELN_MAX, mitAenderung, ORIGINAL_MAX, textMitAenderungen, vorgabenBlock, VORGABEN_KRITIK, VORGABEN_PRUEFUNG, WORTLAUT_MAX } from '../src/shared/vorgaben'
 import { critAngle, criticPrompt, CRITIC_SYSTEM, parseCritiques } from '../src/main/critic'
 import { masterUrteil } from '../src/shared/zwischenfrage'
 import { VideoScripts } from '../src/main/videoScripts'
@@ -97,6 +97,17 @@ describe('Kritik in einem Aufruf', () => {
     expect(byOrder.unreadable).toEqual(['Vorgaben'])
     expect(parseCritiques('kein json', angles)).toEqual({ critiques: [], unreadable: angles })
   })
+  it('weicht ein Name ab, geht der Eintrag an den freien Blickwinkel, nicht verloren', () => {
+    // Zweiter Blickwinkel leicht anders benannt und vorn, erster richtig benannt dahinter: beide Kritiken zählen.
+    const r = parseCritiques(JSON.stringify({ kritiken: [{ blickwinkel: 'Vorgaben (gekürzt)', urteil: 'Vier Reels statt abwechselnd.', punkte: [{ schwere: 'hoch', befund: 'Tag 3 ist ein Reel.', vorschlag: 'Beitrag.' }] }, { blickwinkel: 'Hook und Viralität', urteil: 'Stark.', punkte: [] }] }), angles)
+    expect(r.critiques.map((c) => [c.blickwinkel, c.urteil])).toEqual([['Hook und Viralität', 'Stark.'], ['Vorgaben', 'Vier Reels statt abwechselnd.']])
+    expect(r.critiques[1].punkte[0]).toMatchObject({ schwere: 'hoch' })
+    expect(r.unreadable).toEqual([])
+    // Ein Eintrag, der nach einem anderen Blickwinkel benannt ist, wird nie umgedeutet.
+    const zweimal = parseCritiques(JSON.stringify({ kritiken: [{ blickwinkel: 'Hook und Viralität', urteil: 'A', punkte: [] }, { blickwinkel: 'Hook und Viralität', urteil: 'B', punkte: [] }] }), angles)
+    expect(zweimal.critiques.map((c) => [c.blickwinkel, c.urteil])).toEqual([['Hook und Viralität', 'A']])
+    expect(zweimal.unreadable).toEqual(['Vorgaben'])
+  })
   it('alte Antwortform (eine Kritik) gilt für den ersten Blickwinkel', () => {
     const r = parseCritiques(JSON.stringify({ urteil: 'Gut.', punkte: [] }), angles)
     expect(r.critiques.map((c) => c.blickwinkel)).toEqual(['Hook und Viralität'])
@@ -120,5 +131,25 @@ describe('Skripte mit Format: ein Beitrag bleibt ein Beitrag', () => {
     expect(r.format).toBeUndefined()
     expect(s.listText()).toMatch(/Tag 3 \(Beitrag, 1 Zeilen, von content\)/)
     expect(s.listText()).toMatch(/Hook \(Reel, 2 Zeilen, von content\)/)
+  })
+})
+
+describe('Änderung über den Master: Wortlaut von Thomas bleibt dabei', () => {
+  it('Fassung des Masters plus Wortlaut; gleicher Text nur einmal', () => {
+    const wortlaut = 'mach tag 3 und 4 doch als beitrag'
+    const fassung = 'Tag 3 und Tag 4 als Beitrag statt Reel, sonst alles wie gehabt.'
+    expect(aenderungMitWortlaut(fassung, wortlaut)).toBe(`${fassung}\n(Wortlaut von Thomas: „${wortlaut}“)`)
+    expect(aenderungMitWortlaut('Nur zwei Hooks.', '  nur   zwei Hooks. ')).toBe('Nur zwei Hooks.')
+    expect(aenderungMitWortlaut('', wortlaut)).toBe(wortlaut)
+  })
+  it('passt in eine Änderung, der Wortlaut wird nie abgeschnitten, solange er kurz genug ist', () => {
+    const lang = aenderungMitWortlaut('x'.repeat(AENDERUNG_MAX * 2), 'Beiträge behalten')
+    expect(lang.length).toBeLessThanOrEqual(AENDERUNG_MAX)
+    expect(lang.endsWith('(Wortlaut von Thomas: „Beiträge behalten“)')).toBe(true)
+    // Über mitAenderung gespeichert geht nichts davon verloren.
+    expect(mitAenderung(undefined, lang)[0].text).toBe(lang)
+    const sehrLang = aenderungMitWortlaut('Kurz.', 'w'.repeat(WORTLAUT_MAX * 2))
+    expect(sehrLang.length).toBeLessThanOrEqual(AENDERUNG_MAX)
+    expect(sehrLang.startsWith('Kurz.\n(Wortlaut von Thomas: „')).toBe(true)
   })
 })

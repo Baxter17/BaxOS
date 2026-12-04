@@ -6,7 +6,7 @@ import { canvasRule, ENTWURF_CRITERION, ENTWURF_STEPS, nurEntwurf, UI_CRITERION,
 import { createCanvasHub, type HubDeps } from '../src/main/canvasHub'
 import { parsePlan } from '../src/main/pipeline'
 import { executorSystem, orchestratorSystem } from '../src/main/prompts'
-import { restartActions } from '../src/main/tasks'
+import { reconcile, restartActions } from '../src/main/tasks'
 import { darfAusliefern } from '../src/main/ablage'
 import type { AttentionItem, Task } from '../src/shared/types'
 import { TEAMS } from '../src/shared/types'
@@ -54,6 +54,11 @@ describe('Design entwirft nur', () => {
     expect(restartActions(base).map((a) => a.id)).not.toContain('push')
     expect(restartActions({ ...base, team: 'design' }).map((a) => a.id)).not.toContain('push')
     expect(restartActions({ ...base, team: 'coding' }).map((a) => a.id)).toContain('push')
+    // Dieselbe Regel wie beim Ausliefern: Coding in einem Ablage-Projekt pusht auch nach dem Neustart nicht.
+    const ablage = (t: Task): boolean => darfAusliefern(t.team, { ablage: true })
+    expect(restartActions({ ...base, team: 'coding' }, ablage).map((a) => a.id)).not.toContain('push')
+    const r = reconcile([{ ...base, team: 'coding', status: 'ausfuehrung', interrupted: undefined }], [], '2026-12-04T10:00:00.000Z', ablage)
+    expect(r.add[0].actions.map((a) => a.id)).not.toContain('push')
   })
 })
 

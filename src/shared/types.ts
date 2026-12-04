@@ -123,6 +123,8 @@ export interface Task {
   /** PARALLEL: Spur, in der die Aufgabe läuft (fehlt = erste Spur des Teams). */
   lane?: string
   text: string
+  /** VORGABEN: Wortlaut von Thomas ohne die Zusätze von BaxOS (Karten-Regel, Anhänge, Skills, Bausteine, Canvas). Fehlt = text. */
+  original?: string
   /** VORGABEN: Änderungen von Thomas während der Arbeit (über den Master). Gelten für Plan, Ausführung, Prüfung und Kritik. */
   aenderungen?: { at: string; text: string }[]
   status: TaskStatus

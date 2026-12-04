@@ -187,17 +187,27 @@ export function parseCritiques(text: string, angles: string[]): { critiques: Cri
   if (!raw) return { critiques: [], unreadable: [...angles] }
   const name = (x: unknown): string => (x && typeof x === 'object' ? clean((x as Record<string, unknown>).blickwinkel, 120).toLowerCase() : '')
   const used = new Set<number>()
-  const pick = (angle: string, n: number): unknown => {
-    const byName = raw.findIndex((x, k) => !used.has(k) && name(x) === angle.toLowerCase())
-    const k = byName >= 0 ? byName : !used.has(n) && n < raw.length && !angles.some((a) => a.toLowerCase() === name(raw[n]) && a !== angle) ? n : -1
-    if (k < 0) return null
+  const assigned = new Map<number, number>()
+  // Erst alle über den Namen, dann der Rest: gleiche Stelle, sonst jeder freie Eintrag, der nicht nach einem anderen
+  // Blickwinkel benannt ist. So geht keine Kritik verloren, weil ein Name leicht abweicht.
+  angles.forEach((angle, n) => {
+    const k = raw.findIndex((x, i) => !used.has(i) && name(x) === angle.toLowerCase())
+    if (k < 0) return
     used.add(k)
-    return raw[k]
-  }
+    assigned.set(n, k)
+  })
+  const free = (k: number): boolean => k >= 0 && k < raw.length && !used.has(k) && !angles.some((a) => a.toLowerCase() === name(raw[k]))
+  angles.forEach((_, n) => {
+    if (assigned.has(n)) return
+    const k = free(n) ? n : raw.findIndex((_, i) => free(i))
+    if (k < 0) return
+    used.add(k)
+    assigned.set(n, k)
+  })
   const critiques: Critique[] = []
   const unreadable: string[] = []
   angles.forEach((angle, n) => {
-    const c = critiqueFrom(pick(angle, n), angle)
+    const c = critiqueFrom(assigned.has(n) ? raw[assigned.get(n)!] : null, angle)
     if (c) critiques.push(c)
     else unreadable.push(angle)
   })

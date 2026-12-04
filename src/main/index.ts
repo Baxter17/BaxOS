@@ -62,6 +62,7 @@ import { insideAttachments, parseAttachments, saveAttachments } from './attachme
 import { attachmentSection } from '../shared/attachments'
 import { chatViews, isChatId } from '../shared/chats'
 import { Aktivitaeten, ANTWORT_MS, FRAGE_MAX, FRAGE_SYSTEM, fragePrompt, lagebild, masterUrteil, statusZeile } from '../shared/zwischenfrage'
+import { aenderungMitWortlaut } from '../shared/vorgaben'
 import { fortsetzbar } from '../shared/anhalten'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
 import { Handover } from './handover'
@@ -76,6 +77,7 @@ import { projektLauf, ProbeStore } from './projektwissen'
 import { freigeben, ordnerWechselPruefen, wechselHinweis } from './ordnerWechsel'
 import { ABLAGE_TEAMS, ablageEinrichten, chatModusFuer, darfAusliefern } from './ablage'
 import { nurEntwurf } from './draftGate'
+import { istMedium } from '../shared/boardShared'
 import { checkEnv, execCheck, runChecks, scanProject, validChecks } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
@@ -1810,7 +1812,8 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
   }
   busy.add(lane, chatIdResolved)
   // Eine neue Nachricht beantwortet offene Rückfragen dieses Chats.
-  attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage' && (i.chatId ?? chatOf(team)) === chatIdResolved, 'ok')
+  // ENTWURF: „Entwurf umsetzen“ bleibt, bis die Umsetzung startet; eine Nachricht im Chat erledigt sie nicht.
+  attention.resolveWhere((i) => i.team === team && i.kind === 'rueckfrage' && (i.chatId ?? chatOf(team)) === chatIdResolved && !umsetzenIds(i).length, 'ok')
   if (origin === 'du' || origin === 'auftrag') sayIncoming(shown)
   else if (origin === 'queue') say(team, 'note', 'Master', `Aus der Warteschlange gestartet: „${text.slice(0, 80)}${text.length > 80 ? '…' : ''}“`, chatIdResolved)
   try {
@@ -1838,7 +1841,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'), options.files, projektwissen?.taskExtras(team) /* PROJEKTWISSEN */)
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
-    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.basis ? { basis: options.basis } : {}) }, chatIdResolved, lane)
+    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.basis ? { basis: options.basis } : {}), original: text }, chatIdResolved, lane)
   } finally {
     // AUFTRAG: Kam keine Aufgabe zustande (BaxOS-Projekt fehlt, Fehler vor dem Start), wartet der Auftraggeber nicht umsonst.
     if (options.auftragVon && !auftragItem(options.auftragVon)?.item.taskId) auftragOhneErgebnis(options.auftragVon, 'Der Auftrag konnte im anderen Team nicht starten.')
@@ -1931,6 +1934,17 @@ function chatHalted(chatId: string): boolean {
  * im Coding wie „Umsetzen lassen“ auf dem Canvas: eigener Chat, Prüfung, Ausliefern nach Einwilligung. Fehlt eine Wahl
  * (mehrere Projekte, Einwilligung zum Zusammenführen offen), fragt BaxOS einmal im Master.
  */
+/** ENTWURF: Element-IDs aus der Aktion „Umsetzung starten“ (umsetzen:<ids>) eines Master-Eintrags. */
+function umsetzenIds(i: AttentionItem): string[] {
+  const a = i.actions?.find((x) => x.id.startsWith('umsetzen:'))
+  return a ? a.id.slice('umsetzen:'.length).split(',').filter(Boolean) : []
+}
+
+/** ENTWURF: Die Umsetzung dieser Elemente läuft: offene Einträge „Entwurf umsetzen“ dazu sind erledigt. */
+function entwurfGestartet(ids: string[]): void {
+  attention.resolveWhere((i) => umsetzenIds(i).some((id) => ids.includes(id)), 'umsetzen')
+}
+
 async function entwurfUmsetzen(ids: string[], from: { team: TeamId; chatId?: string }): Promise<void> {
   let r: Awaited<ReturnType<Implementer['request']>>
   try {
@@ -1939,10 +1953,13 @@ async function entwurfUmsetzen(ids: string[], from: { team: TeamId; chatId?: str
     r = { error: err instanceof Error ? err.message : String(err) }
   }
   if (r.chatId) {
+    entwurfGestartet(ids)
     say(from.team, 'note', 'Master', `Die Umsetzung läuft im Coding, im Chat „${chats.get(r.chatId)?.title ?? 'Umsetzung'}“.`, from.chatId)
     return
   }
   if (r.ask) {
+    // Dieselben Elemente stehen schon im Master: kein zweiter Eintrag.
+    if (attention.list().some((i) => umsetzenIds(i).some((id) => ids.includes(id)))) return
     attention.add({
       team: 'coding',
       kind: 'rueckfrage',
@@ -2537,6 +2554,10 @@ function aenderungAnTeam(chatId: string, taskId: string, text: string): string {
     tokenFrageSchliessen(lane)
     return 'Ist beim Team, es macht gleich damit weiter.'
   }
+  // Wartet die Aufgabe auf andere Teams, geht die Änderung mit, sobald sie zurück sind (nicht als zweite Aufgabe daneben).
+  if (t && pipeline.aendernNachAuftraegen(t.id, text)) return 'Ist gemerkt. Die Aufgabe wartet noch auf ein anderes Team und macht danach mit deiner Änderung weiter.'
+  // In der Cloud lässt sich die Aufgabe nicht unterbrechen; eine zweite Aufgabe daneben würde doppelt arbeiten.
+  if (t?.status === 'cloud') return 'Die Aufgabe läuft gerade in der Cloud und lässt sich dort nicht ändern. Schick die Änderung als Auftrag, sobald das Ergebnis da ist.'
   const team = chats.get(chatId)?.team
   if (!team) return 'Ich konnte die Änderung keinem Team zuordnen.'
   // „move“: die Nachricht steht schon im Chat (als Nachricht an den Master), sie wird nicht doppelt gezeigt.
@@ -2577,7 +2598,8 @@ function zwischenfrage(chatId: string, text: string, art?: 'aenderung'): string 
       const u = masterUrteil(r.text, frage)
       // VORGABEN: Der Master gibt Änderungen an das Team, statt sie nur zu kommentieren.
       if (u.art === 'aenderung' && u.aenderung) {
-        const weiter = aenderungAnTeam(chatId, t.id, u.aenderung)
+        // Die Fassung des Masters geht mit dem Wortlaut von Thomas ans Team: Prüfung und Kritik messen am Original.
+        const weiter = aenderungAnTeam(chatId, t.id, aenderungMitWortlaut(u.aenderung, frage))
         sayTo(chatId, 'assistant', 'Master', `${u.antwort ? `${u.antwort}\n\n` : ''}An das Team: „${u.aenderung}“\n${weiter}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
         return
       }
@@ -3288,7 +3310,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     runRemote: (task, req) => (remoteHub ? remoteHub.start(task, req) : Promise.reject(new Error('Der Cloud-Server ist nicht eingerichtet.')))
   })
   // Neustart: gespeicherte Aufgaben abgleichen. Was nicht mehr bedienbar ist, steht klar im Master.
-  const fixed = reconcile(store.tasks(), attention.list())
+  const fixed = reconcile(store.tasks(), attention.list(), undefined, (t) => darfAusliefern(t.team, projectOf(t)))
   for (const id of fixed.close) attention.close(id, 'neustart')
   pipeline.restore(fixed.tasks)
   for (const t of fixed.tasks) store.put(t)
@@ -3336,7 +3358,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (ws) for (const a of chatArbeit.all()) if (a.projectId === ws.projectId && a.branch === ws.branch) chatArbeit.remove(a.chatId)
     }
   })
-  registerImplement(implementer, () => {})
+  registerImplement(implementer, () => {}, entwurfGestartet)
   implementer.resume()
   // LIEFERN: Angefangenes Ausliefern geht nach dem Neustart weiter (jeder Schritt ist ohne Doppelwirkung wiederholbar).
   for (const t of store.tasks()) if (t.status === 'freigegeben' && t.liefern && !t.liefern.finished && t.liefern.phase !== 'offen' && !t.shipped?.merged) setTimeout(() => void ausliefern(t.id, t.liefern?.bis ?? 'merge', { weiter: true }), 2000)
@@ -3985,7 +4007,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       setTimeout(() => win?.webContents.send('board:scene', id), 150)
     }
     else if (t?.kind === 'card' && typeof t.id === 'string' && board.card(t.id)) {
-      win?.webContents.send('menu:command', 'board')
+      // MEDIEN: Ergebnisse der Teams öffnen in „Medien“, Referenzen im Referenz-Board.
+      win?.webContents.send('menu:command', istMedium(board.card(t.id)!) ? 'medien' : 'board')
       const id = t.id
       setTimeout(() => win?.webContents.send('board:changed', id), 150)
     }

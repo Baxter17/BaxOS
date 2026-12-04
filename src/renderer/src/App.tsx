@@ -96,6 +96,8 @@ export function App(): React.JSX.Element {
   const [navOpen, setNavOpen] = useState<Set<string>>(loadNavOpen)
   const chats = useChats()
   const chatsRef = useRef<ChatView[] | null>(null)
+  // MEDIEN: die Marke an „Medien“ nur für neue Ergebnisse der Teams und nur, wenn „Medien“ nicht schon offen ist.
+  const screenKind = useRef<string>('overview')
   chatsRef.current = chats
   const itemsRef = useRef<AttentionItem[]>([])
   /** Teams, bei denen etwas auf Thomas wartet (Rückfrage, Freigabe, Ergebnis). */
@@ -196,7 +198,13 @@ export function App(): React.JSX.Element {
     const loadProposals = (): void => void window.bax.suggestions().then((x) => setProposals(x.filter((i) => i.status === 'offen').length))
     loadProposals()
     const offLibrary = window.bax.onLibraryChanged(loadProposals)
-    const offBoard = window.bax.onBoardChanged((opened) => opened && setNewArtifact(true))
+    const offBoard = window.bax.onBoardChanged((opened) => {
+      if (!opened) return
+      void window.bax.cards('', '').then((all) => {
+        const c = all.find((x) => x.id === opened)
+        if (c && istMedium(c) && screenKind.current !== 'medien') setNewArtifact(true)
+      })
+    })
     return () => {
       offAgent()
       offAttention()
@@ -212,6 +220,7 @@ export function App(): React.JSX.Element {
   }, [screen, navHidden, chats])
 
   useEffect(() => {
+    screenKind.current = screen.kind
     if (screen.kind === 'claude') setClaudeUsed(true)
     if (screen.kind === 'medien') setNewArtifact(false)
   }, [screen])
