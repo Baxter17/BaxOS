@@ -28,7 +28,8 @@ import { findCode, openFileCommand, openFolderCommand, startDetached } from './e
 import { fetchImage, fetchVideo } from './imports'
 import { internerBefehl, internesWerkzeug } from './interneFreigaben'
 import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants } from './policy'
-import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, type TokenStand } from './anfrageFreigabe'
+import { AnfrageFreigaben, ANFRAGE_HINWEIS, AussenFreigaben, SONDER_LABEL, sonderBefehl, tokenSchwelle, type TokenStand } from './anfrageFreigabe'
+import { AUTOMATISCH_FREIGEGEBEN, FREIGABE_ANFRAGE, FREIGABE_AUSSEN, INTERN_OHNE_FREIGABE } from '../shared/freigabeZeilen'
 import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
@@ -236,10 +237,12 @@ const taskRuns = (taskId: string): boolean => [...busy].some((l) => pipeline.tas
 const permissions = new Map<string, { team: Lane; permId: string; taskId?: string }>()
 /** Eine Freigabe pro Anfrage: gilt für alle weiteren Schritte der Aufgabe und ihrer Aufträge (anfrageFreigabe.ts). */
 const anfragen = new AnfrageFreigaben((id) => pipeline.byId(id)?.auftragVon?.taskId)
+/** Freigabe mit Inhalt (ask_approval) deckt die nächsten Klicks, die veröffentlichen oder löschen (anfrageFreigabe.ts). */
+const aussen = new AussenFreigaben()
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
-const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void; always?: () => void; forTask?: () => void; /** Bietet „Für diese Anfrage freigeben“ an. */ anfrage?: boolean; /** Token-Freigabe, dabei läuft kein Agent. */ token?: boolean }>()
+const approvals = new Map<string, { team: Lane; answer: (approved: boolean) => void; always?: () => void; forTask?: () => void; /** Bietet „Für diese Anfrage freigeben“ an. */ anfrage?: boolean; /** Token-Freigabe, dabei läuft kein Agent. */ token?: boolean; /** ask_approval: die freigegebene Aktion, sie deckt die Klicks danach. */ aussen?: string }>()
 /** REMOTION-RENDER: laufender Render je Spur, endet mit dem Lauf. Belegt schon während der Freigabe. */
 const remotionLaeufe = new Map<Lane, RemotionLauf>()
 const remotionBelegt = new Set<Lane>()
@@ -537,20 +540,28 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     if (command && proj && roots && projectAllows(command, proj.allowedCommands, roots)) return reply(true)
     // Interne Schritte (Rendern, explainroo, Lesen) laufen immer ohne Freigabe, alles nach außen fragt weiter.
     if (command && roots && internerBefehl(command, roots)) {
-      say(team, 'note', 'Master', `Intern, ohne Freigabe: ${command}`, pipeline.task(lane)?.chatId)
+      say(team, 'note', 'Master', `${INTERN_OHNE_FREIGABE}${command}`, pipeline.task(lane)?.chatId)
       return reply(true)
     }
     // Automatik-Modus: leichte Werkzeuge (Test, Typprüfung, Analyse, Bauen) gibt BaxOS selbst frei und schreibt es in den Chat.
     if (command && roots && loadSettings(SETTINGS_FILE).autoApprove === true && autoApproves(command, roots)) {
-      say(team, 'note', 'Master', `Automatisch freigegeben: ${command}`, pipeline.task(lane)?.chatId)
+      say(team, 'note', 'Master', `${AUTOMATISCH_FREIGEGEBEN}${command}`, pipeline.task(lane)?.chatId)
       return reply(true)
     }
     // Eine Freigabe pro Anfrage: alles Weitere läuft, außer Veröffentlichen, Löschen, Token-Intensives und Unklares.
     const befehl = ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input
     const sonder = bash ? sonderBefehl(befehl, roots) : ev.sonder === undefined ? 'unklar' : ev.sonder
     const was = bash ? ev.input : `${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`
+    // Im Chat lesbar: was der Agent im Browser tut, nicht das JSON des Werkzeugs.
+    const kurz = ev.kind === 'chrome' && ev.schritte?.length ? `Browser: ${ev.schritte.join(' · ')}` : was.replace(/\s+/g, ' ')
     if (!sonder && anfragen.gilt(taskId)) {
-      say(team, 'note', 'Master', `Mit der Anfrage freigegeben: ${was.replace(/\s+/g, ' ').slice(0, 200)}`, pipeline.task(lane)?.chatId)
+      say(team, 'note', 'Master', `${FREIGABE_ANFRAGE}${kurz.slice(0, 300)}`, pipeline.task(lane)?.chatId)
+      return reply(true)
+    }
+    // Thomas hat Aktion und Inhalt eben mit ask_approval freigegeben: der Klick dazu fragt nicht noch einmal.
+    const freigegeben = bash ? null : aussen.nehmen(taskId, sonder)
+    if (freigegeben) {
+      say(team, 'note', 'Master', `${FREIGABE_AUSSEN}„${freigegeben}“: ${kurz.slice(0, 300)}`, pipeline.task(lane)?.chatId)
       return reply(true)
     }
     const item = attention.add({
@@ -1331,7 +1342,7 @@ function askApproval(lane: Lane, p: Record<string, unknown>, reply: (r: string) 
       { id: 'deny', label: 'Ablehnen' }
     ]
   })
-  approvals.set(item.id, { team: lane, answer: send })
+  approvals.set(item.id, { team: lane, answer: send, aussen: aktion })
   pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
 }
 
@@ -3249,6 +3260,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') {
         grants.end(task.team, task.id)
         anfragen.beenden(task.id)
+        aussen.beenden(task.id)
       }
       // ANHALTEN: Läuft die Aufgabe weiter oder ist sie verworfen, ist ihr Eintrag „Angehalten“ erledigt (auch über „Anderes Team“).
       if (task.status !== 'angehalten') attention.resolveWhere((i) => i.taskId === task.id && (i.kind === 'angehalten' || (i.kind === 'neustart' && task.status === 'verworfen')), task.status === 'verworfen' ? 'discard' : 'resume')
@@ -3593,6 +3605,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (action === 'allow-project') answer?.always?.()
       if (action === 'allow-task') answer?.forTask?.()
       if (action === 'allow-request' && answer?.anfrage && pipeline.task(answer.team)?.id === item.taskId) anfragen.erteilen(item.taskId)
+      if (action === 'approve' && answer?.aussen && pipeline.task(answer.team)?.id === item.taskId) aussen.erteilen(item.taskId, answer.aussen)
       answer?.answer(action === 'approve' || (action === 'allow-request' && !!answer.anfrage) || (action === 'allow-project' && !!answer?.always) || (action === 'allow-task' && !!answer?.forTask))
       const p = permissions.get(item.id)
       permissions.delete(item.id)

@@ -2,7 +2,9 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { AnfrageFreigaben, sonderBefehl, sonderBrowser, sonderDienst, TOKEN_SCHWELLE_STANDARD, tokenBis, tokenFragt, tokenSchwelle, type TokenStand } from '../src/main/anfrageFreigabe'
+import { AnfrageFreigaben, AUSSEN_MS, AUSSEN_SCHRITTE, AussenFreigaben, browserSchritte, browserText, sonderBefehl, sonderBrowser, sonderDienst, TOKEN_SCHWELLE_STANDARD, tokenBis, tokenFragt, tokenSchwelle, type TokenStand } from '../src/main/anfrageFreigabe'
+import { BROWSER_REGEL, executorSystem } from '../src/main/prompts'
+import { TEAMS } from '../src/shared/types'
 import { BUDGET } from '../src/main/pipeline'
 import type { Roots } from '../src/main/policy'
 import { loadSettings, saveSettings } from '../src/main/settings'
@@ -68,6 +70,8 @@ describe('Browser', () => {
     expect(klick('Löscht den Beitrag')).toBe('loeschen')
     expect(klick()).toBe('unklar')
     for (const n of ['javascript_tool', 'file_upload', 'upload_image', 'unbekannt']) expect(sonderBrowser(n, {}), n).toBe('unklar')
+    // Hochladen ohne Ordner des Laufs: unklar, auch aus einem plausiblen Pfad.
+    expect(sonderBrowser('file_upload', { paths: [join(project, 'a.txt')] })).toBe('unklar')
     expect(sonderBrowser('navigate', { url: 'javascript:alert(1)' })).toBe('unklar')
     expect(sonderBrowser('computer', { action: 'key', text: 'ctrl+Enter', action_summary: 'Bestätigt Eingabe' })).toBe('veroeffentlichen')
     expect(sonderBrowser('browser_batch', { actions: [{ name: 'computer', input: { action: 'screenshot' } }, { name: 'javascript_tool', input: {} }] })).toBe('unklar')
@@ -154,6 +158,13 @@ describe('Verdrahtung', () => {
     expect(index).toContain("ev.sonder === undefined ? 'unklar' : ev.sonder")
     expect(index).toContain('anfragen.beenden(task.id)')
   })
+  it('eine Freigabe mit Inhalt deckt nur die Klicks danach, nicht Befehle; sie endet mit der Aufgabe', () => {
+    expect(index).toContain("const freigegeben = bash ? null : aussen.nehmen(taskId, sonder)")
+    expect(index).toContain("if (action === 'approve' && answer?.aussen && pipeline.task(answer.team)?.id === item.taskId) aussen.erteilen(item.taskId, answer.aussen)")
+    expect(index).toContain('aussen.beenden(task.id)')
+    // Nur ask_approval trägt die Aktion; Termine, Token und Werkzeug-Freigaben nicht.
+    expect(index.match(/aussen: aktion/g)).toHaveLength(1)
+  })
   it('Termine löschen und ask_approval fragen immer einzeln', () => {
     expect(index).toContain("const einzeln = method === 'calendar_delete'")
     const ask = index.slice(index.indexOf('function askApproval('))
@@ -168,7 +179,161 @@ describe('Verdrahtung', () => {
   })
   it('der Agent-Prozess ordnet Browser und Dienste mit vollständiger Eingabe ein', () => {
     const worker = src('agentWorker.ts')
-    expect(worker).toContain('sonder: sonderBrowser(name, input)')
+    expect(worker).toContain('sonder: sonderBrowser(name, input, roots)')
     expect(worker).toContain('sonder: sonderDienst(server, name, input)')
+  })
+})
+
+/*
+ * BROWSER-KLICKS (2026-12-05): Beim Planen eines Reels in der Meta Business Suite fragte BaxOS bei harmlosen Schritten
+ * einzeln (Cookie-Hinweis, Post-Einstellungen, Hochladen aus der Ablage, Bildunterschrift mit Umbruch), während der
+ * Klick auf „Planen“ ohne Freigabe durchging.
+ */
+describe('Browser: was ein Klick auslöst', () => {
+  const ablage = join(home, 'BaxOS', 'ablage', 'content')
+  mkdirSync(join(ablage, 'advent', 'tag6'), { recursive: true })
+  writeFileSync(join(ablage, 'advent', 'tag6', 'tag6_meta.mp4'), 'x')
+  writeFileSync(join(ablage, '.env'), 'GEHEIM=1')
+  const lauf: Roots = { cwd: ablage, read: [ablage], write: [ablage], home }
+  const klick = (s: string): string | null => sonderBrowser('computer', { action: 'left_click', coordinate: [1, 2], action_summary: s }, lauf)
+  const tippt = (text: string, s = 'Types the caption'): string | null => sonderBrowser('computer', { action: 'type', text, action_summary: s }, lauf)
+
+  it('Meta Business Suite: nur Planen und Veröffentlichen fragen einzeln', () => {
+    const gedeckt = [
+      'Accepts the cookie banner',
+      'Opens the video picker in the reel composer',
+      'Clicks the caption field',
+      'Opens the post settings',
+      'Turns off sharing to Facebook Story',
+      'Switches to scheduling mode',
+      'Selects December 6 in the date picker',
+      'Sets the schedule time to 18:00',
+      'Focuses Facebook hour field',
+      'Clicks Next',
+      'Confirms the time zone dialog',
+      'Opens the planner to verify the scheduled reel',
+      'Closes the comment settings panel',
+      'Clicks the post type dropdown',
+      'Clicks the Upload button',
+      'Clicks Save',
+      'Wählt die Veröffentlichungszeit',
+      'Öffnet die Beitragseinstellungen',
+      'Clears the caption field',
+      'Cancels the dialog'
+    ]
+    for (const s of gedeckt) expect(klick(s), s).toBeNull()
+    const raus = [
+      'Schedules the Dec 6 reel for 18:00',
+      'Clicks the Schedule button',
+      'Clicks Publish',
+      'Clicks Post',
+      'Posts the reel',
+      'Clicks Share now',
+      'Clicks the share icon',
+      'Clicks "Teilen"',
+      "Clicks 'Jetzt posten'",
+      'Klickt auf Planen',
+      'Klickt auf Veröffentlichen',
+      'Plant den Beitrag für 18 Uhr',
+      'Schickt die Nachricht ab',
+      'Confirms the publish dialog',
+      'Clicks the Publish menu item',
+      'Likes the post',
+      'Replies to the comment',
+      'Goes live',
+      'Submits the form',
+      'Sends the reply'
+    ]
+    for (const s of raus) expect(klick(s), s).toBe('veroeffentlichen')
+  })
+  it('jeder Satzteil zählt: „öffnet … und veröffentlicht …“ rutscht nicht durch', () => {
+    expect(klick('Opens the composer and publishes the reel')).toBe('veroeffentlichen')
+    expect(klick('Clicks Save, then Publish')).toBe('veroeffentlichen')
+    expect(klick('Opens the menu und löscht den Entwurf')).toBe('loeschen')
+    expect(browserText('Opens the post settings and clicks Next')).toBeNull()
+  })
+  it('Löschen bleibt Löschen, Felder leeren und Dialoge schließen nicht', () => {
+    for (const s of ['Clicks OK in the delete dialog', 'Selects Delete', 'Cancels the subscription', 'Closes the editor without saving', 'Löscht den Beitrag']) expect(klick(s), s).toBe('loeschen')
+  })
+  it('Zustimmen ist nur beim Cookie-Hinweis gedeckt', () => {
+    expect(klick('Accepts the cookie banner')).toBeNull()
+    expect(klick('Allows all cookies')).toBeNull()
+    expect(klick('Accepts the terms of service')).toBe('unklar')
+    expect(klick('Allows notifications')).toBe('unklar')
+  })
+  it('ohne Beschreibung bleibt ein Klick unklar, Escape und Pfeiltasten nicht', () => {
+    expect(sonderBrowser('computer', { action: 'left_click', coordinate: [1, 2] }, lauf)).toBe('unklar')
+    expect(sonderBrowser('computer', { action: 'key', text: 'Enter' }, lauf)).toBe('unklar')
+    expect(sonderBrowser('computer', { action: 'key', text: 'Escape' }, lauf)).toBeNull()
+    expect(sonderBrowser('computer', { action: 'key', text: 'Enter', action_summary: 'Presses Enter to send' }, lauf)).toBe('veroeffentlichen')
+    expect(sonderBrowser('computer', { action: 'mouse_move', coordinate: [1, 2] }, lauf)).toBe('unklar')
+  })
+  it('Tippen schickt nichts ab; Zeilenumbruch nur in einem Feld für längeren Text und nicht am Ende', () => {
+    expect(tippt('Jetzt kaufen und teilen!', 'Types and sends the message')).toBeNull()
+    expect(tippt('Tag 6: Was zahlt der Mieter?\n\n#vermieter #nebenkosten')).toBeNull()
+    expect(tippt('Zeile 1\nZeile 2', 'Types the message')).toBe('unklar')
+    expect(tippt('Tag 6\n')).toBe('unklar')
+    expect(tippt('Tag 6\r\n')).toBe('unklar')
+  })
+  it('Felder setzen ist gedeckt, „öffentlich“ als Wert nicht, Kästchen nur mit Beschreibung', () => {
+    expect(sonderBrowser('form_input', { ref: 'r1', value: 'Tag 6\n#vermieter' }, lauf)).toBeNull()
+    expect(sonderBrowser('form_input', { ref: 'r1', value: 18 }, lauf)).toBeNull()
+    expect(sonderBrowser('form_input', { ref: 'r1', value: 'Public' }, lauf)).toBe('veroeffentlichen')
+    expect(sonderBrowser('form_input', { ref: 'r1', value: true }, lauf)).toBe('unklar')
+    expect(sonderBrowser('form_input', { ref: 'r1', value: true, action_summary: 'Checks the terms box and accepts' }, lauf)).toBe('unklar')
+  })
+  it('Hochladen nur aus dem eigenen Arbeitsordner, nie Geschütztes, nie mit Platzhalter', () => {
+    const datei = join(ablage, 'advent', 'tag6', 'tag6_meta.mp4')
+    expect(sonderBrowser('file_upload', { tabId: 1, ref: 'ref_191', paths: [datei] }, lauf)).toBeNull()
+    expect(sonderBrowser('file_upload', { paths: [datei, join(home, 'other', 'x.txt')] }, lauf)).toBe('unklar')
+    expect(sonderBrowser('file_upload', { paths: [join(ablage, '.env')] }, lauf)).toBe('unklar')
+    expect(sonderBrowser('file_upload', { paths: [join(ablage, '*.mp4')] }, lauf)).toBe('unklar')
+    expect(sonderBrowser('file_upload', { paths: [join(ablage, '..', '..', 'projects', 'app', 'a.txt')] }, lauf)).toBe('unklar')
+    expect(sonderBrowser('file_upload', { paths: [] }, lauf)).toBe('unklar')
+    expect(sonderBrowser('file_upload', { paths: [datei] }, { ...lauf, write: [] })).toBe('unklar')
+    // Im Stapel gilt dasselbe.
+    expect(sonderBrowser('browser_batch', { actions: [{ name: 'file_upload', input: { paths: [datei] } }, { name: 'computer', input: { action: 'left_click', action_summary: 'Clicks Next' } }] }, lauf)).toBeNull()
+  })
+  it('im Stapel gewinnt der schwerste Schritt, Unklares verdeckt kein Veröffentlichen', () => {
+    const k = (s: string) => ({ name: 'computer', input: { action: 'left_click', action_summary: s } })
+    expect(sonderBrowser('browser_batch', { actions: [{ name: 'javascript_tool', input: {} }, k('Clicks Publish')] }, lauf)).toBe('veroeffentlichen')
+    expect(sonderBrowser('browser_batch', { actions: [k('Clicks Next'), { name: 'javascript_tool', input: {} }] }, lauf)).toBe('unklar')
+    expect(sonderBrowser('browser_batch', { actions: [k('Opens the post settings'), k('Clicks Next')] }, lauf)).toBeNull()
+  })
+  it('lesbare Schritte für den Chat statt JSON', () => {
+    const batch = { actions: [{ name: 'mcp__claude-in-chrome__navigate', input: { url: 'https://business.facebook.com/latest/reels_composer?x=1' } }, { name: 'computer', input: { action: 'left_click', action_summary: 'Opens the video picker' } }, { name: 'file_upload', input: { paths: ['C:\\Users\\Thomas\\BaxOS\\ablage\\content\\tag6_meta.mp4'] } }, { name: 'computer', input: { action: 'screenshot' } }] }
+    expect(browserSchritte('browser_batch', batch)).toEqual(['Öffnet business.facebook.com/latest/reels_composer?x=1', 'Opens the video picker', 'Lädt hoch: tag6_meta.mp4'])
+    expect(browserSchritte('computer', { action: 'type', text: 'geheim' })).toEqual(['Tippt Text'])
+    expect(browserSchritte('computer', 'kaputt')).toEqual([])
+  })
+  it('der Ausführer beschreibt Klicks mit dem wörtlichen Knopf', () => {
+    const team = TEAMS.find((t) => t.id === 'content')!
+    expect(executorSystem(team, home, ['Chrome-Erweiterung'], '', {})).toContain(BROWSER_REGEL)
+    expect(executorSystem(team, home, [], '', {})).not.toContain(BROWSER_REGEL)
+  })
+})
+
+describe('Freigabe mit Inhalt deckt den Klick danach', () => {
+  it('nur Veröffentlichen und Löschen, nur dieselbe Aufgabe, höchstens wenige Schritte', () => {
+    const f = new AussenFreigaben(() => 0)
+    f.erteilen('t1', 'Reel Tag 6 planen')
+    expect(f.nehmen('t2', 'veroeffentlichen')).toBeNull()
+    expect(f.nehmen('t1', 'unklar')).toBeNull()
+    expect(f.nehmen('t1', 'token')).toBeNull()
+    expect(f.nehmen('t1', null)).toBeNull()
+    for (let i = 0; i < AUSSEN_SCHRITTE; i++) expect(f.nehmen('t1', i % 2 ? 'loeschen' : 'veroeffentlichen')).toBe('Reel Tag 6 planen')
+    expect(f.nehmen('t1', 'veroeffentlichen')).toBeNull()
+  })
+  it('verfällt nach kurzer Zeit und mit dem Ende der Aufgabe', () => {
+    let jetzt = 1000
+    const f = new AussenFreigaben(() => jetzt)
+    f.erteilen('t1', 'Reel planen')
+    jetzt += AUSSEN_MS + 1
+    expect(f.nehmen('t1', 'veroeffentlichen')).toBeNull()
+    f.erteilen('t1', 'Reel planen')
+    f.beenden('t1')
+    expect(f.nehmen('t1', 'veroeffentlichen')).toBeNull()
+    f.erteilen(undefined, 'x')
+    expect(f.nehmen(undefined, 'veroeffentlichen')).toBeNull()
   })
 })

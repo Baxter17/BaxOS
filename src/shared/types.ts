@@ -981,7 +981,7 @@ export type WorkerEvent =
   | { type: 'tool'; runId: string; name: string; hint: string }
   /** ANHALTEN: Sitzung des Laufs, sobald das SDK sie meldet. resumed = eine vorhandene Sitzung wird fortgesetzt. */
   | { type: 'session'; runId: string; sessionId: string; resumed: boolean }
-  | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null }
+  | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null; /** Browser: lesbare Schritte (Beschreibungen des Agenten) für den Chat. */ schritte?: string[] }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' | 'turns'; skills?: string[]; reads?: string[] }
   | { type: 'error'; runId: string; message: string }

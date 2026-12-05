@@ -20,6 +20,7 @@ import { TODO_WORK_TEXT } from '../../shared/todos'
 // REMOTE: Cloud-Coding (Umschalter, Stand im Verlauf)
 import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote'
 import { frageMoeglich } from '../../shared/zwischenfrage'
+import { schrittText, zeilenBuendeln } from '../../shared/freigabeZeilen'
 import { anhaltbar, fortsetzbar, HALT_ORT } from '../../shared/anhalten'
 import type { TeamProjektSkills } from '../../shared/projektwissenTypes' // PROJEKTWISSEN
 
@@ -361,6 +362,14 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   // „Erneut versuchen“ nach einem Fehler: die letzte eigene Nachricht noch einmal senden, ohne Neustart.
   const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user' && !m.frage)
   const lastError = [...(messages ?? [])].reverse().find((m) => m.role === 'error')
+  // FREIGABE-ZEILEN: aufeinanderfolgende Schritte ohne Rückfrage stehen als eine Zeile im Verlauf.
+  const buendel = new Map<string, ChatMessage[]>()
+  const gebuendelt = new Set<string>()
+  for (const z of zeilenBuendeln(messages ?? [])) {
+    if (z.art !== 'schritte') continue
+    buendel.set(z.schritte[0].id, z.schritte)
+    for (const x of z.schritte) gebuendelt.add(x.id)
+  }
   const retryFiles = (text: string): { files: OutgoingFile[] } | undefined => {
     const list = parseAttachmentSection(text)
     return list.length ? { files: list.map((f) => ({ name: f.name, path: f.path })) } : undefined
@@ -455,7 +464,9 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                 />
               )}
               {messages?.map((m) =>
-                m.id === chat?.routed?.messageId ? (
+                buendel.has(m.id) ? (
+                  <SchritteLine key={`schritte-${m.id}`} schritte={buendel.get(m.id)!} />
+                ) : gebuendelt.has(m.id) ? null : m.id === chat?.routed?.messageId ? (
                   <RoutedLine key={m.id} chat={chat} team={team} text={m.text} onError={setError} />
                 ) : m.role === 'note' && m.images?.length ? (
                   <BlenderShots key={m.id} m={m} />
@@ -1593,6 +1604,37 @@ function NoteLine({ who, text, master, at }: { who: string; text: string; master
             <div className="tech-body"><span className="code">{details.join(' · ')}</span></div>
           </Disclosure>
         )}
+      </span>
+    </div>
+  )
+}
+
+/**
+ * FREIGABE-ZEILEN: mehrere Schritte ohne Rückfrage als eine Zeile. Sichtbar sind Anzahl und der letzte Schritt,
+ * alle Schritte mit Uhrzeit stehen aufklappbar darunter.
+ */
+function SchritteLine({ schritte }: { schritte: ChatMessage[] }): React.JSX.Element {
+  const letzter = schritte[schritte.length - 1]
+  return (
+    <div className="tl accent">
+      <span className="tl-icon" aria-hidden="true">
+        <ShieldCheck size={14} strokeWidth={1.75} />
+      </span>
+      <span className="tl-body">
+        <span className="tl-title">{schritte.length} Schritte ohne Rückfrage</span>
+        <span className="tl-text">Zuletzt: {schrittText(letzter.text)}</span>
+        <span className="tl-meta">
+          Master · <span className="num">{listDate(letzter.at)}</span>
+        </span>
+        <Disclosure small className="tech" summary="Alle Schritte">
+          <ol className="tl-schritte">
+            {schritte.map((x) => (
+              <li key={x.id}>
+                <span className="num">{listDate(x.at)}</span> {schrittText(x.text)}
+              </li>
+            ))}
+          </ol>
+        </Disclosure>
       </span>
     </div>
   )

@@ -106,6 +106,13 @@ export interface ExecutorExtras {
 }
 
 /**
+ * FREIGABEN IM BROWSER (2026-12-05): BaxOS liest aus action_summary, was ein Klick auslöst. Mit dem wörtlichen Knopf
+ * fragt es nur bei Veröffentlichen, Planen, Senden und Löschen nach, statt bei jedem unklaren Klick.
+ */
+export const BROWSER_REGEL =
+  '- Im Browser beschreibst du jeden Klick und jede Taste in action_summary mit dem wörtlichen Knopf, zum Beispiel „Clicks Next“ oder „Clicks the Schedule button“. Bildunterschriften mit Zeilenumbrüchen tippst du direkt ins Feld und nennst es in action_summary („Types the caption“). Dateien lädst du nur aus deinem Arbeitsordner hoch.'
+
+/**
  * PROJEKTWISSEN: Vorgaben des Projekts statt fester Einzelregeln (früher „Farben nur aus DesignTokens.dart“). CLAUDE.md
  * und die Regeln lädt das SDK selbst (settingSources ['project']), Skills und Agenten des Projekts kommen als Werkzeuge.
  */
@@ -159,6 +166,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     '- Die Marke hat Bausteine im Board (Erzähler-Figur, wiederkehrende Bewegungen, Stil, Vorlagen). Benutze sie, wenn sie passen, statt Neues zu erfinden: Einzelheiten mit baustein_get, für Bilder image_generate mit bausteine.',
     `- ${REFERENCE_RULE}`,
     connectors.length ? `- Verbundene Dienste: ${connectors.join(', ')}. Schreibende Aktionen dort können die Freigabe von Thomas brauchen und abgelehnt werden. BaxOS fragt selbst: einmal pro Anfrage, einzeln bei Veröffentlichen, Löschen und Unklarem.` : '',
+    accounts.length || connectors.some((c) => /chrome/i.test(c)) ? BROWSER_REGEL : '',
     accounts.length
       ? [
           `- Konten von Thomas, die du über die Chrome-Erweiterung in seinem angemeldeten Browser bedienst: ${accounts.map((a) => `${a.label}${a.handle ? ` (${a.handle})` : ''}`).join(', ')}.`,
