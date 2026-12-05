@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { AnfrageFreigaben, AUSSEN_MS, AUSSEN_SCHRITTE, AussenFreigaben, browserSchritte, browserText, sonderBefehl, sonderBrowser, sonderDienst, TOKEN_SCHWELLE_STANDARD, tokenBis, tokenFragt, tokenSchwelle, type TokenStand } from '../src/main/anfrageFreigabe'
+import { AnfrageFreigaben, AUSSEN_MS, AUSSEN_SCHRITTE, AussenFreigaben, aussenArten, browserSchritte, browserStufen, browserText, schwersterSchritt, sonderBefehl, sonderBrowser, sonderDienst, type Sonder, TOKEN_SCHWELLE_STANDARD, tokenBis, tokenFragt, tokenSchwelle, type TokenStand } from '../src/main/anfrageFreigabe'
 import { BROWSER_REGEL, executorSystem } from '../src/main/prompts'
 import { TEAMS } from '../src/shared/types'
 import { BUDGET } from '../src/main/pipeline'
@@ -158,8 +158,10 @@ describe('Verdrahtung', () => {
     expect(index).toContain("ev.sonder === undefined ? 'unklar' : ev.sonder")
     expect(index).toContain('anfragen.beenden(task.id)')
   })
-  it('eine Freigabe mit Inhalt deckt nur die Klicks danach, nicht Befehle; sie endet mit der Aufgabe', () => {
-    expect(index).toContain("const freigegeben = bash ? null : aussen.nehmen(taskId, sonder)")
+  it('eine Freigabe mit Inhalt deckt nur Browser-Klicks, nie Befehle oder Dienste; sie endet mit dem Lauf (Review K1, W2)', () => {
+    expect(index).toContain("const freigegeben = ev.kind === 'chrome' && ev.stufen ? aussen.nehmen(taskId, ev.stufen) : null")
+    const stale = index.slice(index.indexOf('function closeStalePermissions('))
+    expect(stale.slice(0, stale.indexOf('\n}\n'))).toContain('if (lauf) aussen.beenden(lauf)')
     expect(index).toContain("if (action === 'approve' && answer?.aussen && pipeline.task(answer.team)?.id === item.taskId) aussen.erteilen(item.taskId, answer.aussen)")
     expect(index).toContain('aussen.beenden(task.id)')
     // Nur ask_approval trägt die Aktion; Termine, Token und Werkzeug-Freigaben nicht.
@@ -179,7 +181,8 @@ describe('Verdrahtung', () => {
   })
   it('der Agent-Prozess ordnet Browser und Dienste mit vollständiger Eingabe ein', () => {
     const worker = src('agentWorker.ts')
-    expect(worker).toContain('sonder: sonderBrowser(name, input, roots)')
+    expect(worker).toContain('const stufen = browserStufen(name, input, roots)')
+    expect(worker).toContain('sonder: schwersterSchritt(stufen), stufen: stufen.filter((s): s is Sonder => s !== null)')
     expect(worker).toContain('sonder: sonderDienst(server, name, input)')
   })
 })
@@ -194,9 +197,12 @@ describe('Browser: was ein Klick auslöst', () => {
   mkdirSync(join(ablage, 'advent', 'tag6'), { recursive: true })
   writeFileSync(join(ablage, 'advent', 'tag6', 'tag6_meta.mp4'), 'x')
   writeFileSync(join(ablage, '.env'), 'GEHEIM=1')
+  writeFileSync(join(ablage, 'service-account.json'), '{}')
   const lauf: Roots = { cwd: ablage, read: [ablage], write: [ablage], home }
   const klick = (s: string): string | null => sonderBrowser('computer', { action: 'left_click', coordinate: [1, 2], action_summary: s }, lauf)
   const tippt = (text: string, s = 'Types the caption'): string | null => sonderBrowser('computer', { action: 'type', text, action_summary: s }, lauf)
+  const taste = (text: string, s?: string): string | null => sonderBrowser('computer', { action: 'key', text, ...(s ? { action_summary: s } : {}) }, lauf)
+  const feld = (value: unknown, s?: string): string | null => sonderBrowser('form_input', { ref: 'r1', value, ...(s ? { action_summary: s } : {}) }, lauf)
 
   it('Meta Business Suite: nur Planen und Veröffentlichen fragen einzeln', () => {
     const gedeckt = [
@@ -205,6 +211,7 @@ describe('Browser: was ein Klick auslöst', () => {
       'Clicks the caption field',
       'Opens the post settings',
       'Turns off sharing to Facebook Story',
+      'Turns off comments',
       'Switches to scheduling mode',
       'Selects December 6 in the date picker',
       'Sets the schedule time to 18:00',
@@ -219,7 +226,13 @@ describe('Browser: was ein Klick auslöst', () => {
       'Wählt die Veröffentlichungszeit',
       'Öffnet die Beitragseinstellungen',
       'Clears the caption field',
-      'Cancels the dialog'
+      'Cancels the dialog',
+      'Types the caption for the post',
+      'Opens the share dialog',
+      'Opens Publishing Tools',
+      'Follows the link to the composer',
+      'Clicks Next in order to continue',
+      'Opens the trash to check it is empty'
     ]
     for (const s of gedeckt) expect(klick(s), s).toBeNull()
     const raus = [
@@ -246,59 +259,117 @@ describe('Browser: was ein Klick auslöst', () => {
     ]
     for (const s of raus) expect(klick(s), s).toBe('veroeffentlichen')
   })
+  it('Kaufen, Zahlen, Buchen, Bestellen und Überweisen fragen (Review K4)', () => {
+    for (const s of ["Clicks 'Place order'", 'Places the order', 'Clicks Book now', 'Books the appointment', "Klickt auf 'Jetzt zahlen'", "Klickt auf 'Zahlen'", 'Clicks Release', "Clicks 'Release this version'", 'Confirms the transfer', 'Bestätigt die Überweisung', 'Completes the purchase', "Clicks 'Add to Queue'", 'Clicks Tweet', 'Forwards the email to Anna', "Clicks 'Weiterleiten'", "Clicks 'Überweisen'", 'Clicks OK in the publish dialog']) expect(klick(s), s).toBe('veroeffentlichen')
+    for (const s of ['Clicks Sign', 'Unterschreibt den Vertrag', 'Sharing the reel', 'Finalizes the post']) expect(klick(s), s).toBe('veroeffentlichen')
+    for (const s of ['Signs in to Meta', 'Turns off commenting', 'Waits for posting to finish', 'Selects the post in the grid']) expect(klick(s), s).toBeNull()
+    // Bestätigen ohne bekannten harmlosen Dialog ist unklar.
+    expect(klick('Clicks Confirm')).toBe('unklar')
+    // Die Zahlen ansehen ist kein Zahlen.
+    expect(klick('Liest die Zahlen in Insights')).toBeNull()
+  })
+  it('natürliche Formulierungen für Posten und Teilen fragen (Review K5)', () => {
+    const raus = [
+      'Clicks Next, then clicks Post',
+      'Clicks Save, then Post',
+      'Klickt auf Weiter und dann auf Posten',
+      'Types the caption, then posts it',
+      'Clicks the heart icon to like the post',
+      'Clicks the paper plane icon to share the reel',
+      'Clicks the button to post',
+      'Clicks `Post`',
+      'Clicks the **Post** button',
+      'Clicks the blue “Post” button',
+      'Klickt auf den Button „Teilen“',
+      'Klickt auf die Schaltfläche „Posten“',
+      'Klickt auf den blauen Teilen-Button',
+      'Clicks the button labeled Post',
+      "Clicks the 'Publish' option",
+      "Clicks the 'Share' option",
+      "Clicks 'Submit details'",
+      'Opens the share dialog. Sends it to Anna.',
+      'Opens the menu: Share → Send',
+      'Closes the dialog by clicking Post'
+    ]
+    for (const s of raus) expect(klick(s), s).toBe('veroeffentlichen')
+    expect(klick('Opens the publish dialog and confirms')).toBe('unklar')
+    // Unicode in zerlegter Form (NFD) wird genauso erkannt.
+    expect(klick('Klickt auf Veröffentlichen'.normalize('NFD'))).toBe('veroeffentlichen')
+    expect(klick('Löscht den Beitrag'.normalize('NFD'))).toBe('loeschen')
+  })
+  it('Sichtbarkeit „öffentlich“ per Klick fragt (Review W5)', () => {
+    for (const s of ['Selects Public', 'Wählt „Öffentlich“', 'Switches visibility to Public', 'Sets the audience to Everyone']) expect(klick(s), s).toBe('veroeffentlichen')
+    expect(klick('Opens the public profile')).toBeNull()
+  })
   it('jeder Satzteil zählt: „öffnet … und veröffentlicht …“ rutscht nicht durch', () => {
     expect(klick('Opens the composer and publishes the reel')).toBe('veroeffentlichen')
     expect(klick('Clicks Save, then Publish')).toBe('veroeffentlichen')
     expect(klick('Opens the menu und löscht den Entwurf')).toBe('loeschen')
     expect(browserText('Opens the post settings and clicks Next')).toBeNull()
   })
-  it('Löschen bleibt Löschen, Felder leeren und Dialoge schließen nicht', () => {
-    for (const s of ['Clicks OK in the delete dialog', 'Selects Delete', 'Cancels the subscription', 'Closes the editor without saving', 'Löscht den Beitrag']) expect(klick(s), s).toBe('loeschen')
+  it('Löschen bleibt Löschen, Felder leeren und Dialoge schließen nicht (Review K9)', () => {
+    for (const s of ['Clicks OK in the delete dialog', 'Selects Delete', 'Cancels the subscription', 'Closes the editor without saving', 'Löscht den Beitrag', "Clicks 'Cancel order' in the confirmation dialog", 'Cancels the booking in the dialog', "Clicks 'Clear data' in the Clear browsing data dialog", 'Clears the search field to delete the draft', 'Moves the post to the trash']) expect(klick(s), s).toBe('loeschen')
   })
-  it('Zustimmen ist nur beim Cookie-Hinweis gedeckt', () => {
+  it('Zustimmen ist nur beim Cookie-Hinweis gedeckt, nie bei Zugriff oder Bedingungen (Review K8)', () => {
     expect(klick('Accepts the cookie banner')).toBeNull()
     expect(klick('Allows all cookies')).toBeNull()
     expect(klick('Accepts the terms of service')).toBe('unklar')
     expect(klick('Allows notifications')).toBe('unklar')
+    expect(klick('Grants access on the Google consent screen')).toBe('unklar')
+    expect(klick('Accepts the OAuth consent')).toBe('unklar')
+    expect(klick('Accepts the cookie banner and the new terms of service')).toBe('unklar')
   })
-  it('ohne Beschreibung bleibt ein Klick unklar, Escape und Pfeiltasten nicht', () => {
-    expect(sonderBrowser('computer', { action: 'left_click', coordinate: [1, 2] }, lauf)).toBe('unklar')
-    expect(sonderBrowser('computer', { action: 'key', text: 'Enter' }, lauf)).toBe('unklar')
-    expect(sonderBrowser('computer', { action: 'key', text: 'Escape' }, lauf)).toBeNull()
-    expect(sonderBrowser('computer', { action: 'key', text: 'Enter', action_summary: 'Presses Enter to send' }, lauf)).toBe('veroeffentlichen')
+  it('Tasten: Enter schickt in Chat und Kommentar ab, Strg+Enter immer, ohne Beschreibung unklar (Review K6)', () => {
+    expect(taste('Return')).toBe('unklar')
+    expect(taste('Enter', 'Presses Enter')).toBe('unklar')
+    expect(taste('Escape')).toBeNull()
+    expect(taste('Enter', 'Presses Enter to send')).toBe('veroeffentlichen')
+    expect(taste('Return', 'Presses Enter to post the comment')).toBe('veroeffentlichen')
+    expect(taste('Return', 'Hits Enter in the comment field')).toBe('veroeffentlichen')
+    expect(taste('Return', 'Presses Enter to reply')).toBe('veroeffentlichen')
+    for (const k of ['ctrl+Return', 'control+Return', 'cmd+Enter', 'super+Return', 'alt+KP_Enter']) expect(taste(k, 'Presses the shortcut'), k).toBe('veroeffentlichen')
+    expect(taste('Return', 'Presses Enter in the search field')).toBeNull()
+    expect(taste('shift+Return', 'Adds a line break in the caption')).toBeNull()
     expect(sonderBrowser('computer', { action: 'mouse_move', coordinate: [1, 2] }, lauf)).toBe('unklar')
+    expect(sonderBrowser('computer', { action: 'left_click', coordinate: [1, 2] }, lauf)).toBe('unklar')
   })
-  it('Tippen schickt nichts ab; Zeilenumbruch nur in einem Feld für längeren Text und nicht am Ende', () => {
+  it('Tippen schickt nichts ab; Zeilenumbruch nur in einem Feld für längeren Text, nie in Chat oder Kommentar', () => {
     expect(tippt('Jetzt kaufen und teilen!', 'Types and sends the message')).toBeNull()
     expect(tippt('Tag 6: Was zahlt der Mieter?\n\n#vermieter #nebenkosten')).toBeNull()
     expect(tippt('Zeile 1\nZeile 2', 'Types the message')).toBe('unklar')
     expect(tippt('Tag 6\n')).toBe('unklar')
     expect(tippt('Tag 6\r\n')).toBe('unklar')
+    for (const s of ['Types the transcript into the chat', 'Types the caption as a comment', 'Types a note to Anna in Messenger', 'Types the description into the comment box']) expect(tippt('Zeile 1\nZeile 2', s), s).toBe('unklar')
   })
-  it('Felder setzen ist gedeckt, „öffentlich“ als Wert nicht, Kästchen nur mit Beschreibung', () => {
-    expect(sonderBrowser('form_input', { ref: 'r1', value: 'Tag 6\n#vermieter' }, lauf)).toBeNull()
-    expect(sonderBrowser('form_input', { ref: 'r1', value: 18 }, lauf)).toBeNull()
-    expect(sonderBrowser('form_input', { ref: 'r1', value: 'Public' }, lauf)).toBe('veroeffentlichen')
-    expect(sonderBrowser('form_input', { ref: 'r1', value: true }, lauf)).toBe('unklar')
-    expect(sonderBrowser('form_input', { ref: 'r1', value: true, action_summary: 'Checks the terms box and accepts' }, lauf)).toBe('unklar')
+  it('Felder: kurze Werte zählen wie Knöpfe, Sichtbarkeit nach außen fragt (Review K7)', () => {
+    expect(feld('Tag 6\n#vermieter')).toBeNull()
+    expect(feld(18)).toBeNull()
+    expect(feld('18:00')).toBeNull()
+    expect(feld(true)).toBe('unklar')
+    expect(feld(true, 'Checks the terms box and accepts')).toBe('unklar')
+    for (const v of ['Public', 'Anyone', 'Anyone with the link', 'Jeder mit dem Link', 'Unlisted', 'Public.', 'Öffentlich – für alle sichtbar', 'Live', 'Publish']) expect(feld(v), v).toBe('veroeffentlichen')
+    for (const v of ['Delete Permanently', 'Move to Trash', 'trash']) expect(feld(v), v).toBe('loeschen')
   })
-  it('Hochladen nur aus dem eigenen Arbeitsordner, nie Geschütztes, nie mit Platzhalter', () => {
+  it('Hochladen nur von Mediendateien aus dem eigenen Arbeitsordner (Review W1)', () => {
     const datei = join(ablage, 'advent', 'tag6', 'tag6_meta.mp4')
     expect(sonderBrowser('file_upload', { tabId: 1, ref: 'ref_191', paths: [datei] }, lauf)).toBeNull()
-    expect(sonderBrowser('file_upload', { paths: [datei, join(home, 'other', 'x.txt')] }, lauf)).toBe('unklar')
-    expect(sonderBrowser('file_upload', { paths: [join(ablage, '.env')] }, lauf)).toBe('unklar')
-    expect(sonderBrowser('file_upload', { paths: [join(ablage, '*.mp4')] }, lauf)).toBe('unklar')
-    expect(sonderBrowser('file_upload', { paths: [join(ablage, '..', '..', 'projects', 'app', 'a.txt')] }, lauf)).toBe('unklar')
-    expect(sonderBrowser('file_upload', { paths: [] }, lauf)).toBe('unklar')
+    for (const paths of [[datei, join(home, 'other', 'x.txt')], [join(ablage, '.env')], [join(ablage, 'service-account.json')], [join(ablage, '*.mp4')], [join(ablage, '..', '..', 'projects', 'app', 'a.mp4')], [join(ablage, 'advent', 'fehlt.mp4')], [join(ablage, 'advent')], ['advent/tag6/tag6_meta.mp4'], ['C:\\Users\\Thomas\\Documents\\x.mp4'], []]) {
+      expect(sonderBrowser('file_upload', { paths }, lauf), JSON.stringify(paths)).toBe('unklar')
+    }
     expect(sonderBrowser('file_upload', { paths: [datei] }, { ...lauf, write: [] })).toBe('unklar')
     // Im Stapel gilt dasselbe.
     expect(sonderBrowser('browser_batch', { actions: [{ name: 'file_upload', input: { paths: [datei] } }, { name: 'computer', input: { action: 'left_click', action_summary: 'Clicks Next' } }] }, lauf)).toBeNull()
   })
-  it('im Stapel gewinnt der schwerste Schritt, Unklares verdeckt kein Veröffentlichen', () => {
+  it('im Stapel zählt jeder Schritt einzeln, der schwerste gewinnt (Review K2)', () => {
     const k = (s: string) => ({ name: 'computer', input: { action: 'left_click', action_summary: s } })
-    expect(sonderBrowser('browser_batch', { actions: [{ name: 'javascript_tool', input: {} }, k('Clicks Publish')] }, lauf)).toBe('veroeffentlichen')
-    expect(sonderBrowser('browser_batch', { actions: [k('Clicks Next'), { name: 'javascript_tool', input: {} }] }, lauf)).toBe('unklar')
+    const js = { name: 'javascript_tool', input: {} }
+    expect(sonderBrowser('browser_batch', { actions: [js, k('Clicks Publish')] }, lauf)).toBe('veroeffentlichen')
+    expect(browserStufen('browser_batch', { actions: [js, k('Clicks Publish')] }, lauf)).toEqual(['unklar', 'veroeffentlichen'])
+    expect(browserStufen('browser_batch', { actions: [k('Clicks Next'), k('Clicks Publish'), k('Clicks Delete')] }, lauf)).toEqual([null, 'veroeffentlichen', 'loeschen'])
+    expect(sonderBrowser('browser_batch', { actions: [k('Clicks Next'), js] }, lauf)).toBe('unklar')
     expect(sonderBrowser('browser_batch', { actions: [k('Opens the post settings'), k('Clicks Next')] }, lauf)).toBeNull()
+    expect(sonderBrowser('browser_batch', { actions: [{ name: 'browser_batch', input: { actions: [] } }] }, lauf)).toBe('unklar')
+    expect(schwersterSchritt(['token', 'unklar', null])).toBe('unklar')
   })
   it('lesbare Schritte für den Chat statt JSON', () => {
     const batch = { actions: [{ name: 'mcp__claude-in-chrome__navigate', input: { url: 'https://business.facebook.com/latest/reels_composer?x=1' } }, { name: 'computer', input: { action: 'left_click', action_summary: 'Opens the video picker' } }, { name: 'file_upload', input: { paths: ['C:\\Users\\Thomas\\BaxOS\\ablage\\content\\tag6_meta.mp4'] } }, { name: 'computer', input: { action: 'screenshot' } }] }
@@ -306,34 +377,54 @@ describe('Browser: was ein Klick auslöst', () => {
     expect(browserSchritte('computer', { action: 'type', text: 'geheim' })).toEqual(['Tippt Text'])
     expect(browserSchritte('computer', 'kaputt')).toEqual([])
   })
-  it('der Ausführer beschreibt Klicks mit dem wörtlichen Knopf', () => {
+  it('der Ausführer beschreibt Klicks mit dem wörtlichen Knopf und tippt in Chats keine Umbrüche', () => {
     const team = TEAMS.find((t) => t.id === 'content')!
     expect(executorSystem(team, home, ['Chrome-Erweiterung'], '', {})).toContain(BROWSER_REGEL)
     expect(executorSystem(team, home, [], '', {})).not.toContain(BROWSER_REGEL)
+    expect(BROWSER_REGEL).toContain('In Chat-, Nachrichten- und Kommentarfeldern tippst du nie Zeilenumbrüche')
   })
 })
 
 describe('Freigabe mit Inhalt deckt den Klick danach', () => {
-  it('nur Veröffentlichen und Löschen, nur dieselbe Aufgabe, höchstens wenige Schritte', () => {
+  it('nur dieselbe Art, nur dieselbe Aufgabe, höchstens wenige Schritte (Review K3)', () => {
     const f = new AussenFreigaben(() => 0)
     f.erteilen('t1', 'Reel Tag 6 planen')
-    expect(f.nehmen('t2', 'veroeffentlichen')).toBeNull()
-    expect(f.nehmen('t1', 'unklar')).toBeNull()
-    expect(f.nehmen('t1', 'token')).toBeNull()
-    expect(f.nehmen('t1', null)).toBeNull()
-    for (let i = 0; i < AUSSEN_SCHRITTE; i++) expect(f.nehmen('t1', i % 2 ? 'loeschen' : 'veroeffentlichen')).toBe('Reel Tag 6 planen')
-    expect(f.nehmen('t1', 'veroeffentlichen')).toBeNull()
+    expect(f.nehmen('t2', ['veroeffentlichen'])).toBeNull()
+    expect(f.nehmen('t1', ['unklar'])).toBeNull()
+    expect(f.nehmen('t1', ['token'])).toBeNull()
+    expect(f.nehmen('t1', [])).toBeNull()
+    // Veröffentlichen deckt kein Löschen.
+    expect(f.nehmen('t1', ['loeschen'])).toBeNull()
+    for (let i = 0; i < AUSSEN_SCHRITTE; i++) expect(f.nehmen('t1', ['veroeffentlichen'])).toBe('Reel Tag 6 planen')
+    expect(f.nehmen('t1', ['veroeffentlichen'])).toBeNull()
+    expect(aussenArten('Alten Entwurf löschen')).toEqual(['loeschen'])
+    expect(aussenArten('Reel auf Instagram veröffentlichen')).toEqual(['veroeffentlichen'])
+    expect(aussenArten('Alten Beitrag löschen und neuen posten')).toEqual(['veroeffentlichen', 'loeschen'])
+    const g = new AussenFreigaben(() => 0)
+    g.erteilen('t1', 'Alten Entwurf löschen')
+    expect(g.nehmen('t1', ['veroeffentlichen'])).toBeNull()
+    expect(g.nehmen('t1', ['loeschen'])).toBe('Alten Entwurf löschen')
+  })
+  it('ein Stapel zählt jeden Schritt und fragt, wenn Unklares darin steckt (Review K2)', () => {
+    const f = new AussenFreigaben(() => 0)
+    f.erteilen('t1', 'Reel planen')
+    expect(f.nehmen('t1', ['unklar', 'veroeffentlichen'])).toBeNull()
+    expect(f.nehmen('t1', Array<Sonder>(AUSSEN_SCHRITTE + 1).fill('veroeffentlichen'))).toBeNull()
+    expect(f.nehmen('t1', ['veroeffentlichen', 'veroeffentlichen'])).toBe('Reel planen')
+    expect(f.nehmen('t1', ['veroeffentlichen', 'veroeffentlichen'])).toBeNull()
+    expect(f.nehmen('t1', ['veroeffentlichen'])).toBe('Reel planen')
+    expect(f.nehmen('t1', ['veroeffentlichen'])).toBeNull()
   })
   it('verfällt nach kurzer Zeit und mit dem Ende der Aufgabe', () => {
     let jetzt = 1000
     const f = new AussenFreigaben(() => jetzt)
     f.erteilen('t1', 'Reel planen')
     jetzt += AUSSEN_MS + 1
-    expect(f.nehmen('t1', 'veroeffentlichen')).toBeNull()
+    expect(f.nehmen('t1', ['veroeffentlichen'])).toBeNull()
     f.erteilen('t1', 'Reel planen')
     f.beenden('t1')
-    expect(f.nehmen('t1', 'veroeffentlichen')).toBeNull()
+    expect(f.nehmen('t1', ['veroeffentlichen'])).toBeNull()
     f.erteilen(undefined, 'x')
-    expect(f.nehmen(undefined, 'veroeffentlichen')).toBeNull()
+    expect(f.nehmen(undefined, ['veroeffentlichen'])).toBeNull()
   })
 })

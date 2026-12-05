@@ -2,7 +2,7 @@ import { createSdkMcpServer, getSessionInfo, query, tool, type Options } from '@
 import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
 import { agentEnv, draftLockVerdict, mcpReadOnly, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
-import { browserSchritte, sonderBrowser, sonderDienst, type Sonder } from './anfrageFreigabe'
+import { browserSchritte, browserStufen, schwersterSchritt, sonderDienst, type Sonder } from './anfrageFreigabe'
 import { canvasTools } from './canvasTools'
 import { mdPaths, skillRead, toolText } from '../shared/facts'
 import { werkzeugHinweis } from '../shared/zwischenfrage'
@@ -140,7 +140,7 @@ function boardServer(runId: string, extra: { blender?: boolean } = {}): Options[
 }
 
 /** Fragt den Main-Prozess. Er führt die Freigaben für die laufende Aufgabe und den Master. */
-function askMain(runId: string, ev: { tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: Sonder | null; schritte?: string[] }): Promise<boolean> {
+function askMain(runId: string, ev: { tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: Sonder | null; stufen?: Sonder[]; schritte?: string[] }): Promise<boolean> {
   const permId = `${runId}-${pending.size}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`
   return new Promise<boolean>((resolve) => {
     pending.set(permId, resolve)
@@ -254,7 +254,9 @@ async function run(req: RunRequest): Promise<void> {
           if (chromeAllow?.test(name)) return allowed
           // Hochladen ist nur aus dem eigenen Arbeitsordner gedeckt: dafür die Ordner des Laufs.
           const schritte = browserSchritte(name, input)
-          const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'chrome', key: `chrome:${server}`, sonder: sonderBrowser(name, input, roots), ...(schritte.length ? { schritte: schritte.slice(0, 20) } : {}) })
+          // Je Schritt eingestuft: eine Freigabe mit Inhalt deckt einen Stapel nur, wenn sie jeden seiner Schritte deckt.
+          const stufen = browserStufen(name, input, roots)
+          const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'chrome', key: `chrome:${server}`, sonder: schwersterSchritt(stufen), stufen: stufen.filter((s): s is Sonder => s !== null), ...(schritte.length ? { schritte: schritte.slice(0, 20) } : {}) })
           return ok ? allowed : denied('Von Thomas abgelehnt.')
         }
         if (byServer[server]?.test(name)) return allowed

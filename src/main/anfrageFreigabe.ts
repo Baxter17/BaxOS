@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs'
+import { isAbsolute } from 'node:path'
 import { bashVerdict, canonical, commandRules, harmlessRedirect, isDeploy, lex, pathVerdict, segmentVerdict, within, type Roots } from './policy'
 
 /*
@@ -46,29 +48,33 @@ export const AUSSEN_SCHRITTE = 3
 
 /**
  * DOPPELTE FREIGABE (2026-12-05): Vor dem Veröffentlichen fragt das Team mit ask_approval, Thomas sieht Aktion und
- * vollständigen Inhalt. Danach fragte BaxOS beim Klick auf „Planen“ noch einmal. Jetzt gehören die nächsten Schritte,
- * die veröffentlichen oder löschen, zu dieser Freigabe: nur in derselben Aufgabe, höchstens AUSSEN_SCHRITTE Schritte
- * und AUSSEN_MS lang. Unklares fragt weiter. Nur im Speicher.
+ * vollständigen Inhalt. Danach fragte BaxOS beim Klick auf „Planen“ noch einmal. Jetzt gehören die nächsten Klicks
+ * im Browser derselben Art (Veröffentlichen bzw. Löschen) zu dieser Freigabe: nur in derselben Aufgabe und demselben
+ * Lauf, höchstens AUSSEN_SCHRITTE Schritte und AUSSEN_MS lang. Ein Stapel zählt jeden Schritt; enthält er Unklares,
+ * fragt er. Dienste (MCP) deckt sie nie. Nur im Speicher.
  */
 export class AussenFreigaben {
-  private readonly offen = new Map<string, { aktion: string; bis: number; rest: number }>()
+  private readonly offen = new Map<string, { aktion: string; arten: Sonder[]; bis: number; rest: number }>()
 
   constructor(private readonly jetzt: () => number = Date.now) {}
 
   erteilen(taskId: string | undefined, aktion: string): void {
-    if (taskId) this.offen.set(taskId, { aktion: aktion.trim().slice(0, 200) || 'Aktion', bis: this.jetzt() + AUSSEN_MS, rest: AUSSEN_SCHRITTE })
+    const a = aktion.trim().slice(0, 200) || 'Aktion'
+    if (taskId) this.offen.set(taskId, { aktion: a, arten: aussenArten(a), bis: this.jetzt() + AUSSEN_MS, rest: AUSSEN_SCHRITTE })
   }
 
-  /** Deckt die Freigabe diesen Schritt? Dann zählt er ab, Rückgabe ist die freigegebene Aktion. */
-  nehmen(taskId: string | undefined, sonder: Sonder | null): string | null {
-    if (!taskId || (sonder !== 'veroeffentlichen' && sonder !== 'loeschen')) return null
+  /** Deckt die Freigabe diese Schritte (je Schritt seine Einstufung, ohne Gedeckte)? Dann zählen sie ab. */
+  nehmen(taskId: string | undefined, stufen: readonly Sonder[]): string | null {
+    if (!taskId || !stufen.length) return null
     const f = this.offen.get(taskId)
     if (!f) return null
     if (f.bis < this.jetzt()) {
       this.offen.delete(taskId)
       return null
     }
-    if (--f.rest <= 0) this.offen.delete(taskId)
+    if (stufen.length > f.rest || stufen.some((s) => !f.arten.includes(s))) return null
+    f.rest -= stufen.length
+    if (f.rest <= 0) this.offen.delete(taskId)
     return f.aktion
   }
 
@@ -199,6 +205,13 @@ function text(t: string): Sonder | null {
   return RAUS.test(t) ? 'veroeffentlichen' : WEG.test(t) ? 'loeschen' : null
 }
 
+/** Welche Art Schritt eine Freigabe mit Inhalt deckt: Löschen nur, wenn die Aktion löscht; sonst Veröffentlichen. */
+export function aussenArten(aktion: string): Sonder[] {
+  const a = aktion.normalize('NFC')
+  const weg = WEG.test(a)
+  return weg && !RAUS.test(a) && ![...a.matchAll(B_RAUS)].length ? ['loeschen'] : weg ? ['veroeffentlichen', 'loeschen'] : ['veroeffentlichen']
+}
+
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 
 // ── Browser ─────────────────────────────────────────────────────────────────
@@ -210,102 +223,175 @@ const KLICKEN = new Set(['left_click', 'right_click', 'double_click', 'triple_cl
 /*
  * BROWSER-KLICKS (2026-12-05): Klicks beschreibt der Agent selbst (action_summary). Gezählt wird, was der Klick
  * auslöst, nicht jedes Wort darin. Vorher fragte „Opens the post settings“ oder „Accepts the cookie banner“ einzeln,
- * während „Schedules the reel for 18:00“ ohne Freigabe durchging. Jeder Satzteil (und, dann, Komma) zählt für sich,
- * damit „Öffnet X und veröffentlicht Y“ nicht durchrutscht.
+ * während „Schedules the reel for 18:00“ ohne Freigabe durchging. Jeder Satzteil (Komma, Punkt, „und“, „dann“) zählt
+ * für sich, damit „Öffnet X und veröffentlicht Y“ nicht durchrutscht.
+ * NACHGESCHÄRFT nach dem Review: Ein Aktionswort zählt im Zweifel. Nicht gezählt wird es nur als Name eines Bereichs
+ * („post settings“), als Nomen nach einem Artikel („Types the caption for the post“) und beim bloßen Ansehen
+ * („Opens the share dialog“) ohne Hinweis auf einen Knopf. Kaufen, Zahlen, Buchen und Bestätigen zählen wieder.
+ * Regex mit g nur über matchAll benutzen (arbeitet auf einer Kopie); .test() wäre mit g zustandsbehaftet.
  */
 
-/** Eindeutig nach außen, wo immer es steht. Planen ist Veröffentlichen zu einer späteren Uhrzeit. */
-const B_RAUS = /(?<!\p{L})(publish\p{L}*|veröffentlich\p{L}*|send|sends|sending|senden|sendet|sende|versend\p{L}*|abschick\p{L}*|absend\p{L}*|schickt|schicke|schicken|verschick\p{L}*|submit\p{L}*|deploy\p{L}*|schedul\p{L}*|einplan\p{L}*|plant|planen|livestream\p{L}*|buy\p{L}*|kauf\p{L}*|purchase\p{L}*|checkout|pay|pays|paying|payment\p{L}*|bezahl\p{L}*|zahlung\p{L}*|bestell\p{L}*|buche|bucht|buchen|buchung\p{L}*|invit\p{L}*|einlad\p{L}*|subscrib\p{L}*|abonnier\p{L}*|boost\p{L}*|promot\p{L}*|bewirb\p{L}*|bewerben|repost\p{L}*|retweet\p{L}*|order now|jetzt bestellen)(?!\p{L})|go(es)? live|live (gehen|schalten|stellen)/giu
-/** Nomen und Verb zugleich (post, share, comment …): zählt nur als Tätigkeit oder als Knopf, nicht als Name eines Bereichs. */
-const B_MEHRDEUTIG = /(?<!\p{L})(post|posts|posten|postet|share|shares|teilen|teilt|comment|comments|kommentier\p{L}*|reply|replies|antworte|antworten|antwortet|like|likes|follow|follows|folgen|folgt)(?!\p{L})/giu
-/** Zustimmen: nur beim Cookie-Hinweis harmlos, sonst unklar (Bedingungen, Berechtigungen). */
-const B_ZUSTIMMEN = /(?<!\p{L})(accept\p{L}*|agree\p{L}*|allow\p{L}*|grant\p{L}*|akzeptier\p{L}*|zustimm\p{L}*|erlaub\p{L}*)(?!\p{L})/iu
-const B_COOKIE = /cookie|tracking|consent|einwilligung/i
-/** Löschen und Verwerfen. „Clears the search“ oder „Cancels the dialog“ zählen nicht. */
-const B_WEG = /(?<!\p{L})(lösch\p{L}*|delete\p{L}*|remove\p{L}*|entfern\p{L}*|verwirf|verwerf\p{L}*|discard\p{L}*|archiv\p{L}*|trash\p{L}*|papierkorb|clear\p{L}*|leere|leert|cancel\p{L}*|kündig\p{L}*|abmeld\p{L}*|log ?out|sign ?out|reset\p{L}*|zurücksetz\p{L}*|unpublish\p{L}*|without saving|ohne (zu )?speichern)(?!\p{L})/iu
-const B_LEEREN = /^(clear|leer|cancel)/i
-const B_EINGABE = /(?<!\p{L})(field|feld|input|eingabe|search|suche|filter|selection|auswahl|text|caption|dialog|popup|pop-up|modal|banner|overlay|hinweis)/iu
+/** Nach außen: veröffentlichen, planen, senden, kaufen, zahlen, buchen, einladen … */
+const B_RAUS = /(?<!\p{L})(publish\p{L}*|veröffentlich\p{L}*|send|sends|sending|senden|sendet|sende|versend\p{L}*|abschick\p{L}*|absend\p{L}*|schickt|schicke|schicken|verschick\p{L}*|weiterleit\p{L}*|submit\p{L}*|einreich\p{L}*|übermittel\p{L}*|deploy\p{L}*|release\p{L}*|schedul\p{L}*|einplan\p{L}*|plant|planen|livestream\p{L}*|tweet\p{L}*|retweet\p{L}*|repost\p{L}*|boost\p{L}*|promot\p{L}*|buy\p{L}*|kauf\p{L}*|purchase\p{L}*|checkout|pay|pays|paying|payment\p{L}*|bezahl\p{L}*|zahle|zahlen|zahlt|zahlung\p{L}*|überweis\p{L}*|transfer\p{L}*|donat\p{L}*|spende|spenden|spendet|order|orders|ordering|ordered|bestell\p{L}*|book|books|booking|bookings|booked|buche|bucht|buchen|buchung\p{L}*|reserv\p{L}*|invit\p{L}*|einlad\p{L}*|subscrib\p{L}*|abonnier\p{L}*|bewirb|bewerben|unterschreib\p{L}*|unterzeichn\p{L}*|sign|signs|signing|signed)(?!\p{L})(?!\s+(in|into|out|on)(?!\p{L}))/giu
+/** Feste Wendungen nach außen, sie zählen immer. */
+const B_RAUS_FEST = /(?<!\p{L})(go(es|ing)? live|live (gehen|geht|schalten|schaltet|stellen|stellt)|place\p{L}* (the |your |an? )?order|add\p{L}* to (the )?queue|zur warteschlange hinzufüg\p{L}*|forwards? (the|this|it|an?)|order now|buy now|jetzt (kaufen|bestellen|buchen|zahlen|bezahlen|posten|teilen|senden|veröffentlichen))(?!\p{L})/iu
+/** Nomen und Verb zugleich (post, share, like …): zählt als Tätigkeit oder Knopf, nicht als Nomen nach einem Artikel. */
+const B_MEHRDEUTIG = /(?<!\p{L})(post|posts|posting|posten|postet|share|shares|sharing|teile|teilen|teilt|comment|comments|commenting|kommentier\p{L}*|reply|replies|replying|antworte|antworten|antwortet|like|likes|liking|follow|follows|following|folgen|folgt)(?!\p{L})/giu
+/** Wendungen ohne Wirkung nach außen, vor der Prüfung entfernt. */
+const B_OHNE = /(?<!\p{L})(in order to|sort(ier)? ?order|order by|follow(s|ing)? (the )?(link|links|url|steps?|instructions?|prompts?|redirects?)|folgt (dem|den|der) (link|links|schritten?|anweisung\p{L}*))(?!\p{L})/giu
+/** Löschen und Verwerfen. */
+const B_WEG = /(?<!\p{L})(lösch\p{L}*|delete\p{L}*|remove\p{L}*|entfern\p{L}*|verwirf|verwerf\p{L}*|discard\p{L}*|archiv\p{L}*|trash\p{L}*|papierkorb|clear\p{L}*|leere|leeren|leert|cancel\p{L}*|kündig\p{L}*|storn\p{L}*|abmeld\p{L}*|reset\p{L}*|zurücksetz\p{L}*|unpublish\p{L}*|revok\p{L}*|widerruf\p{L}*)(?!\p{L})/giu
+const B_WEG_FEST = /(?<!\p{L})(log ?out|logs out|sign ?out|signs out|without saving|ohne (zu )?speichern|move\p{L}* (it )?to (the )?(trash|bin)|in den papierkorb)(?!\p{L})/iu
+/** Leeren und Abbrechen eines Eingabefelds oder Dialogs löscht nichts („Clears the caption field“, „Cancels the dialog“). */
+const B_LEEREN = /^(clear|leer|cancel)/iu
+const B_EINGABE = /^(field|feld|input|eingabe\p{L}*|search\p{L}*|suche|such\p{L}*|filter\p{L}*|selection|auswahl|text|caption\p{L}*|dialog\p{L}*|popup|pop-up|modal|banner|overlay|hinweis|crop|zuschnitt|editor)$/iu
+/** Mit diesen Dingen ist Abbrechen oder Leeren ein echtes Löschen („Cancel order“, „Clear data“). */
+const B_OBJEKT = /(?<!\p{L})(order\p{L}*|booking\p{L}*|bestellung\p{L}*|buchung\p{L}*|subscription\p{L}*|abo|abos|abonnement\p{L}*|termin\p{L}*|appointment\p{L}*|reservation\p{L}*|reservierung\p{L}*|data|daten|history|verlauf|account\p{L}*|konto\p{L}*|membership\p{L}*|mitgliedschaft\p{L}*|vertrag\p{L}*|contract\p{L}*|payment\p{L}*|zahlung\p{L}*|plan)(?!\p{L})/iu
+/** Zustimmen: nur beim Cookie-Hinweis harmlos, sonst unklar (Zugriff, Bedingungen, Berechtigungen). */
+const B_ZUSTIMMEN = /(?<!\p{L})(accept\p{L}*|agree\p{L}*|allow\p{L}*|grant\p{L}*|authori[sz]\p{L}*|autorisier\p{L}*|akzeptier\p{L}*|zustimm\p{L}*|stimmt zu|erlaub\p{L}*|approve\p{L}*|genehmig\p{L}*)(?!\p{L})/iu
+const B_COOKIE = /cookie/iu
+const B_ZUGRIFF = /(?<!\p{L})(access|zugriff\p{L}*|permission\p{L}*|berechtigung\p{L}*|oauth|apps?|account\p{L}*|konto\p{L}*|scopes?|terms|bedingung\p{L}*|agb|vertrag\p{L}*|contract\p{L}*|polic\p{L}*|richtlinie\p{L}*|notification\p{L}*|benachrichtigung\p{L}*|location|standort\p{L}*|camera|kamera|microphone|mikrofon)(?!\p{L})/iu
+/** Bestätigen: nur in bekannt harmlosen Dialogen gedeckt, sonst unklar. */
+const B_BESTAETIGEN = /(?<!\p{L})(confirm\p{L}*|bestätig\p{L}*)(?!\p{L})/iu
+const B_BESTAETIGEN_HARMLOS = /(?<!\p{L})(time ?zone|zeitzone|date|datum|uhrzeit|time|zeit|crop\p{L}*|zuschnitt|size|größe|format|selection|auswahl|cookie\p{L}*|language|sprache)(?!\p{L})/iu
+/** Mit diesen Verben führt der Satzteil das Genannte aus: dann zählt auch ein Nomen („Confirms the transfer“). */
+const B_AUSFUEHREN = /(?<!\p{L})(confirm\p{L}*|bestätig\p{L}*|complet\p{L}*|abschließ\p{L}*|schließt ab|finali[sz]\p{L}*|place|places|placing|tätig\p{L}*|execut\p{L}*|ausführ\p{L}*|führt aus|ok|okay|yes|ja)(?!\p{L})/iu
+/** Sichtbarkeit nach außen. */
+const B_SICHTBAR = /(?<!\p{L})(public|öffentlich|everyone|anyone|anybody|unlisted|nicht gelistet|für alle sichtbar|jeder mit dem link)(?!\p{L})/iu
+const B_SICHTBARKEIT = /(?<!\p{L})(visib\p{L}*|sichtbar\p{L}*|audience|zielgruppe|privacy|privatsphäre|who can see|wer sieht)(?!\p{L})/iu
 /** Folgt eines dieser Wörter, ist ein Bereich gemeint („post settings“, „schedule time“), kein Auslöser. */
-const B_KONTEXT = /^(settings?|einstellung\p{L}*|options?|optionen|type|typ|tab|tabs|preview|vorschau|editor|composer|field|feld|caption|time|zeit|uhrzeit|date|datum|mode|modus|list|liste|section|bereich|insights|statistik\p{L}*|planner|planer|calendar|kalender|history|verlauf|details|format|panel|queue|warteschlange|tool|tools)$/iu
+const B_KONTEXT = /^(settings?|einstellung\p{L}*|type|typ|tab|tabs|preview|vorschau|editor|composer|field|feld|caption|time|zeit|uhrzeit|date|datum|mode|modus|list|liste|section|bereich|insights|statistik\p{L}*|planner|planer|calendar|kalender|history|verlauf|format|panel|queue|warteschlange|tool|tools|page|seite|view|ansicht|overview|übersicht|status|analytics|dashboard|library|bibliothek|notes|hinweise)$/iu
 /** Zusammengesetzte Wörter wie „Veröffentlichungszeit“ oder „Einplanungsdatum“ sind Bereiche. */
-const B_KONTEXT_TEIL = /(einstellung|option|vorschau|zeit|datum|modus|liste|bereich|planer|kalender|verlauf|typ|feld)\p{L}*$/iu
-/** Satzteile, die nur ansehen oder bewegen: was darin vorkommt, wird nicht ausgelöst. */
-const B_ANSEHEN = /^(opens|öffnet|closes|schließt|focuses|fokussiert|scrolls|scrollt|hovers|views|shows|zeigt|navigates|switches|wechselt|expands|collapses|klappt|verifies|reads|liest|looks|searches|sucht|waits|wartet|zooms|goes to|geht zu)(?!\p{L})/iu
-/** Klick auf einen Knopf: das Wort danach ist der Knopf. */
-const B_KLICK = /^(clicks?|klickt|presses|drückt|taps|tippt|hits|selects|wählt)( on| auf)?( the| den| die| das| a| einen| eine)?\s*["'„“‚‘«»]?/iu
-const B_KNOPF = /^\s*["'„“‚‘«»]?\s*(now|jetzt|button|knopf|schaltfläche|icon)(?!\p{L})/iu
-const B_VORHER = /(?<!\p{L})(now|jetzt|sofort)\s*$/iu
+const B_KONTEXT_TEIL = /(einstellung|vorschau|zeit|datum|modus|liste|bereich|planer|kalender|verlauf|typ|feld)\p{L}*$/iu
+/** Satzteile, die nur ansehen oder bewegen. Ohne Klick darin zählt ein Aktionswort nur mit Knopf-Hinweis. */
+const B_ANSEHEN = /^(opens|öffnet|closes|schließt|focuses|fokussiert|scrolls|scrollt|hovers|views|shows|zeigt|navigates|switches|wechselt|expands|collapses|klappt|verifies|prüft|überprüft|checks that|reviews|inspects|reads|liest|looks|searches|sucht|waits|wartet|zooms|goes to|geht zu|copies|kopiert|takes a screenshot)(?!\p{L})/iu
+const B_KLICKT = /(?<!\p{L})(click\p{L}*|klick\p{L}*|press\p{L}*|drück\p{L}*|tap|taps|tapped|tapping|tippt auf|hit|hits|hitting|select\p{L}*|wählt|wähle|choos\p{L}*|toggl\p{L}*|submit\p{L}*)(?!\p{L})/iu
+/** Verbindungswörter am Anfang eines Satzteils. */
+const B_VERBINDER = /^((then|dann|and|und|finally|schließlich|danach|anschließend|sowie|also|außerdem|afterwards|but|aber)\s+)+/iu
+const B_TRENNER = /\s*(?:[,;!?→⇒–—|]|[.:](?=\s|$)|\s(?:and|und|then|dann|sowie|&|but|aber|danach|anschließend|afterwards)\s)\s*/iu
+/** Direkt davor: Anführungszeichen, Markdown, „labeled“, „Button“, „jetzt“: das Wort ist die Aufschrift eines Knopfs. */
+const B_LABEL_VOR = /(["'„“”‚‘’«»`*]|(?<!\p{L})(labeled|labelled|named|called|titled|reading|says|aufschrift|beschriftet|namens|button|knopf|schaltfläche|now|jetzt|sofort))\s*$/iu
+/** Direkt danach: Knopf, Symbol, Menüpunkt, „now“. */
+const B_KNOPF = /^[\s"'„“”‚‘’«»`*)]*[-–]?\s*(now|jetzt|button|knopf|schaltfläche|icon|symbol|menu item|menüpunkt|menüeintrag|cta)(?!\p{L})/iu
+/** „to share“, „zu teilen“: Tätigkeit. */
+const B_ZU = /(?<!\p{L})(to|zu)\s+$/iu
+const B_NOMEN_ENDE = /(ing|ed|ion|ions|ment|ments|ung|ungen)$/iu
+/** Artikel oder Possessiv kurz davor: das Wort ist ein Nomen („the post“, „den Beitrag teilen“ nicht). */
+const B_ARTIKEL = /(?<!\p{L})(the|a|an|this|that|these|those|my|your|our|his|her|its|their|der|die|das|den|dem|des|ein|eine|einen|einem|einer|eines|mein\p{L}*|dein\p{L}*|sein\p{L}*|ihr\p{L}*|unser\p{L}*|eure\p{L}*|dies\p{L}*|jede\p{L}*|kein\p{L}*)(\s+[\p{L}\p{N}-]+){0,2}\s+$/iu
+/** Einstellungen ein- und ausschalten („Turns off comments“, „Disables sharing“). */
+const B_SCHALTER = /(?<!\p{L})(off|on|aus|disabl\p{L}*|enabl\p{L}*|deaktivier\p{L}*|aktivier\p{L}*|hid\p{L}*|ausblend\p{L}*|limit\p{L}*|beschränk\p{L}*|turns?|schaltet)\s*["'„“‚‘«»]?\s*$/iu
 
-const naechstesWort = (rest: string): string => /^\s*["'„“‚‘«»)]*\s*(\p{L}+)/u.exec(rest)?.[1] ?? ''
+const naechstesWort = (rest: string): string => /^[\s"'„“”‚‘’«»`*)]*(\p{L}+)/u.exec(rest)?.[1] ?? ''
 const istBereich = (wort: string, danach: string): boolean => B_KONTEXT.test(naechstesWort(danach)) || (wort.length > 9 && B_KONTEXT_TEIL.test(wort))
 
+/** Zählt dieses Aktionswort im Satzteil? ansehen: nur ansehen, ohne Klick. */
+function zaehlt(t: string, m: RegExpMatchArray, art: 'raus' | 'mehrdeutig' | 'weg', ansehen: boolean): boolean {
+  const vor = t.slice(0, m.index)
+  const danach = t.slice((m.index ?? 0) + m[0].length)
+  if (istBereich(m[0], danach)) return false
+  if (art === 'mehrdeutig' && B_SCHALTER.test(vor)) return false
+  if (B_LABEL_VOR.test(vor) || B_KNOPF.test(danach)) return true
+  if (B_ZU.test(vor) && !B_NOMEN_ENDE.test(m[0])) return true
+  if (ansehen) return false
+  // Nomen nach Artikel: Löschen zählt („Clicks OK in the delete dialog“), sonst nur, wenn der Satzteil es ausführt („Finalizes the post“).
+  if (B_ARTIKEL.test(vor)) return art === 'weg' || B_AUSFUEHREN.test(t)
+  return true
+}
+
+/** Leeren oder Abbrechen in einem Eingabefeld oder Dialog, ohne Bestellung, Abo, Daten …? */
+function nurEingabe(t: string, m: RegExpMatchArray): boolean {
+  if (!B_LEEREN.test(m[1]) || B_OBJEKT.test(t)) return false
+  const folgend = t.slice((m.index ?? 0) + m[0].length).split(/\s+/).map((w) => w.replace(/[^\p{L}-]/gu, '')).filter(Boolean).slice(0, 3)
+  return folgend.some((w) => B_EINGABE.test(w))
+}
+
 /** Ein Satzteil einer Klick-Beschreibung. */
-function klickTeil(teil: string): Sonder | null {
-  const t = teil.trim()
+function klickTeil(roh: string): Sonder | null {
+  const t = roh.replace(B_OHNE, ' ').trim().replace(B_VERBINDER, '').trim()
   if (!t) return null
-  const weg = B_WEG.exec(t)
-  if (weg && !(B_LEEREN.test(weg[1]) && B_EINGABE.test(t.slice(weg.index + weg[0].length)))) return 'loeschen'
-  if (B_ANSEHEN.test(t)) return null
-  for (const m of t.matchAll(B_RAUS)) if (!istBereich(m[0], t.slice(m.index + m[0].length))) return 'veroeffentlichen'
-  const knopf = B_KLICK.exec(t)
-  const nachKlick = knopf ? knopf.index + knopf[0].length : -1
-  for (const m of t.matchAll(B_MEHRDEUTIG)) {
-    const danach = t.slice(m.index + m[0].length)
-    if (B_KONTEXT.test(naechstesWort(danach))) continue
-    // Tätigkeit am Anfang („Posts the reel“, „Teilt …“), Knopf nach dem Klick („Clicks Share“), „Post now“, „Jetzt posten“, „Share button“.
-    if (m.index === 0 || m.index === nachKlick || B_KNOPF.test(danach) || B_VORHER.test(t.slice(0, m.index))) return 'veroeffentlichen'
-  }
-  if (B_ZUSTIMMEN.test(t) && !B_COOKIE.test(t)) return 'unklar'
+  const ansehen = B_ANSEHEN.test(t) && !B_KLICKT.test(t)
+  if (B_WEG_FEST.test(t)) return 'loeschen'
+  for (const m of t.matchAll(B_WEG)) if (!nurEingabe(t, m) && zaehlt(t, m, 'weg', ansehen)) return 'loeschen'
+  if (B_RAUS_FEST.test(t)) return 'veroeffentlichen'
+  for (const m of t.matchAll(B_RAUS)) if (zaehlt(t, m, 'raus', ansehen)) return 'veroeffentlichen'
+  for (const m of t.matchAll(B_MEHRDEUTIG)) if (zaehlt(t, m, 'mehrdeutig', ansehen)) return 'veroeffentlichen'
+  if (B_SICHTBAR.test(t) && (!ansehen || B_SICHTBARKEIT.test(t))) return 'veroeffentlichen'
+  if (B_BESTAETIGEN.test(t) && !B_BESTAETIGEN_HARMLOS.test(t)) return 'unklar'
   return null
 }
 
 /** Was ein beschriebener Klick auslöst. null = gedeckt. */
 export function browserText(beschreibung: string): Sonder | null {
+  const text = beschreibung.normalize('NFC')
   let schlimm: Sonder | null = null
-  for (const teil of beschreibung.split(/\s*(?:[,;]|\s(?:and|und|then|dann|sowie|&)\s)\s*/iu)) {
+  for (const teil of text.split(B_TRENNER)) {
     const x = klickTeil(teil)
     if (x === 'loeschen' || x === 'veroeffentlichen') return x
     schlimm = x ?? schlimm
   }
+  // Zustimmen gilt für die ganze Beschreibung: „Accepts the cookie banner and the new terms“ ist nicht nur Cookies.
+  if (B_ZUSTIMMEN.test(text) && (!B_COOKIE.test(text) || B_ZUGRIFF.test(text))) return 'unklar'
   return schlimm
 }
 
 /** Mehrzeiliger Text ist nur in Feldern für längeren Text sicher (dort ist Enter ein Zeilenumbruch, kein Absenden). */
-const MEHRZEILIG = /caption|bildunterschrift|beschreibung|description|beitragstext|post text|text des|textfeld für|bio|hashtags|absatz|paragraph|mehrzeilig|multi-?line|skript|script|notiz|note/i
-/** Sichtbarkeit nach außen in einem Auswahlfeld. */
-const SICHTBAR = /^(public|öffentlich|everyone|jeder|alle|live|published|veröffentlicht)$/i
+const MEHRZEILIG = /(?<!\p{L})(caption\p{L}*|bildunterschrift\p{L}*|beschreibung\p{L}*|description\p{L}*|beitragstext\p{L}*|post text|bio|hashtags?|absatz|absätze|paragraph\p{L}*|mehrzeilig\p{L}*|multi-?line|skript\p{L}*|script\p{L}*|notiz\p{L}*|notes?|textarea|textfeld)(?!\p{L})/iu
+/** In Chat, Nachricht und Kommentar schickt ein Zeilenumbruch ab. */
+const CHAT = /(?<!\p{L})(chat\p{L}*|message\p{L}*|messenger|nachricht\p{L}*|comment\p{L}*|kommentar\p{L}*|reply|replies|antwort\p{L}*|dms?|direct|whatsapp|telegram|slack|signal|mail\p{L}*|e-?mail\p{L}*|sms|tweet\p{L}*|thread\p{L}*|inbox|posteingang)(?!\p{L})/iu
+/** Enter in diesen Feldern schickt nichts nach außen. */
+const SUCHE = /(?<!\p{L})(search\p{L}*|such\p{L}*|url|address bar|adressleiste|filter\p{L}*)(?!\p{L})/iu
+/** Sichtbarkeit nach außen als Wert eines Auswahlfelds. */
+const SICHTBAR_WERT = /^(live|public|öffentlich|published|veröffentlicht)\.?$/iu
+const SICHERE_TASTE = /^(escape|esc|tab|shift\+tab|arrow\w*|up|down|left|right|page_?up|page_?down|home|end)$/iu
+/** Erlaubte Dateien zum Hochladen: Medien, PDF, Untertitel. */
+const MEDIEN = /\.(mp4|mov|m4v|webm|mkv|avi|jpe?g|png|gif|webp|heic|heif|avif|svg|pdf|mp3|wav|m4a|aac|ogg|srt|vtt)$/iu
 
-/** Dateien zum Hochladen: nur aus dem eigenen Arbeitsordner des Teams (dort, wo es schreiben darf), nichts Geschütztes. */
+/** Eine einzelne, vorhandene Mediendatei, absolut und ohne Umwege. */
+function hochladbar(p: unknown): p is string {
+  if (typeof p !== 'string' || !p.trim() || PLATZHALTER.test(p) || !isAbsolute(p) || !MEDIEN.test(p) || p.split(/[\\/]/).includes('..')) return false
+  // Windows: ein weiterer Doppelpunkt nach dem Laufwerk wäre ein versteckter Datenstrom.
+  if (process.platform === 'win32' && p.indexOf(':', 2) !== -1) return false
+  try {
+    return statSync(p).isFile()
+  } catch {
+    return false
+  }
+}
+
+/** Dateien zum Hochladen: nur Medien aus dem eigenen Arbeitsordner des Teams (dort, wo es schreiben darf), nichts Geschütztes. */
 function hochladen(input: Record<string, unknown>, roots: Roots | null | undefined): Sonder | null {
   const pfade = Array.isArray(input.paths) ? input.paths : typeof input.path === 'string' ? [input.path] : []
   if (!roots?.write.length || !pfade.length || pfade.length > 20) return 'unklar'
-  return pfade.every((p) => typeof p === 'string' && p.trim() && !PLATZHALTER.test(p) && pathVerdict('Write', { file_path: p }, roots).verdict === 'allow') ? null : 'unklar'
+  return pfade.every((p) => hochladbar(p) && pathVerdict('Write', { file_path: p }, roots).verdict === 'allow') ? null : 'unklar'
 }
 
-/**
- * Browser-Aktion. Klicks zählen nur mit Beschreibung (action_summary), die nichts Veröffentlichendes oder Löschendes
- * auslöst. Tippen schickt nichts ab, außer mit Zeilenumbruch außerhalb eines Textfelds. Hochladen nur aus dem eigenen
- * Arbeitsordner. roots: Ordner des Laufs (ohne sie ist Hochladen unklar).
- */
-export function sonderBrowser(name: string, input: unknown, roots?: Roots | null): Sonder | null {
+/** Enter oder Return. Mit Strg, Cmd, Alt o. ä. schickt das ab, mit Umschalt ist es ein Zeilenumbruch. */
+function enterTaste(tasten: string): 'abschicken' | 'enter' | null {
+  let enter = false
+  for (const k of tasten.split(/\s+/)) {
+    if (!/(^|\+)(kp_)?(enter|return)$/iu.test(k)) continue
+    if (/^shift\+(kp_)?(enter|return)$/iu.test(k)) continue
+    if (k.includes('+')) return 'abschicken'
+    enter = true
+  }
+  return enter ? 'enter' : null
+}
+
+/** Ein einzelner Browser-Schritt. */
+function browserSchritt(name: string, input: unknown, roots: Roots | null | undefined): Sonder | null {
   if (!obj(input)) return 'unklar'
   if (BROWSER_OFFEN.has(name)) return null
   if (name === 'navigate') return typeof input.url === 'string' && /^(back|forward|https?:\/\/\S+|[\w-]+(\.[\w-]+)+([/?#:]\S*)?)$/i.test(input.url.trim()) ? null : 'unklar'
-  if (name === 'browser_batch') {
-    if (!Array.isArray(input.actions) || !input.actions.length) return 'unklar'
-    let schlimm: Sonder | null = null
-    for (const a of input.actions) {
-      const x = obj(a) && typeof a.name === 'string' && a.name !== 'browser_batch' ? sonderBrowser(a.name.split('__').pop() ?? '', a.input, roots) : 'unklar'
-      if (x === 'veroeffentlichen' || x === 'loeschen') return x
-      schlimm = x ?? schlimm
-    }
-    return schlimm
-  }
   if (name === 'file_upload') return hochladen(input, roots)
-  const was = typeof input.action_summary === 'string' ? input.action_summary.trim() : ''
+  const was = typeof input.action_summary === 'string' ? input.action_summary.normalize('NFC').trim() : ''
   if (name === 'form_input') {
-    // Ein Feld setzen schickt nichts ab. Kästchen und Schalter nur mit Beschreibung, Sichtbarkeit „öffentlich“ nie.
-    if (typeof input.value === 'string' && SICHTBAR.test(input.value.trim())) return 'veroeffentlichen'
+    // Ein Feld setzen schickt nichts ab. Kurze Werte sind meist Auswahlpunkte („Publish“, „Delete Permanently“, „Anyone“).
+    const wert = typeof input.value === 'string' ? input.value.normalize('NFC').trim() : ''
+    if (SICHTBAR_WERT.test(wert)) return 'veroeffentlichen'
+    if (wert && wert.length <= 60 && !/[\n\r]/.test(wert)) {
+      const w = B_SICHTBAR.test(wert) ? 'veroeffentlichen' : browserText(wert)
+      if (w) return w
+    }
     if (was.length >= 4) return browserText(was)
     return typeof input.value === 'string' || typeof input.value === 'number' ? null : 'unklar'
   }
@@ -315,17 +401,45 @@ export function sonderBrowser(name: string, input: unknown, roots?: Roots | null
   if (action === 'type') {
     const tippt = String(input.text ?? '')
     if (!/[\n\r]/.test(tippt)) return null
-    // Zeilenumbruch: nur in einem Feld für längeren Text und nicht am Ende (das schickt in vielen Feldern ab).
-    return MEHRZEILIG.test(was) && !/[\n\r]\s*$/.test(tippt) ? null : 'unklar'
+    // Zeilenumbruch: nur in einem Feld für längeren Text, nie in Chat oder Kommentar, nicht am Ende (das schickt ab).
+    return MEHRZEILIG.test(was) && !CHAT.test(was) && !/[\n\r]\s*$/.test(tippt) ? null : 'unklar'
   }
   if (action === 'key') {
-    // Strg+Enter schickt in vielen Feldern ab.
-    if (/(ctrl|cmd|meta)\+(enter|return)/i.test(String(input.text ?? ''))) return 'veroeffentlichen'
-    if (was.length < 4) return /^(escape|esc|tab|shift\+tab|arrow\w*|up|down|left|right|page_?up|page_?down|home|end)$/i.test(String(input.text ?? '').trim()) ? null : 'unklar'
+    const tasten = String(input.text ?? '').trim()
+    const enter = enterTaste(tasten)
+    if (enter === 'abschicken') return 'veroeffentlichen'
+    if (enter) {
+      if (CHAT.test(was)) return 'veroeffentlichen'
+      const x = was ? browserText(was) : null
+      if (x) return x
+      return SUCHE.test(was) || (MEHRZEILIG.test(was) && !CHAT.test(was)) ? null : 'unklar'
+    }
+    if (was.length < 4) return tasten.split(/\s+/).every((k) => SICHERE_TASTE.test(k)) ? null : 'unklar'
     return browserText(was)
   }
   if (KLICKEN.has(action)) return was.length < 4 ? 'unklar' : browserText(was)
   return 'unklar'
+}
+
+/** Einstufung jedes einzelnen Schritts einer Browser-Aktion (ein Stapel hat mehrere). */
+export function browserStufen(name: string, input: unknown, roots?: Roots | null): (Sonder | null)[] {
+  if (name !== 'browser_batch') return [browserSchritt(name, input, roots)]
+  if (!obj(input) || !Array.isArray(input.actions) || !input.actions.length) return ['unklar']
+  return input.actions.map((a) => (obj(a) && typeof a.name === 'string' && a.name.split('__').pop() !== 'browser_batch' ? browserSchritt(a.name.split('__').pop() ?? '', a.input, roots) : 'unklar'))
+}
+
+/** Der schwerste Schritt: Veröffentlichen oder Löschen vor Unklarem und Token. */
+export function schwersterSchritt(stufen: readonly (Sonder | null)[]): Sonder | null {
+  return stufen.find((s) => s === 'veroeffentlichen' || s === 'loeschen') ?? stufen.find((s) => s === 'unklar') ?? stufen.find((s) => s === 'token') ?? null
+}
+
+/**
+ * Browser-Aktion. Klicks zählen nur mit Beschreibung (action_summary), die nichts Veröffentlichendes oder Löschendes
+ * auslöst. Tippen schickt nichts ab, außer mit Zeilenumbruch außerhalb eines Textfelds. Hochladen nur aus dem eigenen
+ * Arbeitsordner. roots: Ordner des Laufs (ohne sie ist Hochladen unklar).
+ */
+export function sonderBrowser(name: string, input: unknown, roots?: Roots | null): Sonder | null {
+  return schwersterSchritt(browserStufen(name, input, roots))
 }
 
 /** Lesbare Schritte einer Browser-Aktion für den Chat: die Beschreibungen des Agenten, sonst die Adresse. */

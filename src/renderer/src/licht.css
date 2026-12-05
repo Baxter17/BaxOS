@@ -171,6 +171,8 @@
 /* FREIGABE-ZEILEN: gebündelte Schritte ohne Rückfrage, aufklappbar mit Uhrzeit */
 .tl-schritte { margin: 0; padding: var(--space-1) 0 0 var(--space-6); display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-12); line-height: 18px; color: var(--text-muted); overflow-wrap: anywhere; }
 .tl-schritte .num { color: var(--text-soft); margin-right: var(--space-1); }
+/* Echte Eingabe des Schritts neben der Beschreibung des Agenten: eine Zeile, ganz im Tooltip */
+.tl-eingabe { display: block; font-family: var(--mono); font-size: var(--text-11); color: var(--text-muted); background: none; border: 0; padding: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tl .sev { vertical-align: 0; }
 .routed-line .tl { flex: 1; min-width: 0; }
 /* ANHALTEN: angehaltene Aufgabe im Verlauf, mit „Fortsetzen“ und „Verwerfen“ */

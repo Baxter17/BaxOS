@@ -295,13 +295,13 @@ function chatOf(team: TeamId): string {
 }
 
 /** Zeile im Chat. Ohne chatId landet sie im Chat der laufenden Aufgabe des Teams. Gibt die Nachricht zurück. */
-function say(team: TeamId, role: ChatMessage['role'], who: string, text: string, chatId?: string): ChatMessage {
+function say(team: TeamId, role: ChatMessage['role'], who: string, text: string, chatId?: string, extra: Pick<ChatMessage, 'eingabe'> = {}): ChatMessage {
   const id = chatId && chats.get(chatId) ? chatId : chatOf(team)
-  return sayTo(id, role, who, text)
+  return sayTo(id, role, who, text, extra)
 }
 
 /** Zeile in einem bestimmten Chat, auch in einem ohne Team (Rückfrage des Masters). */
-function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene' | 'frage' | 'aenderung'> = {}): ChatMessage {
+function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene' | 'frage' | 'aenderung' | 'eingabe'> = {}): ChatMessage {
   const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString(), ...extra }
   chats.push(chatId, message)
   const team = chats.get(chatId)?.team
@@ -554,14 +554,17 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     const was = bash ? ev.input : `${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`
     // Im Chat lesbar: was der Agent im Browser tut, nicht das JSON des Werkzeugs.
     const kurz = ev.kind === 'chrome' && ev.schritte?.length ? `Browser: ${ev.schritte.join(' · ')}` : was.replace(/\s+/g, ' ')
+    // Die Beschreibung stammt vom Agenten: die echte Eingabe bleibt daneben nachvollziehbar.
+    const eingabe = ev.kind === 'chrome' && ev.schritte?.length ? { eingabe: ev.input.slice(0, 600) } : {}
     if (!sonder && anfragen.gilt(taskId)) {
-      say(team, 'note', 'Master', `${FREIGABE_ANFRAGE}${kurz.slice(0, 300)}`, pipeline.task(lane)?.chatId)
+      say(team, 'note', 'Master', `${FREIGABE_ANFRAGE}${kurz.slice(0, 300)}`, pipeline.task(lane)?.chatId, eingabe)
       return reply(true)
     }
     // Thomas hat Aktion und Inhalt eben mit ask_approval freigegeben: der Klick dazu fragt nicht noch einmal.
-    const freigegeben = bash ? null : aussen.nehmen(taskId, sonder)
+    // Nur Klicks im Browser, nie Dienste (MCP): dort weiß BaxOS nicht, ob es dieselbe Aktion ist.
+    const freigegeben = ev.kind === 'chrome' && ev.stufen ? aussen.nehmen(taskId, ev.stufen) : null
     if (freigegeben) {
-      say(team, 'note', 'Master', `${FREIGABE_AUSSEN}„${freigegeben}“: ${kurz.slice(0, 300)}`, pipeline.task(lane)?.chatId)
+      say(team, 'note', 'Master', `${FREIGABE_AUSSEN}„${freigegeben}“: ${kurz.slice(0, 300)}`, pipeline.task(lane)?.chatId, eingabe)
       return reply(true)
     }
     const item = attention.add({
@@ -737,6 +740,9 @@ function taskRoots(task: Task | null, p: { path: string }): { cwd: string; read:
 
 /** Offene Freigaben eines Teams, deren Lauf vorbei ist, sind nicht mehr bedienbar. */
 function closeStalePermissions(lane: Lane): void {
+  // Eine Freigabe mit Inhalt gilt nur im Lauf, in dem gefragt wurde (nicht in einer Nachbesserung danach).
+  const lauf = pipeline.task(lane)?.id
+  if (lauf) aussen.beenden(lauf)
   for (const [id, p] of permissions) {
     if (p.team !== lane) continue
     permissions.delete(id)

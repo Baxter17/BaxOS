@@ -110,7 +110,7 @@ export interface ExecutorExtras {
  * fragt es nur bei Veröffentlichen, Planen, Senden und Löschen nach, statt bei jedem unklaren Klick.
  */
 export const BROWSER_REGEL =
-  '- Im Browser beschreibst du jeden Klick und jede Taste in action_summary mit dem wörtlichen Knopf, zum Beispiel „Clicks Next“ oder „Clicks the Schedule button“. Bildunterschriften mit Zeilenumbrüchen tippst du direkt ins Feld und nennst es in action_summary („Types the caption“). Dateien lädst du nur aus deinem Arbeitsordner hoch.'
+  '- Im Browser beschreibst du jeden Klick und jede Taste in action_summary mit dem wörtlichen Knopf, zum Beispiel „Clicks Next“ oder „Clicks the Schedule button“. Bildunterschriften mit Zeilenumbrüchen tippst du direkt ins Feld und nennst es in action_summary („Types the caption“). In Chat-, Nachrichten- und Kommentarfeldern tippst du nie Zeilenumbrüche und drückst kein Enter: dort schickt das ab. Dateien lädst du nur aus deinem Arbeitsordner hoch.'
 
 /**
  * PROJEKTWISSEN: Vorgaben des Projekts statt fester Einzelregeln (früher „Farben nur aus DesignTokens.dart“). CLAUDE.md

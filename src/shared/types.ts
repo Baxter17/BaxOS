@@ -55,6 +55,8 @@ export interface ChatMessage {
   frage?: boolean
   /** VORGABEN: Änderung, die der Master an die laufende Aufgabe gegeben hat. */
   aenderung?: boolean
+  /** FREIGABE-ZEILEN: die echte Eingabe eines gedeckten Browser-Schritts (gekürzt), neben der Beschreibung des Agenten. */
+  eingabe?: string
 }
 
 /** 3D: Szene aus Blender im Board (Reiter 3D). karte = aktuelle .glb-Karte der Szene. */
@@ -981,7 +983,7 @@ export type WorkerEvent =
   | { type: 'tool'; runId: string; name: string; hint: string }
   /** ANHALTEN: Sitzung des Laufs, sobald das SDK sie meldet. resumed = eine vorhandene Sitzung wird fortgesetzt. */
   | { type: 'session'; runId: string; sessionId: string; resumed: boolean }
-  | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null; /** Browser: lesbare Schritte (Beschreibungen des Agenten) für den Chat. */ schritte?: string[] }
+  | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null; /** Browser: Einstufung jedes Schritts, der nicht gedeckt ist (ein Stapel hat mehrere). */ stufen?: ('veroeffentlichen' | 'loeschen' | 'token' | 'unklar')[]; /** Browser: lesbare Schritte (Beschreibungen des Agenten) für den Chat. */ schritte?: string[] }
   | { type: 'rpc'; runId: string; rpcId: string; method: string; params: Record<string, unknown> }
   | { type: 'done'; runId: string; text: string; sessionId: string; usage: Omit<UsageEntry, 'at' | 'team' | 'role'>[]; tools?: string[]; stopped?: 'budget' | 'turns'; skills?: string[]; reads?: string[] }
   | { type: 'error'; runId: string; message: string }

@@ -1634,6 +1634,22 @@ function SchritteLine({ schritte }: { schritte: ChatMessage[] }): React.JSX.Elem
               </li>
             ))}
           </ol>
+          {/* Die Beschreibungen schreibt der Agent selbst: die echten Eingaben bleiben nachprüfbar, aber zugeklappt. */}
+          {schritte.some((x) => x.eingabe) && (
+            <Disclosure small className="tech" summary="Echte Eingaben">
+              <ol className="tl-schritte">
+                {schritte.map((x) =>
+                  x.eingabe ? (
+                    <li key={x.id}>
+                      <code className="tl-eingabe" title={x.eingabe}>
+                        {x.eingabe}
+                      </code>
+                    </li>
+                  ) : null
+                )}
+              </ol>
+            </Disclosure>
+          )}
         </Disclosure>
       </span>
     </div>
