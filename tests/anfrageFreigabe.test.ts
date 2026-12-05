@@ -428,3 +428,44 @@ describe('Freigabe mit Inhalt deckt den Klick danach', () => {
     expect(f.nehmen(undefined, ['veroeffentlichen'])).toBeNull()
   })
 })
+
+/*
+ * ZWEITER REVIEW (2026-12-05): Zugriff geben, Livestream, Abo und Werbung fragen; harmlose Aufschriften im
+ * Reel-Ablauf („Create post“, „'Boost post' popup“, „Scheduled posts“) fragen nicht.
+ */
+describe('Browser: Fälle aus dem zweiten Review', () => {
+  const klick = (s: string): string | null => sonderBrowser('computer', { action: 'left_click', action_summary: s }, null)
+  const taste = (text: string, s: string): string | null => sonderBrowser('computer', { action: 'key', text, action_summary: s }, null)
+  it('Zugriff geben und Konten verbinden ist unklar, Eingaben nicht', () => {
+    for (const s of ["Clicks 'Continue as Thomas'", 'Gives Meta access to the Instagram account', 'Connects the Instagram account to Meta Business Suite', "Clicks 'Connect' to link the Instagram account", 'Stimmt den Nutzungsbedingungen zu', 'Gibt BaxOS Zugriff auf das Konto', 'Erteilt der App Zugriff auf Fotos']) expect(klick(s), s).toBe('unklar')
+    expect(klick('Gibt den Kontonamen ein')).toBeNull()
+  })
+  it('Livestream, Abo, Werbung, Geld und Nachrichten fragen', () => {
+    for (const s of ['Starts the livestream', 'Starts the live video', "Clicks 'Start live video'", 'Starts the broadcast', 'Geht live', 'Startet die Liveübertragung', 'Stellt das Video online', 'Republishes the reel', "Clicks 'Upgrade to Pro'", "Clicks 'Start free trial'", 'Starts the subscription', 'Activates the subscription', "Clicks 'Run ad'", "Clicks 'Launch campaign'", "Clicks 'Activate campaign'", 'Initiates the transfer', 'Proceeds with the payment', "Clicks 'Withdraw'", "Clicks 'Request payout'", 'Messages Anna on Instagram', 'DMs Anna the link']) expect(klick(s), s).toBe('veroeffentlichen')
+    expect(klick('Starts a post')).toBeNull()
+  })
+  it('Löschen in anderen Worten fragt', () => {
+    for (const s of ['Clicks the bin icon next to the old post', 'Deactivates the account', 'Disconnects the Instagram account', 'Unsubscribes from the newsletter', 'Unfollows the account', 'Overwrites the published reel with the new version']) expect(klick(s), s).toBe('loeschen')
+  })
+  it('Aufschriften und Fenster im Reel-Ablauf fragen nicht', () => {
+    for (const s of ["Clicks 'Create post'", "Clicks 'New post'", "Clicks 'Edit post'", "Clicks 'View post'", "Clicks 'Scheduling options'", "Closes the 'Share' dialog", "Opens the 'Schedule' dialog", "Opens the 'Post' menu", "Closes the 'Boost post' popup", "Clicks 'Not now' on the 'Boost post' popup", "Clicks 'Instagram' under Post to", "Opens Thomas' post", "Clicks 'Posts & reels'", "Clicks 'Scheduled posts'", "Clicks 'Scheduled' to verify the reel appears", "Clicks 'Cancel' to close the date picker"]) expect(klick(s), s).toBeNull()
+    // Wer im Fenster bestätigt, löst aus.
+    expect(klick('Clicks OK in the publish dialog')).toBe('veroeffentlichen')
+  })
+  it('Zeichen löschen im Text ist gedeckt, einen Beitrag löschen nicht', () => {
+    expect(taste('BackSpace', 'Deletes the last character of the caption')).toBeNull()
+    expect(taste('Delete', 'Removes the extra space in the caption')).toBeNull()
+    expect(taste('BackSpace', 'Löscht die letzten drei Zeichen der Bildunterschrift')).toBeNull()
+    expect(taste('Delete', 'Deletes the post')).toBe('loeschen')
+  })
+  it('Schreibweisen: Vollbreite und unsichtbare Zeichen; sehr lange Beschreibungen fragen', () => {
+    for (const s of ['Clicks Ｐost', 'Clicks Po​st', 'Clicks Pub­lish']) expect(klick(s), s).toBe('veroeffentlichen')
+    expect(klick(`Clicks Next ${'and waits '.repeat(60)}`)).toBe('unklar')
+    expect(browserText('the post '.repeat(2500))).toBe('unklar')
+  })
+  it('Netzwerkpfade werden nie hochgeladen; Löschen mit Inhalt erkennt Absagen und Trennen', () => {
+    expect(sonderBrowser('file_upload', { paths: ['\\\\host\\share\\x.mp4'] }, { cwd: home, read: [home], write: [home], home })).toBe('unklar')
+    expect(aussenArten('Termin absagen')).toEqual(['loeschen'])
+    expect(aussenArten('Konto trennen')).toEqual(['loeschen'])
+  })
+})

@@ -471,7 +471,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                 ) : m.role === 'note' && m.images?.length ? (
                   <BlenderShots key={m.id} m={m} />
                 ) : m.role === 'note' ? (
-                  <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} at={m.at} />
+                  <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} at={m.at} eingabe={m.eingabe} />
                 ) : m.role === 'user' ? (
                   <div key={m.id} className={m.frage ? 'msg mine frage' : 'msg mine'}>
                     <span className="sr-only">Du: </span>
@@ -1577,7 +1577,7 @@ function HaltLine({ task, onResume, onDiscard }: { task: Task; onResume: () => P
  * Kurze Meldung im Verlauf als Eintrag einer Zeitleiste: Symbolkachel, Satz in voller Helligkeit, Metazeile mit
  * Absender und Uhrzeit. Technische Angaben (Stufe, Modell, Branch) stehen aufklappbar unter „Details“.
  */
-function NoteLine({ who, text, master, at }: { who: string; text: string; master: boolean; at?: string }): React.JSX.Element {
+function NoteLine({ who, text, master, at, eingabe }: { who: string; text: string; master: boolean; at?: string; eingabe?: string }): React.JSX.Element {
   const { main, details } = splitDetails(text)
   const [head, ...rest] = main.split('\n')
   const look = noteLook(master ? 'Master' : who, main)
@@ -1599,6 +1599,13 @@ function NoteLine({ who, text, master, at }: { who: string; text: string; master
             </>
           )}
         </span>
+        {eingabe && (
+          <Disclosure small className="tech" summary="Echte Eingabe">
+            <code className="tl-eingabe" title={eingabe}>
+              {eingabe}
+            </code>
+          </Disclosure>
+        )}
         {details.length > 0 && (
           <Disclosure small className="tech" summary="Details">
             <div className="tech-body"><span className="code">{details.join(' · ')}</span></div>
@@ -1637,10 +1644,11 @@ function SchritteLine({ schritte }: { schritte: ChatMessage[] }): React.JSX.Elem
           {/* Die Beschreibungen schreibt der Agent selbst: die echten Eingaben bleiben nachprüfbar, aber zugeklappt. */}
           {schritte.some((x) => x.eingabe) && (
             <Disclosure small className="tech" summary="Echte Eingaben">
-              <ol className="tl-schritte">
+              <ol className="tl-schritte tl-eingaben">
                 {schritte.map((x) =>
                   x.eingabe ? (
                     <li key={x.id}>
+                      <span className="num">{listDate(x.at)}</span>
                       <code className="tl-eingabe" title={x.eingabe}>
                         {x.eingabe}
                       </code>
