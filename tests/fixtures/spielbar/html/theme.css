@@ -1,0 +1,2 @@
+:root { --akzent: rgb(79, 184, 134) }
+button { background: var(--akzent); color: #fff; border: 0; padding: 8px 12px }

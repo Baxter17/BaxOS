@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Bookmark, Check, ChevronLeft, ChevronRight, ExternalLink, FolderInput, FolderOpen, Layers, Maximize2, Plus, Search, Sparkles, X } from 'lucide-react'
+import { ArrowLeft, Bookmark, Check, ChevronLeft, ChevronRight, ExternalLink, FolderInput, FolderOpen, Layers, Maximize2, Plus, RotateCcw, Search, Sparkles, X } from 'lucide-react'
 import { CATEGORIES, TEAMS, type ArtifactView, type Block, type Card, type Category, type TeamId } from '../../shared/types'
 import { BLOCK_LABEL, istMedium, MAIN_ORIGINS, linksIn, originLabel } from '../../shared/boardShared'
 import { MAX_SEND_CARDS } from '../../shared/types'
@@ -11,6 +11,7 @@ import { BlockEditor, BlocksView, type BlockDraft } from './BoardBlocks'
 import { Viewer3D } from './Viewer3D'
 import { CanvasView } from './Canvas'
 import { RebuildButton } from './canvas/Rebuild'
+import { PlayFrame } from './canvas/PlayFrame'
 // ZUSCHAUEN: Teams zeigen, Bildschirm aufnehmen, Video laden
 import { LinkVideoButton, ScreenRecordButton, WatchPanel } from './Watch'
 import { VerbessernPanel } from './VideoVerbessern'
@@ -989,6 +990,7 @@ function Detail({
   onMerken?: () => void
 }): React.JSX.Element {
   const [view, setView] = useState<ArtifactView | null>(null)
+  const [playRun, setPlayRun] = useState(0)
   const [version, setVersion] = useState<number | undefined>(undefined)
   const [title, setTitle] = useState(card.title)
   const [note, setNote] = useState(card.note)
@@ -1122,7 +1124,13 @@ function Detail({
           )}
           {card.kind === 'artifact' &&
             view &&
-            (view.artifact.kind === 'html' ? (
+            (view.artifact.kind === 'html' && view.play ? (
+              // Spielbar aus Claude importiert: durchklicken wie in der Claude-App, abgeschottet wie im Canvas.
+              <div className="bo-spiel">
+                <PlayFrame id={view.play} title={card.title} w="100%" h="100%" run={playRun} className="bo-spiel-frame" />
+                <IconButton icon={RotateCcw} className="icon-btn bo-spiel-restart" label="Neu starten" tip="Neu starten: zurück zum Anfangszustand" onClick={() => setPlayRun((r) => r + 1)} />
+              </div>
+            ) : view.artifact.kind === 'html' ? (
               <iframe title={card.title} sandbox="" srcDoc={view.content} />
             ) : view.artifact.kind === 'markdown' ? (
               <div className="reading">

@@ -12,6 +12,22 @@ export const STATE_LABEL: Record<ElementState, string> = { entwurf: 'Entwurf', f
 /** Wer eine Fassung geschrieben hat: Thomas („du“) oder ein Team. */
 export type Author = 'du' | TeamId
 
+/** Art eines spielbaren Claude-Artifacts. laufzeit = Code kam per Nachricht von claude.ai und wird nachgespielt. */
+export type PlayKind = 'html' | 'react' | 'design' | 'laufzeit'
+
+/**
+ * Spielbares Paket einer Fassung: vollständiges Dokument mit Skripten, abgelegt unter spielbar/<id>.html
+ * und ausgeliefert über bax-canvas://play/<id>. html und css der Fassung bleiben die lesbare Momentaufnahme.
+ */
+export interface PlayRef {
+  /** SHA-256 des Pakets (64 Hex-Zeichen). */
+  id: string
+  bytes: number
+  kind: PlayKind
+  /** Erkannte Bildschirme (Name, „(sichtbar)“ für den beim Import gezeigten). */
+  screens?: string[]
+}
+
 export interface CanvasVersion {
   n: number
   html: string
@@ -22,6 +38,8 @@ export interface CanvasVersion {
   at: string
   /** Kurzer Vermerk, z. B. „Text geändert“ oder „Rückgängig“. */
   label?: string
+  /** Spielbar importiert: das Paket dieser Fassung. */
+  play?: PlayRef
 }
 
 /** Angeheftete Notiz an einer Stelle des Elements (Anteile 0 bis 1 von Breite und Höhe). */
@@ -182,6 +200,8 @@ export interface ElementPatch {
   label?: string
   /** Neu eingefügte Assets mit Quelle (zum Beispiel ein Bild aus einer Board-Karte). */
   assets?: { ref: string; cardId?: string }[]
+  /** Nur aus dem Hauptprozess (Import): spielbares Paket setzen (null entfernt es). */
+  play?: PlayRef | null
 }
 
 export interface CanvasApi {

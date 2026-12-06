@@ -395,13 +395,16 @@ export interface Artifact {
   kind: ArtifactKind
   team?: TeamId
   cardId: string
-  versions: { n: number; file: string; at: string }[]
+  /** play: spielbares Paket (bax-canvas://play/<id>) dieser Version, nur bei Imports aus Claude. */
+  versions: { n: number; file: string; at: string; play?: string }[]
 }
 
 export interface ArtifactView {
   artifact: Artifact
   version: number
   content: string
+  /** Spielbares Paket dieser Version: die Karte zeigt es im spielbaren Rahmen. */
+  play?: string
 }
 
 export interface SkillInfo {

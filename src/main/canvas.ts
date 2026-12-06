@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
 import { join } from 'node:path'
 import { isObject, readJson, writeJson } from './store'
 import { TEAMS, type TeamId } from '../shared/types'
-import { ELEMENT_STATES, STATE_LABEL, type AssetSource, type Author, type CanvasElement, type CanvasPage, type CanvasPin, type CanvasState, type CanvasVersion, type ElementOrigin, type ElementPatch, type ElementState, type ElementSummary } from '../shared/canvasTypes'
+import { ELEMENT_STATES, STATE_LABEL, type PlayRef, type AssetSource, type Author, type CanvasElement, type CanvasPage, type CanvasPin, type CanvasState, type CanvasVersion, type ElementOrigin, type ElementPatch, type ElementState, type ElementSummary } from '../shared/canvasTypes'
 import { assetRefs, sanitizeCss, sanitizeHtml, splitStyles } from '../shared/sanitize'
 import { readableDiff } from '../shared/canvasDiff'
 
@@ -24,6 +24,14 @@ const isTeam = (v: unknown): v is TeamId => TEAMS.some((t) => t.id === v)
 const clampSize = (n: unknown, d: number): number => (typeof n === 'number' && Number.isFinite(n) ? Math.round(Math.max(MIN_SIZE, Math.min(MAX_SIZE, n))) : d)
 const clampPos = (n: unknown, d: number): number => (typeof n === 'number' && Number.isFinite(n) ? Math.round(Math.max(-20000, Math.min(20000, n))) : d)
 const line = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
+const PLAY_KINDS = ['html', 'react', 'design', 'laufzeit']
+/** Nur gültige Paket-Verweise kommen in eine Fassung. */
+export function validPlay(p: unknown): PlayRef | null {
+  const x = p as Partial<PlayRef> | null | undefined
+  if (!x || typeof x !== 'object' || typeof x.id !== 'string' || !/^[a-f0-9]{64}$/.test(x.id) || !PLAY_KINDS.includes(x.kind as string)) return null
+  const screens = Array.isArray(x.screens) ? x.screens.filter((s): s is string => typeof s === 'string').slice(0, 30).map((s) => s.slice(0, 80)) : []
+  return { id: x.id, bytes: typeof x.bytes === 'number' && Number.isFinite(x.bytes) ? Math.max(0, Math.round(x.bytes)) : 0, kind: x.kind as PlayRef['kind'], ...(screens.length ? { screens } : {}) }
+}
 const who = (a: Author): string => (a === 'du' ? 'Thomas' : (TEAMS.find((t) => t.id === a)?.name ?? a))
 
 /** Was ein Team über eine Aufgabe mitgibt: wo die Änderung entstand. */
@@ -163,7 +171,7 @@ export class Canvas {
     }
   }
 
-  add(pageId: string, input: { name: string; html: string; css?: string; w?: number; h?: number; x?: number; y?: number; systemId?: string; state?: ElementState; component?: boolean; note?: string }, by: Author, ctx: WriteCtx = {}): CanvasElement | string {
+  add(pageId: string, input: { name: string; html: string; css?: string; w?: number; h?: number; x?: number; y?: number; systemId?: string; state?: ElementState; component?: boolean; note?: string; play?: PlayRef }, by: Author, ctx: WriteCtx = {}): CanvasElement | string {
     const page = this.page(pageId)
     if (!page) return 'Seite nicht gefunden.'
     const name = line(input.name, 80)
@@ -175,7 +183,8 @@ export class Canvas {
     // Ohne Lage: rechts neben das letzte Element der Seite.
     const onPage = this.list(pageId)
     const right = onPage.reduce((m, x) => Math.max(m, x.x + x.w), 0)
-    const v: CanvasVersion = { n: 1, html, css: sanitizeCss(parts.css), w: clampSize(input.w, 360), h: clampSize(input.h, 240), by, at, label: 'Angelegt' }
+    const play = validPlay(input.play)
+    const v: CanvasVersion = { n: 1, html, css: sanitizeCss(parts.css), w: clampSize(input.w, 360), h: clampSize(input.h, 240), by, at, label: 'Angelegt', ...(play ? { play } : {}) }
     const e: CanvasElement = {
       id: this.id('el'),
       pageId,
@@ -219,8 +228,11 @@ export class Canvas {
     const w = patch.w !== undefined ? clampSize(patch.w, cur.w) : cur.w
     const h = patch.h !== undefined ? clampSize(patch.h, cur.h) : cur.h
     const at = this.now()
-    if (html !== cur.html || css !== cur.css || w !== cur.w || h !== cur.h) {
-      const v: CanvasVersion = { n: cur.n + 1, html, css, w, h, by, at, ...(patch.label ? { label: line(patch.label, 60) } : {}) }
+    // Spielbares Paket: ausdrücklich gesetzt oder entfernt; sonst bleibt es, solange der Inhalt gleich bleibt (Größe, Rückgängig).
+    // Wer den Inhalt ändert (Team per canvas_set), macht daraus ein Standbild.
+    const play = patch.play !== undefined ? (validPlay(patch.play) ?? undefined) : html !== cur.html || css !== cur.css ? undefined : cur.play
+    if (html !== cur.html || css !== cur.css || w !== cur.w || h !== cur.h || play?.id !== cur.play?.id) {
+      const v: CanvasVersion = { n: cur.n + 1, html, css, w, h, by, at, ...(patch.label ? { label: line(patch.label, 60) } : {}), ...(play ? { play } : {}) }
       e.versions.push(v)
       if (e.versions.length > MAX_VERSIONS) e.versions = e.versions.slice(-MAX_VERSIONS)
       e.w = w
@@ -256,7 +268,7 @@ export class Canvas {
     if (!e) return 'Element nicht gefunden.'
     const v = this.latest(e)
     const siblings = this.list(e.pageId).filter((x) => x.origin.variantOf === e.id).length
-    const copy = this.add(e.pageId, { name: `${e.name.replace(/ · Variante \d+$/, '')} · Variante ${siblings + 2}`.slice(0, 80), html: v.html, css: v.css, w: v.w, h: v.h, x: e.x + e.w + 48 + siblings * (e.w + 48), y: e.y, systemId: e.systemId }, by, { ...ctx, origin: { kind: 'variante', variantOf: e.id, variantOfName: e.name } })
+    const copy = this.add(e.pageId, { name: `${e.name.replace(/ · Variante \d+$/, '')} · Variante ${siblings + 2}`.slice(0, 80), html: v.html, css: v.css, w: v.w, h: v.h, play: v.play, x: e.x + e.w + 48 + siblings * (e.w + 48), y: e.y, systemId: e.systemId }, by, { ...ctx, origin: { kind: 'variante', variantOf: e.id, variantOfName: e.name } })
     if (typeof copy === 'string') return copy
     // Herkunft der Assets geht mit.
     copy.assets = e.assets.map((a) => ({ ...a }))
@@ -392,6 +404,9 @@ export class Canvas {
         pins.length ? `Angeheftete Hinweise (Stelle in Prozent von links/oben):\n${pins.map((x) => `- ${Math.round(x.x * 100)} %/${Math.round(x.y * 100)} %, ${who(x.by)}: ${x.text}`).join('\n')}` : '',
         diff ? `${hand ? 'Thomas hat von Hand geändert. Das gilt und wird im Code nachgezogen. ' : ''}Unterschied zu deiner letzten Fassung:\n${diff}` : '',
         e.origin.kind !== 'neu' ? `Herkunft: ${e.origin.kind === 'variante' ? `Variante von ${e.origin.variantOf}` : `nachgebaut aus Karte ${e.origin.fromCard}`}` : '',
+        v.play
+          ? `Spielbarer Prototyp aus Claude (${v.play.kind}): Thomas kann ihn im Canvas durchklicken. HTML und CSS unten sind die Momentaufnahme beim Import${v.play.screens?.length ? `. Erkannte Bildschirme: ${v.play.screens.join('; ')}` : ''}. Schreibst du HTML mit canvas_set, wird daraus ein Standbild.`
+          : '',
         `HTML:\n${v.html.slice(0, 12000)}`,
         `CSS:\n${v.css.slice(0, 12000) || '(leer)'}`
       ]

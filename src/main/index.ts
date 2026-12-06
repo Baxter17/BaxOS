@@ -33,6 +33,7 @@ import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
 import { FRAME_SCHEME, frameResponse } from './canvasFrame'
+import { capturePlayable, fetchAllowed, playNavigationAllowed, playOverview, PlayStore, playResponse, recorderPreload, PLAY_MAX_BYTES, PLAY_MAX_FILE, type FrameLike, type PlayResult } from './playable'
 import { gitRunner, projectFor, Projects } from './projects'
 import { mergeArt } from './github'
 // LIEFERN: Branch je Chat und Ausliefern nach „Freigeben“
@@ -103,6 +104,7 @@ import { tokenCss } from '../shared/designCheck'
 import { credit, fetchTrack, listText, musikErlaubt, musikZiel, searchAudio } from './openverse'
 
 const ROOT = join(homedir(), 'BaxOS')
+const CLAUDE_RECORDER = join(ROOT, 'claude-aufnahme.js')
 const VAULT_DIR = join(ROOT, 'vault')
 const CHAT_DIR = join(ROOT, 'chats')
 const WORK_DIR = join(ROOT, 'workspaces')
@@ -193,6 +195,8 @@ let board: Board
 let quellen: QuellenStore
 /** Canvas, Design-Systeme und „erst Entwurf, dann Code“ (canvasHub.ts). */
 let canvasHub: CanvasHub
+/** Spielbare Claude-Artifacts (bax-canvas://play/<id>). */
+let playStore: PlayStore
 let skills: Skills
 let library: Library
 let secrets: Secrets
@@ -2759,7 +2763,20 @@ function createWindow(): void {
     delete prefs.preload
     prefs.nodeIntegration = false
     prefs.contextIsolation = true
+    // Einzige Ausnahme: die Aufnahme für den spielbaren Import. Abgeschottet (sandbox), ohne Node, ohne IPC;
+    // sie läuft nur in Artifact-Rahmen (claudeusercontent.com) und merkt sich dort Nachrichten und Blobs.
+    if (existsSync(CLAUDE_RECORDER)) {
+      prefs.preload = CLAUDE_RECORDER
+      prefs.sandbox = true
+      prefs.nodeIntegrationInSubFrames = true
+    }
     if (!params.src.startsWith('https://claude.ai/')) event.preventDefault()
+  })
+  // Spielbare Artifacts bleiben bei sich: kein Laden fremder Seiten im Rahmen, auch nicht per location.href.
+  win.webContents.on('will-frame-navigate', (event) => {
+    const chain: string[] = []
+    for (let f: Electron.WebFrameMain | null = event.frame; f; f = f.parent) chain.push(f.url)
+    if (!playNavigationAllowed(chain, event.url)) event.preventDefault()
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
@@ -2973,7 +2990,15 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     (slug) => skills.list(BAXOS_TEAM).some((x) => x.slug === slug),
     (x) => void skills.create(BAXOS_TEAM, x.name, x.description, x.body)
   )
-  protocol.handle(FRAME_SCHEME, (request) => frameResponse(request.url))
+  playStore = new PlayStore(ROOT)
+  // bax-canvas://frame/ bleibt der Rahmen normaler Elemente (unverändert), bax-canvas://play/<id> liefert spielbare Pakete.
+  protocol.handle(FRAME_SCHEME, (request) => (new URL(request.url).hostname === 'play' ? playResponse(request.url, playStore) : frameResponse(request.url)))
+  // Aufnahme für den Claude-Tab: merkt in Artifact-Rahmen, womit die Laufzeit das Artifact lädt (siehe playable.ts).
+  try {
+    writeFileSync(CLAUDE_RECORDER, recorderPreload(), 'utf8')
+  } catch {
+    // Ohne Aufnahme geht der spielbare Import trotzdem, nur Artifacts aus der Laufzeit landen eher als Standbild.
+  }
   const appOrigin = ownOrigin(process.env.ELECTRON_RENDERER_URL)
   protocol.handle('bax-asset', (request) => {
     // ZUSCHAUEN: Schlüsselbilder unter bax-asset://a/watch/<karte>/<datei>.
@@ -4157,6 +4182,26 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       return null
     }
   }
+  /** Ein Rahmen des Claude-Tabs für die spielbare Erfassung. */
+  const frameLike = (f: Electron.WebFrameMain): FrameLike => ({ url: f.url, run: (js) => f.executeJavaScript(js, true), children: () => f.frames.map(frameLike) })
+  /** Dateien des Artifacts außerhalb des Rahmens holen: über die Sitzung des Claude-Tabs, nur http(s), mit Frist und Obergrenze. */
+  const claudeFetch =
+    (wcId: unknown) =>
+    async (url: string): Promise<{ type: string; body: Buffer } | null> => {
+      const wc = typeof wcId === 'number' ? webContents.fromId(wcId) : null
+      if (!wc || wc.isDestroyed() || !fetchAllowed(url)) return null
+      const ctl = new AbortController()
+      const t = setTimeout(() => ctl.abort(), 20000)
+      try {
+        const r = await wc.session.fetch(url, { signal: ctl.signal })
+        if (!r.ok || Number(r.headers.get('content-length') ?? 0) > PLAY_MAX_FILE) return null
+        return { type: r.headers.get('content-type') ?? '', body: Buffer.from(await r.arrayBuffer()) }
+      } catch {
+        return null
+      } finally {
+        clearTimeout(t)
+      }
+    }
   ipcMain.handle('claude:artifacts', async (_e, wcId: unknown, urlRaw: unknown) => {
     const url = typeof urlRaw === 'string' ? urlRaw : ''
     const scope = scopeOf(url, chatIdFromUrl(url))
@@ -4194,6 +4239,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const title = s.title || 'Artifact'
     // Echtes HTML statt Bild: Bei Claude Design liegt jedes Artboard in einem eigenen Unterrahmen. Jeden lesen wir einzeln aus.
     const boards: NonNullable<ReturnType<typeof parseSnapshot>>[] = []
+    const boardFrames: Electron.WebFrameMain[] = []
     const seen = new Set<string>()
     for (const f of snaps[at].frame.framesInSubtree) {
       if (f === snaps[at].frame || f.frames.length > 0) continue
@@ -4202,14 +4248,31 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         if (b && b.html.replace(/\s+/g, '').length >= 80 && !seen.has(b.html)) {
           seen.add(b.html)
           boards.push(b)
+          boardFrames.push(f)
         }
       } catch {
         /* Rahmen leer oder nicht lesbar */
       }
       if (boards.length >= 200) break
     }
-    if (!boards.length) boards.push(s)
+    if (!boards.length) {
+      boards.push(s)
+      boardFrames.push(snaps[at].frame)
+    }
     const many = boards.length > 1
+    // Spielbar erfassen (mit allen Skripten), je Artboard. Was nicht geht, bleibt Standbild wie bisher.
+    const fetchCache = new Map()
+    const plays: PlayResult[] = []
+    for (let i = 0; i < boards.length; i++) {
+      plays.push(await capturePlayable(frameLike(boardFrames[i]), claudeFetch(wcId), { cache: fetchCache }).catch((): PlayResult => ({ ok: false, reason: 'sich das Artifact nicht vollständig lesen ließ' })))
+    }
+    const playRefs = plays.map((r) => (r.ok ? { id: playStore.put(r.html), bytes: r.bytes, kind: many ? ('design' as const) : r.kind, ...(r.screens.length ? { screens: r.screens } : {}) } : null))
+    const okPlays = plays.flatMap((r) => (r.ok ? [r] : []))
+    const cardPlay = !many
+      ? playRefs[0]?.id
+      : okPlays.length && okPlays.reduce((n, r) => n + r.bytes, 0) <= PLAY_MAX_BYTES
+        ? playStore.put(playOverview(title, okPlays.map((r) => ({ html: r.html, w: r.w, h: r.h }))))
+        : undefined
     const shot = await captureFrame(wcId, snaps[at].frame)
     // Identität eines Artboards: sein Text. Claude Design lädt nur Artboards im Bild, deshalb dürfen die Teilmengen wechseln.
     const seenKey = new Map<string, number>()
@@ -4227,9 +4290,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const known = artifactLinks.get(key)
     const from = url.slice(0, 300)
     let artifactId = known?.artifactId
-    if (!(artifactId && board.addVersion(artifactId, page))) {
+    if (!(artifactId && board.addVersion(artifactId, page, cardPlay))) {
       // Von Thomas aus Claude geholt: eine Referenz, kein Medium.
-      const saved = board.saveArtifact(title, 'html', page, { source: 'claude' })
+      const saved = board.saveArtifact(title, 'html', page, { source: 'claude', play: cardPlay })
       board.update(saved.card.id, { note: `Aus Claude: ${from}`, tags: ['claude'] })
       artifactId = saved.artifact.id
     }
@@ -4247,17 +4310,22 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const x0 = cx
     let cy = 0
     let rowH = 0
-    const keyMap: Record<string, string> = { ...(known?.boardKeys ?? {}) }
+    let keyMap: Record<string, string> = { ...(known?.boardKeys ?? {}) }
+    // Ein einzelnes Artifact (kein Design mit vielen Artboards) bleibt ein Element: „Neu laden“ ersetzt dessen Fassung,
+    // auch wenn sich der Text geändert hat. Viele Artboards werden weiter über ihren Text zugeordnet.
+    const singleId = !many ? [...new Set(Object.values(keyMap).concat(known?.elementId ? [known.elementId] : []))] : []
+    const singleOld = singleId.length === 1 && cv.get(singleId[0]) ? singleId[0] : undefined
     let fresh = 0
     let updated = 0
     boards.forEach((b, i) => {
       const bid = idOf(b)
       const size = { w: Math.max(240, Math.min(b.w || 800, 1920)), h: Math.max(160, Math.min(b.h || 600, 2400)) }
-      const oldId = keyMap[bid] ?? (known?.boardKeys ? undefined : (known?.elementIds?.[i] ?? (i === 0 ? known?.elementId : undefined)))
+      const oldId = singleOld ?? keyMap[bid] ?? (known?.boardKeys ? undefined : (known?.elementIds?.[i] ?? (i === 0 ? known?.elementId : undefined)))
       const existing = oldId ? cv.get(oldId) : null
       let r: ReturnType<typeof cv.add>
+      const play = playRefs[i]
       if (existing) {
-        r = cv.update(existing.id, { html: b.html, css: b.css, ...size, label: 'Von Claude neu geladen' }, 'du')
+        r = cv.update(existing.id, { html: b.html, css: b.css, ...size, label: play ? 'Von Claude neu geladen, spielbar' : 'Von Claude neu geladen', play: play ?? null }, 'du')
         updated++
       } else {
         if (cx > x0 && cx - x0 + size.w > 5000) {
@@ -4269,12 +4337,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         cx += size.w + 64
         rowH = Math.max(rowH, size.h + 40)
         const name = many ? `${title} · ${Object.keys(keyMap).length + 1}` : title
-        r = cv.add(pid, { name, html: b.html, css: b.css, ...size, ...at, note: `Aus Claude: ${from}` }, 'du')
+        r = cv.add(pid, { name, html: b.html, css: b.css, ...size, ...at, note: `Aus Claude: ${from}`, ...(play ? { play } : {}) }, 'du')
         fresh++
       }
       if (typeof r === 'string') failed = r
       else {
         ids.push(r.id)
+        if (singleOld) keyMap = {}
         keyMap[bid] = r.id
       }
     })
@@ -4283,7 +4352,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     win?.webContents.send('canvas:changed')
     const total = Object.keys(keyMap).length
     const lazy = many ? ` Claude Design lädt nur Artboards, die im Bild sind. Zoome im Claude-Tab heran oder scrolle durch, dann klick noch einmal auf „Neu laden“: die fehlenden kommen dazu, nichts doppelt.` : ''
-    return (ids.length ? `${known ? 'Neue Fassung' : 'Liegt jetzt'} im Board und im Canvas: ${fresh} neu, ${updated} aktualisiert, ${total} insgesamt.${lazy}` : `Im Board gespeichert. Im Canvas ging es nicht: ${failed}`) + (failed && ids.length ? ` Ein Teil ging nicht: ${failed}` : '')
+    const played = okPlays.length
+    const why = [...new Set(plays.flatMap((r) => (r.ok ? [] : [r.reason])))].join('; ')
+    const playNote = !played ? ` Nur Standbild, weil ${why}.` : played === plays.length ? (many ? ` Spielbar: alle ${played} Artboards lassen sich durchklicken.` : ' Spielbar: im Canvas auf „Ansehen“ klicken und durchklicken.') : ` Spielbar: ${played} von ${plays.length} Artboards, der Rest nur Standbild, weil ${why}.`
+    return (ids.length ? `${known ? 'Neue Fassung' : 'Liegt jetzt'} im Board und im Canvas: ${fresh} neu, ${updated} aktualisiert, ${total} insgesamt.${playNote}${lazy}` : `Im Board gespeichert. Im Canvas ging es nicht: ${failed}`) + (failed && ids.length ? ` Ein Teil ging nicht: ${failed}` : '')
   })
   ipcMain.handle('board:addChatRef', (_e, ref: unknown) => {
     const r = ref as { url?: unknown; title?: unknown; text?: unknown; color?: unknown } | null

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, Controls, NodeResizer, ReactFlow, SelectionMode, type Node, type NodeChangeset, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { MessageSquarePlus, MousePointer2, Palette, Plus, Redo2, Undo2 } from 'lucide-react'
+import { MessageSquarePlus, MousePointer2, Move, Palette, Play, Plus, Redo2, RotateCcw, Undo2 } from 'lucide-react'
 import type { Card, TeamId } from '../../shared/types'
 import { STATE_LABEL, type CanvasElement, type CanvasState, type DesignSystemView, type ElementPatch, type ElementSummary } from '../../shared/canvasTypes'
 import { offSystem, tokenCss } from '../../shared/designCheck'
 import type { PickInfo } from '../../shared/frameMessages'
 import { ElementFrame, type FrameMode } from './canvas/Frame'
+import { PlayFrame } from './canvas/PlayFrame'
 import { TEMPLATES } from './canvas/edit'
 import { CanvasPanel } from './CanvasPanel'
 import { DesignSystemPage } from './DesignSystem'
@@ -76,12 +77,24 @@ function ElementNode({ data, selected }: NodeProps<Node<NodeData>>): React.JSX.E
   const e = data.el
   const v = e.version
   const live = data.interactive
+  // Spielbar importiert: „Ansehen“ schickt Klicks in den Prototyp, „Bearbeiten“ verschiebt und skaliert. Kein Bearbeiten per DOM-Pfad.
+  const play = v.play
+  const [run, setRun] = useState(0)
   return (
     <div className={selected ? 'cv-node sel' : 'cv-node'}>
-      <NodeResizer isVisible={selected} minWidth={40} minHeight={40 + HEAD} lineClassName="cv-resize-line" handleClassName="cv-resize-handle" onResizeEnd={(_ev, p) => data.onResize(e.id, p.x, p.y, p.width, p.height - HEAD)} />
+      <NodeResizer isVisible={selected && !(play && live)} minWidth={40} minHeight={40 + HEAD} lineClassName="cv-resize-line" handleClassName="cv-resize-handle" onResizeEnd={(_ev, p) => data.onResize(e.id, p.x, p.y, p.width, p.height - HEAD)} />
       <div className="cv-head cv-drag">
         <span className="cv-name">{e.name}</span>
-        {live && (
+        {play && (
+          <>
+            <button type="button" className={live ? 'btn compact nodrag cv-play on' : 'btn compact nodrag cv-play'} aria-pressed={live} onClick={live ? data.onLeave : () => data.onEnter(e.id)} title={live ? 'Zurück zum Bearbeiten: verschieben und Größe ändern (Esc)' : 'Ansehen: Klicks gehen in den Prototyp'}>
+              {live ? <Move size={14} strokeWidth={1.5} aria-hidden="true" /> : <Play size={14} strokeWidth={1.5} aria-hidden="true" />}
+              <span>{live ? 'Bearbeiten' : 'Ansehen'}</span>
+            </button>
+            <IconButton icon={RotateCcw} className="icon-btn nodrag cv-restart" label="Neu starten" tip="Neu starten: zurück zum Anfangszustand" onClick={() => setRun((r) => r + 1)} />
+          </>
+        )}
+        {live && !play && (
           <button type="button" className="btn cv-done" onClick={data.onLeave} title="Esc">
             Fertig
           </button>
@@ -95,6 +108,9 @@ function ElementNode({ data, selected }: NodeProps<Node<NodeData>>): React.JSX.E
         <StateMark state={e.state} />
       </div>
       <div className="cv-body" style={{ width: v.w, height: v.h }}>
+        {play ? (
+          <PlayFrame id={play.id} title={e.name} w={v.w} h={v.h} run={run} />
+        ) : (
         <ElementFrame
           title={e.name}
           html={v.html}
@@ -110,7 +126,8 @@ function ElementNode({ data, selected }: NodeProps<Node<NodeData>>): React.JSX.E
           onEscape={data.onLeave}
           onUndo={data.onUndo}
         />
-        {!live && <div className="cv-cover cv-drag" aria-hidden="true" onDoubleClick={() => data.onEnter(e.id)} />}
+        )}
+        {(!live || (play && data.mode === 'pin')) && <div className="cv-cover cv-drag" aria-hidden="true" onDoubleClick={() => data.onEnter(e.id)} />}
         {e.pins.map((p, i) =>
           p.done ? null : (
             <span key={p.id} className="cv-pin" style={{ left: `${p.x * 100}%`, top: `${p.y * 100}%` }} title={p.text}>

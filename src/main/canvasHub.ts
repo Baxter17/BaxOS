@@ -336,7 +336,9 @@ export function createCanvasHub(d: HubDeps) {
     })
     ipc.handle('canvas:update', (_e, id: unknown, patch: unknown) => {
       if (typeof id !== 'string' || !ELEMENT_ID.test(id) || !patch || typeof patch !== 'object') return 'Element nicht gefunden.'
-      const r = canvas.update(id, patch as ElementPatch, 'du')
+      // Spielbare Pakete setzt nur der Import im Hauptprozess, nie das Fenster.
+      const { play: _play, ...rest } = patch as ElementPatch
+      const r = canvas.update(id, rest, 'du')
       if (typeof r !== 'string') changed()
       return r
     })

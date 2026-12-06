@@ -304,6 +304,8 @@ export function CanvasPanel(p: Props): React.JSX.Element {
             <TokenField key={`s-${pick.path.join('/')}`} label="Schriftgröße" prop="font-size" kinds={['schriftgroesse']} tokens={tokens} current={pick.info?.styles['font-size'] ?? ''} inline={inline['font-size'] ?? ''} onSet={(x) => setPart({ style: { 'font-size': x } }, 'Schriftgröße geändert')} />
             <TokenField key={`w-${pick.path.join('/')}`} label="Schriftgewicht" prop="font-weight" kinds={['schriftgewicht']} tokens={tokens} current={pick.info?.styles['font-weight'] ?? ''} inline={inline['font-weight'] ?? ''} onSet={(x) => setPart({ style: { 'font-weight': x } }, 'Schriftgewicht geändert')} />
           </div>
+        ) : v.play ? (
+          <p className="muted">Spielbar aus Claude importiert. Der Inhalt entsteht durch Skripte, deshalb wird er hier nicht per Klick bearbeitet. Mit „Ansehen“ klickst du ihn durch, „Neu laden“ im Claude-Tab holt eine neue Fassung.</p>
         ) : (
           <p className="muted">Klick im Element auf einen Teil, um Text, Farbe, Abstände oder Schrift zu ändern.</p>
         )}
