@@ -424,8 +424,9 @@ export class Board {
     this.save()
   }
 
-  saveArtifact(title: string, kind: ArtifactKind, content: string, opts: { team?: TeamId; category?: Category; source?: Card['source'] } = {}): { artifact: Artifact; card: Card } {
-    const artifact: Artifact = { id: this.id(), title: title.trim().slice(0, 120) || 'Artifact', kind, team: opts.team, cardId: '', versions: [{ n: 1, file: this.putAsset(content, ARTIFACT_EXT[kind]), at: new Date().toISOString() }] }
+  saveArtifact(title: string, kind: ArtifactKind, content: string, opts: { team?: TeamId; category?: Category; source?: Card['source']; play?: string } = {}): { artifact: Artifact; card: Card } {
+    const play = opts.play && /^[a-f0-9]{64}$/.test(opts.play) ? { play: opts.play } : {}
+    const artifact: Artifact = { id: this.id(), title: title.trim().slice(0, 120) || 'Artifact', kind, team: opts.team, cardId: '', versions: [{ n: 1, file: this.putAsset(content, ARTIFACT_EXT[kind]), at: new Date().toISOString(), ...play }] }
     this.store.artifacts.push(artifact)
     const card = this.add({ kind: 'artifact', title: artifact.title, note: '', artifactId: artifact.id, category: opts.category ?? 'Sonstiges', tags: [], source: opts.source ?? 'agent', team: opts.team, review: !opts.category })
     artifact.cardId = card.id
@@ -433,13 +434,15 @@ export class Board {
     return { artifact, card }
   }
 
-  /** Neue Version. Unveränderter Inhalt erzeugt keine neue Version. */
-  addVersion(artifactId: string, content: string): Artifact | null {
+  /** Neue Version. Unveränderter Inhalt (samt spielbarem Paket) erzeugt keine neue Version. */
+  addVersion(artifactId: string, content: string, play?: string): Artifact | null {
     const a = this.store.artifacts.find((x) => x.id === artifactId)
     if (!a) return null
     const file = this.putAsset(content, ARTIFACT_EXT[a.kind])
-    if (a.versions[a.versions.length - 1].file !== file) {
-      a.versions.push({ n: a.versions.length + 1, file, at: new Date().toISOString() })
+    const p = play && /^[a-f0-9]{64}$/.test(play) ? play : undefined
+    const last = a.versions[a.versions.length - 1]
+    if (last.file !== file || last.play !== p) {
+      a.versions.push({ n: a.versions.length + 1, file, at: new Date().toISOString(), ...(p ? { play: p } : {}) })
       this.save()
     }
     return a
@@ -450,7 +453,7 @@ export class Board {
     if (!a) return null
     const v = a.versions.find((x) => x.n === version) ?? a.versions[a.versions.length - 1]
     const p = join(this.assets, v.file)
-    return { artifact: a, version: v.n, content: existsSync(p) ? readFileSync(p, 'utf8') : '' }
+    return { artifact: a, version: v.n, content: existsSync(p) ? readFileSync(p, 'utf8') : '', ...(v.play ? { play: v.play } : {}) }
   }
 
   /** Antworten für die Agent-Werkzeuge, immer als kurzer Text. */

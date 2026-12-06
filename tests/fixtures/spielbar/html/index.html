@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline'">
+<title>Buchungs-Prototyp</title>
+<link rel="stylesheet" href="style.css">
+<link rel="preconnect" href="https://fonts.example.com">
+<style>.screen{display:none;padding:24px}.screen.active{display:block}.logo{width:40px;height:40px;background:url(logo.svg) no-repeat}</style>
+</head>
+<body>
+<div class="logo" id="logo"></div>
+<section class="screen active" id="screen-start"><h1>Start</h1><img src="logo.svg" alt="Logo" id="bild"><button id="zu-details" onclick="go('details')">Weiter zu Details</button></section>
+<section class="screen" id="screen-details"><h1>Details</h1><button id="zu-ende">Weiter zum Abschluss</button></section>
+<section class="screen" id="screen-ende"><h1>Abschluss</h1><p id="zaehler">0</p><button id="zurueck">Zurück zum Start</button></section>
+<script src="app.js"></script>
+<script>document.getElementById('zurueck').addEventListener('click', () => go('start'))</script>
+</body>
+</html>

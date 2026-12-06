@@ -1,0 +1,6 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Design</title><style>body{display:flex;gap:24px;background:#222}iframe{width:360px;height:300px;border:0;background:#fff}</style></head>
+<body>
+<iframe id="a" srcdoc="<!doctype html><html><body><div class='screen' id='s1'><h2>Eins</h2><button id='b1' onclick='zeige(2)'>Zu Zwei</button></div><div class='screen' id='s2' hidden><h2>Zwei</h2><button id='b2' onclick='zeige(3)'>Zu Drei</button></div><div class='screen' id='s3' hidden><h2>Drei</h2><button id='b3' onclick='zeige(1)'>Zu Eins</button></div><script>function zeige(n){for(var i=1;i<=3;i++)document.getElementById('s'+i).hidden=i!==n}</script></body></html>"></iframe>
+<iframe id="b" src="board-b.html"></iframe>
+</body></html>

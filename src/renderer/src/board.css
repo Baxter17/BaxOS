@@ -184,6 +184,9 @@
 .bo-shot { display: block; max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; border-radius: var(--radius-card); box-shadow: var(--shadow-shot); }
 .bo-stage-doc { padding: 0; align-items: stretch; justify-content: stretch; }
 .bo-stage-doc > iframe { flex: 1; border: 0; background: var(--text); }
+.bo-spiel { flex: 1; position: relative; display: flex; min-height: 0; }
+.bo-spiel-frame { flex: 1; border: 0; background: var(--text); }
+.bo-spiel-restart { position: absolute; top: var(--space-2); right: var(--space-2); background: var(--surface-raised); }
 .bo-stage .reading { width: 100%; max-width: 840px; margin: 0 auto; padding: var(--space-6) var(--space-8); overflow-y: auto; }
 .bo-stage pre.plain { flex: 1; margin: 0; padding: var(--space-6); white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; font: inherit; color: var(--text-soft); }
 .bo-stage-empty { position: relative; width: min(560px, 100%); aspect-ratio: 16 / 11; border-radius: var(--radius-tile); overflow: hidden; margin: auto; display: grid; place-items: center; }
