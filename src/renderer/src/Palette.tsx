@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type LucideIcon } from 'lucide-react'
 import { IconArrowLeft, IconBubble, IconCalendar, IconDashboard, IconDocument, IconEnter, IconFilm, IconGallery, IconGraph, IconGrid, IconMic, IconMortarboard, IconMotion, IconPanelLeft, IconPicture, IconPin, IconPlay, IconPlus, IconSearch, IconSend, IconSliders, IconTray } from './icons'
+import { useExit } from './motion'
 import { TEAMS, type Card, type ChatView, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { LAMP_LABEL } from '../../shared/chats'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, IconButton, teamColor, teamName, type Area } from './ui'
@@ -44,6 +45,7 @@ function chatHits(chats: ChatView[], q: string): ChatView[] {
 
 /** Befehlspalette (Strg/Cmd+K): Bereiche ansteuern, Aufgaben schicken, Workflows starten, Notizen und Karten finden. */
 export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JSX.Element {
+  const backdrop = useExit<HTMLDivElement>()
   const [mode, setMode] = useState<Mode>({ kind: 'root' })
   const [query, setQuery] = useState('')
   const [text, setText] = useState('')
@@ -192,6 +194,7 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
 
   return (
     <div
+      ref={backdrop}
       className="palette-backdrop"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()

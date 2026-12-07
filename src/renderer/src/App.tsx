@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { type LucideIcon } from 'lucide-react'
 import { IconBubble, IconCalendar, IconChevrons, IconDashboard, IconDocSettings, IconDownloadLine, IconFilm, IconFolderOpen, IconGallery, IconGraph, IconMortarboard, IconMotion, IconPanelLeftClose, IconPerson, IconPicture, IconPin, IconSearch, IconSliders, IconTray } from './icons'
+import { viewTransition } from './motion'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { istMedium } from '../../shared/boardShared'
@@ -25,7 +27,7 @@ import { Termine } from './Termine'
 import { ImplementDialog } from './ImplementDialog'
 import { checkNow, UpdateButton } from './UpdateButton'
 import { TabBar, type TabInfo } from './TabBar'
-import { AREA_LABEL, Dialog, Menu, saveUserName, TeamTile, Tip, useUserName, type Area } from './ui'
+import { AREA_LABEL, Dialog, Menu, saveUserName, TeamTile, Tip, usePopPlace, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
 import { CloudArrivals, CloudThumbs } from './Cloud' // Cloud-Eingang
@@ -47,10 +49,12 @@ const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
 
 export function App(): React.JSX.Element {
   // Tabs: jede Ansicht ist ein Tab. setScreen wechselt die Ansicht im aktiven Tab, wie ein Link im Browser.
-  const [tabState, setTabState] = useState<{ tabs: { id: string; screen: Screen }[]; active: string }>(() => {
+  const [tabState, setTabStateNow] = useState<{ tabs: { id: string; screen: Screen }[]; active: string }>(() => {
     const id = newTabId()
     return { tabs: [{ id, screen: { kind: 'overview' } }], active: id }
   })
+  // Jeder Wechsel von Ansicht oder Tab läuft als Ansichtswechsel (motion.ts): alt blendet aus, neu ein, die Teamkachel wandert.
+  const setTabState = useCallback((u: (st: typeof tabState) => typeof tabState): void => viewTransition(() => setTabStateNow(u)), [])
   const screen: Screen = (tabState.tabs.find((t) => t.id === tabState.active) ?? tabState.tabs[0]).screen
   const setScreen = useCallback(
     (s: Screen): void => setTabState((st) => ({ ...st, tabs: st.tabs.map((t) => (t.id === st.active ? { ...t, screen: s } : t)) })),
@@ -469,6 +473,12 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
   const [updateNote, setUpdateNote] = useState('')
   const name = useUserName()
   const trigger = useRef<HTMLButtonElement>(null)
+  /*
+   * Das Menü steht fest im Fenster (Portal), nicht in der Leiste: die Leiste schneidet für das Aufklappen alles ab, was
+   * über ihre Breite ragt, eingeklappt wie aufgeklappt.
+   */
+  const pop = useRef<HTMLDivElement>(null)
+  const popStyle = usePopPlace(trigger, pop, open)
   const close = (restore: boolean): void => {
     setOpen(false)
     if (restore) trigger.current?.focus()
@@ -476,40 +486,44 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
   return (
     <div className="identity">
       {/* In der Symbolleiste steht nur das Zeichen; der Name bleibt für Vorleser im Knopf. */}
-      <button ref={trigger} className="identity-btn" aria-label="BaxOS-Menü" title="BaxOS" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => e.key === 'ArrowDown' && (e.preventDefault(), setOpen(true))}>
+      <button ref={trigger} className="identity-btn" aria-label="BaxOS-Menü" title="BaxOS" aria-haspopup="menu" aria-expanded={open} onMouseDown={(e) => open && e.stopPropagation()} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => e.key === 'ArrowDown' && (e.preventDefault(), setOpen(true))}>
         <img className="brand-logo" src={logoUrl} alt="" aria-hidden="true" />
         <span className="rail-label identity-name" aria-hidden="true">
           BaxOS
         </span>
       </button>
-      {open && (
-        <Menu
-          label="BaxOS"
-          className="identity-menu"
-          items={[
-            { id: 'name', label: 'Wie soll ich dich nennen?', icon: IconPerson, hint: name || undefined },
-            { id: 'connections', label: 'Einstellungen', icon: IconSliders },
-            { id: 'update', label: 'Nach Updates suchen', icon: IconDownloadLine, hint: updateNote || undefined },
-            { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: IconFolderOpen },
-            { id: 'settings', label: 'Einstellungsdatei öffnen', icon: IconDocSettings },
-            { id: 'hide', label: 'Seitenleiste ausblenden', icon: IconPanelLeftClose, hint: `${mod}B` }
-          ]}
-          onClose={close}
-          onSelect={(id) => {
-            if (id === 'update') {
-              setUpdateNote('sucht')
-              void checkNow().then(setUpdateNote)
-              return
-            }
-            close(id !== 'hide' && id !== 'connections' && id !== 'name')
-            if (id === 'name') setNaming(true)
-            else if (id === 'connections') onConnections()
-            else if (id === 'vault') void window.bax.openVault()
-            else if (id === 'settings') void window.bax.openSettings()
-            else onHide()
-          }}
-        />
-      )}
+      {open &&
+        createPortal(
+          <div ref={pop} className="pop identity-pop" style={popStyle}>
+            <Menu
+              label="BaxOS"
+              className="identity-menu"
+              items={[
+                { id: 'name', label: 'Wie soll ich dich nennen?', icon: IconPerson, hint: name || undefined },
+                { id: 'connections', label: 'Einstellungen', icon: IconSliders },
+                { id: 'update', label: 'Nach Updates suchen', icon: IconDownloadLine, hint: updateNote || undefined },
+                { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: IconFolderOpen },
+                { id: 'settings', label: 'Einstellungsdatei öffnen', icon: IconDocSettings },
+                { id: 'hide', label: 'Seitenleiste ausblenden', icon: IconPanelLeftClose, hint: `${mod}B` }
+              ]}
+              onClose={close}
+              onSelect={(id) => {
+                if (id === 'update') {
+                  setUpdateNote('sucht')
+                  void checkNow().then(setUpdateNote)
+                  return
+                }
+                close(id !== 'hide' && id !== 'connections' && id !== 'name')
+                if (id === 'name') setNaming(true)
+                else if (id === 'connections') onConnections()
+                else if (id === 'vault') void window.bax.openVault()
+                else if (id === 'settings') void window.bax.openSettings()
+                else onHide()
+              }}
+            />
+          </div>,
+          document.body
+        )}
       {naming && (
         <NameDialog
           initial={name ?? ''}

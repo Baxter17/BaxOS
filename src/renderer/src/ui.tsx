@@ -2,6 +2,7 @@ import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeH
 import { createPortal } from 'react-dom'
 import { type LucideIcon } from 'lucide-react'
 import { IconAlert, IconCheck, IconChevronDown, IconChevronRight, IconCircleDashed, IconCode, IconCross, IconCube, IconDocument, IconInfo, IconMegaphone, IconNib, IconSpark, IconTick, IconWarning, IconWindow } from './icons'
+import { useExit, useExitOf } from './motion'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 
@@ -226,12 +227,12 @@ export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: IconCode, design:
  * Vetted). s 20 (Seitenleiste, Menüs), m 28 (Listen, Kopf), l 40 (leerer Chat). „master“ ist die neutrale Kachel
  * des Masters. Rein schmückend: Name und Zustand stehen immer als Text daneben.
  */
-export function TeamTile({ team: id, size = 'm', className }: { team: TeamId | 'master'; size?: 's' | 'm' | 'l'; className?: string }): React.JSX.Element {
+export function TeamTile({ team: id, size = 'm', className, travel }: { team: TeamId | 'master'; size?: 's' | 'm' | 'l'; className?: string; travel?: boolean }): React.JSX.Element {
   const t = id === 'master' ? null : team(id)
   const Icon = t ? TEAM_ICON[t.id] : IconSpark
   const px = size === 's' ? 12 : size === 'm' ? 16 : 20
   return (
-    <span className={`team-tile ${size}${t ? '' : ' master'}${className ? ` ${className}` : ''}`} aria-hidden="true" style={t ? { background: `var(${t.colorVar})` } : undefined}>
+    <span className={`team-tile ${size}${t ? '' : ' master'}${className ? ` ${className}` : ''}`} aria-hidden="true" style={t ? { background: `var(${t.colorVar})`, ...(travel ? { viewTransitionName: `team-${t.id}`, viewTransitionClass: 'team' } : {}) } : undefined}>
       <Icon size={px} strokeWidth={2} />
     </span>
   )
@@ -392,6 +393,7 @@ export interface MenuEntry {
  */
 export function Menu({ label, items, onSelect, onClose, className, empty }: { label: string; items: MenuEntry[]; onSelect: (id: string) => void; onClose: (restore: boolean) => void; className?: string; empty?: string }): React.JSX.Element {
   const box = useRef<HTMLDivElement>(null)
+  useExitOf(box)
   const radio = items.some((i) => i.checked !== undefined)
   useOutside(box, () => onClose(false))
   useEffect(() => {
@@ -442,7 +444,7 @@ export function Menu({ label, items, onSelect, onClose, className, empty }: { la
 /* ── Aufklappfelder: Auswahlfeld und Menüknopf ─────────────────────────── */
 
 /** Stellt ein Aufklappfeld fest unter (oder über) den Auslöser und hält es im Fenster, auch beim Rollen. */
-function usePopPlace(anchor: RefObject<HTMLElement | null>, pop: RefObject<HTMLElement | null>, open: boolean): CSSProperties {
+export function usePopPlace(anchor: RefObject<HTMLElement | null>, pop: RefObject<HTMLElement | null>, open: boolean): CSSProperties {
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' })
   const place = useCallback(() => {
     const a = anchor.current?.getBoundingClientRect()
@@ -511,6 +513,7 @@ export function Select<T extends string>({ value, options, onChange, label, id, 
   const btn = useRef<HTMLButtonElement>(null)
   const pop = useRef<HTMLDivElement>(null)
   const typed = useRef({ text: '', at: 0 })
+  useExitOf(pop, open)
   const style = usePopPlace(btn, pop, open)
   const current = options.find((o) => o.value === value)
   const usable = (i: number): boolean => !!options[i] && !options[i].disabled
@@ -771,6 +774,7 @@ export function Dialog({ title, titleExtra, head, size = 'm', onClose, onEscape,
 }): React.JSX.Element {
   const titleId = useId()
   const box = useRef<HTMLElement | null>(null)
+  const backdrop = useExit<HTMLDivElement>()
   const closeRef = useRef(onClose)
   closeRef.current = onEscape ?? onClose
   useEffect(() => {
@@ -845,7 +849,7 @@ export function Dialog({ title, titleExtra, head, size = 'm', onClose, onEscape,
     onKeyDown
   }
   return createPortal(
-    <div className="dialog-backdrop" onClick={backdropClose ? onClose : undefined}>
+    <div ref={backdrop} className="dialog-backdrop" onClick={backdropClose ? onClose : undefined}>
       {onSubmit ? (
         <form ref={(el) => void (box.current = el)} {...common} onSubmit={onSubmit}>
           {inner}

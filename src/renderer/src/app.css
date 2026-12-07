@@ -43,7 +43,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 .identity-btn:hover, .identity-btn[aria-expanded='true'] { background: var(--surface-raised); }
 .identity-btn svg { color: var(--text-muted); transition: transform var(--fast) var(--ease); }
 .identity-btn[aria-expanded='true'] svg { transform: rotate(180deg); }
-.identity-menu { top: calc(100% + var(--space-1)); left: var(--space-2); width: 272px; }
+/* Steht als Portal fest im Fenster (App.tsx, Identity): so breit wie der längste Eintrag samt Kürzel, höchstens wie .menu. */
+.identity-menu { width: max-content; min-width: 272px; }
 .nav-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-1) var(--space-2) var(--space-2); display: flex; flex-direction: column; }
 .nav-group { display: flex; flex-direction: column; gap: var(--space-0); }
 .nav-group + .nav-group { margin-top: var(--space-4); }
@@ -566,3 +567,8 @@ p.studio-note { text-align: center; }
 
 /* PROJEKTWISSEN: Skills-Menü im Eingabefeld mit Team- und Projekt-Skills, bei vielen Einträgen rollbar. */
 .menu.skill-menu { max-height: min(520px, calc(100vh - 240px)); overflow-y: auto; overscroll-behavior: contain; }
+
+/* Eigene Verbindung (Einstellungen › Erweitert) */
+.conn-add { display: flex; flex-direction: column; gap: var(--space-2); }
+.conn-add-foot { display: flex; align-items: center; gap: var(--space-3); padding-left: calc(136px + var(--space-2)); }
+@media (max-width: 900px) { .conn-add-foot { padding-left: 0; } }

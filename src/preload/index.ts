@@ -86,6 +86,8 @@ const api: BaxApi = {
   graph: () => ipcRenderer.invoke('vault:graph'),
   connectors: () => ipcRenderer.invoke('connectors:list'),
   updateConnector: (id, patch) => ipcRenderer.invoke('connectors:update', id, patch),
+  addConnector: (input) => ipcRenderer.invoke('connectors:add', input),
+  removeConnector: (id) => ipcRenderer.invoke('connectors:remove', id),
   setSecret: (name, value) => ipcRenderer.invoke('secrets:set', name, value),
   onMenu: (cb) => {
     const fn = (_e: IpcRendererEvent, command: string): void => cb(command)

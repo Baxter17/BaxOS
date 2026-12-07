@@ -11,6 +11,7 @@ import './licht.css'
 import './ui2.css'
 // PRO (0.65): App-Rahmen, Seitenleiste, Zentrale und Bibliothek. Nach ui2.css, nutzt nur Tokens aus tokens.css.
 import './pro.css'
+import './bewegung.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

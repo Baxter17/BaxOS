@@ -315,6 +315,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
               {others.map((c) => (
                 <Connector key={c.id} c={c} onChange={load} />
               ))}
+              <AddConnector onAdded={load} />
               <FilesRow />
             </div>
           )}
@@ -701,6 +702,11 @@ function Connector({ c, onChange, nested }: { c: ConnectorInfo; onChange: () => 
       <button className="switch" role="switch" aria-checked={c.enabled} aria-label={c.label} onClick={() => update({ enabled: !c.enabled })} />
     </Tip>
   )
+  const [sure, setSure] = useState(false)
+  const remove = (): void => {
+    if (!sure) return setSure(true)
+    void window.bax.removeConnector(c.id).then(onChange)
+  }
   const hint = CONNECTOR_HINT[c.id] ?? c.hint
   const warn = CONNECTOR_WARN[c.id] && (
     <p className="notice" role="note">
@@ -710,6 +716,17 @@ function Connector({ c, onChange, nested }: { c: ConnectorInfo; onChange: () => 
   )
   const body = (
     <>
+      {c.custom && (
+        <div className="secret">
+          <span className="field-label">Adresse</span>
+          <code className="mono grow ellipsis" title={c.url}>
+            {c.url}
+          </code>
+          <button className="btn" type="button" onClick={remove} onBlur={() => setSure(false)}>
+            {sure ? 'Wirklich entfernen?' : 'Verbindung entfernen'}
+          </button>
+        </div>
+      )}
       {c.secrets
         .filter((x) => !(nested && x.name === 'GITHUB_TOKEN'))
         .map((x) => (
@@ -743,6 +760,76 @@ function Connector({ c, onChange, nested }: { c: ConnectorInfo; onChange: () => 
   return (
     <ConnRow id={c.id} title={c.label} tip={hint} state={chip} action={toggle} status={warn}>
       {body}
+    </ConnRow>
+  )
+}
+
+/** Eigene Verbindung: ein MCP-Server über seine Webadresse, etwa Uizze. Der Token geht direkt in die sichere Ablage. */
+function AddConnector({ onAdded }: { onAdded: () => void }): React.JSX.Element {
+  const [label, setLabel] = useState('')
+  const [url, setUrl] = useState('')
+  const [token, setToken] = useState('')
+  const [header, setHeader] = useState('')
+  const [msg, setMsg] = useState('')
+  const [busy, setBusy] = useState(false)
+  const submit = (e: React.FormEvent): void => {
+    e.preventDefault()
+    setBusy(true)
+    void window.bax
+      .addConnector({ label, url, ...(token.trim() ? { token } : {}), ...(header.trim() ? { header } : {}) })
+      .then((err) => {
+        setMsg(err)
+        if (!err) {
+          setLabel('')
+          setUrl('')
+          setToken('')
+          setHeader('')
+          onAdded()
+        }
+      })
+      .finally(() => setBusy(false))
+  }
+  return (
+    <ConnRow
+      id="eigene"
+      title="Eigene Verbindung"
+      desc="Weitere Dienste über ihren MCP-Server anbinden, zum Beispiel Uizze."
+      tip="Trage Name, Adresse und, falls nötig, den Token des Dienstes ein. Danach steht die Verbindung oben in der Liste und gilt für alle Teams; du kannst die Teams dort einschränken. Lese-Werkzeuge laufen ohne Rückfrage, alles andere fragt vorher im Master nach."
+    >
+      <form className="conn-add" onSubmit={submit} aria-label="Eigene Verbindung hinzufügen">
+        <div className="secret">
+          <label htmlFor="eigen-name">Name</label>
+          <input id="eigen-name" autoComplete="off" maxLength={40} placeholder="Uizze" value={label} onChange={(e) => setLabel(e.target.value)} />
+        </div>
+        <div className="secret">
+          <label htmlFor="eigen-url">Adresse</label>
+          <input id="eigen-url" type="url" className="mono" autoComplete="off" spellCheck={false} placeholder="https://uizze.com/mcp" value={url} onChange={(e) => setUrl(e.target.value)} />
+        </div>
+        <div className="secret">
+          <span className="field-label with-tip">
+            <label htmlFor="eigen-token">Token</label>
+            <InfoTip text="Wird als „Authorization: Bearer …“ mitgeschickt und verschlüsselt abgelegt. Leer lassen, wenn der Dienst keinen braucht." label="Hinweis zum Token" />
+          </span>
+          <input id="eigen-token" type="password" autoComplete="off" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value)} />
+        </div>
+        <div className="secret">
+          <span className="field-label with-tip">
+            <label htmlFor="eigen-header">Kopfzeile</label>
+            <InfoTip text="Nur nötig, wenn der Dienst den Token in einer anderen Kopfzeile erwartet, etwa X-API-Key. Dann geht der Token ohne „Bearer“ hinein." label="Hinweis zur Kopfzeile" />
+          </span>
+          <input id="eigen-header" className="mono" autoComplete="off" spellCheck={false} placeholder="Authorization" value={header} onChange={(e) => setHeader(e.target.value)} />
+        </div>
+        <div className="conn-add-foot">
+          <button className="btn primary" type="submit" disabled={busy || !label.trim() || !url.trim()}>
+            Hinzufügen
+          </button>
+          {msg && (
+            <span className="error-text" role="alert">
+              {msg}
+            </span>
+          )}
+        </div>
+      </form>
     </ConnRow>
   )
 }

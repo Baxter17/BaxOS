@@ -1,0 +1,76 @@
+/*
+ * Bewegung (0.71). Öffnen bleibt in ui2.css „Übergänge“; hier kommt dazu, was fehlte:
+ * Schließen, Ansichtswechsel mit wandernder Teamkachel, gleitende Tab-Pille und weiches Auf- und Zuklappen.
+ * Öffnen: --view-in/--open-in mit --ease (bremst sanft ab). Schließen: --exit mit --ease-in (kürzer, beschleunigt).
+ */
+
+/* ── Schließen: stumme Abbilder aus motion.ts (ghostOut) blenden aus ── */
+@keyframes fade-out { to { opacity: 0; } }
+@keyframes pop-out { to { opacity: 0; transform: translateY(4px) scale(0.98); } }
+@keyframes card-close { to { opacity: 0; transform: scale(0.96); } }
+@keyframes side-out { to { opacity: 0; transform: translateX(-8px); } }
+.leaving { pointer-events: none !important; animation: fade-out var(--exit) var(--ease-in) forwards !important; }
+.leaving:is(.menu, .pop, .top-pop, .newchat, .select-pop) { animation-name: pop-out !important; }
+.dialog-backdrop.leaving > .dialog, .palette-backdrop.leaving > .palette { animation: pop-out var(--exit) var(--ease-in) forwards !important; }
+.bo-big-backdrop.leaving > .bo-big { animation: card-close var(--exit) var(--ease-in) forwards !important; }
+
+/* ── Ansichtswechsel (View Transitions, motion.ts viewTransition) ── */
+/* Ansichtswechsel: Die alte Ansicht blendet an ihrer Stelle kurz aus, die neue steht sofort da und kommt mit ihrem
+   eigenen view-in (ui2.css). Gleiche Teile wie Symbolleiste und Kopfknöpfe decken sich, nichts springt oder streckt sich. */
+/* Das neue Abbild ist deckend; das alte muss darüber liegen, sonst wäre es ein harter Schnitt. */
+::view-transition-old(root) { z-index: 1; animation: fade-out var(--vt-out) var(--ease-in) both; mix-blend-mode: normal; }
+::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+/* Chatspalte: kommt mit side-in (ui2.css), geht nach links aus */
+.nav-ctx { view-transition-name: ctx; }
+::view-transition-group(ctx) { animation-duration: var(--vt-move); animation-timing-function: var(--ease-morph); }
+::view-transition-old(ctx), ::view-transition-new(ctx) { width: auto; height: auto; object-fit: none; object-position: left top; }
+::view-transition-image-pair(ctx) { overflow: clip; }
+/* Chromium gibt der Gruppe die Unschärfe der Spalte mit; ausgeblendet bliebe sonst ein verschwommenes Feld stehen */
+::view-transition-group(ctx) { backdrop-filter: none !important; }
+::view-transition-old(ctx) { animation: fade-out var(--vt-out) var(--ease-in) both; }
+::view-transition-old(ctx):only-child { animation: side-out var(--exit) var(--ease-in) both; }
+::view-transition-new(ctx) { animation: none; }
+/* Neu dazukommende Spalte erst, wenn die alte Ansicht weg ist; sonst schiene sie durch */
+::view-transition-new(ctx):only-child { animation: fade-in var(--view-in) var(--ease) var(--vt-out) both; }
+/* Kopfleiste (gibt es nur einmal): gleitet an ihre neue Stelle statt doppelt zu erscheinen */
+.topbar { view-transition-name: topbar; }
+::view-transition-group(topbar) { animation-duration: var(--vt-move); animation-timing-function: var(--ease-morph); }
+::view-transition-old(topbar), ::view-transition-new(topbar) { animation: none; height: 100%; object-fit: none; object-position: right center; }
+::view-transition-old(topbar) { display: none; }
+/* Teamkachel wandert von der Teamkarte in den Chat-Kopf und zurück */
+::view-transition-group(*.team) { animation-duration: var(--vt-move); animation-timing-function: var(--ease-morph); }
+::view-transition-old(*.team), ::view-transition-new(*.team) { animation: none; }
+::view-transition-new(*.team) { z-index: 1; }
+/* Kacheln ohne Gegenstück (die anderen Teams der Übersicht) gehen und kommen mit ihrer Ansicht */
+::view-transition-old(*.team):only-child { animation: fade-out var(--vt-out) var(--ease-in) both; }
+::view-transition-new(*.team):only-child { animation: fade-in var(--view-in) var(--ease) both; }
+
+/* ── Tabs: die helle Pille gleitet zum aktiven Tab (TabBar.tsx) ── */
+.tab-strip { position: relative; view-transition-name: tabs; }
+/* Die Tableiste bleibt beim Ansichtswechsel live, sonst läge die alte Pille kurz über der gleitenden */
+::view-transition-group(tabs) { animation: none; }
+::view-transition-old(tabs) { display: none; }
+::view-transition-new(tabs) { animation: none; }
+.tabbar .tab { position: relative; z-index: 1; }
+.tabbar .tab.active { background: transparent; box-shadow: none; }
+.tab-pill { position: absolute; top: 0; left: 0; border-radius: var(--radius-pill); background: var(--bo-pill-on); box-shadow: inset 0 0 0 1px var(--bo-pill-on-line); pointer-events: none; }
+.tab-pill.moved { transition: transform var(--vt-move) var(--ease-morph), width var(--vt-move) var(--ease-morph); }
+
+/* ── Auf- und Zuklappen: Höhe gleitet statt zu springen ── */
+:root { interpolate-size: allow-keywords; }
+/* <details> (Disclosure in ui.tsx) */
+.disclosure::details-content { block-size: 0; min-block-size: 0; overflow-y: clip; transition: block-size var(--open-in) var(--ease), content-visibility var(--open-in) allow-discrete; }
+.disclosure[open]::details-content { block-size: auto; }
+/* Bereiche mit hidden: Einstellungen, Faktenleiste, Gedächtnis-Panel */
+:is(.conn-body, .fk-body, .fk-angles, .gx-section-body) { overflow-y: clip; min-block-size: 0; block-size: auto; opacity: 1; transition: block-size var(--open-in) var(--ease), opacity var(--open-in) var(--ease), display var(--open-in) allow-discrete; }
+:is(.conn-body, .fk-body, .fk-angles, .gx-section-body)[hidden] { display: none; block-size: 0; opacity: 0; transition-duration: var(--exit); transition-timing-function: var(--ease); }
+@starting-style { :is(.conn-body, .fk-body, .fk-angles, .gx-section-body):not([hidden]) { block-size: 0; opacity: 0; } }
+.conn-body:not([hidden]) { animation: none; }
+/* Pfeile in Ausklappern drehen mit */
+.disclosure-chev, .fk-toggle svg, .conn-toggle svg, .gx-section-head svg { transition: transform var(--open-in) var(--ease); }
+
+/* Weniger Bewegung: alles sofort */
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
+  .tab-pill.moved, :is(.conn-body, .fk-body, .fk-angles, .gx-section-body), .disclosure::details-content { transition: none !important; }
+}
