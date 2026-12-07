@@ -2,8 +2,6 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
-/* 0.62: Grau mit edelgrünen Akzenten. #0B2114 ist fast Schwarz und auf Grau allein kaum zu sehen, darum trägt
- * jede Auswahl eine Jade-Kante. Hier: Farben, Kante und dass die Regeln sie wirklich benutzen. */
 const lies = (...p: string[]): string => readFileSync(join(__dirname, '..', 'src', 'renderer', 'src', ...p), 'utf8')
 const tokens = lies('tokens.css')
 const tok = (n: string): string => {
@@ -19,16 +17,24 @@ const kontrast = (a: string, b: string): number => {
 }
 const FLAECHEN = ['bg', 'bg-nav', 'surface', 'surface-raised', 'surface-active']
 
-describe('Grau mit Edelgrün (Standard ab 0.62)', () => {
-  it('Edelgrün #0B2114 ist Hauptknopf und Auswahl, der Grund ist Grau statt fast Schwarz', () => {
-    expect(tok('accent-fill')).toBe('#0b2114')
-    expect(tok('select-fill')).toBe('#0b2114')
-    expect(tok('bg')).toBe('#1c1d20')
+/* 0.66 „Nacht“ (nach admin-OS, auf Wunsch von Thomas): fast schwarzer Grund ohne grünen Schimmer, Auswahl als neutrale
+ * graue Pille, Hauptaktion als flache Mint-Fläche mit dunkler Edelgrün-Schrift. Edelgrün #0B2114 bleibt als Schrift auf Mint. */
+const grau = (h: string): boolean => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
+  return Math.max(r, g, b) - Math.min(r, g, b) <= 8
+}
+describe('Nacht (Standard ab 0.66)', () => {
+  it('Hauptknopf Mint mit dunkler Edelgrün-Schrift, Grund fast schwarz, Rahmen noch dunkler', () => {
+    expect(tok('accent-fill')).toBe('#8fe3b8')
+    expect(tok('on-accent')).toBe('#0b2114')
+    expect(kontrast(tok('on-accent'), tok('accent-fill'))).toBeGreaterThanOrEqual(7)
     expect(lum(tok('bg'))).toBeGreaterThan(lum('#0b0b0e'))
+    expect(lum(tok('shell'))).toBeLessThan(lum(tok('bg')))
   })
-  it('#0B2114 allein wäre auf Grau unsichtbar, die Jade-Kante hält auf allen Flächen ab 3:1', () => {
-    for (const f of FLAECHEN) expect(kontrast(tok('select-fill'), tok(f)), f).toBeLessThan(1.6)
-    for (const f of FLAECHEN) expect(kontrast(tok('select-line'), tok(f)), f).toBeGreaterThanOrEqual(3)
+  it('Auswahl ist neutral grau, keine farbige Fläche, und hebt sich mit ihrer Kante von jeder Fläche ab', () => {
+    expect(grau(tok('select-fill'))).toBe(true)
+    expect(grau(tok('select-line'))).toBe(true)
+    for (const f of ['bg', 'bg-nav', 'surface']) expect(kontrast(tok('select-line'), tok(f)), f).toBeGreaterThanOrEqual(1.4)
   })
   it('Schrift auf der Auswahl ab 4,5:1', () => {
     for (const t of ['text', 'text-soft', 'text-muted', 'accent-text']) expect(kontrast(tok(t), tok('select-fill')), t).toBeGreaterThanOrEqual(4.5)

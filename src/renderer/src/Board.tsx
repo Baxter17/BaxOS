@@ -349,6 +349,8 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
     <>
       {!current && (
         <header className="bo-head">
+          {/* Pfad wie in jeder Kopfzeile (PageHeader): so steht der Titel überall auf derselben Höhe. */}
+          <div className="crumb">Bibliothek</div>
           <h1 className="bo-title">{medien ? 'Medien' : 'Referenz-Board'}</h1>
           <p className="bo-stats num">{stats}</p>
         </header>
@@ -447,15 +449,6 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
             if (links.length) void addLinks(links)
           }}
         >
-          {medien && (
-            <div className="bo-bar">
-              <label className="bo-field bo-search">
-                <Search size={16} strokeWidth={1.75} aria-hidden="true" />
-                <input type="search" aria-label="Medien durchsuchen" placeholder="Medien durchsuchen…" value={query} onChange={(e) => setQuery(e.target.value)} />
-              </label>
-              <InfoTip label="Was in den Medien liegt" text="Hier liegt, was die Teams erzeugt oder geholt haben: Bilder, Videos, 3D-Modelle, Canvas-Screens, Texte und Artifacts. Das Referenz-Board bleibt für deine eigenen Referenzen. Gefällt dir ein Ergebnis als Vorlage, hol es mit „Als Referenz merken“ ins Board." />
-            </div>
-          )}
           {!medien && view !== 'bausteine' && (
             <form
               className="bo-bar"
@@ -497,7 +490,8 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
           ) : (
             <section className="bo-section" aria-labelledby="bo-list-title">
               <div className="bo-section-head">
-                <h2 id="bo-list-title" className="bo-h2">
+                {/* In den Medien steht der Name schon im Titel darüber: die Überschrift bleibt nur für Vorleser. */}
+                <h2 id="bo-list-title" className={medien ? 'bo-h2 sr-only' : 'bo-h2'}>
                   {medien ? 'Medien' : view === 'eingang' ? 'Eingang' : 'Sammlung'}
                 </h2>
                 <div className="bo-pills" role="group" aria-label="Kategorie">
@@ -509,8 +503,16 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
                   ))}
                 </div>
                 <span className="grow" />
+                {/* Medien: die Suche steht in derselben Zeile wie die Filter, eine Werkzeugleiste statt zwei. */}
+                {medien && (
+                  <label className="bo-field bo-search bo-search-inline">
+                    <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <input type="search" aria-label="Medien durchsuchen" placeholder="Medien durchsuchen…" value={query} onChange={(e) => setQuery(e.target.value)} />
+                  </label>
+                )}
                 <Select label="Art" className="bo-select-filter" value={kind} onChange={setKind} options={KIND_FILTERS.map((k) => ({ value: k.id, label: k.label }))} />
                 <Select label="Herkunft" className="bo-select-filter" value={origin} onChange={setOrigin} options={origins.map((o) => ({ value: o, label: o === 'alle' ? 'Alle Herkünfte' : o === 'datei' ? 'Dateien' : originLabel(o) }))} />
+                {medien && <InfoTip label="Was in den Medien liegt" text="Hier liegt, was die Teams erzeugt oder geholt haben: Bilder, Videos, 3D-Modelle, Canvas-Screens, Texte und Artifacts. Das Referenz-Board bleibt für deine eigenen Referenzen. Gefällt dir ein Ergebnis als Vorlage, hol es mit „Als Referenz merken“ ins Board." />}
               </div>
               {!all ? (
                 <p className="muted" role="status">

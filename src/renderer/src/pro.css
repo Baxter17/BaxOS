@@ -1,81 +1,116 @@
 /*
- * PRO (0.65): BaxOS als Kommandozentrale für Agent-Teams und Bibliothek. Letzte Schicht (main.tsx), nur Tokens aus
- * tokens.css, die Farbwelt bleibt Grau mit Edelgrün und Jade (docs/DESIGN.md, „Pro-Rahmen“).
+ * PRO (0.65, Nacht ab 0.66): BaxOS als Kommandozentrale für Agent-Teams und Bibliothek. Letzte Schicht (main.tsx),
+ * nur Tokens aus tokens.css (docs/DESIGN.md, „Nacht-Rahmen“).
  *
- * 1. Rahmen: Fenster, Tabs und Seitenleiste teilen eine dunklere Fläche (--shell). Der Inhalt liegt als schwebende
- *    Fläche mit Haarlinie und Radius --radius-panel darüber. Das trennt Werkzeug und Arbeit auf einen Blick.
- * 2. Seitenleiste: Abschnitte als kleine Versalien, dichtere Zeilen, Zustand der Teams als Lampe mit Wort.
- * 3. Kopfzeilen und Karten: ein Titelmaß, eine Karte (Radius --radius-panel), ruhiges Überfahren.
- * 4. Zentrale (Übersicht): Kennzahlen, Agent-Teams als Karten, rechts was auf dich wartet.
- * 5. Bibliothek (Referenz-Board und Medien): klarere Werkzeugleiste und Karten, die beim Überfahren anheben.
+ * 1. Rahmen: dunkler Grund mit warmem Licht (Oliv oben links, Bronze unten rechts). Seitenleiste und Inhalt sind zwei
+ *    schwebende Flächen mit Haarlinie und Radius --radius-panel, die Tabs eine Pillen-Leiste darüber. Kein Grün im Grund.
+ * 2. Seitenleiste: kleine ruhige Abschnittsnamen, graue Pille für die Auswahl, Zahlen rechts ohne Farbe.
+ * 3. Schrift und Kopfzeilen: Titel in Outfit, leicht statt fett, ein Maß für alle Ansichten.
+ * 4. Akzent: Hauptaktionen als flaches Mint mit dunkler Schrift und leichtem Schein, keine Verläufe.
+ * 5. Zentrale (Übersicht): Kennzahlen, Agent-Teams als Karten, links was auf dich wartet.
+ * 6. Chat: feste Lesebreite für Verlauf und Eingabe, die eingeklappte Leiste ohne zweiten Umschalter.
+ * 7. Bibliothek (Referenz-Board und Medien): Suche und Filter in einer Zeile, Karten im Maß der übrigen App.
  */
 
 /* ── 1. Rahmen ── */
-html, body, #root, .shell { background: var(--shell); }
-.shell > .app { gap: 0; }
-.tabbar { background: var(--shell); border-bottom: 0; height: 44px; padding-left: var(--space-3); padding-right: var(--space-3); gap: var(--space-1); }
+html, body, #root { background: var(--shell); }
+.shell { background: radial-gradient(1100px 700px at 0% 0%, var(--shell-olive), transparent 70%), radial-gradient(1000px 760px at 100% 100%, var(--shell-bronze), transparent 70%), var(--shell); }
+.shell > .app { gap: var(--frame); padding: 0 var(--frame) var(--frame); }
+
+.tabbar { background: transparent; border-bottom: 0; height: 48px; align-items: center; padding: 0 var(--space-3); gap: var(--space-2); }
 .tabbar.mac { padding-left: 84px; }
-.tabbar .tab { height: 30px; max-width: 220px; padding: 0 var(--space-2) 0 var(--space-3); gap: var(--space-2); font-size: var(--text-13); color: var(--text-muted); border-radius: var(--radius-m); }
+.tab-strip { -webkit-app-region: no-drag; display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; height: 36px; padding: 3px; border-radius: var(--radius-pill); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line); overflow: hidden; }
+.tabbar .tab { flex: 0 1 200px; height: 30px; max-width: 220px; padding: 0 var(--space-2) 0 var(--space-3); gap: var(--space-2); font-size: var(--text-13); color: var(--text-muted); border-radius: var(--radius-pill); box-shadow: none; }
 .tabbar .tab:hover { background: var(--nav-hover); color: var(--text-soft); }
-.tabbar .tab.active { background: var(--bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--shell-line), inset 0 1px 0 var(--edge-light); }
+.tabbar .tab.active { background: var(--bo-pill-on); color: var(--text); box-shadow: inset 0 0 0 1px var(--bo-pill-on-line); }
 .tabbar .tab .team-tile { width: 16px; height: 16px; border-radius: var(--radius-s); }
 .tabbar .tab .team-tile svg { width: 11px; height: 11px; }
-.tab-add { width: 28px; height: 28px; color: var(--text-muted); border-radius: var(--radius-m); }
-.tab-add:hover { color: var(--text); }
+.tab-close { border-radius: var(--radius-pill); }
+.tab-add { width: 30px; height: 30px; margin-left: 0; color: var(--text-muted); border-radius: var(--radius-pill); }
+.tab-add:hover { background: var(--nav-hover); color: var(--text); }
 
-.nav { background: var(--shell); border-right: 0; width: var(--nav-width); }
-.main { margin: 0 var(--frame) var(--frame) 0; border-radius: var(--radius-panel); background: var(--bg); box-shadow: var(--panel-shadow), inset 0 1px 0 var(--edge-light); }
-.main::before { border-radius: var(--radius-panel) var(--radius-panel) 0 0; }
-.nav[hidden] + .main { margin-left: var(--frame); }
-/* Das Licht oben ist nur noch ein Hauch: die Flächen tragen die Ordnung, nicht der Schimmer. */
-.main::before { opacity: 0.55; }
-.main.lit-main::before { opacity: 0.8; }
-.main.bo-main { background: var(--bg); }
+.nav, .main { border-radius: var(--radius-panel); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line), var(--panel-shadow); backdrop-filter: blur(18px); }
+.nav { margin: 0; border: 0; width: var(--nav-width); }
+.main { margin: 0; }
+.main.bo-main, .main.lit-main { background: var(--panel-fill); }
+/* Seiten und Bibliothek liegen direkt auf dem Rahmen: Titel und Karten schweben einzeln im warmen Licht.
+   Arbeitsflächen wie der Chat bleiben eine eigene Fläche. */
+.main.page, .main.bo-main, .main.lit-main { background: transparent; box-shadow: none; backdrop-filter: none; }
+.main.page .panel, .main.bo-main .bo-card { background: var(--card-fill); border-color: var(--panel-line); backdrop-filter: blur(12px); }
+.main.page .attention.lead { background: var(--card-fill-hover); border-color: var(--border-hover); }
+/* Kein farbiges Licht mehr im Inhalt: das warme Licht liegt auf dem Rahmen und scheint durch. */
+.main::before, .main.lit-main::before, .main.bo-main::before { content: none; }
 
 /* ── 2. Seitenleiste ── */
 .identity { padding: var(--space-3) var(--space-3) var(--space-1); }
-.identity-btn { font-size: var(--text-15); height: 40px; }
+.identity-btn { height: 40px; font-family: var(--font-display); font-size: var(--text-17); font-weight: var(--title-weight); letter-spacing: -0.005em; }
 .identity-btn .brand-logo { width: 26px; height: 26px; }
 .nav-top { padding: 0 var(--space-3) var(--space-2); }
-.nav-top .nav-item { height: 34px; background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--shell-line); color: var(--text-muted); }
+.nav-top .nav-item { height: 34px; border-radius: var(--radius-pill); background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--panel-line); color: var(--text-muted); }
 .nav-top .nav-item:hover { background: var(--bo-raised); color: var(--text-soft); }
 .nav-key { padding: 0 var(--space-1); border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--border-strong); font-size: var(--text-11); color: var(--text-muted); }
-.nav-head { height: 28px; padding: 0 var(--nav-pad); font-size: var(--text-11); font-weight: 600; letter-spacing: var(--label-track); text-transform: uppercase; color: var(--text-muted); }
+.nav-head { height: 28px; margin-top: var(--space-1); padding: 0 var(--nav-pad); font-size: var(--text-12); font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-muted); }
 .nav-group + .nav-group, .nav-group + .nav-rule + .nav-group { margin-top: var(--space-4); }
-.nav-item { height: 32px; font-size: var(--text-13); font-weight: 500; border-radius: var(--radius-m); }
+.nav-item { height: 32px; font-size: var(--text-13); font-weight: 500; color: var(--text-soft); border-radius: var(--radius-ctl); }
+.nav-item:hover { background: var(--nav-hover); }
 .nav-icon svg { color: var(--text-muted); }
 .nav-item:hover .nav-icon svg { color: var(--text-soft); }
-.nav-item[aria-current='page'] { border-radius: var(--radius-m); }
+.nav-item[aria-current='page'], .nav-chat[aria-current='page'] { background: var(--select-fill); color: var(--text); box-shadow: inset 0 0 0 1px var(--select-line); }
+.nav-item[aria-current='page'] .nav-icon svg { color: var(--text); }
+/* Zahlen rechts, schlicht wie in einem Posteingang: Farbe tragen nur Lampen. */
+.nav-item .count { min-width: 0; height: auto; padding: 0; background: transparent; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
+.nav-item[aria-current='page'] .count { color: var(--text-soft); }
 .nav-chat { height: 28px; font-size: var(--text-13); color: var(--text-muted); }
 .nav-chat:hover { color: var(--text-soft); }
 .nav-chat[aria-current='page'] { color: var(--text); }
-.nav-dot { width: 8px; height: 8px; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.04); }
+.nav-dot { width: 8px; height: 8px; box-shadow: 0 0 0 3px var(--glow-faint); }
 .nav-state { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--text-11); font-weight: 500; color: var(--text-muted); }
-.nav-state.live { color: var(--accent-text); }
 .nav-state.wait { color: var(--warn); }
 .nav-state .chat-lamp.lamp-arbeitet { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
-.nav-item[aria-current='page'] .nav-state.live { color: var(--accent-text); }
 /* Offenes Team mit gewähltem Chat: nur hellere Schrift, die Auswahl trägt allein die Chatzeile. */
-.nav-team.has-active > .nav-item:not([aria-current='page']) { background: transparent; }
+.nav-team.has-active > .nav-item:not([aria-current='page']) { background: transparent; box-shadow: none; }
 
-/* ── 3. Kopfzeilen und Karten ── */
-.crumb { font-size: var(--text-11); font-weight: 600; letter-spacing: var(--label-track); text-transform: uppercase; color: var(--text-muted); }
-.title { font-size: var(--text-26); letter-spacing: -0.022em; }
+/* ── 3. Schrift und Kopfzeilen: ein Maß für jede Ansicht ── */
+.title, .ov-greet, .set-title, .sk-h, .bo-title, .dialog-title { font-family: var(--font-display); font-weight: var(--title-weight); }
+.title, .bo-title { font-size: var(--text-28); letter-spacing: -0.015em; line-height: 1.15; }
+.ov-greet { font-size: var(--text-34); letter-spacing: -0.02em; }
+.crumb { font-size: var(--text-12); font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-muted); }
+/* Pfad und Titel stehen auf jeder Seite oben an derselben Stelle, auch wenn darunter noch eine Zeile folgt. */
+.main > .header { min-height: 64px; align-items: flex-start; }
+.main > .header.ov-hero { min-height: 0; padding-top: 0; }
+.bo-head { min-height: 64px; display: flex; flex-direction: column; justify-content: flex-start; gap: 0; }
+.bo-head > .bo-stats { margin-top: var(--space-1); }
 .panel { border-radius: var(--radius-panel); }
-.ov2-h { font-size: var(--text-15); font-weight: 650; letter-spacing: -0.005em; }
+/* Alle Seiten in derselben Spalte: Master, Termine und Chats beginnen an derselben Kante wie die Zentrale. */
+.main.page { --page-max: 1180px; }
+/* Oberster Eintrag im Master: hervorgehoben durch eine hellere Fläche, nicht durch Grün. */
+.attention.lead { background: var(--surface-raised); border-color: var(--border-hover); }
+.ov2-h, .bo-h2 { font-family: var(--font-display); font-size: var(--text-16); font-weight: var(--title-weight); letter-spacing: -0.005em; }
 .count.quiet { color: var(--text-muted); }
 
-/* ── 4. Zentrale ── */
-.main.lit-main { --page-max: 1180px; }
-.ov-greet { font-size: var(--text-28); }
-.ov2 > .ov-quick { border-radius: var(--radius-2xl); box-shadow: 0 1px 0 var(--edge-light) inset, 0 10px 30px rgba(0, 0, 0, 0.22); }
+/* ── 4. Akzent: flaches Mint, dunkle Schrift, leichter Schein, kein Verlauf ── */
+.btn.primary, .bo-side .btn.primary, .bo-btn-main, .send:not(:disabled):not(.stop) { background: var(--accent-fill); color: var(--on-accent); box-shadow: var(--accent-glow); }
+.btn.primary:hover:not(:disabled), .bo-side .btn.primary:hover:not(:disabled), .bo-btn-main:hover:not(:disabled), .send:not(:disabled):not(.stop):hover { background: var(--accent-fill-hover); box-shadow: var(--accent-glow-hover); }
+.btn.primary:disabled, .bo-side .btn.primary:disabled { background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--bo-line); color: var(--text-muted); }
+.master-avatar { background: var(--accent-fill); }
+.master-badge.waiting .master-badge-text { color: var(--text); }
+.bo-mini-hero { background: var(--bo-raised); }
+.bo-card.selected .bo-check span { background: var(--accent-fill); }
+.ov2-card.lit { border-color: var(--border-strong); background: var(--surface); }
+.composer:focus-within, .composer-xl:focus-within { border-color: var(--border-hover); box-shadow: inset 0 1px 0 var(--edge-light); }
+
+/* ── 5. Zentrale ── */
+.ov2 > .ov-quick { border-radius: var(--radius-2xl); box-shadow: inset 0 1px 0 var(--edge-light); }
 .ov2-quick { margin-top: calc(-1 * var(--space-2)); }
+/* Eingabe der Zentrale: eine Zeile hoch, wächst beim Schreiben. Die Kennzahlen bleiben ohne Scrollen sichtbar. */
+.ov2 > .ov-quick { padding: var(--space-3) var(--space-4); gap: var(--space-2); }
+.ov-quick .composer-plain { min-height: 44px; }
 
 .pro-kpis { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
-.pro-kpi { position: relative; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: var(--space-4) var(--space-4) var(--space-3); border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--edge-light); }
+.pro-kpi { position: relative; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: var(--space-4) var(--space-4) var(--space-3); border-radius: var(--radius-panel); background: var(--card-fill); box-shadow: inset 0 0 0 1px var(--panel-line); }
 .pro-kpi-label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
 .pro-kpi-label svg { color: var(--text-muted); }
-.pro-kpi-value { font-family: var(--font-display); font-size: var(--kpi-size); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.pro-kpi-value { font-family: var(--font-display); font-size: var(--kpi-size); font-weight: var(--title-weight); line-height: 1.1; letter-spacing: -0.015em; color: var(--text); font-variant-numeric: tabular-nums; }
 .pro-kpi-sub { color: var(--text-muted); font-size: var(--text-12); }
 .pro-kpi.live .pro-kpi-label svg { color: var(--accent); }
 .pro-kpi.warn .pro-kpi-label svg { color: var(--warn); }
@@ -89,16 +124,16 @@ html, body, #root, .shell { background: var(--shell); }
 .pro-team-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--team-card-min), 1fr)); gap: var(--space-3); }
 .pro-team-grid > li { display: flex; }
 
-.pro-team { flex: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); text-align: left; border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--edge-light); transition: background-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
-.pro-team:hover { background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-hover), inset 0 1px 0 var(--edge-light); transform: translateY(-1px); }
+.pro-team { flex: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); text-align: left; border-radius: var(--radius-panel); background: var(--card-fill); box-shadow: inset 0 0 0 1px var(--panel-line); transition: background-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.pro-team:hover { background: var(--card-fill-hover); box-shadow: inset 0 0 0 1px var(--border-hover); transform: translateY(-1px); }
 .pro-team:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Kein Schimmer je Karte: mehrere Teams arbeiten gleichzeitig, Zustand tragen Pille, Lampe und Schrittbalken. */
 .pro-team-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .pro-team-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.pro-team-name { font-family: var(--font-display); font-size: var(--text-15); font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
+.pro-team-name { font-family: var(--font-display); font-size: var(--text-16); font-weight: var(--title-weight); color: var(--text); letter-spacing: -0.005em; }
 .pro-team-focus { font-size: var(--text-12); color: var(--text-muted); }
-.pro-team-state { flex: none; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-pill); font-size: var(--text-11); font-weight: 600; color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-strong); }
-.pro-team-state.live { color: var(--accent-text); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.pro-team-state { flex: none; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-pill); font-size: var(--text-11); font-weight: 500; color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pro-team-state.live { color: var(--text); background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--border-strong); }
 .pro-team-state.live .chat-lamp { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
 .pro-team-state.wait { color: var(--warn); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); }
 .pro-team-state.idle .chat-lamp { background: var(--text-muted); opacity: 0.6; }
@@ -108,10 +143,10 @@ html, body, #root, .shell { background: var(--shell); }
 .pro-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1); }
 .pro-step { height: 4px; border-radius: var(--radius-pill); background: var(--bo-raised); }
 .pro-step.done { background: var(--accent); }
-.pro-step.now { background: linear-gradient(90deg, var(--accent), var(--accent-soft)); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.pro-step.now { background: var(--accent-line); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
 .pro-team-meta { display: flex; align-items: center; gap: var(--space-2); justify-content: space-between; min-width: 0; color: var(--text-muted); font-size: var(--text-12); }
 .pro-team-cost { flex: none; color: var(--text-soft); }
-.pro-team-foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--border); color: var(--text-muted); font-size: var(--text-12); }
+.pro-team-foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--panel-line); color: var(--text-muted); font-size: var(--text-12); }
 .pro-team-go { display: inline-flex; align-items: center; gap: 2px; color: var(--text-muted); transition: color var(--fast) var(--ease), transform var(--fast) var(--ease); }
 .pro-team:hover .pro-team-go { color: var(--text); transform: translateX(2px); }
 
@@ -122,18 +157,25 @@ html, body, #root, .shell { background: var(--shell); }
   .pro-grid > .ov2-card { position: static; margin-top: 0; }
 }
 
-/* ── 5. Bibliothek: Werkzeugleiste und Filter bleiben beim Scrollen oben, Karten im Maß der übrigen App ── */
-.bo-title { font-size: var(--text-28); letter-spacing: -0.022em; }
+/* ── 6. Chat: Verlauf und Eingabe in einer Lesebreite, mittig ── */
+.chat > .thread > .thread-col, .chat > .composer, .chat > .chat-approvals, .chat > .queue { width: 100%; max-width: var(--chat-max); margin-inline: auto; }
+/* Die eingeklappte Leiste zeigt nur Team, Zustand und Todos: auf- und zuklappen bleibt beim Knopf in der Kopfzeile. */
+.facts-rail { border: 0; background: transparent; padding-top: var(--space-3); }
+.facts-rail .rail-btn { display: none; }
+.rail-lamp { border-color: var(--bg); }
+
+/* ── 7. Bibliothek: Suche und Filter in einer Zeile, die beim Scrollen oben bleibt ── */
 .bo-stats { color: var(--text-muted); font-size: var(--text-13); }
-.bo-field { height: 38px; border-radius: var(--radius-ctl); }
+.bo-field { height: 38px; border-radius: var(--radius-pill); }
 .bo-search { max-width: 480px; }
-.bo-section-head { position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--space-2)); padding: var(--space-2); border-radius: var(--radius-l); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); }
-.bo-h2 { font-size: var(--text-15); font-weight: 650; }
+.bo-section-head { position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--space-2)); padding: var(--space-2); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--shell) 72%, transparent); backdrop-filter: blur(14px); box-shadow: inset 0 0 0 1px var(--panel-line); }
+.bo-search-inline { flex: 0 1 260px; min-width: 160px; height: 30px; }
+.bo-search-inline input { font-size: var(--text-12); }
 .bo-pill { height: 28px; padding: 0 var(--space-3); font-size: var(--text-12); font-weight: 500; }
 .bo-pill-count { font-size: var(--text-11); }
-.select.bo-select-filter { height: 30px; font-size: var(--text-12); }
+.select.bo-select-filter { height: 30px; font-size: var(--text-12); border-radius: var(--radius-pill); }
 .bo-grid { gap: var(--space-4); }
-.bo-card { border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 1px 0 var(--edge-light); }
+.bo-card { border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 0 0 1px var(--panel-line); }
 .bo-card-media { border-bottom: 1px solid var(--bo-line); }
 .bo-card-body { padding: var(--space-3) var(--space-4) var(--space-4); gap: var(--space-1); }
 .bo-card-title { font-size: var(--text-14); }
