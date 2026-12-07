@@ -224,6 +224,31 @@ html, body, #root { background: var(--shell); }
 .bo-card-body { padding: var(--space-3) var(--space-4) var(--space-4); gap: var(--space-1); }
 .bo-card-title { font-size: var(--text-14); }
 
+/* ── 8. Felder (0.72): ein Look für jedes Textfeld, jeden Textbereich, jede Suche und jedes Auswahlfeld ──
+   Gläsern wie die Eingabe der Zentrale (Tokens --field-* in tokens.css). Die Regel steht hier, damit sie die älteren
+   Schichten (app.css, system.css, board.css, video-editor.css, handover.css …) ablöst. Felder, die randlos in einer
+   Eingabekarte oder Suchzeile sitzen, bleiben außen vor: dort trägt die Karte den Look. */
+textarea { --field-radius: var(--field-radius-area); }
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select, .select, .bo-field):not(.chip-select, .composer-plain, .composer-input, .bo-side-title, .bo-tag-add, :is(.composer-xl, .picker-search, .palette-input, .bo-field) *) { background: var(--field-bg); border: 1px solid var(--field-line); border-radius: var(--field-radius); transition: background-color var(--fast) var(--ease), border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select, .select, .bo-field):not(.chip-select, .composer-plain, .composer-input, .bo-side-title, .bo-tag-add, :is(.composer-xl, .picker-search, .palette-input, .bo-field) *):hover { background: var(--field-bg-hover); border-color: var(--field-line-hover); }
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select):not(.chip-select, .composer-plain, .composer-input, .bo-side-title, .bo-tag-add, :is(.composer-xl, .picker-search, .palette-input, .bo-field) *):focus, .bo-field:not(.chip-select, .composer-plain, .composer-input, .bo-side-title, .bo-tag-add, :is(.composer-xl, .picker-search, .palette-input, .bo-field) *):focus-within, .select:not(.chip-select, .composer-plain, .composer-input, .bo-side-title, .bo-tag-add, :is(.composer-xl, .picker-search, .palette-input, .bo-field) *):is(:focus-visible, [aria-expanded='true']) { background: var(--field-bg); border-color: var(--field-line-focus); box-shadow: var(--field-ring); outline: none; }
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select, .select, .bo-field):not(.chip-select, .composer-plain, .composer-input, .bo-side-title, .bo-tag-add, :is(.composer-xl, .picker-search, .palette-input, .bo-field) *)[aria-invalid='true'] { border-color: var(--error); }
+:is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select, .select, .bo-field):not(.chip-select, .composer-plain, .composer-input, .bo-side-title, .bo-tag-add, :is(.composer-xl, .picker-search, .palette-input, .bo-field) *):disabled { background: transparent; border-color: var(--field-line-off); box-shadow: none; color: var(--text-muted); cursor: not-allowed; opacity: 0.6; }
+:is(input, textarea)::placeholder, .select-value.placeholder { color: var(--field-placeholder); opacity: 1; }
+/* Titel der geöffneten Karte: liest sich wie Text, wird beim Bearbeiten zum Feld */
+input.bo-side-title:focus { background: var(--field-bg); border-color: var(--field-line-focus); box-shadow: var(--field-ring); }
+/* Eingabekarten (Chat, Neuer Chat, Bilder, Zentrale): dieselbe Fläche, Kante und derselbe Fokus wie ein Feld */
+.composer, .composer-xl, .ov2 > .ov-quick { background: var(--field-bg); border-color: var(--field-line); box-shadow: inset 0 1px 0 var(--edge-light); backdrop-filter: blur(12px); }
+.composer:focus-within, .composer-xl:focus-within, .ov2 > .ov-quick:focus-within { border-color: var(--field-line-focus); box-shadow: inset 0 1px 0 var(--edge-light), var(--field-ring); }
+/* „Neuer Chat“ schwebt über dem Inhalt. Unschärfe greift hier nicht (die Kopfleiste ist ein eigenes Abbild für den
+   Ansichtswechsel, bewegung.css), darum deckend: Feldfläche über dem warmen Glas der Flächen auf dem Rahmen statt Grau. */
+.newchat .newchat-card { background: linear-gradient(var(--field-bg), var(--field-bg)), linear-gradient(var(--panel-fill), var(--panel-fill)), var(--shell); backdrop-filter: none; box-shadow: inset 0 1px 0 var(--edge-light), var(--shadow-pop); }
+.newchat .newchat-card:focus-within { box-shadow: inset 0 1px 0 var(--edge-light), var(--field-ring), var(--shadow-pop); }
+/* Bilder: Ergebnis und Platzhalter „wird erzeugt“ als gläserne Karte wie die übrigen Karten */
+.shot { background: var(--card-fill); border-color: var(--panel-line); }
+/* BaxOS-Menü: steht als Portal über der Leiste (App.tsx), auf dem Mac nicht als Zugfläche des Fensters */
+.identity-pop { -webkit-app-region: no-drag; }
+
 @media (prefers-reduced-motion: reduce) {
   .nav-state .chat-lamp.lamp-arbeitet, .pro-team-state.live .chat-lamp, .pro-step.now { animation: none; }
   .pro-team, .pro-team:hover, .pro-team-go, .pro-team:hover .pro-team-go { transition: none; transform: none; }

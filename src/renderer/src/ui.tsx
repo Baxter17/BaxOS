@@ -444,7 +444,7 @@ export function Menu({ label, items, onSelect, onClose, className, empty }: { la
 /* ── Aufklappfelder: Auswahlfeld und Menüknopf ─────────────────────────── */
 
 /** Stellt ein Aufklappfeld fest unter (oder über) den Auslöser und hält es im Fenster, auch beim Rollen. */
-function usePopPlace(anchor: RefObject<HTMLElement | null>, pop: RefObject<HTMLElement | null>, open: boolean): CSSProperties {
+export function usePopPlace(anchor: RefObject<HTMLElement | null>, pop: RefObject<HTMLElement | null>, open: boolean): CSSProperties {
   const [style, setStyle] = useState<CSSProperties>({ visibility: 'hidden' })
   const place = useCallback(() => {
     const a = anchor.current?.getBoundingClientRect()
