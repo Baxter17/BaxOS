@@ -1,4 +1,4 @@
-/* Farben und Maße aus src/renderer/src/tokens.css von BaxOS (Nacht ab 0.66: Grau mit Mint als Akzent). */
+/* Farben und Maße aus src/renderer/src/tokens.css von BaxOS (Nacht ab 0.66, Lime als Akzent ab 0.67). */
 :root {
   color-scheme: dark;
   --bg: #121314;
@@ -10,18 +10,18 @@
   --text: #f4f4f5;
   --text-soft: #d6d6da;
   --text-muted: #b4b5bd;
-  --accent: #5fd39a;
+  --accent: #c6ec52;
   /* Edelgrün auf Grau braucht die Jade-Kante, sonst verschwindet der Hauptknopf (wie in BaxOS) */
   --select-line: #3a3c41;
-  --accent-fill: #8fe3b8;
-  --accent-fill-hover: #a5ebc6;
-  --accent-top: #9be8c0;
-  --accent-bottom: #84dcae;
-  --accent-text: #8fe3b8;
-  --accent-soft: rgba(95, 211, 154, 0.12);
-  --accent-line: rgba(95, 211, 154, 0.38);
-  --on-accent: #0b2114;
-  --focus: #8fe0b8;
+  --accent-fill: #d4f36b;
+  --accent-fill-hover: #e0f78c;
+  --accent-top: #dcf57e;
+  --accent-bottom: #cbef5c;
+  --accent-text: #d4f36b;
+  --accent-soft: rgba(212, 243, 107, 0.12);
+  --accent-line: rgba(212, 243, 107, 0.38);
+  --on-accent: #182006;
+  --focus: #d4f36b;
   --scrim: rgba(20, 21, 23, 0.8);
   --backdrop: rgba(10, 11, 12, 0.6);
   --edge-light: rgba(255, 255, 255, 0.08);

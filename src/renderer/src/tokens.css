@@ -1,7 +1,7 @@
 /*
  * Design-Tokens von BaxOS. Farben, Abstände, Radien und Bewegung nur über diese Variablen.
  * Richtung (0.66, „Nacht“ nach admin-OS): fast schwarzer Grund mit warmem Hauch statt grünem Schimmer, schwebende Flächen,
- * neutrale Auswahl als graue Pille, Akzent Mint #8FE3B8 als flache Fläche mit dunkler Schrift (Edelgrün #0B2114) und als Lampe.
+ * neutrale Auswahl als graue Pille, Akzent Lime #D4F36B (ab 0.67, wie admin-OS) als flache Fläche mit dunkler Schrift (Oliv #182006) und als Lampe.
  * Titel in Outfit. Die Kommentare unten zur Edelgrün-Fläche gelten seit 0.66 nur noch als Geschichte.
  * Früher (0.62): Grau mit edelgrünen Akzenten. Grauer Grund, darüber gestufte hellere Flächen, Karten mit Haarlinie, Edelgrün #0B2114 als Fläche für Hauptaktion und Auswahl (immer mit Jade-Kante), Jade als Lampe und Schrift, grüner Schimmer an festen Orten
  * (docs/DESIGN.md, „Akzente“ und „Licht“). Teamfarben als pastellene Kacheln mit dunkler Schrift.
@@ -33,7 +33,7 @@
   --nav-hover: rgba(255, 255, 255, 0.05);
   --nav-active: rgba(255, 255, 255, 0.09);
   /* Textauswahl im Eingabefeld */
-  --selection: rgba(143, 227, 184, 0.3);
+  --selection: rgba(212, 243, 107, 0.3);
 
   /* Drei Textrollen */
   --text: #f4f4f5;
@@ -46,11 +46,11 @@
    * --accent-fill (Flächen: Hauptknopf, Schalter, Marke), --accent (Lampen, Balken, Linien, ab 3:1 auf den Flächen),
    * --accent-text (Schrift und Zähler, ab 4,5:1). Schrift auf der Fläche ist hell (--on-accent).
    */
-  --accent: #5fd39a;
-  --accent-hover: #7ddcac;
-  --accent-fill: #8fe3b8;
-  --accent-fill-hover: #a5ebc6;
-  --on-accent: #0b2114;
+  --accent: #c6ec52;
+  --accent-hover: #d4f26f;
+  --accent-fill: #d4f36b;
+  --accent-fill-hover: #e0f78c;
+  --on-accent: #182006;
   /*
    * Auswahl (aktive Zeile, gewähltes Segment, Pille, Schalter an): Edelgrün #0B2114 als Fläche. Auf Grau allein
    * kaum zu sehen (1,1:1), darum immer mit Jade-Kante --select-line (ab 3,4:1 auf allen Flächen).
@@ -59,17 +59,17 @@
   --select-line: #3a3c41;
   --on-light: #0b2114;
   --on-light-soft: #3d5245;
-  --focus: #8fe0b8;
+  --focus: #d4f36b;
   /*
    * Schimmer: Fläche für das, was jetzt zählt, mit Haarlinie. Über --bg, --surface und --surface-raised gelegt.
    * Text auf jedem Schimmer über der schlechtesten Grundfläche (--surface-raised): --text ab 11,5:1, --text-soft ab 8,4:1,
    * --text-muted ab 4,6:1, --accent-text 5,0:1, Bedeutungsfarbe ab 6,3:1. Die Haarlinien (1,7 bis 2,4:1) sind Kante,
    * nicht Bedeutung: die tragen Fläche, Marke und Text. Nachgerechnet in tests/akzent.test.ts.
    */
-  --accent-soft: rgba(95, 211, 154, 0.12);
-  --accent-line: rgba(95, 211, 154, 0.38);
+  --accent-soft: rgba(212, 243, 107, 0.12);
+  --accent-line: rgba(212, 243, 107, 0.38);
   /* Jade-Schrift und Marken auf Schimmer: hell genug, damit sie auch über --surface-raised 4,5:1 halten */
-  --accent-text: #8fe3b8;
+  --accent-text: #d4f36b;
   /* Neutraler Knopf auf einem Schimmer: dunkle Ebene, damit er sich vom Schimmer abhebt */
   --btn-on-shimmer: rgba(20, 21, 23, 0.36);
   /* Abdeckung über Bildern (Marken, Schließen-Knöpfe, Bildtitel) und hinter Fenstern */
@@ -92,10 +92,10 @@
   --glow-mauve: rgba(110, 120, 90, 0.1);
   --glow-faint: rgba(255, 255, 255, 0.03);
   /* Gefüllter Hauptknopf: leichter Verlauf von oben nach unten und ein Schein in der Akzentfarbe */
-  --accent-top: #9be8c0;
-  --accent-bottom: #84dcae;
-  --accent-glow: 0 6px 20px -8px rgba(143, 227, 184, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  --accent-glow-hover: 0 8px 26px -8px rgba(143, 227, 184, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  --accent-top: #dcf57e;
+  --accent-bottom: #cbef5c;
+  --accent-glow: 0 6px 20px -8px rgba(212, 243, 107, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --accent-glow-hover: 0 8px 26px -8px rgba(212, 243, 107, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.4);
   /* Dunkle Schrift auf hellen, gefüllten Kacheln (Teamkachel), dazu Glanzkante oben und Schatten unten */
   --on-tile: #17171a;
   --tile-shine: rgba(255, 255, 255, 0.35);
@@ -238,10 +238,10 @@
   --bo-badge-blue: rgba(138, 180, 255, 0.16);
   --bo-badge-blue-text: #b3cdff;
   /* Hauptknopf: Edelgrün-Verlauf mit Jade-Kante und grünem Schimmer; Schrift --on-accent */
-  --accent-grad-from: #9be8c0;
-  --accent-grad-to: #84dcae;
-  --accent-grad-glow: 0 6px 20px -8px rgba(143, 227, 184, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  --accent-grad-glow-hover: 0 8px 26px -8px rgba(143, 227, 184, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  --accent-grad-from: #dcf57e;
+  --accent-grad-to: #cbef5c;
+  --accent-grad-glow: 0 6px 20px -8px rgba(212, 243, 107, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  --accent-grad-glow-hover: 0 8px 26px -8px rgba(212, 243, 107, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.4);
   /* Gewählte Kategorie-Pille: Edelgrün mit Jade-Kante */
   --bo-pill-on: rgba(255, 255, 255, 0.1);
   --bo-pill-on-line: rgba(255, 255, 255, 0.18);
@@ -274,10 +274,10 @@
    * Pro-Rahmen (0.65, pro.css): Fensterrahmen eine Stufe dunkler als der Grund. Seitenleiste und Tabs sitzen darauf,
    * der Inhalt liegt als schwebende Fläche mit Haarlinie darüber. Kontrast der Schrift auf dem Rahmen wie auf --bg.
    */
-  --shell: #0c0d0e;
+  --shell: #110f0d;
   --shell-line: rgba(255, 255, 255, 0.06);
   --panel-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 12px 40px rgba(0, 0, 0, 0.35);
-  --radius-panel: 18px;
+  --radius-panel: 22px;
   --label-track: 0.06em;
   /* Kennzahlen und Teamkarten der Zentrale */
   --kpi-size: 30px;
@@ -287,13 +287,18 @@
    * Nacht-Rahmen (0.66, pro.css): auf dem Rahmen liegt ein warmes Licht (oben links Oliv, unten rechts Bronze), kein
    * Grün mehr im Grund. Seitenleiste und Inhalt sind zwei schwebende, leicht durchscheinende Flächen darauf.
    */
-  --shell-olive: rgba(120, 112, 60, 0.22);
-  --shell-bronze: rgba(150, 100, 55, 0.18);
-  --panel-fill: rgba(22, 23, 25, 0.78);
-  --panel-line: rgba(255, 255, 255, 0.07);
+  --shell-olive: rgba(125, 135, 60, 0.3);
+  --shell-bronze: rgba(160, 100, 45, 0.3);
+  --shell-umber: rgba(110, 80, 45, 0.22);
+  --panel-fill: rgba(30, 27, 23, 0.62);
+  --panel-line: rgba(255, 255, 255, 0.08);
   --title-weight: 500;
   --chat-max: 820px;
   /* Karten auf durchsichtigen Seiten: ein Hauch Weiß, das warme Licht scheint durch. */
-  --card-fill: rgba(255, 255, 255, 0.035);
-  --card-fill-hover: rgba(255, 255, 255, 0.055);
+  --card-fill: rgba(255, 240, 220, 0.05);
+  --card-fill-hover: rgba(255, 240, 220, 0.075);
+  /* Symbolleiste und Chatspalte (0.67) */
+  --rail-w: 60px;
+  --rail-btn: 36px;
+  --ctx-w: 264px;
 }

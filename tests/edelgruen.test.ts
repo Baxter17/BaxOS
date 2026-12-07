@@ -17,16 +17,16 @@ const kontrast = (a: string, b: string): number => {
 }
 const FLAECHEN = ['bg', 'bg-nav', 'surface', 'surface-raised', 'surface-active']
 
-/* 0.66 „Nacht“ (nach admin-OS, auf Wunsch von Thomas): fast schwarzer Grund ohne grünen Schimmer, Auswahl als neutrale
- * graue Pille, Hauptaktion als flache Mint-Fläche mit dunkler Edelgrün-Schrift. Edelgrün #0B2114 bleibt als Schrift auf Mint. */
+/* 0.66 „Nacht“ (nach admin-OS): fast schwarzer Grund ohne grünen Schimmer, Auswahl als neutrale graue Pille.
+ * Ab 0.67 ist die Hauptaktion eine flache Lime-Fläche wie bei admin-OS, mit dunkler Oliv-Schrift. */
 const grau = (h: string): boolean => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16))
   return Math.max(r, g, b) - Math.min(r, g, b) <= 8
 }
 describe('Nacht (Standard ab 0.66)', () => {
-  it('Hauptknopf Mint mit dunkler Edelgrün-Schrift, Grund fast schwarz, Rahmen noch dunkler', () => {
-    expect(tok('accent-fill')).toBe('#8fe3b8')
-    expect(tok('on-accent')).toBe('#0b2114')
+  it('Hauptknopf Lime mit dunkler Oliv-Schrift, Grund fast schwarz, Rahmen noch dunkler', () => {
+    expect(tok('accent-fill')).toBe('#d4f36b')
+    expect(tok('on-accent')).toBe('#182006')
     expect(kontrast(tok('on-accent'), tok('accent-fill'))).toBeGreaterThanOrEqual(7)
     expect(lum(tok('bg'))).toBeGreaterThan(lum('#0b0b0e'))
     expect(lum(tok('shell'))).toBeLessThan(lum(tok('bg')))

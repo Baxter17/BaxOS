@@ -13,6 +13,17 @@ describe('Tooltip-Platzierung', () => {
     expect(p.left).toBe(410 - 100)
   })
 
+  it('steht rechts neben dem Auslöser, wenn gewünscht (Symbolleiste), mittig in der Höhe', () => {
+    const p = placeTip(at(10, 300, 36, 36), tip, view, 'right')
+    expect(p.side).toBe('right')
+    expect(p.left).toBe(46 + TIP_GAP)
+    expect(p.top).toBe(318 - 20)
+  })
+
+  it('nimmt oben statt rechts, wenn rechts kein Platz ist', () => {
+    expect(placeTip(at(800, 300), tip, view, 'right').side).toBe('top')
+  })
+
   it('kippt nach unten, wenn oben kein Platz ist', () => {
     const p = placeTip(at(400, 20), tip, view)
     expect(p.side).toBe('bottom')

@@ -6,7 +6,7 @@
  *    schwebende Flächen mit Haarlinie und Radius --radius-panel, die Tabs eine Pillen-Leiste darüber. Kein Grün im Grund.
  * 2. Seitenleiste: kleine ruhige Abschnittsnamen, graue Pille für die Auswahl, Zahlen rechts ohne Farbe.
  * 3. Schrift und Kopfzeilen: Titel in Outfit, leicht statt fett, ein Maß für alle Ansichten.
- * 4. Akzent: Hauptaktionen als flaches Mint mit dunkler Schrift und leichtem Schein, keine Verläufe.
+ * 4. Akzent: Hauptaktionen als flaches Lime mit dunkler Schrift und leichtem Schein, keine Verläufe.
  * 5. Zentrale (Übersicht): Kennzahlen, Agent-Teams als Karten, links was auf dich wartet.
  * 6. Chat: feste Lesebreite für Verlauf und Eingabe, die eingeklappte Leiste ohne zweiten Umschalter.
  * 7. Bibliothek (Referenz-Board und Medien): Suche und Filter in einer Zeile, Karten im Maß der übrigen App.
@@ -14,7 +14,7 @@
 
 /* ── 1. Rahmen ── */
 html, body, #root { background: var(--shell); }
-.shell { background: radial-gradient(1100px 700px at 0% 0%, var(--shell-olive), transparent 70%), radial-gradient(1000px 760px at 100% 100%, var(--shell-bronze), transparent 70%), var(--shell); }
+.shell { background: radial-gradient(1100px 700px at 0% 0%, var(--shell-olive), transparent 60%), radial-gradient(1000px 900px at 100% 35%, var(--shell-bronze), transparent 62%), radial-gradient(900px 600px at 40% 110%, var(--shell-umber), transparent 60%), var(--shell); }
 .shell > .app { gap: var(--frame); padding: 0 var(--frame) var(--frame); }
 
 .tabbar { background: transparent; border-bottom: 0; height: 48px; align-items: center; padding: 0 var(--space-3); gap: var(--space-2); }
@@ -29,8 +29,8 @@ html, body, #root { background: var(--shell); }
 .tab-add { width: 30px; height: 30px; margin-left: 0; color: var(--text-muted); border-radius: var(--radius-pill); }
 .tab-add:hover { background: var(--nav-hover); color: var(--text); }
 
-.nav, .main { border-radius: var(--radius-panel); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line), var(--panel-shadow); backdrop-filter: blur(18px); }
-.nav { margin: 0; border: 0; width: var(--nav-width); }
+.nav, .main { border-radius: var(--radius-panel); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line), var(--panel-shadow); backdrop-filter: blur(24px) saturate(120%); }
+.nav { margin: 0; border: 0; }
 .main { margin: 0; }
 .main.bo-main, .main.lit-main { background: var(--panel-fill); }
 /* Seiten und Bibliothek liegen direkt auf dem Rahmen: Titel und Karten schweben einzeln im warmen Licht.
@@ -41,34 +41,50 @@ html, body, #root { background: var(--shell); }
 /* Kein farbiges Licht mehr im Inhalt: das warme Licht liegt auf dem Rahmen und scheint durch. */
 .main::before, .main.lit-main::before, .main.bo-main::before { content: none; }
 
-/* ── 2. Seitenleiste ── */
-.identity { padding: var(--space-3) var(--space-3) var(--space-1); }
-.identity-btn { height: 40px; font-family: var(--font-display); font-size: var(--text-17); font-weight: var(--title-weight); letter-spacing: -0.005em; }
-.identity-btn .brand-logo { width: 26px; height: 26px; }
-.nav-top { padding: 0 var(--space-3) var(--space-2); }
-.nav-top .nav-item { height: 34px; border-radius: var(--radius-pill); background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--panel-line); color: var(--text-muted); }
-.nav-top .nav-item:hover { background: var(--bo-raised); color: var(--text-soft); }
+/* ── 2. Symbolleiste und Chatspalte (0.67, wie admin-OS) ──
+   Links eine schmale Pillen-Leiste nur mit Symbolen, Namen als Tooltip. Ist ein Team offen, steht daneben eine Spalte
+   mit dessen Chats, wie die Inbox-Spalte bei admin-OS. Übersicht, Master und Bibliothek bekommen die volle Breite. */
+.nav.rail { width: var(--rail-w); flex: none; align-items: center; padding: var(--space-2) 0; border-radius: calc(var(--rail-w) / 2); }
+.nav.rail .identity { padding: 0 0 var(--space-1); }
+.nav.rail .identity-btn { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-pill); }
+.nav.rail .identity-btn .brand-logo { width: 28px; height: 28px; }
+.rail-scroll { flex: 1; min-height: 0; width: 100%; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; }
+.rail-scroll::-webkit-scrollbar { display: none; }
+.rail-group { display: flex; flex-direction: column; align-items: center; gap: 0; }
+.rail-rule { flex: none; width: 24px; margin: 6px 0; border: 0; border-top: 1px solid var(--panel-line); }
+.rail-btn { position: relative; flex: none; width: var(--rail-btn); height: var(--rail-btn); display: grid; place-items: center; border-radius: var(--radius-pill); color: var(--text-muted); transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.rail-btn:hover { background: var(--nav-hover); color: var(--text); }
+.rail-btn[aria-current='page'] { background: var(--select-fill); color: var(--text); box-shadow: inset 0 0 0 1px var(--select-line); }
+.rail-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* Zahl als kleine Lime-Marke oben rechts am Symbol, wie die Zähler bei admin-OS. */
+.rail-badge { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border-radius: var(--radius-pill); background: var(--accent-fill); color: var(--on-accent); font-size: var(--text-11); font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--shell); }
+.rail-team .team-tile { width: 28px; height: 28px; border-radius: var(--radius-pill); }
+.rail-team .team-tile svg { width: 15px; height: 15px; }
+.rail-team .rail-lamp { right: 3px; bottom: 3px; width: 10px; height: 10px; border-color: var(--shell); }
+/* Wartet ein Team auf dich, trägt sein Kreis einen Ring in der Warnfarbe: sichtbar auf einen Blick, nicht nur als Punkt. */
+.rail-team:has(.rail-lamp.wait) .team-tile { box-shadow: 0 0 0 2px var(--shell), 0 0 0 4px var(--warn); }
+.rail-foot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 0; padding-top: var(--space-1); }
+.rail-foot .update-btn { width: var(--rail-btn); height: var(--rail-btn); min-height: 0; padding: 0; justify-content: center; border-radius: var(--radius-pill); font-size: 0; }
+.rail-foot .update-btn svg { width: 18px; height: 18px; }
+
+.nav-ctx { width: var(--ctx-w); flex: none; display: flex; flex-direction: column; min-height: 0; padding: var(--space-3); border-radius: var(--radius-panel); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line), var(--panel-shadow); backdrop-filter: blur(24px) saturate(120%); animation: side-in var(--open-in) var(--ease) backwards; }
+.ctx-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-1) var(--space-3); }
+.ctx-head .team-tile { width: 36px; height: 36px; border-radius: var(--radius-pill); }
+.ctx-head .team-tile svg { width: 18px; height: 18px; }
+.ctx-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ctx-title { margin: 0; font-family: var(--font-display); font-size: var(--text-18); font-weight: var(--title-weight); letter-spacing: -0.01em; color: var(--text); }
+.ctx-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-12); color: var(--text-muted); }
+.ctx-state.wait { color: var(--warn); }
+.ctx-state .chat-lamp.lamp-arbeitet { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.ctx-label { height: 28px; display: flex; align-items: center; padding: 0 var(--nav-pad); font-size: var(--text-12); color: var(--text-muted); }
+.ctx-scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1 * var(--space-1)); padding: 0 var(--space-1); }
+.ctx-empty { margin: 0; padding: var(--space-1) var(--nav-pad); font-size: var(--text-12); color: var(--text-muted); }
+.nav-ctx .nav-chats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.nav-ctx .nav-chat { width: 100%; height: 34px; padding: 0 var(--nav-pad); gap: var(--space-2); border-radius: var(--radius-ctl); font-size: var(--text-13); color: var(--text-soft); }
+.nav-ctx .nav-chat:hover { background: var(--nav-hover); color: var(--text); }
+.nav-ctx .nav-chat[aria-current='page'] { background: var(--select-fill); color: var(--text); box-shadow: inset 0 0 0 1px var(--select-line); }
+.nav-ctx .nav-chat.more { padding-left: var(--nav-pad); color: var(--text-muted); }
 .nav-key { padding: 0 var(--space-1); border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--border-strong); font-size: var(--text-11); color: var(--text-muted); }
-.nav-head { height: 28px; margin-top: var(--space-1); padding: 0 var(--nav-pad); font-size: var(--text-12); font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-muted); }
-.nav-group + .nav-group, .nav-group + .nav-rule + .nav-group { margin-top: var(--space-4); }
-.nav-item { height: 32px; font-size: var(--text-13); font-weight: 500; color: var(--text-soft); border-radius: var(--radius-ctl); }
-.nav-item:hover { background: var(--nav-hover); }
-.nav-icon svg { color: var(--text-muted); }
-.nav-item:hover .nav-icon svg { color: var(--text-soft); }
-.nav-item[aria-current='page'], .nav-chat[aria-current='page'] { background: var(--select-fill); color: var(--text); box-shadow: inset 0 0 0 1px var(--select-line); }
-.nav-item[aria-current='page'] .nav-icon svg { color: var(--text); }
-/* Zahlen rechts, schlicht wie in einem Posteingang: Farbe tragen nur Lampen. */
-.nav-item .count { min-width: 0; height: auto; padding: 0; background: transparent; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
-.nav-item[aria-current='page'] .count { color: var(--text-soft); }
-.nav-chat { height: 28px; font-size: var(--text-13); color: var(--text-muted); }
-.nav-chat:hover { color: var(--text-soft); }
-.nav-chat[aria-current='page'] { color: var(--text); }
-.nav-dot { width: 8px; height: 8px; box-shadow: 0 0 0 3px var(--glow-faint); }
-.nav-state { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--text-11); font-weight: 500; color: var(--text-muted); }
-.nav-state.wait { color: var(--warn); }
-.nav-state .chat-lamp.lamp-arbeitet { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
-/* Offenes Team mit gewähltem Chat: nur hellere Schrift, die Auswahl trägt allein die Chatzeile. */
-.nav-team.has-active > .nav-item:not([aria-current='page']) { background: transparent; box-shadow: none; }
 
 /* ── 3. Schrift und Kopfzeilen: ein Maß für jede Ansicht ── */
 .title, .ov-greet, .set-title, .sk-h, .bo-title, .dialog-title { font-family: var(--font-display); font-weight: var(--title-weight); }
@@ -88,7 +104,7 @@ html, body, #root { background: var(--shell); }
 .ov2-h, .bo-h2 { font-family: var(--font-display); font-size: var(--text-16); font-weight: var(--title-weight); letter-spacing: -0.005em; }
 .count.quiet { color: var(--text-muted); }
 
-/* ── 4. Akzent: flaches Mint, dunkle Schrift, leichter Schein, kein Verlauf ── */
+/* ── 4. Akzent: flaches Lime, dunkle Schrift, leichter Schein, kein Verlauf ── */
 .btn.primary, .bo-side .btn.primary, .bo-btn-main, .send:not(:disabled):not(.stop) { background: var(--accent-fill); color: var(--on-accent); box-shadow: var(--accent-glow); }
 .btn.primary:hover:not(:disabled), .bo-side .btn.primary:hover:not(:disabled), .bo-btn-main:hover:not(:disabled), .send:not(:disabled):not(.stop):hover { background: var(--accent-fill-hover); box-shadow: var(--accent-glow-hover); }
 .btn.primary:disabled, .bo-side .btn.primary:disabled { background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--bo-line); color: var(--text-muted); }
@@ -98,12 +114,21 @@ html, body, #root { background: var(--shell); }
 .bo-card.selected .bo-check span { background: var(--accent-fill); }
 .ov2-card.lit { border-color: var(--border-strong); background: var(--surface); }
 .composer:focus-within, .composer-xl:focus-within { border-color: var(--border-hover); box-shadow: inset 0 1px 0 var(--edge-light); }
+/* Elemente wie bei admin-OS: Knöpfe als Pillen, Symbolknöpfe rund, „Neuer Chat“ als Lime-Pille, eigene Nachrichten
+   als Lime-Blase mit dunkler Schrift. */
+.btn, .top-chip, .master-badge, .select { border-radius: var(--radius-pill); }
+.icon-btn, .tip-info { border-radius: var(--radius-pill); }
+.top-new { border-radius: var(--radius-pill); border-color: transparent; background: var(--accent-fill); color: var(--on-accent); box-shadow: none; }
+.top-new svg { color: var(--on-accent); }
+.top-new:hover { border-color: transparent; background: var(--accent-fill-hover); box-shadow: none; }
+.msg.mine { border-color: transparent; background: var(--accent-fill); color: var(--on-accent); box-shadow: none; border-radius: var(--radius-card) var(--radius-card) var(--radius-s) var(--radius-card); }
+.msg.mine :is(.msg-text, .msg-frage) { color: var(--on-accent); }
 
 /* ── 5. Zentrale ── */
 .ov2 > .ov-quick { border-radius: var(--radius-2xl); box-shadow: inset 0 1px 0 var(--edge-light); }
 .ov2-quick { margin-top: calc(-1 * var(--space-2)); }
 /* Eingabe der Zentrale: eine Zeile hoch, wächst beim Schreiben. Die Kennzahlen bleiben ohne Scrollen sichtbar. */
-.ov2 > .ov-quick { padding: var(--space-3) var(--space-4); gap: var(--space-2); }
+.ov2 > .ov-quick { padding: var(--space-3) var(--space-4); gap: var(--space-2); background: var(--card-fill); border-color: var(--panel-line); backdrop-filter: blur(12px); }
 .ov-quick .composer-plain { min-height: 44px; }
 
 .pro-kpis { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
