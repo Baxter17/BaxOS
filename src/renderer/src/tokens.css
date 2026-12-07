@@ -265,4 +265,17 @@
   --text-18: 18px;
   --text-26: 26px;
   --text-34: 34px;
+
+  /*
+   * Pro-Rahmen (0.65, pro.css): Fensterrahmen eine Stufe dunkler als der Grund. Seitenleiste und Tabs sitzen darauf,
+   * der Inhalt liegt als schwebende Fläche mit Haarlinie darüber. Kontrast der Schrift auf dem Rahmen wie auf --bg.
+   */
+  --shell: #161719;
+  --shell-line: rgba(255, 255, 255, 0.06);
+  --panel-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 12px 40px rgba(0, 0, 0, 0.35);
+  --radius-panel: 14px;
+  --label-track: 0.06em;
+  /* Kennzahlen und Teamkarten der Zentrale */
+  --kpi-size: 30px;
+  --team-card-min: 264px;
 }

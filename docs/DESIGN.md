@@ -2,6 +2,8 @@
 
 > **Ab 0.62: Grau mit edelgrünen Akzenten.** Grund und Flächen sind Grau (`#1c1d20` bis `#383a3f`), der Akzent ist Edelgrün `#0B2114` als Fläche (immer mit Jade-Kante `#3f9d6e`) und Jade `#4fb886` als Lampe und Schrift, das Licht ein edelgrünes Schimmern. Wo unten noch Weinrot oder Pink steht, gilt Edelgrün in derselben Rolle. Werte: `src/renderer/src/tokens.css`, Kontraste: `tests/akzent.test.ts`, `tests/licht.test.ts`, `tests/edelgruen.test.ts`. Logo: verschlungener Knoten einfarbig in Jade `#4FB886` (abwechselnd verflochten, Lücken an den Unterkreuzungen, ohne Kontur), als App-Symbol auf einer edelgrünen Kachel (`resources/logo/baxos-logo.svg`), in der Oberfläche eng zugeschnitten (`baxos-zeichen.svg`).
 
+> **Ab 0.65: Pro-Rahmen und Zentrale** (`src/renderer/src/pro.css`, zuletzt geladen). Fenster, Tabs und Seitenleiste teilen den dunkleren Rahmen `--shell` #161719; der Inhalt liegt als schwebende Fläche (`--bg`, Radius `--radius-panel` 14, Haarlinie, `--panel-shadow`) 8 px vom Rand. Abschnittsköpfe der Seitenleiste und Brotkrumen in kleinen Versalien (11/600, `--label-track`). Zustand der Teams in der Seitenleiste als Lampe mit Wort („läuft“, „wartet“), nicht als Pille. Die Übersicht ist die Zentrale: vier Kennzahlen (Teams aktiv, Wartet auf dich, Chats in Bewegung, Verbrauch heute), darunter alle Agent-Teams als Karten (Zustand, laufende Aufgabe mit vier Schrittbalken, Kosten von Budget, Chats) und rechts „Wartet auf dich“. In der Bibliothek bleibt die Filterleiste beim Scrollen oben. Farben und Auswahl bleiben wie in 0.62.
+
 Verbindlich für jede Änderung an der Oberfläche. Werte stehen in `src/renderer/src/tokens.css`.
 
 ## Optik 0.30 (gilt vor den älteren Angaben unten)

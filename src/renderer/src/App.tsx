@@ -24,7 +24,7 @@ import { Termine } from './Termine'
 import { ImplementDialog } from './ImplementDialog'
 import { checkNow, UpdateButton } from './UpdateButton'
 import { TabBar, type TabInfo } from './TabBar'
-import { AREA_LABEL, Dialog, Menu, saveUserName, StatePill, useUserName, type Area } from './ui'
+import { AREA_LABEL, Dialog, Menu, saveUserName, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
 import { CloudArrivals, CloudThumbs } from './Cloud' // Cloud-Eingang
@@ -341,18 +341,17 @@ export function App(): React.JSX.Element {
                     </span>
                     <span className="grow ellipsis">{t.name}</span>
                     {!expanded && <TodoMark n={(chats ?? []).reduce((k, c) => k + (c.team === t.id && !c.archived ? (c.todos ?? 0) : 0), 0)} />}
+                    {/* PRO: Zustand als Lampe mit kurzem Wort statt Pille, damit die Zeile ruhig bleibt. */}
                     {waiting.has(t.id) ? (
-                      <span className="nav-pill" role="status">
-                        <StatePill tone="wait" small>
-                          wartet<span className="sr-only"> auf dich</span>
-                        </StatePill>
+                      <span className="nav-state wait" role="status">
+                        <span className="chat-lamp lamp-wartet" aria-hidden="true" />
+                        wartet<span className="sr-only"> auf dich</span>
                       </span>
                     ) : (
                       busy[t.id] && (
-                        <span className="nav-pill" role="status">
-                          <StatePill tone="live" small>
-                            arbeitet
-                          </StatePill>
+                        <span className="nav-state live" role="status">
+                          <span className="chat-lamp lamp-arbeitet" aria-hidden="true" />
+                          läuft
                         </span>
                       )
                     )}

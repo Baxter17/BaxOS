@@ -1,0 +1,145 @@
+/*
+ * PRO (0.65): BaxOS als Kommandozentrale für Agent-Teams und Bibliothek. Letzte Schicht (main.tsx), nur Tokens aus
+ * tokens.css, die Farbwelt bleibt Grau mit Edelgrün und Jade (docs/DESIGN.md, „Pro-Rahmen“).
+ *
+ * 1. Rahmen: Fenster, Tabs und Seitenleiste teilen eine dunklere Fläche (--shell). Der Inhalt liegt als schwebende
+ *    Fläche mit Haarlinie und Radius --radius-panel darüber. Das trennt Werkzeug und Arbeit auf einen Blick.
+ * 2. Seitenleiste: Abschnitte als kleine Versalien, dichtere Zeilen, Zustand der Teams als Lampe mit Wort.
+ * 3. Kopfzeilen und Karten: ein Titelmaß, eine Karte (Radius --radius-panel), ruhiges Überfahren.
+ * 4. Zentrale (Übersicht): Kennzahlen, Agent-Teams als Karten, rechts was auf dich wartet.
+ * 5. Bibliothek (Referenz-Board und Medien): klarere Werkzeugleiste und Karten, die beim Überfahren anheben.
+ */
+
+/* ── 1. Rahmen ── */
+html, body, #root, .shell { background: var(--shell); }
+.shell > .app { gap: 0; }
+.tabbar { background: var(--shell); border-bottom: 0; height: 44px; padding-left: var(--space-3); padding-right: var(--space-3); gap: var(--space-1); }
+.tabbar.mac { padding-left: 84px; }
+.tabbar .tab { height: 30px; max-width: 220px; padding: 0 var(--space-2) 0 var(--space-3); gap: var(--space-2); font-size: var(--text-13); color: var(--text-muted); border-radius: var(--radius-m); }
+.tabbar .tab:hover { background: var(--nav-hover); color: var(--text-soft); }
+.tabbar .tab.active { background: var(--bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--shell-line), inset 0 1px 0 var(--edge-light); }
+.tabbar .tab .team-tile { width: 16px; height: 16px; border-radius: var(--radius-s); }
+.tabbar .tab .team-tile svg { width: 11px; height: 11px; }
+.tab-add { width: 28px; height: 28px; color: var(--text-muted); border-radius: var(--radius-m); }
+.tab-add:hover { color: var(--text); }
+
+.nav { background: var(--shell); border-right: 0; width: var(--nav-width); }
+.main { margin: 0 var(--frame) var(--frame) 0; border-radius: var(--radius-panel); background: var(--bg); box-shadow: var(--panel-shadow), inset 0 1px 0 var(--edge-light); }
+.main::before { border-radius: var(--radius-panel) var(--radius-panel) 0 0; }
+.nav[hidden] + .main { margin-left: var(--frame); }
+/* Das Licht oben ist nur noch ein Hauch: die Flächen tragen die Ordnung, nicht der Schimmer. */
+.main::before { opacity: 0.55; }
+.main.lit-main::before { opacity: 0.8; }
+.main.bo-main { background: var(--bg); }
+
+/* ── 2. Seitenleiste ── */
+.identity { padding: var(--space-3) var(--space-3) var(--space-1); }
+.identity-btn { font-size: var(--text-15); height: 40px; }
+.identity-btn .brand-logo { width: 26px; height: 26px; }
+.nav-top { padding: 0 var(--space-3) var(--space-2); }
+.nav-top .nav-item { height: 34px; background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--shell-line); color: var(--text-muted); }
+.nav-top .nav-item:hover { background: var(--bo-raised); color: var(--text-soft); }
+.nav-key { padding: 0 var(--space-1); border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--border-strong); font-size: var(--text-11); color: var(--text-muted); }
+.nav-head { height: 28px; padding: 0 var(--nav-pad); font-size: var(--text-11); font-weight: 600; letter-spacing: var(--label-track); text-transform: uppercase; color: var(--text-muted); }
+.nav-group + .nav-group, .nav-group + .nav-rule + .nav-group { margin-top: var(--space-4); }
+.nav-item { height: 32px; font-size: var(--text-13); font-weight: 500; border-radius: var(--radius-m); }
+.nav-icon svg { color: var(--text-muted); }
+.nav-item:hover .nav-icon svg { color: var(--text-soft); }
+.nav-item[aria-current='page'] { border-radius: var(--radius-m); }
+.nav-chat { height: 28px; font-size: var(--text-13); color: var(--text-muted); }
+.nav-chat:hover { color: var(--text-soft); }
+.nav-chat[aria-current='page'] { color: var(--text); }
+.nav-dot { width: 8px; height: 8px; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.04); }
+.nav-state { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: var(--text-11); font-weight: 500; color: var(--text-muted); }
+.nav-state.live { color: var(--accent-text); }
+.nav-state.wait { color: var(--warn); }
+.nav-state .chat-lamp.lamp-arbeitet { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.nav-item[aria-current='page'] .nav-state.live { color: var(--accent-text); }
+
+/* ── 3. Kopfzeilen und Karten ── */
+.crumb { font-size: var(--text-11); font-weight: 600; letter-spacing: var(--label-track); text-transform: uppercase; color: var(--text-muted); }
+.title { font-size: var(--text-26); letter-spacing: -0.022em; }
+.panel { border-radius: var(--radius-panel); }
+.ov2-h { font-size: var(--text-15); font-weight: 650; letter-spacing: -0.005em; }
+.count.quiet { color: var(--text-muted); }
+
+/* ── 4. Zentrale ── */
+.main.lit-main { --page-max: 1180px; }
+.ov-greet { font-size: var(--text-28); }
+.ov2 > .ov-quick { border-radius: var(--radius-2xl); box-shadow: 0 1px 0 var(--edge-light) inset, 0 10px 30px rgba(0, 0, 0, 0.22); }
+.ov2-quick { margin-top: calc(-1 * var(--space-2)); }
+
+.pro-kpis { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
+.pro-kpi { position: relative; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: var(--space-4) var(--space-4) var(--space-3); border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--edge-light); }
+.pro-kpi-label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
+.pro-kpi-label svg { color: var(--text-muted); }
+.pro-kpi-value { font-family: var(--font-display); font-size: var(--kpi-size); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.pro-kpi-sub { color: var(--text-muted); font-size: var(--text-12); }
+.pro-kpi.live .pro-kpi-label svg { color: var(--accent); }
+.pro-kpi.live .pro-kpi-value { color: var(--accent-text); }
+.pro-kpi.warn .pro-kpi-label svg { color: var(--warn); }
+.pro-kpi.warn::after { content: ''; position: absolute; top: var(--space-4); right: var(--space-4); width: 7px; height: 7px; border-radius: 1px; transform: rotate(45deg); background: var(--warn); }
+
+.pro-grid { grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); align-items: start; }
+.pro-teams { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.pro-sec-head { display: flex; align-items: baseline; gap: var(--space-3); padding: 0 var(--space-1); }
+.pro-sec-head .ov2-h { flex: 1; }
+.pro-sec-meta { color: var(--text-muted); font-size: var(--text-12); }
+.pro-team-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--team-card-min), 1fr)); gap: var(--space-3); }
+.pro-team-grid > li { display: flex; }
+
+.pro-team { flex: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); text-align: left; border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--edge-light); transition: background-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.pro-team:hover { background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-hover), inset 0 1px 0 var(--edge-light); transform: translateY(-1px); }
+.pro-team:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pro-team.live { box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 1px 0 var(--edge-light); background: linear-gradient(var(--accent-soft), transparent 70%) var(--surface); }
+.pro-team.live:hover { background: linear-gradient(var(--accent-soft), transparent 70%) var(--surface-raised); }
+.pro-team.wait { box-shadow: inset 0 0 0 1px var(--warn-line), inset 0 1px 0 var(--edge-light); }
+.pro-team-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.pro-team-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pro-team-name { font-family: var(--font-display); font-size: var(--text-15); font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
+.pro-team-focus { font-size: var(--text-12); color: var(--text-muted); }
+.pro-team-state { flex: none; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-pill); font-size: var(--text-11); font-weight: 600; color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pro-team-state.live { color: var(--accent-text); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.pro-team-state.live .chat-lamp { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.pro-team-state.wait { color: var(--warn); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.pro-team-state.idle .chat-lamp { background: var(--text-muted); opacity: 0.6; }
+.pro-team-task { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.pro-team-text { color: var(--text); font-size: var(--text-13); font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.pro-team-idle { color: var(--text-muted); font-size: var(--text-13); min-height: calc(var(--text-13) * 1.4 * 2); }
+.pro-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1); }
+.pro-step { height: 4px; border-radius: var(--radius-pill); background: var(--bo-raised); }
+.pro-step.done { background: var(--accent); }
+.pro-step.now { background: linear-gradient(90deg, var(--accent), var(--accent-soft)); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.pro-team-meta { display: flex; align-items: center; gap: var(--space-2); justify-content: space-between; min-width: 0; color: var(--text-muted); font-size: var(--text-12); }
+.pro-team-cost { flex: none; color: var(--text-soft); }
+.pro-team-foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--border); color: var(--text-muted); font-size: var(--text-12); }
+.pro-team-go { display: inline-flex; align-items: center; gap: 2px; color: var(--text-muted); transition: color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.pro-team:hover .pro-team-go { color: var(--text); transform: translateX(2px); }
+
+.pro-grid > .ov2-card { position: sticky; top: 0; }
+@media (max-width: 1100px) {
+  .pro-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pro-grid { grid-template-columns: minmax(0, 1fr); }
+  .pro-grid > .ov2-card { position: static; order: -1; }
+}
+
+/* ── 5. Bibliothek: Werkzeugleiste und Filter bleiben beim Scrollen oben, Karten im Maß der übrigen App ── */
+.bo-title { font-size: var(--text-28); letter-spacing: -0.022em; }
+.bo-stats { color: var(--text-muted); font-size: var(--text-13); }
+.bo-field { height: 38px; border-radius: var(--radius-ctl); }
+.bo-search { max-width: 480px; }
+.bo-section-head { position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--space-2)); padding: var(--space-2); border-radius: var(--radius-l); background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(10px); }
+.bo-h2 { font-size: var(--text-15); font-weight: 650; }
+.bo-pill { height: 28px; padding: 0 var(--space-3); font-size: var(--text-12); font-weight: 500; }
+.bo-pill-count { font-size: var(--text-11); }
+.select.bo-select-filter { height: 30px; font-size: var(--text-12); }
+.bo-grid { gap: var(--space-4); }
+.bo-card { border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 1px 0 var(--edge-light); }
+.bo-card-media { border-bottom: 1px solid var(--bo-line); }
+.bo-card-body { padding: var(--space-3) var(--space-4) var(--space-4); gap: var(--space-1); }
+.bo-card-title { font-size: var(--text-14); }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-state .chat-lamp.lamp-arbeitet, .pro-team-state.live .chat-lamp, .pro-step.now { animation: none; }
+  .pro-team, .pro-team:hover, .pro-team-go, .pro-team:hover .pro-team-go { transition: none; transform: none; }
+}
