@@ -1,4 +1,4 @@
-import { ipcRenderer, type IpcRendererEvent } from 'electron'
+import { ipcRenderer, webUtils, type IpcRendererEvent } from 'electron'
 import type { CanvasApi } from '../shared/canvasTypes'
 
 /** Canvas im Referenz-Board und Design-Systeme. */
@@ -36,5 +36,7 @@ export const canvasApi: CanvasApi = {
   designSave: (input) => ipcRenderer.invoke('design:save', input),
   designRemove: (id) => ipcRenderer.invoke('design:remove', id),
   designImport: (input) => ipcRenderer.invoke('design:import', input),
+  designImportDropped: (file, systemId) => ipcRenderer.invoke('design:import', { file: webUtils.getPathForFile(file), ...(systemId ? { systemId } : {}) }),
+  designCandidates: (projectId) => ipcRenderer.invoke('design:candidates', projectId),
   designPickFile: () => ipcRenderer.invoke('design:pickFile')
 }

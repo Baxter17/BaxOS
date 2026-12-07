@@ -3049,7 +3049,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     projects: () => loadSettings(SETTINGS_FILE).projects.map((p) => ({ id: p.id, name: p.name, path: p.path })),
     pickFile: async () => {
-      const r = await dialog.showOpenDialog({ title: 'Token-Datei wählen', properties: ['openFile'], filters: [{ name: 'Tokens', extensions: ['dart', 'css', 'scss'] }] })
+      // Auf dem Mac lassen sich Datei und Ordner im selben Fenster wählen (Ordner eines Claude-Design-Systems).
+      const r = await dialog.showOpenDialog({
+        title: 'Token-Datei oder Design-System wählen',
+        properties: process.platform === 'darwin' ? ['openFile', 'openDirectory'] : ['openFile'],
+        filters: [{ name: 'Tokens und Design-Systeme', extensions: ['dart', 'css', 'scss', 'json', 'zip'] }]
+      })
       return r.canceled ? null : (r.filePaths[0] ?? null)
     },
     copy: (text) => void clipboard.writeText(text),
