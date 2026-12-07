@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, CalendarDays, ChevronsRight, Clapperboard, FileCog, FolderOpen, GalleryThumbnails, Gauge, GraduationCap, Image as ImageIcon, Inbox, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
+import { ArrowDownToLine, FileCog, FolderOpen, PanelLeftClose, UserRound, type LucideIcon } from 'lucide-react'
+import { IconBubble, IconCalendar, IconChevrons, IconDashboard, IconFilm, IconGallery, IconGraph, IconMortarboard, IconMotion, IconPicture, IconPin, IconSearch, IconSliders, IconTray } from './icons'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { istMedium } from '../../shared/boardShared'
@@ -313,7 +314,7 @@ export function App(): React.JSX.Element {
             <Tip text={`Suchen (${mod}K)`} side="right" off={railOpen}>
               <button className="rail-btn" aria-label="Suchen" onClick={() => setPalette(true)} aria-keyshortcuts={window.bax.platform === 'darwin' ? 'Meta+K' : 'Control+K'}>
                 <span className="rail-ico" aria-hidden="true">
-                  <Search size={18} strokeWidth={1.5} />
+                  <IconSearch size={18} />
                 </span>
                 <span className="rail-label" aria-hidden="true">
                   Suchen
@@ -323,10 +324,10 @@ export function App(): React.JSX.Element {
                 </span>
               </button>
             </Tip>
-            {item('overview', 'Übersicht', Gauge)}
-            {item('master', 'Master', Inbox, open)}
-            {item('termine', 'Termine', CalendarDays)}
-            {item('claude', 'Claude-App', MessageSquare)}
+            {item('overview', 'Übersicht', IconDashboard)}
+            {item('master', 'Master', IconTray, open)}
+            {item('termine', 'Termine', IconCalendar)}
+            {item('claude', 'Claude-App', IconBubble)}
           </div>
           <hr className="rail-rule" />
           <div className="rail-group" role="group" aria-label="Teams">
@@ -354,22 +355,22 @@ export function App(): React.JSX.Element {
           </div>
           <hr className="rail-rule" />
           <div className="rail-group" role="group" aria-label="Werkzeuge">
-            {item('board', 'Referenz-Board', LayoutGrid)}
-            {item('medien', 'Medien', GalleryThumbnails, newArtifact && screen.kind !== 'medien' ? 1 : 0)}
-            {item('images', 'Bilder', ImageIcon)}
-            {item('video', 'Video', Clapperboard)}
-            {item('motion', 'Motion', Workflow)}
-            {item('memory', 'Gedächtnis', Network)}
-            {item('skills', 'Skills und Lernen', GraduationCap, proposals)}
+            {item('board', 'Referenz-Board', IconPin)}
+            {item('medien', 'Medien', IconGallery, newArtifact && screen.kind !== 'medien' ? 1 : 0)}
+            {item('images', 'Bilder', IconPicture)}
+            {item('video', 'Video', IconFilm)}
+            {item('motion', 'Motion', IconMotion)}
+            {item('memory', 'Gedächtnis', IconGraph)}
+            {item('skills', 'Skills und Lernen', IconMortarboard, proposals)}
           </div>
         </div>
         <div className="rail-foot">
           <UpdateButton />
-          {item('connections', 'Einstellungen', Settings)}
+          {item('connections', 'Einstellungen', IconSliders)}
           <Tip text="Leiste aufklappen" side="right" off={railOpen}>
             <button type="button" className="rail-btn rail-toggle" aria-label={railOpen ? 'Leiste einklappen' : 'Leiste aufklappen'} aria-expanded={railOpen} aria-controls="hauptnavigation" onClick={toggleRail}>
               <span className="rail-ico" aria-hidden="true">
-                <ChevronsRight size={18} strokeWidth={1.5} />
+                <IconChevrons size={18} />
               </span>
               <span className="rail-label" aria-hidden="true">
                 Einklappen
@@ -487,7 +488,7 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
           className="identity-menu"
           items={[
             { id: 'name', label: 'Wie soll ich dich nennen?', icon: UserRound, hint: name || undefined },
-            { id: 'connections', label: 'Einstellungen', icon: Settings },
+            { id: 'connections', label: 'Einstellungen', icon: IconSliders },
             { id: 'update', label: 'Nach Updates suchen', icon: ArrowDownToLine, hint: updateNote || undefined },
             { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: FolderOpen },
             { id: 'settings', label: 'Einstellungsdatei öffnen', icon: FileCog },

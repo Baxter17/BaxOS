@@ -1,6 +1,7 @@
 import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Boxes, CalendarCheck, Cuboid, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CodeXml, Info, Megaphone, Newspaper, PenTool, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Info, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { IconCheck, IconCode, IconCube, IconDocument, IconMegaphone, IconNib, IconSpark, IconWindow } from './icons'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 
@@ -218,7 +219,7 @@ export const fmt = new Intl.NumberFormat('de-DE')
 /* ── Bausteine der Richtung „Werkstatt bei Abendlicht“ (0.16, docs/DESIGN.md) ───────────────────────── */
 
 /** Symbol je Team auf seiner Kachel. Coding und Content teilen den Anfangsbuchstaben, deshalb Symbole. */
-export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: CodeXml, design: PenTool, marketing: Megaphone, content: Newspaper, assistenz: CalendarCheck, baxos: Boxes, '3d': Cuboid }
+export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: IconCode, design: IconNib, marketing: IconMegaphone, content: IconDocument, assistenz: IconCheck, baxos: IconWindow, '3d': IconCube }
 
 /**
  * Teamkachel: abgerundetes Quadrat in der pastellenen Teamfarbe mit dunklem Symbol (wie die Buchstaben-Kacheln bei
@@ -227,7 +228,7 @@ export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: CodeXml, design: 
  */
 export function TeamTile({ team: id, size = 'm', className }: { team: TeamId | 'master'; size?: 's' | 'm' | 'l'; className?: string }): React.JSX.Element {
   const t = id === 'master' ? null : team(id)
-  const Icon = t ? TEAM_ICON[t.id] : Sparkles
+  const Icon = t ? TEAM_ICON[t.id] : IconSpark
   const px = size === 's' ? 12 : size === 'm' ? 16 : 20
   return (
     <span className={`team-tile ${size}${t ? '' : ' master'}${className ? ` ${className}` : ''}`} aria-hidden="true" style={t ? { background: `var(${t.colorVar})` } : undefined}>

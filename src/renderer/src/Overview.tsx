@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, ArrowRight, ArrowUp, CalendarDays, Check, ChevronDown, ChevronRight, CircleDollarSign, Inbox, LayoutGrid, MessagesSquare, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { IconBubble, IconCalendar, IconPin, IconPulse, IconSpark, IconTray, IconWallet } from './icons'
 import { TEAMS, type AttentionItem, type ChatTarget, type ChatView, type Task, type TeamDef, type TeamId, type UsageSummary } from '../../shared/types'
 import type { CheckState } from '../../shared/uiTypes'
 import { isLoginError } from './labels'
@@ -98,11 +99,11 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
         <QuickTask busy={busy} onSent={onSent} area={quick} onOpenChat={onOpenChat} onOpenConnections={() => onOpenConnections('diktat')} />
         <nav className="ov2-quick" aria-label="Schnellzugriffe">
           <button type="button" className="btn ghost" onClick={onOpenBoard}>
-            <LayoutGrid size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconPin size={16} />
             Referenz-Board
           </button>
           <button type="button" className="btn ghost" onClick={onOpenTermine}>
-            <CalendarDays size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconCalendar size={16} />
             Termine
           </button>
         </nav>
@@ -236,7 +237,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
       <div className="composer-bar">
         <div className="chip-wrap">
           <button ref={trigger} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={pick} aria-label={`${team === 'master' ? 'Master entscheidet' : `Team ${label}`}, ändern`} onClick={() => setPick((x) => !x)}>
-            {team === 'master' ? <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" /> : <TeamTile team={team} size="s" />}
+            {team === 'master' ? <IconSpark size={16} /> : <TeamTile team={team} size="s" />}
             {label}
             <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
@@ -245,7 +246,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
               label="Team"
               className="up"
               items={[
-                { id: 'master', label: 'Master entscheidet', checked: team === 'master', lead: <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" /> },
+                { id: 'master', label: 'Master entscheidet', checked: team === 'master', lead: <IconSpark size={16} /> },
                 ...TEAMS.map((t) => ({ id: t.id, label: t.name, checked: t.id === team, hint: busy[t.id] ? 'arbeitet' : undefined, lead: <TeamTile team={t.id} size="s" /> }))
               ]}
               onClose={(restore) => {
@@ -394,10 +395,10 @@ function Kpis({ running, open, kinds, chats, usage }: { running: number; open: n
   const live = (chats ?? []).filter((c) => !c.archived && c.state !== 'ruhig')
   const fresh = live.filter((c) => c.unread || c.state === 'neu').length
   const tiles: { id: string; label: string; value: string; sub: string; Icon: LucideIcon; tone?: 'warn' | 'live' }[] = [
-    { id: 'teams', label: 'Teams aktiv', value: String(running), sub: `von ${TEAMS.length} Teams`, Icon: Activity, tone: running > 0 ? 'live' : undefined },
-    { id: 'wait', label: 'Wartet auf dich', value: String(open), sub: open ? kinds : 'Nichts offen', Icon: Inbox, tone: open > 0 ? 'warn' : undefined },
-    { id: 'chats', label: 'Chats in Bewegung', value: String(live.length), sub: fresh ? `${fresh} mit neuer Antwort` : 'Keine neuen Antworten', Icon: MessagesSquare },
-    { id: 'cost', label: 'Verbrauch heute', value: usage ? usd.format(usage.costUsd) : '–', sub: usage ? `${usage.runs} ${usage.runs === 1 ? 'Lauf' : 'Läufe'}` : 'Noch keine Daten', Icon: CircleDollarSign }
+    { id: 'teams', label: 'Teams aktiv', value: String(running), sub: `von ${TEAMS.length} Teams`, Icon: IconPulse, tone: running > 0 ? 'live' : undefined },
+    { id: 'wait', label: 'Wartet auf dich', value: String(open), sub: open ? kinds : 'Nichts offen', Icon: IconTray, tone: open > 0 ? 'warn' : undefined },
+    { id: 'chats', label: 'Chats in Bewegung', value: String(live.length), sub: fresh ? `${fresh} mit neuer Antwort` : 'Keine neuen Antworten', Icon: IconBubble },
+    { id: 'cost', label: 'Verbrauch heute', value: usage ? usd.format(usage.costUsd) : '–', sub: usage ? `${usage.runs} ${usage.runs === 1 ? 'Lauf' : 'Läufe'}` : 'Noch keine Daten', Icon: IconWallet }
   ]
   return (
     <ul className="pro-kpis" aria-label="Kennzahlen">
