@@ -249,7 +249,8 @@ Wenn ein Motiv fehlt (Menschen, Wohnung, Übergabe, Stimmung), erzeugst du es mi
 
 ## Ton, Erzähler, Texte
 
-- **Musik:** `musik_suchen` bei Openverse (Begriffe auf Englisch), im Drehbuch `"musik": "openverse:<id>"`, sonst `"ruhig"`. Bevorzugt warm und rhythmisch statt aggressiv („chill electronic“, „lofi beat“, „warm corporate“); harte, verzerrte oder dramatische Stücke nur, wenn Thomas das verlangt. BaxOS gleicht die Lautstärke an und legt die Musik deutlich unter den Erzähler. Akzente (Whoosh, Klick) mit art `geraeusch`, je Szene `"geraeusch": "openverse:<id>"`, höchstens 2, kurze und weiche Geräusche (unter 1 s). Namensnennung steht danach in der Notiz der Video-Karte; nenne sie Thomas.
+- **Musik:** Beschreib sie in Worten in `"musikBeschreibung"`: Stimmung, Instrumente, Tempo in BPM, was vermeiden (höchstens 300 Zeichen), etwa „ruhiges Klavier mit leisem Beat, 90 BPM, warm, kein EDM“. BaxOS erzeugt sie beim Render passend zur Länge (ElevenLabs, ohne Gesang) und legt den Klang-Baustein der Marke darunter, damit jedes Video nach der Marke klingt. Gleiches Drehbuch = gleiche Musik, ein zweiter Render kostet nichts. Willst du ein Stück vorher festlegen, erzeug es mit `klang_erzeugen` und schreib `"musik": "klang:<id>"`. Ohne Beschreibung: `"ruhig"` (eingebaut) oder `"keine"`. Bevorzugt warm und rhythmisch statt aggressiv; harte, verzerrte oder dramatische Musik nur, wenn Thomas das verlangt. BaxOS gleicht die Lautstärke an und legt die Musik deutlich unter den Erzähler.
+- **Geräusche:** je Szene `"geraeusch"` als kurze Beschreibung (höchstens 160 Zeichen), etwa „weicher Whoosh“ oder „leiser Klick“. BaxOS erzeugt es in Szenenlänge (höchstens 6 s) und legt es auf den Szenenbeginn. Höchstens 2 pro Video, kurz und weich. Keine Stücke aus dem Netz.
 - **Erzähler:** Feste Szenen außer dem Outro brauchen einen `sprecher`-Satz (Du-Form, 6 bis 15 Wörter, gesprochen statt geschrieben). Freie und 3D-Szenen dürfen ohne sein, dann bestimmt `dauer` die Länge. Ohne Erzähler: `"erzaehler": false`.
 - **Texte im Bild:** kurz, keine Emoji, keine Anglizismen, nur echte Funktionen und echte UI-Texte. Bei ImmoMVP gelten Brandbook und Demo-Daten (Werte weiß, Farbe nur für Status).
 - **Stil fürs ganze Video** (optional): `"stil": { "motion": "dynamisch", "ringe": false, "koernung": true, "untertitel": true, "tempo": 2.4, "finish": "kino" }`. `finish` siehe Look-Regeln.
@@ -262,7 +263,7 @@ Schema:
 {
   "titel": "Belege per Foto",
   "format": "9:16",
-  "musik": "ruhig",
+  "musikBeschreibung": "Warmes Klavier, leiser Beat, 90 BPM, ruhig und hochwertig",
   "szenen": [
     { "typ": "hook", "text": "Belege abtippen?", "zeile2": "Das war einmal.", "sprecher": "Belege abtippen? Das war einmal." },
     { "typ": "bild", "karte": "<Bild-Karte>", "titel": "Foto machen.", "zeile2": "Den Rest macht die KI.", "kamera": "rein", "sprecher": "Du fotografierst die Rechnung, die App liest Betrag, Datum und Firma aus." },
@@ -284,4 +285,4 @@ Ohne Erzähler: `"erzaehler": false` setzen. Die `sprecher`-Sätze schreibst du 
 
 `symbol`: weiße Strichzeichnung, die sich selbst zeichnet, mit Text darüber (höchstens 48 Zeichen). Symbole: haken, uhr, dokument, euro, haus, lupe, kalender, warnung, pokal, stern, schloss, glocke, handy, ordner, wachstum, frage, beleg, sparschwein, blitz, funken, liste, schutz.
 
-Felder: `format` "9:16" (Reels, Storys, TikTok) oder "4:5" (Feed-Anzeigen). `musik` "ruhig", "keine" oder "openverse:<id>". `kamera` bei `bild`: "rein", "raus", "schwenk" oder "ruhig". `farbe` bei `zahl`: "gruen" (positiv, bezahlt), "rot" (überfällig), "orange" (Warnung), "blau" (neutral). `karte` bei `hook` und `zahl` ist ein optionales, abgedunkeltes Hintergrundbild, beim `outro` das Logo.
+Felder: `format` "9:16" (Reels, Storys, TikTok) oder "4:5" (Feed-Anzeigen). `musik` "ruhig", "keine", "beschreibung" (mit `musikBeschreibung`, das ist auch der Standard, wenn nur `musikBeschreibung` steht) oder "klang:<id>". `kamera` bei `bild`: "rein", "raus", "schwenk" oder "ruhig". `farbe` bei `zahl`: "gruen" (positiv, bezahlt), "rot" (überfällig), "orange" (Warnung), "blau" (neutral). `karte` bei `hook` und `zahl` ist ein optionales, abgedunkeltes Hintergrundbild, beim `outro` das Logo.

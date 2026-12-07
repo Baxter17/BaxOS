@@ -44,7 +44,8 @@ export const uiApi: UiApi = {
     ipcRenderer.on('video:progress', fn)
     return () => ipcRenderer.removeListener('video:progress', fn)
   },
-  videoMusikSuchen: (q) => ipcRenderer.invoke('video:musikSuchen', q),
+  videoKlangVarianten: (input) => ipcRenderer.invoke('video:klangVarianten', input),
+  videoKlangMarke: () => ipcRenderer.invoke('video:klangMarke'),
   videoVorlagen: () => ipcRenderer.invoke('video:vorlagen'),
   videoVorlageSave: (v) => ipcRenderer.invoke('video:vorlageSave', v),
   videoVorlageRemove: (name) => ipcRenderer.invoke('video:vorlageRemove', name),

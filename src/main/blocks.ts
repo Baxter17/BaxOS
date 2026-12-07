@@ -3,7 +3,7 @@ import { BLOCK_KINDS, TEAMS, type Block, type BlockKind, type Card, type Task, t
 
 /*
  * Bausteine der Marke: benannte, wiederverwendbare Teile aus Karten des Boards (Erzähler-Figur,
- * wiederkehrende Bewegung, Stil, Vorlage). Hier steht die reine Logik; gespeichert wird in board.json.
+ * wiederkehrende Bewegung, Stil, Vorlage, Klang der Marke für Musik und Geräusche). Hier steht die reine Logik; gespeichert wird in board.json.
  */
 
 import { BLOCK_LABEL } from '../shared/boardShared'
@@ -27,7 +27,7 @@ export function normalizeBlock(input: Partial<Block> | null | undefined, existin
   const name = input.name !== undefined ? line(input.name, 80) : (existing?.name ?? '')
   if (!name) return 'Der Baustein braucht einen Namen.'
   const kind = isBlockKind(input.kind) ? input.kind : existing?.kind
-  if (!kind) return 'Unbekannte Art. Möglich sind Figur, Bewegung, Stil und Vorlage.'
+  if (!kind) return 'Unbekannte Art. Möglich sind Figur, Bewegung, Stil, Vorlage und Klang.'
   const cards = Array.isArray(input.cards) ? [...new Set(input.cards.filter((c): c is string => typeof c === 'string' && ctx.cardExists(c)))].slice(0, MAX_BLOCK_CARDS) : (existing?.cards ?? [])
   const teams = input.teams === 'alle' ? 'alle' : Array.isArray(input.teams) ? [...new Set(input.teams.filter(isTeam))] : (existing?.teams ?? 'alle')
   return {

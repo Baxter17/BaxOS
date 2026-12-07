@@ -54,16 +54,17 @@ describe('Openverse', () => {
     await expect(fetchTrack(f, 'nope', dir)).rejects.toThrow(/Ungültige/)
   })
 
-  it('Drehbuch nimmt Openverse-Musik und Geräusche je Szene an', () => {
+  it('alte Drehbücher mit Openverse-Musik und -Geräuschen gelten weiter', () => {
     const r = parseDrehbuch({ titel: 'X', musik: `openverse:${ID}`, szenen: [{ typ: 'aussage', text: 'Hallo', sprecher: 'Hallo.', geraeusch: `openverse:${ID}` }] })
     expect(r.ok).toBe(true)
     if (r.ok) {
       expect(r.drehbuch.musik).toBe(`openverse:${ID}`)
       expect(r.drehbuch.szenen[0].geraeusch).toBe(`openverse:${ID}`)
     }
-    const bad = parseDrehbuch({ titel: 'X', musik: 'openverse:123', szenen: [{ typ: 'aussage', text: 'Hallo', sprecher: 'x', geraeusch: 'whoosh' }] })
+    // Kaputte Verweise werden abgelehnt; freier Text als Geräusch ist jetzt eine Beschreibung (erzeugt beim Render).
+    const bad = parseDrehbuch({ titel: 'X', musik: 'openverse:123', szenen: [{ typ: 'aussage', text: 'Hallo', sprecher: 'x', geraeusch: 'openverse:123' }] })
     expect(bad.ok).toBe(false)
-    if (!bad.ok) expect(bad.fehler.join()).toMatch(/musik: Openverse.*geraeusch als/s)
+    if (!bad.ok) expect(bad.fehler.join()).toMatch(/musik ist "ruhig".*geraeusch "openverse:123" ist kein gültiger Verweis/s)
   })
 
   it('mischt fremde Musik in Schleife mit Ausblenden und Geräusche zum Szenenbeginn', () => {

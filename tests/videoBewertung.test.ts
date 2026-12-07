@@ -214,7 +214,7 @@ describe('Kritiker: Messwerte statt Eindruck', () => {
     expect(BEWERTUNG_SYSTEM).toContain('Ein App-Bildschirm ist kein Muss')
   })
 
-  it('musik_holen schreibt nur in den Arbeitsordner', () => {
+  it('klang_erzeugen mit ordner schreibt nur in den Arbeitsordner', () => {
     // Wie in BaxOS ein echter Pfad des Systems (realpathSync), unter Windows also mit Laufwerk.
     const root = resolve('/w/projekt')
     expect(musikZiel(root, 'reel/public')).toBe(join(root, 'reel', 'public'))
@@ -262,22 +262,22 @@ describe('Skill „Video-Brief“ fürs Marketing-Team', () => {
   it('liegt mit Vorlage und Markenregeln bei und nennt Werkzeuge und Übergabe', () => {
     const [s] = readSeedSkills(join(dir, 'video-brief'), 'SKILL.md')
     expect(s).toMatchObject({ name: 'Video-Brief', slug: 'video-brief' })
-    for (const w of ['Motion-Design-Reels', 'vorlage.md', 'marke-immomvp.md', 'design_get', 'video_ansehen', 'musik_suchen', 'musik_holen', 'Kein Bild steht länger als 1 s still', 'artifact_save', 'auftrag_an_team', 'video_bewerten', '/remotion-best-practices', '„benchmark“', 'gilt für Reels nicht']) expect(s.body).toContain(w)
+    for (const w of ['Motion-Design-Reels', 'vorlage.md', 'marke-immomvp.md', 'design_get', 'video_ansehen', 'klang_erzeugen', 'Klang-Baustein', 'Kein Bild steht länger als 1 s still', 'artifact_save', 'auftrag_an_team', 'video_bewerten', '/remotion-best-practices', '„benchmark“', 'gilt für Reels nicht']) expect(s.body).toContain(w)
     const marke = readFileSync(join(dir, 'video-brief', 'marke-immomvp.md'), 'utf8')
     for (const w of ['Stil vor Brandbook', 'Fest in jedem Video', 'Frei in Reels', 'Harte Schnitte auf dem Takt, Überschwingen', 'Dein ganzes Portfolio. Ein ruhiges Cockpit.', '5 von 7 Mieten · 8.470 € von 11.870 €', '1.950.000 €', '#0A84FF', '## Bewegung (ruhige Formate)', 'Easing.bezier(0.33, 1, 0.68, 1)']) expect(marke).toContain(w)
     const vorlage = readFileSync(join(dir, 'video-brief', 'vorlage.md'), 'utf8')
-    for (const w of ['STIL AUS DER BIBLIOTHEK', 'TON', 'Bausteine, die gelten', 'PRÜFEN, BEVOR DU RENDERST', 'Namensnennung']) expect(vorlage).toContain(w)
+    for (const w of ['STIL AUS DER BIBLIOTHEK', 'TON', 'Bausteine, die gelten', 'PRÜFEN, BEVOR DU RENDERST', 'klang_erzeugen']) expect(vorlage).toContain(w)
   })
 
   it('0.49: Story-Reel 15 s, eine Idee höchstens 2 s, Fakten mit Quellen, Baukasten, Figuren, Lizenz', () => {
     const [s] = readSeedSkills(join(dir, 'video-brief'), 'SKILL.md')
-    for (const w of ['Das Rezept', 'Story-Reel | 15 s', 'Eine Idee steht höchstens 2 Sekunden', 'quellen_belegen', 'FAKTEN', 'remotion_rendern', 'clip_holen', 'src/bausteine', 'Nur CC0, CC BY oder gemeinfrei', 'Verbessern lassen', '4 bis 6 samples']) expect(s.body).toContain(w)
+    for (const w of ['Das Rezept', 'Story-Reel | 15 s', 'Eine Idee steht höchstens 2 Sekunden', 'quellen_belegen', 'FAKTEN', 'remotion_rendern', 'clip_holen', 'src/bausteine', 'Keine Stücke aus dem Netz', 'Verbessern lassen', '4 bis 6 samples']) expect(s.body).toContain(w)
     const vorlage = readFileSync(join(dir, 'video-brief', 'vorlage.md'), 'utf8')
     for (const w of ['GESCHICHTE', 'FIGUREN', 'FAKTEN', 'remotion_rendern (projekt', 'keine Bildidee länger als 2 s']) expect(vorlage).toContain(w)
     // Die alte Render-Anweisung im Bash ist raus (10-Minuten-Grenze).
     expect(vorlage).not.toContain('npx remotion render')
     const marke = readFileSync(join(dir, 'video-brief', 'marke-immomvp.md'), 'utf8')
-    for (const w of ['Story-Reel 15 s (Standard)', 'CC BY-SA und NC nie', 'unter FAKTEN']) expect(marke).toContain(w)
+    for (const w of ['Story-Reel 15 s (Standard)', 'Keine Stücke aus dem Netz', 'unter FAKTEN']) expect(marke).toContain(w)
     // Der Brief enthält einen Abschnitt FAKTEN, den der Kritiker lesen kann.
     expect(faktenAusBrief('FAKTEN\nF1: Ab 2027 gilt X.\n\nPRÜFEN, BEVOR DU RENDERST\nF9: nicht mehr im Abschnitt')).toEqual([{ id: 'F1', aussage: 'Ab 2027 gilt X.' }])
   })

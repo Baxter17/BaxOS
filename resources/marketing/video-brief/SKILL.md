@@ -107,11 +107,10 @@ Wähle das Tempo so, dass ein Schlag eine ganze Zahl von Bildern ergibt:
 
 ## 5. Ton (Pflicht)
 
-- Beschreib die Musik: Charakter, Tempo in BPM passend zum Takt. Such Stücke mit `musik_suchen` und nenne die IDs im Brief. Etwa „upbeat electronic 120 bpm“ oder „minimal tech house“.
-- **Nur CC0, CC BY oder gemeinfrei.** `musik_suchen` liefert nur solche. Stücke unter CC BY-SA oder NC nimmst du für Werbung nie, auch nicht aus anderen Quellen.
-- Nenne Akzente auf den Schnitten, etwa ein Whoosh oder ein Hit, mit IDs aus `musik_suchen` (art geraeusch). Geräusche aus anderen Diensten nur, wenn ihre Lizenz Werbung außerhalb des Dienstes erlaubt, und das steht dann im Brief.
-- Meldet `musik_suchen`, dass Openverse sein Tageslimit erreicht hat, such nicht weiter. Nimm Stücke, die schon im Board oder im Projekt liegen, und sag es Thomas.
-- Content lädt die Musik mit `musik_holen` ins Projekt. Ohne Ton gilt ein Reel als nicht fertig.
+- Beschreib die Musik in Worten: Stimmung, Instrumente, Tempo in BPM passend zum Takt, was vermeiden, ohne Gesang. Etwa „treibender Elektro-Beat, 120 BPM, klar und modern, keine Vocals“.
+- Die Musik entsteht mit `klang_erzeugen` (ElevenLabs). BaxOS legt den Klang-Baustein der Marke darunter, so klingt jedes Reel nach der Marke. Beschreib nur, was dieses Reel anders macht. **Keine Stücke aus dem Netz**, auch keine Geräusche anderer Dienste.
+- Nenne Akzente auf den Schnitten, etwa ein Whoosh oder ein Hit, mit einer kurzen Beschreibung je Akzent.
+- Content erzeugt Musik und Akzente mit `klang_erzeugen` direkt ins Projekt. Ohne Ton gilt ein Reel als nicht fertig.
 
 ## 6. Brief schreiben
 
@@ -158,7 +157,7 @@ So genau, dass ein Motion Designer ohne Rückfrage bauen kann.
 - **Hook:** Sofort Bewegung und ein starkes Wort, kein Logo-Intro.
 - **Bildideen:** Jede Szene hat eine. Keine Folien, Karten oder Platzhalter, die App höchstens als kurzer Moment.
 - **Bildaufbau:** Die ganze Fläche ist genutzt, keine leere Hälfte, große Wörter (Schlagwörter mindestens 140 px).
-- **Ton:** Musik unter CC0 oder CC BY mit IDs und Tempo, Akzente auf Schnitten.
+- **Ton:** Musik in Worten mit Tempo, Akzente auf Schnitten, keine Stücke aus dem Netz.
 - **Fakten:** Jede Tatsache steht unter FAKTEN, wörtlich wie im Video.
 - **Marke fest:** Logo unverändert, Inter, Akzentblau, Sätze nach den Regeln, keine erfundenen Funktionen oder Zahlen, Endcard mit Master-Claim und `immomvp.de`.
 

@@ -2,7 +2,8 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
-import { alignmentMatches, buildZeitplan, cardsOf, narration, stageSize, type Alignment, type Drehbuch, type VoSeg, type Zeitplan } from '../shared/video'
+import { GERAEUSCH_MAX_SEK, KLANG_REF, alignmentMatches, buildZeitplan, cardsOf, narration, stageSize, type Alignment, type Drehbuch, type VoSeg, type Zeitplan } from '../shared/video'
+import { videoDauer } from '../shared/artDirector'
 
 /*
  * VIDEO: Render eines Drehbuchs. Ablauf: Erzähler (ElevenLabs, Zeitstempel je Zeichen) → Zeitplan →
@@ -175,8 +176,11 @@ export function runFfmpeg(ffmpeg: string, args: string[], timeoutMs = 10 * 60_00
 /**
  * Argumente für die Tonspur: Erzähler in Abschnitten je Szene an ihre Videozeit gelegt (rückt nach, wenn eine
  * Szene länger stehen muss), Musik leise darunter, auf −14 LUFS.
+ * musicLoop: Stück in Schleife (wenn es kürzer als das Video ist). musicNorm: fremdes oder erzeugtes Stück, erst auf
+ * feste Lautheit bringen (ohne Angabe wie musicLoop, so wie früher bei Openverse).
+ * sfx.len: so lange läuft das Geräusch höchstens (Sekunden, Standard 3).
  */
-export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicLoop?: boolean; sfx?: { file: string; at: number }[]; dauer: number; voOffset: number; out: string }): string[] {
+export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicLoop?: boolean; musicNorm?: boolean; sfx?: { file: string; at: number; len?: number }[]; dauer: number; voOffset: number; out: string }): string[] {
   const d = o.dauer.toFixed(3)
   if (!o.vo && !o.music && !o.sfx?.length) return ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', d, '-c:a', 'pcm_s16le', o.out]
   const ins: string[] = []
@@ -195,28 +199,36 @@ export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicL
     })
   }
   if (o.music) {
-    // Fremde Stücke (Openverse) laufen in Schleife, falls kürzer, und werden am Ende ausgeblendet.
+    // Fremde und erzeugte Stücke laufen in Schleife, falls kürzer, und werden am Ende ausgeblendet.
     ins.push(...(o.musicLoop ? ['-stream_loop', '-1'] : []), '-i', o.music)
     const fade = Math.max(0, o.dauer - 1.2).toFixed(3)
     // Fremde Stücke sind oft sehr laut gemastert: erst auf feste Lautheit bringen, mit Erzähler deutlich darunter
     // (etwa 10 dB unter der Stimme), dann ausblenden. Die eingebaute Musik ist schon leise genug.
-    const norm = o.musicLoop ? `loudnorm=I=${o.vo ? -30 : -17}:TP=-3:LRA=11,aresample=48000,` : ''
-    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${d},${norm}afade=t=out:st=${fade}:d=1.2,volume=${o.musicLoop ? '1' : o.vo ? '0.22' : '0.85'}[m]`)
+    const fremd = o.musicNorm ?? !!o.musicLoop
+    const norm = fremd ? `loudnorm=I=${o.vo ? -30 : -17}:TP=-3:LRA=11,aresample=48000,` : ''
+    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${d},${norm}afade=t=out:st=${fade}:d=1.2,volume=${fremd ? '1' : o.vo ? '0.22' : '0.85'}[m]`)
     labels.push('[m]')
     n++
   }
   ;(o.sfx ?? []).forEach((g, k) => {
-    // Geräusch zum Szenenbeginn, höchstens 3 s, leicht unter der Stimme.
+    // Geräusch zum Szenenbeginn, höchstens len (Standard 3 s), leicht unter der Stimme.
     const ms = Math.max(0, Math.round(g.at * 1000))
+    const len = Math.max(0.5, g.len ?? 3)
     ins.push('-i', g.file)
     // Geräusche dezent: leise und mit Begrenzer, damit ein lauter Whoosh nicht über alles knallt.
-    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:3,afade=t=out:st=2.6:d=0.4,volume=0.5,alimiter=limit=0.25:level=false,adelay=${ms}|${ms}[g${k}]`)
+    parts.push(`[${n}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${+len.toFixed(3)},afade=t=out:st=${+Math.max(0, len - 0.4).toFixed(3)}:d=0.4,volume=0.5,alimiter=limit=0.25:level=false,adelay=${ms}|${ms}[g${k}]`)
     labels.push(`[g${k}]`)
     n++
   })
   const head = labels.length > 1 ? `${labels.join('')}amix=inputs=${labels.length}:duration=longest:normalize=0,` : labels[0]
   parts.push(`${head}apad,atrim=0:${d},loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000[a]`)
   return [...ins, '-filter_complex', parts.join(';'), '-map', '[a]', '-ac', '2', '-c:a', 'pcm_s16le', '-t', d, o.out]
+}
+
+/** Läuft ein Stück kürzer als das Video? Länge unbekannt (Datei unlesbar): lieber in Schleife. */
+export async function brauchtSchleife(ffmpeg: string, datei: string, dauer: number): Promise<boolean> {
+  const len = videoDauer(await ffmpegInfo(ffmpeg, datei))
+  return len === null || len < dauer
 }
 
 /** Endkodierung wie im Brag-Master: H.264 High, CRF 16, BT.709, AAC 256 kbit/s, Faststart. Bilder kommen roh (BGRA) über stdin. */
@@ -255,6 +267,13 @@ export interface RenderPlan {
   stil?: Drehbuch['stil']
 }
 
+export interface KlangDeps {
+  /** MP3 eines gewählten Klangs (klang:<id>), sonst null. */
+  datei: (id: string) => string | null
+  /** Erzeugt Musik oder Geräusch auf dem Markenklang, aus dem Zwischenspeicher, wenn schon einmal erzeugt. null = kein Schlüssel. */
+  erzeugen: ((art: 'musik' | 'geraeusch', beschreibung: string, dauer: number) => Promise<string>) | null
+}
+
 export interface PrepareDeps {
   ffmpeg: string
   dir: string
@@ -263,8 +282,10 @@ export interface PrepareDeps {
   cardFile: (id: string, kind: 'image' | 'video' | 'model') => string | { error: string }
   /** Erzähler; null = ohne Erzähler (Zeiten geschätzt). */
   tts: ((text: string) => Promise<{ audio: Buffer; alignment: Alignment }>) | null
-  /** Stück von Openverse laden (Datei im Zwischenspeicher) mit Namensnennung. */
+  /** Stück von Openverse laden (Datei im Zwischenspeicher) mit Namensnennung. Nur noch für alte Drehbücher. */
   audio?: (id: string) => Promise<{ file: string; credit: string }>
+  /** Erzeugte Klänge (ElevenLabs): gewählte Datei zu einer ID und Erzeugen beim Render (null = kein Schlüssel). */
+  klang?: KlangDeps
   /** Ablage für Erzählerspuren (Text + Stimme), damit ein Neuversuch nicht neu bezahlt wird. */
   voCache?: { dir: string; key: string }
   toUrl: (file: string) => string
@@ -325,23 +346,81 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
     if (!credits.includes(r.credit)) credits.push(r.credit)
     return r.file
   }
-  if (d.ohneTon) {
-    /* Probebilder brauchen keinen Ton. */
+  const fehler = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+  const ruhig = (): string => {
+    const f = join(d.dir, 'music.wav')
+    writeFileSync(f, synthMusic(zeit.dauer + 0.5))
+    return f
+  }
+  // fremd: Openverse, gewählter oder erzeugter Klang. Diese Stücke werden auf feste Lautheit gebracht.
+  let fremd = false
+  if (d.ohneTon || db.musik === 'keine') {
+    /* Probebilder brauchen keinen Ton, „keine“ heißt ohne Musik. */
   } else if (db.musik === 'ruhig') {
-    music = join(d.dir, 'music.wav')
-    writeFileSync(music, synthMusic(zeit.dauer + 0.5))
+    music = ruhig()
   } else if (db.musik.startsWith('openverse:')) {
     d.progress?.('Musik wird geladen')
     music = await loadAudio(db.musik)
+    fremd = true
+  } else if (db.musik.startsWith('klang:')) {
+    const f = d.klang?.datei(KLANG_REF.exec(db.musik)?.[1] ?? '') ?? null
+    if (f) {
+      music = f
+      fremd = true
+    } else {
+      warnings.push('Die gewählte Musik fehlt in der Ablage. Gerendert mit der ruhigen Musik.')
+      music = ruhig()
+    }
+  } else if (db.musik === 'beschreibung') {
+    if (!d.klang?.erzeugen) {
+      warnings.push('Ohne ElevenLabs-Schlüssel keine erzeugte Musik. Gerendert mit der ruhigen Musik.')
+      music = ruhig()
+    } else {
+      d.progress?.('Musik wird erzeugt')
+      try {
+        music = await d.klang.erzeugen('musik', db.musikBeschreibung ?? '', zeit.dauer)
+        fremd = true
+      } catch (e) {
+        warnings.push(`Musik nicht erzeugt: ${fehler(e)} Gerendert mit der ruhigen Musik.`)
+        music = ruhig()
+      }
+    }
   }
-  const sfx: { file: string; at: number }[] = []
+  const sfx: { file: string; at: number; len?: number }[] = []
+  let ohneSchluessel = false
+  let erzeugtMeldung = false
   for (let i = 0; i < db.szenen.length && !d.ohneTon; i++) {
     const g = db.szenen[i].geraeusch
-    if (g) sfx.push({ file: await loadAudio(g), at: zeit.szenen[i].a })
+    if (!g) continue
+    const at = zeit.szenen[i].a
+    // Erzeugte Geräusche laufen so lange wie die Szene, höchstens GERAEUSCH_MAX_SEK.
+    const len = Math.min(GERAEUSCH_MAX_SEK, Math.max(0.5, zeit.szenen[i].b - at))
+    if (g.startsWith('openverse:')) sfx.push({ file: await loadAudio(g), at })
+    else if (KLANG_REF.test(g)) {
+      const f = d.klang?.datei(g.slice('klang:'.length)) ?? null
+      if (f) sfx.push({ file: f, at, len })
+      else warnings.push(`Szene ${i + 1}: Das gewählte Geräusch fehlt in der Ablage, ohne Geräusch gerendert.`)
+    } else if (!d.klang?.erzeugen) ohneSchluessel = true
+    else {
+      if (!erzeugtMeldung) d.progress?.('Geräusche werden erzeugt')
+      erzeugtMeldung = true
+      try {
+        sfx.push({ file: await d.klang.erzeugen('geraeusch', g, len), at, len })
+      } catch (e) {
+        warnings.push(`Szene ${i + 1}: Geräusch nicht erzeugt: ${fehler(e)}`)
+      }
+    }
+  }
+  if (ohneSchluessel) warnings.push('Ohne ElevenLabs-Schlüssel keine erzeugten Geräusche. Ohne sie gerendert.')
+  // Erzeugte Stücke nur in Schleife, wenn sie kürzer als das Video sind (Länge unbekannt: lieber Schleife).
+  let musicLoop = false
+  if (music && fremd) {
+    if (db.musik.startsWith('openverse:')) musicLoop = true
+    else musicLoop = await brauchtSchleife(d.ffmpeg, music, zeit.dauer)
   }
   const audio = join(d.dir, 'mix.wav')
   if (!d.ohneTon) d.progress?.('Ton wird gemischt')
-  if (!d.ohneTon) await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, musicLoop: db.musik.startsWith('openverse:'), sfx, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
+  if (!d.ohneTon) await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, musicLoop, musicNorm: fremd, sfx, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
   const assets: (SceneAsset | null)[] = []
   for (let i = 0; i < db.szenen.length; i++) {
     const s = db.szenen[i]
