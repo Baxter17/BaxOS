@@ -44,28 +44,45 @@ html, body, #root { background: var(--shell); }
 /* ── 2. Symbolleiste und Chatspalte (0.67, wie admin-OS) ──
    Links eine schmale Pillen-Leiste nur mit Symbolen, Namen als Tooltip. Ist ein Team offen, steht daneben eine Spalte
    mit dessen Chats, wie die Inbox-Spalte bei admin-OS. Übersicht, Master und Bibliothek bekommen die volle Breite. */
-.nav.rail { width: var(--rail-w); flex: none; align-items: center; padding: var(--space-2) 0; border-radius: calc(var(--rail-w) / 2); }
-.nav.rail .identity { padding: 0 0 var(--space-1); }
-.nav.rail .identity-btn { width: 44px; height: 44px; padding: 0; display: grid; place-items: center; border-radius: var(--radius-pill); }
-.nav.rail .identity-btn .brand-logo { width: 28px; height: 28px; }
-.rail-scroll { flex: 1; min-height: 0; width: 100%; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; align-items: center; }
+/* Morph: nur die Breite der Leiste ändert sich. Symbole bleiben an ihrer Stelle (feste Spalte --rail-btn), die Auswahl-Pille
+   wächst mit, Namen blenden kurz nach dem Aufziehen ein und beim Einklappen sofort aus, Zahlen gleiten an den rechten Rand. */
+.nav.rail { --rail-pad: calc((var(--rail-w) - var(--rail-btn)) / 2); width: var(--rail-w); flex: none; align-items: stretch; overflow: hidden; padding: var(--space-2) 0; border-radius: calc(var(--rail-w) / 2); transition: width var(--morph) var(--ease-morph), border-radius var(--morph) var(--ease-morph); }
+.nav.rail.open { width: var(--rail-w-open); border-radius: var(--radius-panel); }
+.nav.rail .identity { padding: 0 calc(var(--rail-pad) - 4px) var(--space-1); }
+.nav.rail .identity-btn { width: 100%; height: 44px; padding: 0 8px; display: flex; align-items: center; gap: var(--space-3); border-radius: var(--radius-pill); overflow: hidden; }
+.nav.rail .identity-btn .brand-logo { flex: none; width: 28px; height: 28px; }
+.nav.rail .identity-name { font-family: var(--font-display); font-size: var(--text-17); font-weight: var(--title-weight); color: var(--text); }
+.rail-scroll { flex: 1; min-height: 0; width: 100%; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; }
 .rail-scroll::-webkit-scrollbar { display: none; }
-.rail-group { display: flex; flex-direction: column; align-items: center; gap: 0; }
-.rail-rule { flex: none; width: 24px; margin: 6px 0; border: 0; border-top: 1px solid var(--panel-line); }
-.rail-btn { position: relative; flex: none; width: var(--rail-btn); height: var(--rail-btn); display: grid; place-items: center; border-radius: var(--radius-pill); color: var(--text-muted); transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.rail-group { display: flex; flex-direction: column; gap: 0; padding: 0 var(--rail-pad); }
+.rail-rule { flex: none; align-self: center; width: 24px; margin: 6px 0; border: 0; border-top: 1px solid var(--panel-line); transition: width var(--morph) var(--ease-morph); }
+.nav.rail.open .rail-rule { width: calc(100% - var(--rail-pad) * 2); }
+.rail-btn { position: relative; flex: none; width: 100%; height: var(--rail-btn); display: flex; align-items: center; padding: 0; overflow: hidden; border-radius: var(--radius-pill); color: var(--text-muted); text-align: left; transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
 .rail-btn:hover { background: var(--nav-hover); color: var(--text); }
 .rail-btn[aria-current='page'] { background: var(--select-fill); color: var(--text); box-shadow: inset 0 0 0 1px var(--select-line); }
-.rail-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-/* Zahl als kleine Lime-Marke oben rechts am Symbol, wie die Zähler bei admin-OS. */
-.rail-badge { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border-radius: var(--radius-pill); background: var(--accent-fill); color: var(--on-accent); font-size: var(--text-11); font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--shell); }
+.rail-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.rail-ico { position: relative; flex: none; width: var(--rail-btn); height: var(--rail-btn); display: grid; place-items: center; }
+/* Namen, Kürzel und Zustand: eingeklappt unsichtbar und leicht links, aufgeklappt an ihrem Platz. */
+:is(.rail-label, .rail-key, .rail-state) { white-space: nowrap; opacity: 0; transform: translateX(-6px); transition: opacity 90ms var(--ease), transform var(--morph) var(--ease-morph); }
+.nav.rail.open :is(.rail-label, .rail-key, .rail-state) { opacity: 1; transform: none; transition: opacity 200ms var(--ease) 90ms, transform var(--morph) var(--ease-morph); }
+.rail-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; font-size: var(--text-13); font-weight: 500; }
+.rail-key { flex: none; margin-right: 10px; padding: 0 var(--space-1); border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--border-strong); font-size: var(--text-11); color: var(--text-muted); }
+.rail-state { flex: none; margin-right: 12px; font-size: var(--text-11); font-weight: 500; color: var(--text-muted); }
+.rail-state.wait { color: var(--warn); }
+/* Zahl als kleine Lime-Marke: eingeklappt oben rechts am Symbol, aufgeklappt rechts in der Zeile. */
+.rail-badge { position: absolute; top: 1px; left: 20px; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border-radius: var(--radius-pill); background: var(--accent-fill); color: var(--on-accent); font-size: var(--text-11); font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--shell); transition: left var(--morph) var(--ease-morph), top var(--morph) var(--ease-morph), box-shadow var(--morph) var(--ease-morph); }
+.nav.rail.open .rail-badge { left: calc(100% - 28px); top: 10px; box-shadow: none; }
 .rail-team .team-tile { width: 28px; height: 28px; border-radius: var(--radius-pill); }
 .rail-team .team-tile svg { width: 15px; height: 15px; }
-.rail-team .rail-lamp { right: 3px; bottom: 3px; width: 10px; height: 10px; border-color: var(--shell); }
+.rail-team .rail-lamp { right: 1px; bottom: 1px; width: 10px; height: 10px; border-color: var(--shell); }
 /* Wartet ein Team auf dich, trägt sein Kreis einen Ring in der Warnfarbe: sichtbar auf einen Blick, nicht nur als Punkt. */
 .rail-team:has(.rail-lamp.wait) .team-tile { box-shadow: 0 0 0 2px var(--shell), 0 0 0 4px var(--warn); }
-.rail-foot { flex: none; display: flex; flex-direction: column; align-items: center; gap: 0; padding-top: var(--space-1); }
+.rail-foot { flex: none; display: flex; flex-direction: column; gap: 0; padding: var(--space-1) var(--rail-pad) 0; }
 .rail-foot .update-btn { width: var(--rail-btn); height: var(--rail-btn); min-height: 0; padding: 0; justify-content: center; border-radius: var(--radius-pill); font-size: 0; }
 .rail-foot .update-btn svg { width: 18px; height: 18px; }
+/* Der Pfeil zum Aufklappen dreht sich mit dem Morph um. */
+.rail-toggle .rail-ico svg { transition: transform var(--morph) var(--ease-morph); }
+.nav.rail.open .rail-toggle .rail-ico svg { transform: rotate(180deg); }
 
 .nav-ctx { width: var(--ctx-w); flex: none; display: flex; flex-direction: column; min-height: 0; padding: var(--space-3); border-radius: var(--radius-panel); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line), var(--panel-shadow); backdrop-filter: blur(24px) saturate(120%); animation: side-in var(--open-in) var(--ease) backwards; }
 .ctx-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-1) var(--space-3); }

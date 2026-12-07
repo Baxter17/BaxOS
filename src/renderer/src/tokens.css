@@ -300,5 +300,9 @@
   /* Symbolleiste und Chatspalte (0.67) */
   --rail-w: 60px;
   --rail-btn: 36px;
+  --rail-w-open: 232px;
+  /* Aufklappen der Leiste: ein Zug, weich auslaufend */
+  --morph: 320ms;
+  --ease-morph: cubic-bezier(0.22, 1, 0.36, 1);
   --ctx-w: 264px;
 }

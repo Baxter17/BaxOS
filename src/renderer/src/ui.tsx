@@ -59,16 +59,24 @@ type TipChild = ReactElement<{
  * aria-label, bleibt es bei der Benennung, damit Vorleser nichts doppelt sagen.
  * toggle: ein Klick öffnet und schließt (für das Info-Zeichen).
  * describe={false}: nur sehend, wenn der Text nichts zur Benennung hinzufügt (etwa ein Kürzel aus aria-keyshortcuts).
+ * off: zeigt nichts (etwa in der aufgeklappten Leiste, wo der Name schon dasteht). Der Auslöser bleibt dasselbe
+ * Element, damit Übergänge beim Umschalten weich bleiben.
  */
-export function Tip({ text, children, side = 'top', toggle = false, describe = true }: { text: ReactNode; children: TipChild; side?: Side; toggle?: boolean; describe?: boolean }): React.JSX.Element {
+export function Tip({ text, children, side = 'top', toggle = false, describe = true, off = false }: { text: ReactNode; children: TipChild; side?: Side; toggle?: boolean; describe?: boolean; off?: boolean }): React.JSX.Element {
   const id = useId()
   const [open, setOpen] = useState(false)
+  const offRef = useRef(off)
+  offRef.current = off
+  useEffect(() => {
+    if (off) setOpen(false)
+  }, [off])
   const [pos, setPos] = useState<Placement | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const clear = (): void => clearTimeout(timer.current)
   const show = useCallback((el: HTMLElement, delay: number) => {
+    if (offRef.current) return
     anchor.current = el
     clearTimeout(timer.current)
     if (delay) timer.current = setTimeout(() => setOpen(true), delay)

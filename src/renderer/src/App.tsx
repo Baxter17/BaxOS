@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, CalendarDays, Clapperboard, FileCog, FolderOpen, GalleryThumbnails, Gauge, GraduationCap, Image as ImageIcon, Inbox, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
+import { ArrowDownToLine, CalendarDays, ChevronsRight, Clapperboard, FileCog, FolderOpen, GalleryThumbnails, Gauge, GraduationCap, Image as ImageIcon, Inbox, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { istMedium } from '../../shared/boardShared'
@@ -32,6 +32,9 @@ import { RecorderBar } from './Watch' // Bildschirmaufnahme App-weit
 
 /** Chat: mit chatId genau dieser, sonst der zuletzt benutzte Chat des Teams (oder ein leerer Anfang). chats: „Alle“ eines Teams. */
 type Screen = { kind: 'chat'; team?: TeamId; chatId?: string } | { kind: 'chats'; team: TeamId } | { kind: Area }
+
+/** Symbolleiste aufgeklappt (Namen neben den Symbolen), gemerkt über Neustarts. */
+const RAIL_OPEN = 'baxos.rail.open'
 
 let tabCounter = 0
 const newTabId = (): string => `tab-${Date.now().toString(36)}-${tabCounter++}`
@@ -81,6 +84,12 @@ export function App(): React.JSX.Element {
   const [newArtifact, setNewArtifact] = useState(false)
   const [proposals, setProposals] = useState(0)
   const [navHidden, setNavHidden] = useState(false)
+  const [railOpen, setRailOpen] = useState(() => localStorage.getItem(RAIL_OPEN) === '1')
+  const toggleRail = (): void =>
+    setRailOpen((o) => {
+      localStorage.setItem(RAIL_OPEN, o ? '0' : '1')
+      return !o
+    })
   const [connFocus, setConnFocus] = useState<{ id: string; at: number } | undefined>(undefined)
   const [newChat, setNewChat] = useState(false)
   const chats = useChats()
@@ -266,11 +275,19 @@ export function App(): React.JSX.Element {
     </li>
   )
   const masterChats = (chats ?? []).filter((c) => !c.team && !c.archived)
-  /** Ein Bereich in der Symbolleiste: nur das Symbol, Name als Tooltip und für Vorleser, Zahl als kleine Marke. */
+  /**
+   * Ein Bereich in der Symbolleiste. Eingeklappt nur das Symbol mit Name als Tooltip, aufgeklappt steht der Name
+   * daneben. Das Symbol bleibt in beiden Zuständen an derselben Stelle, die Zahl gleitet an den rechten Rand.
+   */
   const item = (kind: Area, label: string, Icon: LucideIcon, count?: number): React.JSX.Element => (
-    <Tip text={label} side="right">
+    <Tip text={label} side="right" off={railOpen}>
       <button className="rail-btn" aria-label={count ? `${label}, ${count} offen` : label} aria-current={screen.kind === kind ? 'page' : undefined} onClick={(e) => (e.ctrlKey || e.metaKey ? addTab({ kind }) : setScreen({ kind }))} onAuxClick={(e) => e.button === 1 && addTab({ kind })}>
-        <Icon size={18} strokeWidth={1.5} aria-hidden="true" />
+        <span className="rail-ico" aria-hidden="true">
+          <Icon size={18} strokeWidth={1.5} />
+        </span>
+        <span className="rail-label" aria-hidden="true">
+          {label}
+        </span>
         {!!count && (
           <span className="rail-badge num" aria-hidden="true">
             {count}
@@ -289,13 +306,21 @@ export function App(): React.JSX.Element {
     <div className="shell">
     <TabBar tabs={tabInfos} active={tabState.active} onSelect={selectTab} onClose={closeTab} onAdd={() => addTab()} extra={<RecorderBar />} />
     <div className="app">
-      <nav className={window.bax.platform === 'darwin' ? 'nav rail mac' : 'nav rail'} aria-label="Hauptnavigation" hidden={navHidden}>
+      <nav id="hauptnavigation" className={`nav rail${railOpen ? ' open' : ''}${window.bax.platform === 'darwin' ? ' mac' : ''}`} aria-label="Hauptnavigation" hidden={navHidden}>
         <Identity onConnections={() => setScreen({ kind: 'connections' })} onHide={() => setNavHidden(true)} />
         <div className="rail-scroll">
           <div className="rail-group">
-            <Tip text={`Suchen (${mod}K)`} side="right">
+            <Tip text={`Suchen (${mod}K)`} side="right" off={railOpen}>
               <button className="rail-btn" aria-label="Suchen" onClick={() => setPalette(true)} aria-keyshortcuts={window.bax.platform === 'darwin' ? 'Meta+K' : 'Control+K'}>
-                <Search size={18} strokeWidth={1.5} aria-hidden="true" />
+                <span className="rail-ico" aria-hidden="true">
+                  <Search size={18} strokeWidth={1.5} />
+                </span>
+                <span className="rail-label" aria-hidden="true">
+                  Suchen
+                </span>
+                <span className="rail-key" aria-hidden="true">
+                  {mod}K
+                </span>
               </button>
             </Tip>
             {item('overview', 'Übersicht', Gauge)}
@@ -308,10 +333,20 @@ export function App(): React.JSX.Element {
             {TEAMS.map((t) => {
               const st = teamState(t.id)
               return (
-                <Tip key={t.id} text={`${t.name}: ${st.word}`} side="right">
+                <Tip key={t.id} text={`${t.name}: ${st.word}`} side="right" off={railOpen}>
                   <button className="rail-btn rail-team" aria-label={`${t.name}, ${st.word}`} aria-current={activeTeam === t.id ? 'page' : undefined} onClick={(e) => (e.ctrlKey || e.metaKey ? addTab({ kind: 'chat', team: t.id }) : openTeam(t.id))}>
-                    <TeamTile team={t.id} />
-                    {st.tone !== 'idle' && <span className={`rail-lamp ${st.tone}`} aria-hidden="true" />}
+                    <span className="rail-ico" aria-hidden="true">
+                      <TeamTile team={t.id} />
+                      {st.tone !== 'idle' && <span className={`rail-lamp ${st.tone}`} />}
+                    </span>
+                    <span className="rail-label" aria-hidden="true">
+                      {t.name}
+                    </span>
+                    {st.tone !== 'idle' && (
+                      <span className={`rail-state ${st.tone}`} aria-hidden="true">
+                        {st.tone === 'wait' ? 'wartet' : 'läuft'}
+                      </span>
+                    )}
                   </button>
                 </Tip>
               )
@@ -331,6 +366,16 @@ export function App(): React.JSX.Element {
         <div className="rail-foot">
           <UpdateButton />
           {item('connections', 'Einstellungen', Settings)}
+          <Tip text="Leiste aufklappen" side="right" off={railOpen}>
+            <button type="button" className="rail-btn rail-toggle" aria-label={railOpen ? 'Leiste einklappen' : 'Leiste aufklappen'} aria-expanded={railOpen} aria-controls="hauptnavigation" onClick={toggleRail}>
+              <span className="rail-ico" aria-hidden="true">
+                <ChevronsRight size={18} strokeWidth={1.5} />
+              </span>
+              <span className="rail-label" aria-hidden="true">
+                Einklappen
+              </span>
+            </button>
+          </Tip>
         </div>
       </nav>
       {!navHidden && ctxTeam && (
@@ -432,6 +477,9 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
       {/* In der Symbolleiste steht nur das Zeichen; der Name bleibt für Vorleser im Knopf. */}
       <button ref={trigger} className="identity-btn" aria-label="BaxOS-Menü" title="BaxOS" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => e.key === 'ArrowDown' && (e.preventDefault(), setOpen(true))}>
         <img className="brand-logo" src={logoUrl} alt="" aria-hidden="true" />
+        <span className="rail-label identity-name" aria-hidden="true">
+          BaxOS
+        </span>
       </button>
       {open && (
         <Menu
