@@ -61,6 +61,9 @@ export interface UiApi {
   tokenSchwelle(): Promise<number>
   setTokenSchwelle(n: number): Promise<number>
   autoApprove(): Promise<boolean>
+  /** Auto-Modus der Freigaben (Standard an). */
+  autoModus(): Promise<boolean>
+  setAutoModus(on: boolean): Promise<boolean>
   /** Prüfung und Kritik nach jeder Aufgabe (Standard aus). */
   review(): Promise<boolean>
   setReview(on: boolean): Promise<boolean>

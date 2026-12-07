@@ -29,6 +29,7 @@ import { fetchImage, fetchVideo } from './imports'
 import { internerBefehl, internesWerkzeug } from './interneFreigaben'
 import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants } from './policy'
 import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, type TokenStand } from './anfrageFreigabe'
+import { autoSchritt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher } from './autoFreigabe'
 import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
@@ -118,8 +119,9 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'
 // ZUSCHAUEN: 'watch' ist der eigene Worker für die Video-Auswertung, nie der eines Teams.
 // ART DIRECTOR: 'artdirektor' prüft Standbilder eines Videos (video_kritik), ebenso nur mit Read auf den Bildordner.
 // ZWISCHENFRAGE: 'frage' beantwortet Fragen an den Master in eigenem Prozess, damit sie nicht hinter Hintergrundjobs warten.
-type WorkerKey = Lane | 'system' | 'watch' | 'artdirektor' | 'frage'
-const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && k !== 'artdirektor' && k !== 'frage'
+// AUTO-MODUS: 'urteil' prüft unklare Schritte in eigenem Prozess, damit es nicht hinter anderen Läufen wartet.
+type WorkerKey = Lane | 'system' | 'watch' | 'artdirektor' | 'frage' | 'urteil'
+const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && k !== 'artdirektor' && k !== 'frage' && k !== 'urteil'
 /** Höchstdauer einer Kritik des Art Directors. */
 const KRITIK_MS = 10 * 60_000
 
@@ -240,6 +242,34 @@ const taskRuns = (taskId: string): boolean => [...busy].some((l) => pipeline.tas
 const permissions = new Map<string, { team: Lane; permId: string; taskId?: string }>()
 /** Eine Freigabe pro Anfrage: gilt für alle weiteren Schritte der Aufgabe und ihrer Aufträge (anfrageFreigabe.ts). */
 const anfragen = new AnfrageFreigaben((id) => pipeline.byId(id)?.auftragVon?.taskId)
+/** AUTO-MODUS: Urteile je Aufgabe und Schritt, nur im Speicher. */
+const urteile = new UrteilSpeicher()
+let urteilQueue: Promise<unknown> = Promise.resolve()
+const URTEIL_MS = 25_000
+
+/** Kurzes Urteil eines Modells über einen unklaren Schritt. Fehler und Zeitüberschreitung heißen: fragen. */
+function urteilen(o: Parameters<typeof urteilPrompt>[0]): Promise<{ frei: boolean; grund: string }> {
+  const lauf = async (): Promise<{ frei: boolean; grund: string }> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const frist = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        workers.get('urteil')?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+        reject(new Error('zu langsam'))
+      }, URTEIL_MS)
+    })
+    try {
+      const r = await Promise.race([runStep('urteil', { role: 'orchestrator', model: loadSettings(SETTINGS_FILE).models.analyzer, system: URTEIL_SYSTEM, prompt: urteilPrompt(o), tools: false, stream: false }), frist])
+      return urteilLesen(r.text)
+    } catch (err) {
+      return { frei: false, grund: `Die automatische Prüfung ging nicht (${err instanceof Error ? err.message : String(err)}).` }
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const run = urteilQueue.then(lauf)
+  urteilQueue = run.catch(() => undefined)
+  return run
+}
 /** „Für diese Aufgabe erlauben“: je Team und Aufgabe, nur im Main-Prozess. */
 const grants = new TaskGrants()
 /** Offene Fragen aus ask_approval: Master-Eintrag → Antwort an den Agenten. */
@@ -553,30 +583,61 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     const befehl = ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input
     const sonder = bash ? sonderBefehl(befehl, roots) : ev.sonder === undefined ? 'unklar' : ev.sonder
     const was = bash ? ev.input : `${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`
+    const chatId = pipeline.task(lane)?.chatId
+    const karte = (pruefung?: string): void => {
+      const item = attention.add({
+        team,
+        taskId,
+        ...(chatId ? { chatId } : {}),
+        kind: 'freigabe',
+        title: sonder ? `Eigene Freigabe: ${SONDER_LABEL[sonder]}` : 'Freigabe für diese Anfrage',
+        detail: `Das ${name}-Team möchte ${bash ? 'im Projekt ausführen:\n' : ''}${was}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}${pruefung ? `\n\nAutomatische Prüfung: ${pruefung}` : ''}${sonder ? '' : `\n\n${ANFRAGE_HINWEIS}`}`,
+        actions: sonder
+          ? [
+              { id: 'allow', label: 'Freigeben', primary: true },
+              { id: 'deny', label: 'Ablehnen' }
+            ]
+          : [
+              { id: 'allow-request', label: 'Für diese Anfrage freigeben', primary: true },
+              { id: 'allow', label: 'Nur dieser Schritt' },
+              { id: 'deny', label: 'Ablehnen' }
+            ]
+      })
+      permissions.set(item.id, { team: lane, permId: ev.permId, taskId })
+      pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
+    }
+    // AUTO-MODUS (Standard): Routine läuft, Unklares prüft ein Modell, nur Heikles kommt als Karte.
+    if (loadSettings(SETTINGS_FILE).freigabe !== 'anfrage') {
+      const art = bash ? 'bash' : ev.kind === 'chrome' ? 'chrome' : 'mcp'
+      const schritt = autoSchritt(sonder, art, befehl)
+      const kurz = was.replace(/\s+/g, ' ').slice(0, 200)
+      if (schritt === 'frei') {
+        if (sonder === 'token') say(team, 'note', 'Master', `Automatisch freigegeben (Erzeugung): ${kurz}`, chatId)
+        return reply(true)
+      }
+      if (schritt === 'pruefen') {
+        const gemerkt = urteile.get(taskId, ev.key)
+        if (gemerkt === true) return reply(true)
+        if (gemerkt === false) return karte('schon einmal als heikel eingestuft.')
+        const laufId = runs.get(key)?.runId
+        void urteilen({ aufgabe: pipeline.task(lane)?.text ?? '', team: name, art, schritt: was, hinweis: sonder ? SONDER_LABEL[sonder] : undefined, ordner: roots?.cwd }).then((u) => {
+          urteile.set(taskId, ev.key, u.frei)
+          // Lauf inzwischen vorbei: keine Karte mehr für einen Schritt, auf den niemand wartet.
+          if (!laufId || runs.get(key)?.runId !== laufId) return
+          if (u.frei) {
+            say(team, 'note', 'Master', `Automatisch geprüft und freigegeben: ${kurz}${u.grund ? ` (${u.grund})` : ''}`, chatId)
+            reply(true)
+          } else karte(u.grund)
+        })
+        return
+      }
+      return karte()
+    }
     if (!sonder && anfragen.gilt(taskId)) {
-      say(team, 'note', 'Master', `Mit der Anfrage freigegeben: ${was.replace(/\s+/g, ' ').slice(0, 200)}`, pipeline.task(lane)?.chatId)
+      say(team, 'note', 'Master', `Mit der Anfrage freigegeben: ${was.replace(/\s+/g, ' ').slice(0, 200)}`, chatId)
       return reply(true)
     }
-    const item = attention.add({
-      team,
-      taskId,
-      ...(pipeline.task(lane)?.chatId ? { chatId: pipeline.task(lane)?.chatId } : {}),
-      kind: 'freigabe',
-      title: sonder ? `Eigene Freigabe: ${SONDER_LABEL[sonder]}` : 'Freigabe für diese Anfrage',
-      detail: `Das ${name}-Team möchte ${bash ? 'im Projekt ausführen:\n' : ''}${was}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}${sonder ? '' : `\n\n${ANFRAGE_HINWEIS}`}`,
-      actions: sonder
-        ? [
-            { id: 'allow', label: 'Freigeben', primary: true },
-            { id: 'deny', label: 'Ablehnen' }
-          ]
-        : [
-            { id: 'allow-request', label: 'Für diese Anfrage freigeben', primary: true },
-            { id: 'allow', label: 'Nur dieser Schritt' },
-            { id: 'deny', label: 'Ablehnen' }
-          ]
-    })
-    permissions.set(item.id, { team: lane, permId: ev.permId, taskId })
-    pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
+    karte()
   } else if (ev.type === 'done' || ev.type === 'error') {
     runs.delete(key)
     // Lauf vorbei oder abgebrochen: ein noch laufendes Blender dieser Spur wird beendet.
@@ -1227,9 +1288,12 @@ async function calendarTool(lane: Lane, method: string, p: Record<string, unknow
       }
     } else return 'Unbekanntes Kalender-Werkzeug.'
     // Anlegen und Ändern deckt die Freigabe der Anfrage, Löschen fragt immer einzeln.
+    // AUTO-MODUS: Anlegen und Ändern laufen ohne Karte (eigener Kalender, Termine ohne Gäste), Löschen fragt weiter.
     const einzeln = method === 'calendar_delete'
+    const autoModus = loadSettings(SETTINGS_FILE).freigabe !== 'anfrage'
+    if (!einzeln && autoModus) say(team, 'note', 'Master', `Automatisch freigegeben: ${title}`, pipeline.task(lane)?.chatId)
     const approved =
-      (!einzeln && anfragen.gilt(pipeline.task(lane)?.id)) ||
+      (!einzeln && (autoModus || anfragen.gilt(pipeline.task(lane)?.id))) ||
       (await new Promise<boolean>((resolve) => {
         const item = attention.add({
           team,
@@ -3206,6 +3270,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     ausliefern: (task) => darfAusliefern(task.team, projectOf(task)),
     today: () => todayText(),
     tokenSchwelle: () => tokenSchwelle(loadSettings(SETTINGS_FILE).tokenSchwelle),
+    tokenNurVerbrauch: () => loadSettings(SETTINGS_FILE).freigabe !== 'anfrage',
     tokenFreigabe: askToken,
     review: async (task) => {
       const p = projectOf(task)
@@ -3279,6 +3344,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (task.status === 'freigegeben' || task.status === 'verworfen' || task.status === 'fehler') {
         grants.end(task.team, task.id)
         anfragen.beenden(task.id)
+        urteile.beenden(task.id)
       }
       // ANHALTEN: Läuft die Aufgabe weiter oder ist sie verworfen, ist ihr Eintrag „Angehalten“ erledigt (auch über „Anderes Team“).
       if (task.status !== 'angehalten') attention.resolveWhere((i) => i.taskId === task.id && (i.kind === 'angehalten' || (i.kind === 'neustart' && task.status === 'verworfen')), task.status === 'verworfen' ? 'discard' : 'resume')

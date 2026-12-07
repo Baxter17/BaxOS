@@ -112,6 +112,15 @@ export function registerUi(deps: UiDeps): void {
     saveSettings(settingsFile, st)
     return st.review === true
   })
+  // AUTO-MODUS: Standard. Aus = eine Freigabe pro Anfrage wie früher.
+  ipcMain.handle('settings:autoModus', () => loadSettings(settingsFile).freigabe !== 'anfrage')
+  ipcMain.handle('settings:setAutoModus', (_e, on: unknown) => {
+    const st = loadSettings(settingsFile)
+    if (on === false) st.freigabe = 'anfrage'
+    else delete st.freigabe
+    saveSettings(settingsFile, st)
+    return st.freigabe !== 'anfrage'
+  })
   ipcMain.handle('settings:setAutoApprove', (_e, on: unknown) => {
     const st = loadSettings(settingsFile)
     if (on === true) st.autoApprove = true
