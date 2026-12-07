@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FileText, Film, Image as ImageIcon, Music2, X, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
 import { boardCanTake, fileKind, fileSize, MAX_PASTE_BYTES, parseAttachmentSection, type FileKind, type OutgoingFile, type SavedFile } from '../../shared/attachments'
 import { Tip } from './ui'
+import { IconCross, IconDocument, IconFilm, IconNote, IconPicture } from './icons'
 
 /** Datei-Anhang im Eingabefeld, bis die Nachricht abgeht. preview ist die Bildvorschau. */
 export interface ChatFile {
@@ -12,7 +13,7 @@ export interface ChatFile {
   preview?: string
 }
 
-const ICON: Record<FileKind, LucideIcon> = { bild: ImageIcon, video: Film, audio: Music2, datei: FileText }
+const ICON: Record<FileKind, LucideIcon> = { bild: IconPicture, video: IconFilm, audio: IconNote, datei: IconDocument }
 const PREVIEW_MAX = 8 * 1024 * 1024
 
 /** Gewählte, gezogene oder eingefügte Datei: mit Pfad nur der Pfad, sonst die Bytes. Ein Satz, wenn sie sich nicht lesen lässt. */
@@ -55,7 +56,7 @@ export function FileChip({ file, onRemove }: { file: ChatFile; onRemove: () => v
       )}
       <Tip text="Entfernen">
         <button type="button" className="attach-remove" aria-label={`${file.name} entfernen`} onClick={onRemove}>
-          <X size={12} strokeWidth={2} aria-hidden="true" />
+          <IconCross size={12} strokeWidth={2} aria-hidden="true" />
         </button>
       </Tip>
     </li>

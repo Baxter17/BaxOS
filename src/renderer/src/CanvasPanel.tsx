@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Code2, Copy, Image as ImageIcon } from 'lucide-react'
 import { TEAMS, type Card, type TeamId } from '../../shared/types'
 import { ELEMENT_STATES, STATE_LABEL, type AssetSource, type CanvasElement, type CanvasPage, type DesignSystemView, type DesignToken, type ElementPatch, type ElementState, type ElementSummary, type TokenType } from '../../shared/canvasTypes'
 import { applyToken, offSystem, plainText, usedFonts, usedTokens } from '../../shared/designCheck'
@@ -8,6 +7,7 @@ import { editPart, partLabel, partStyle } from './canvas/edit'
 import { requestImplementation } from './canvas/implement'
 import { AutoTextarea, CARD_SOURCE, Disclosure, niceDate, Select, Switch, teamName } from './ui'
 import type { Pick } from './Canvas'
+import { IconCode, IconCopy, IconPicture, IconTick } from './icons'
 
 const who = (a: string): string => (a === 'du' ? 'dir' : `${teamName(a)}`)
 const whoNom = (a: string): string => (a === 'du' ? 'du' : `${teamName(a)}`)
@@ -49,7 +49,7 @@ function CopyButton({ label, get, image }: { label: string; get: () => Promise<s
       }}
       aria-live="polite"
     >
-      {state === 'ok' ? <Check size={16} strokeWidth={1.5} aria-hidden="true" /> : image ? <ImageIcon size={16} strokeWidth={1.5} aria-hidden="true" /> : <Copy size={16} strokeWidth={1.5} aria-hidden="true" />}
+      {state === 'ok' ? <IconTick size={16} strokeWidth={1.5} aria-hidden="true" /> : image ? <IconPicture size={16} strokeWidth={1.5} aria-hidden="true" /> : <IconCopy size={16} strokeWidth={1.5} aria-hidden="true" />}
       {state === 'ok' ? 'Kopiert' : state ? 'Ging nicht' : label}
     </button>
   )
@@ -193,7 +193,7 @@ export function CanvasPanel(p: Props): React.JSX.Element {
   const action = (
     <div className="cv-act">
       <button className={notReady.length > 0 ? 'btn compact' : 'btn primary compact'} disabled={notReady.length > 0 || busy === 'Wird beauftragt'} onClick={() => void implement()}>
-        <Code2 size={16} strokeWidth={1.5} aria-hidden="true" />
+        <IconCode size={16} strokeWidth={1.5} aria-hidden="true" />
         In VS Code umsetzen{els.length > 1 ? ` (${els.length})` : ''}
       </button>
       {notReady.length > 0 && <p className="muted cv-act-why">Erst freigeben: {notReady.map((e) => e.name).join(', ')}</p>}
@@ -427,7 +427,7 @@ export function CanvasPanel(p: Props): React.JSX.Element {
               <span className="muted">ohne Design-System nicht geprüft</span>
             ) : off.length === 0 ? (
               <span className="cv-ok">
-                <Check size={14} strokeWidth={1.5} aria-hidden="true" /> alles aus dem System
+                <IconTick size={14} strokeWidth={1.5} aria-hidden="true" /> alles aus dem System
               </span>
             ) : (
               <ul className="cv-offlist">

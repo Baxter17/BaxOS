@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, Bell, CalendarDays, ChevronDown, Clapperboard, ChevronRight, FileCog, FolderOpen, GalleryThumbnails, Gauge, GraduationCap, Image as ImageIcon, LayoutGrid, MessageSquare, Network, PanelLeftClose, Search, Settings, UserRound, Workflow, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
+import { IconBubble, IconCalendar, IconChevrons, IconDashboard, IconDocSettings, IconDownloadLine, IconFilm, IconFolderOpen, IconGallery, IconGraph, IconMortarboard, IconMotion, IconPanelLeftClose, IconPerson, IconPicture, IconPin, IconSearch, IconSliders, IconTray } from './icons'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { istMedium } from '../../shared/boardShared'
@@ -24,7 +25,7 @@ import { Termine } from './Termine'
 import { ImplementDialog } from './ImplementDialog'
 import { checkNow, UpdateButton } from './UpdateButton'
 import { TabBar, type TabInfo } from './TabBar'
-import { AREA_LABEL, Dialog, Menu, saveUserName, StatePill, useUserName, type Area } from './ui'
+import { AREA_LABEL, Dialog, Menu, saveUserName, TeamTile, Tip, useUserName, type Area } from './ui'
 import './ui-v11.css'
 import './ui-v12.css'
 import { CloudArrivals, CloudThumbs } from './Cloud' // Cloud-Eingang
@@ -33,15 +34,8 @@ import { RecorderBar } from './Watch' // Bildschirmaufnahme App-weit
 /** Chat: mit chatId genau dieser, sonst der zuletzt benutzte Chat des Teams (oder ein leerer Anfang). chats: „Alle“ eines Teams. */
 type Screen = { kind: 'chat'; team?: TeamId; chatId?: string } | { kind: 'chats'; team: TeamId } | { kind: Area }
 
-const NAV_OPEN = 'baxos.nav.open'
-const loadNavOpen = (): Set<string> => {
-  try {
-    const v = JSON.parse(localStorage.getItem(NAV_OPEN) ?? '[]') as unknown
-    return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
-  } catch {
-    return new Set()
-  }
-}
+/** Symbolleiste aufgeklappt (Namen neben den Symbolen), gemerkt über Neustarts. */
+const RAIL_OPEN = 'baxos.rail.open'
 
 let tabCounter = 0
 const newTabId = (): string => `tab-${Date.now().toString(36)}-${tabCounter++}`
@@ -91,9 +85,14 @@ export function App(): React.JSX.Element {
   const [newArtifact, setNewArtifact] = useState(false)
   const [proposals, setProposals] = useState(0)
   const [navHidden, setNavHidden] = useState(false)
+  const [railOpen, setRailOpen] = useState(() => localStorage.getItem(RAIL_OPEN) === '1')
+  const toggleRail = (): void =>
+    setRailOpen((o) => {
+      localStorage.setItem(RAIL_OPEN, o ? '0' : '1')
+      return !o
+    })
   const [connFocus, setConnFocus] = useState<{ id: string; at: number } | undefined>(undefined)
   const [newChat, setNewChat] = useState(false)
-  const [navOpen, setNavOpen] = useState<Set<string>>(loadNavOpen)
   const chats = useChats()
   const chatsRef = useRef<ChatView[] | null>(null)
   // MEDIEN: die Marke an „Medien“ nur für neue Ergebnisse der Teams und nur, wenn „Medien“ nicht schon offen ist.
@@ -267,14 +266,6 @@ export function App(): React.JSX.Element {
   useEffect(() => {
     void window.bax.viewChat(shownId)
   }, [shownId])
-  const toggleNav = (team: TeamId): void =>
-    setNavOpen((o) => {
-      const next = new Set(o)
-      if (next.has(team)) next.delete(team)
-      else next.add(team)
-      localStorage.setItem(NAV_OPEN, JSON.stringify([...next]))
-      return next
-    })
   const chatRow = (c: ChatView): React.JSX.Element => (
     <li key={c.id}>
       <button type="button" className="nav-chat" aria-current={shownId === c.id ? 'page' : undefined} title={c.title} onClick={(e) => (e.ctrlKey || e.metaKey ? addTab({ kind: 'chat', chatId: c.id }) : openChat(c.id))} onAuxClick={(e) => e.button === 1 && addTab({ kind: 'chat', chatId: c.id })}>
@@ -285,119 +276,162 @@ export function App(): React.JSX.Element {
     </li>
   )
   const masterChats = (chats ?? []).filter((c) => !c.team && !c.archived)
+  /**
+   * Ein Bereich in der Symbolleiste. Eingeklappt nur das Symbol mit Name als Tooltip, aufgeklappt steht der Name
+   * daneben. Das Symbol bleibt in beiden Zuständen an derselben Stelle, die Zahl gleitet an den rechten Rand.
+   */
   const item = (kind: Area, label: string, Icon: LucideIcon, count?: number): React.JSX.Element => (
-    <button className="nav-item" aria-current={screen.kind === kind ? 'page' : undefined} onClick={(e) => (e.ctrlKey || e.metaKey ? addTab({ kind }) : setScreen({ kind }))} onAuxClick={(e) => e.button === 1 && addTab({ kind })}>
-      <span className="nav-icon" aria-hidden="true">
-        <Icon size={16} strokeWidth={1.5} />
-      </span>
-      <span className="grow ellipsis">{label}</span>
-      {!!count && <span className="count" aria-label={`${count} offen`}>{count}</span>}
-    </button>
+    <Tip text={label} side="right" off={railOpen}>
+      <button className="rail-btn" aria-label={count ? `${label}, ${count} offen` : label} aria-current={screen.kind === kind ? 'page' : undefined} onClick={(e) => (e.ctrlKey || e.metaKey ? addTab({ kind }) : setScreen({ kind }))} onAuxClick={(e) => e.button === 1 && addTab({ kind })}>
+        <span className="rail-ico" aria-hidden="true">
+          <Icon size={18} strokeWidth={1.5} />
+        </span>
+        <span className="rail-label" aria-hidden="true">
+          {label}
+        </span>
+        {!!count && (
+          <span className="rail-badge num" aria-hidden="true">
+            {count}
+          </span>
+        )}
+      </button>
+    </Tip>
   )
+  /** Zustand eines Teams in einem Wort, für Tooltip, Vorleser und Chatspalte. */
+  const teamState = (id: TeamId): { word: string; tone: 'wait' | 'live' | 'idle' } => (waiting.has(id) ? { word: 'wartet auf dich', tone: 'wait' } : busy[id] ? { word: 'läuft', tone: 'live' } : { word: 'bereit', tone: 'idle' })
+  // Chatspalte neben der Symbolleiste: die Chats des offenen Teams (wie die Inbox-Spalte bei admin-OS), beim Master dessen Chats.
+  const ctxTeam = activeTeam ? TEAMS.find((t) => t.id === activeTeam) : undefined
+  const ctxMaster = !ctxTeam && (screen.kind === 'master' || (screen.kind === 'chat' && !!shown && !shown.team)) && masterChats.length > 0
 
   return (
     <div className="shell">
     <TabBar tabs={tabInfos} active={tabState.active} onSelect={selectTab} onClose={closeTab} onAdd={() => addTab()} extra={<RecorderBar />} />
     <div className="app">
-      <nav className={window.bax.platform === 'darwin' ? 'nav mac' : 'nav'} aria-label="Hauptnavigation" hidden={navHidden}>
+      <nav id="hauptnavigation" className={`nav rail${railOpen ? ' open' : ''}${window.bax.platform === 'darwin' ? ' mac' : ''}`} aria-label="Hauptnavigation" hidden={navHidden}>
         <Identity onConnections={() => setScreen({ kind: 'connections' })} onHide={() => setNavHidden(true)} />
-        <div className="nav-top">
-          <button className="nav-item" onClick={() => setPalette(true)} aria-keyshortcuts={window.bax.platform === 'darwin' ? 'Meta+K' : 'Control+K'}>
-            <span className="nav-icon" aria-hidden="true">
-              <Search size={16} strokeWidth={1.5} />
-            </span>
-            <span className="grow">Suchen</span>
-            <span className="nav-key">{mod}K</span>
-          </button>
-        </div>
-        <div className="nav-scroll">
-          <div className="nav-group">
-            {item('overview', 'Übersicht', Gauge)}
-            {item('master', 'Master', Bell, open)}
-            {masterChats.length > 0 && (
-              <ul className="nav-chats" aria-label="Chats beim Master">
-                {masterChats.map(chatRow)}
-              </ul>
-            )}
-            {item('termine', 'Termine', CalendarDays)}
-            {item('claude', 'Claude-App', MessageSquare)}
+        <div className="rail-scroll">
+          <div className="rail-group">
+            <Tip text={`Suchen (${mod}K)`} side="right" off={railOpen}>
+              <button className="rail-btn" aria-label="Suchen" onClick={() => setPalette(true)} aria-keyshortcuts={window.bax.platform === 'darwin' ? 'Meta+K' : 'Control+K'}>
+                <span className="rail-ico" aria-hidden="true">
+                  <IconSearch size={18} />
+                </span>
+                <span className="rail-label" aria-hidden="true">
+                  Suchen
+                </span>
+                <span className="rail-key" aria-hidden="true">
+                  {mod}K
+                </span>
+              </button>
+            </Tip>
+            {item('overview', 'Übersicht', IconDashboard)}
+            {item('master', 'Master', IconTray, open)}
+            {item('termine', 'Termine', IconCalendar)}
+            {item('claude', 'Claude-App', IconBubble)}
           </div>
-          <hr className="nav-rule" />
-          <div className="nav-group" role="group" aria-labelledby="nav-teams">
-            <div className="nav-head" id="nav-teams">
-              Teams
-            </div>
+          <hr className="rail-rule" />
+          <div className="rail-group" role="group" aria-label="Teams">
             {TEAMS.map((t) => {
-              const { shown: list, more } = sidebarChats(chats ?? [], t.id, shownId ?? undefined)
-              const archived = (chats ?? []).some((c) => c.team === t.id && c.archived)
-              const active = activeTeam === t.id
-              const expanded = (active || navOpen.has(t.id)) && (list.length > 0 || archived)
-              const teamCurrent = screen.kind === 'chat' && !shown && screen.team === t.id
+              const st = teamState(t.id)
               return (
-                <div key={t.id} className={active ? 'nav-team has-active' : 'nav-team'}>
-                  <button className="nav-item" aria-current={teamCurrent ? 'page' : undefined} onClick={() => openTeam(t.id)}>
-                    <span className="nav-icon" aria-hidden="true">
-                      <span className="nav-dot" style={{ background: `var(${t.colorVar})` }} />
+                <Tip key={t.id} text={`${t.name}: ${st.word}`} side="right" off={railOpen}>
+                  <button className="rail-btn rail-team" aria-label={`${t.name}, ${st.word}`} aria-current={activeTeam === t.id ? 'page' : undefined} onClick={(e) => (e.ctrlKey || e.metaKey ? addTab({ kind: 'chat', team: t.id }) : openTeam(t.id))}>
+                    <span className="rail-ico" aria-hidden="true">
+                      <TeamTile team={t.id} />
+                      {st.tone !== 'idle' && <span className={`rail-lamp ${st.tone}`} />}
                     </span>
-                    <span className="grow ellipsis">{t.name}</span>
-                    {!expanded && <TodoMark n={(chats ?? []).reduce((k, c) => k + (c.team === t.id && !c.archived ? (c.todos ?? 0) : 0), 0)} />}
-                    {waiting.has(t.id) ? (
-                      <span className="nav-pill" role="status">
-                        <StatePill tone="wait" small>
-                          wartet<span className="sr-only"> auf dich</span>
-                        </StatePill>
+                    <span className="rail-label" aria-hidden="true">
+                      {t.name}
+                    </span>
+                    {st.tone !== 'idle' && (
+                      <span className={`rail-state ${st.tone}`} aria-hidden="true">
+                        {st.tone === 'wait' ? 'wartet' : 'läuft'}
                       </span>
-                    ) : (
-                      busy[t.id] && (
-                        <span className="nav-pill" role="status">
-                          <StatePill tone="live" small>
-                            arbeitet
-                          </StatePill>
-                        </span>
-                      )
                     )}
                   </button>
-                  {(list.length > 0 || archived) && !active && (
-                    <button type="button" className="nav-toggle" aria-expanded={expanded} aria-controls={`nav-chats-${t.id}`} aria-label={expanded ? `Chats von ${t.name} einklappen` : `Chats von ${t.name} zeigen`} onClick={() => toggleNav(t.id)}>
-                      <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
-                  )}
-                  {expanded && (
-                    <ul className="nav-chats" id={`nav-chats-${t.id}`} aria-label={`Chats von ${t.name}`}>
-                      {list.map(chatRow)}
-                      {(more > 0 || archived) && (
-                        <li>
-                          <button type="button" className="nav-chat more" aria-current={screen.kind === 'chats' && screen.team === t.id ? 'page' : undefined} onClick={() => setScreen({ kind: 'chats', team: t.id })}>
-                            <span className="grow">{more > 0 ? `Alle (${more + list.length})` : 'Alle'}</span>
-                          </button>
-                        </li>
-                      )}
-                    </ul>
-                  )}
-                </div>
+                </Tip>
               )
             })}
           </div>
-          <div className="nav-group" role="group" aria-labelledby="nav-tools">
-            <div className="nav-head" id="nav-tools">
-              Werkzeuge
-            </div>
-            {item('board', 'Referenz-Board', LayoutGrid)}
-            {item('medien', 'Medien', GalleryThumbnails, newArtifact && screen.kind !== 'medien' ? 1 : 0)}
-            {item('images', 'Bilder', ImageIcon)}
-            {item('video', 'Video', Clapperboard)}
-            {item('motion', 'Motion', Workflow)}
-            {item('memory', 'Gedächtnis', Network)}
-            {item('skills', 'Skills und Lernen', GraduationCap, proposals)}
-            {item('connections', 'Einstellungen', Settings)}
+          <hr className="rail-rule" />
+          <div className="rail-group" role="group" aria-label="Werkzeuge">
+            {item('board', 'Referenz-Board', IconPin)}
+            {item('medien', 'Medien', IconGallery, newArtifact && screen.kind !== 'medien' ? 1 : 0)}
+            {item('images', 'Bilder', IconPicture)}
+            {item('video', 'Video', IconFilm)}
+            {item('motion', 'Motion', IconMotion)}
+            {item('memory', 'Gedächtnis', IconGraph)}
+            {item('skills', 'Skills und Lernen', IconMortarboard, proposals)}
           </div>
         </div>
-        <div className="nav-foot">
+        <div className="rail-foot">
           <UpdateButton />
+          {item('connections', 'Einstellungen', IconSliders)}
+          <Tip text="Leiste aufklappen" side="right" off={railOpen}>
+            <button type="button" className="rail-btn rail-toggle" aria-label={railOpen ? 'Leiste einklappen' : 'Leiste aufklappen'} aria-expanded={railOpen} aria-controls="hauptnavigation" onClick={toggleRail}>
+              <span className="rail-ico" aria-hidden="true">
+                <IconChevrons size={18} />
+              </span>
+              <span className="rail-label" aria-hidden="true">
+                Einklappen
+              </span>
+            </button>
+          </Tip>
         </div>
       </nav>
+      {!navHidden && ctxTeam && (
+        <aside className="nav-ctx" aria-label={`Chats von ${ctxTeam.name}`}>
+          <div className="ctx-head">
+            <TeamTile team={ctxTeam.id} />
+            <div className="ctx-id">
+              <h2 className="ctx-title">{ctxTeam.name}</h2>
+              <span className={`ctx-state ${teamState(ctxTeam.id).tone}`}>
+                <span className={`chat-lamp ${teamState(ctxTeam.id).tone === 'wait' ? 'lamp-wartet' : teamState(ctxTeam.id).tone === 'live' ? 'lamp-arbeitet' : 'lamp-ruhig'}`} aria-hidden="true" />
+                {teamState(ctxTeam.id).word}
+              </span>
+            </div>
+          </div>
+          {(() => {
+            const { shown: list, more } = sidebarChats(chats ?? [], ctxTeam.id, shownId ?? undefined)
+            const archived = (chats ?? []).some((c) => c.team === ctxTeam.id && c.archived)
+            return (
+              <div className="ctx-scroll">
+                <div className="ctx-label">Chats</div>
+                {list.length === 0 && <p className="ctx-empty">Noch kein Chat. Fang mit „Neuer Chat“ an.</p>}
+                <ul className="nav-chats" aria-label={`Chats von ${ctxTeam.name}`}>
+                  {list.map(chatRow)}
+                  {(more > 0 || archived) && (
+                    <li>
+                      <button type="button" className="nav-chat more" aria-current={screen.kind === 'chats' && screen.team === ctxTeam.id ? 'page' : undefined} onClick={() => setScreen({ kind: 'chats', team: ctxTeam.id })}>
+                        <span className="grow">{more > 0 ? `Alle (${more + list.length})` : 'Alle und Archiv'}</span>
+                      </button>
+                    </li>
+                  )}
+                </ul>
+              </div>
+            )
+          })()}
+        </aside>
+      )}
+      {!navHidden && ctxMaster && (
+        <aside className="nav-ctx" aria-label="Chats beim Master">
+          <div className="ctx-head">
+            <TeamTile team="master" />
+            <div className="ctx-id">
+              <h2 className="ctx-title">Master</h2>
+              <span className="ctx-state idle">{open > 0 ? `${open} offen` : 'nichts offen'}</span>
+            </div>
+          </div>
+          <div className="ctx-scroll">
+            <div className="ctx-label">Chats</div>
+            <ul className="nav-chats" aria-label="Chats beim Master">
+              {masterChats.map(chatRow)}
+            </ul>
+          </div>
+        </aside>
+      )}
       <main className={`${PAGES.has(screen.kind) ? 'main page' : 'main'}${screen.kind === 'overview' ? ' lit-main' : ''}${screen.kind === 'board' || screen.kind === 'medien' ? ' bo-main' : ''}`}>
-        <TopBar calm={screen.kind === 'overview'} newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
+        <TopBar calm={screen.kind === 'overview'} team={activeTeam} newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
         {screen.kind === 'chat' && (shownTeam || shown) && <Chat key={shown?.id ?? `neu-${shownTeam?.id}`} team={shownTeam} chat={shown} onSend={markBusy} onOpenConnections={openConnections} />}
         {screen.kind === 'chats' && <ChatsScreen team={TEAMS.find((t) => t.id === screen.team)!} chats={chats} onOpen={openChat} onNew={() => setNewChat(true)} />}
         {screen.kind === 'overview' && <Overview busy={busy} chats={chats} onNewChat={() => setNewChat(true)} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
@@ -441,22 +475,24 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
   }
   return (
     <div className="identity">
-      <button ref={trigger} className="identity-btn" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => e.key === 'ArrowDown' && (e.preventDefault(), setOpen(true))}>
+      {/* In der Symbolleiste steht nur das Zeichen; der Name bleibt für Vorleser im Knopf. */}
+      <button ref={trigger} className="identity-btn" aria-label="BaxOS-Menü" title="BaxOS" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} onKeyDown={(e) => e.key === 'ArrowDown' && (e.preventDefault(), setOpen(true))}>
         <img className="brand-logo" src={logoUrl} alt="" aria-hidden="true" />
-        <span className="grow">BaxOS</span>
-        <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+        <span className="rail-label identity-name" aria-hidden="true">
+          BaxOS
+        </span>
       </button>
       {open && (
         <Menu
           label="BaxOS"
           className="identity-menu"
           items={[
-            { id: 'name', label: 'Wie soll ich dich nennen?', icon: UserRound, hint: name || undefined },
-            { id: 'connections', label: 'Einstellungen', icon: Settings },
-            { id: 'update', label: 'Nach Updates suchen', icon: ArrowDownToLine, hint: updateNote || undefined },
-            { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: FolderOpen },
-            { id: 'settings', label: 'Einstellungsdatei öffnen', icon: FileCog },
-            { id: 'hide', label: 'Seitenleiste ausblenden', icon: PanelLeftClose, hint: `${mod}B` }
+            { id: 'name', label: 'Wie soll ich dich nennen?', icon: IconPerson, hint: name || undefined },
+            { id: 'connections', label: 'Einstellungen', icon: IconSliders },
+            { id: 'update', label: 'Nach Updates suchen', icon: IconDownloadLine, hint: updateNote || undefined },
+            { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: IconFolderOpen },
+            { id: 'settings', label: 'Einstellungsdatei öffnen', icon: IconDocSettings },
+            { id: 'hide', label: 'Seitenleiste ausblenden', icon: IconPanelLeftClose, hint: `${mod}B` }
           ]}
           onClose={close}
           onSelect={(id) => {

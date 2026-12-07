@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUp, Image as ImageIcon, LayoutGrid, Send, Sparkles, X } from 'lucide-react'
 import { AutoTextarea, Dialog, IconButton, InfoTip, MenuButton, PageHeader, Select, teamColor, teamName, Tip } from './ui'
 import { CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type Block, type Card, type Category, type ImageJob, type ImageStatus, type Ratio, type TeamId } from '../../shared/types'
 import { BlockChips, BlockPicker } from './BoardBlocks'
+import { IconArrowUp, IconCross, IconGrid, IconPicture, IconSend, IconSpark } from './icons'
 
 const RATIO_LIST = Object.keys(RATIOS) as Ratio[]
 const aspect = (r: Ratio): string => r.replace(':', ' / ')
@@ -99,7 +99,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
               return c ? (
                 <span key={id} className="ref">
                   <img src={`bax-asset://a/${c.asset}`} alt={c.title} />
-                  <IconButton icon={X} className="ref-remove" label={`Referenz ${c.title} entfernen`} onClick={() => setRefs((r) => r.filter((x) => x !== id))} />
+                  <IconButton icon={IconCross} className="ref-remove" label={`Referenz ${c.title} entfernen`} onClick={() => setRefs((r) => r.filter((x) => x !== id))} />
                 </span>
               ) : null
             })}
@@ -112,7 +112,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
             className="chip-btn"
             text={cards.length ? 'Referenz' : 'Board leer'}
             label="Referenz aus dem Board hinzufügen"
-            icon={ImageIcon}
+            icon={IconPicture}
             disabled={refs.length >= 4 || cards.length === 0}
             items={cards.filter((c) => !refs.includes(c.id)).map((c) => ({ id: c.id, label: c.title }))}
             empty="Alle angehängt"
@@ -129,7 +129,7 @@ export function Images({ onOpenConnections, onOpenCard, onOpenTeam, onSent }: Pr
           <span className="grow" />
           <Tip text="Bilder erzeugen (Enter)">
             <button className="go" type="submit" aria-label="Bilder erzeugen" disabled={!prompt.trim() || sending}>
-              <ArrowUp size={20} strokeWidth={1.5} aria-hidden="true" />
+              <IconArrowUp size={20} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </Tip>
         </div>
@@ -237,15 +237,15 @@ function Lightbox({ job, card, onClose, onOpenCard, onVariant, onGive }: { job: 
       foot={
         <>
           <button className="btn" onClick={onOpenCard}>
-            <LayoutGrid size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconGrid size={16} strokeWidth={1.5} aria-hidden="true" />
             In den Medien öffnen
           </button>
           <button className="btn" onClick={onVariant}>
-            <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconSpark size={16} strokeWidth={1.5} aria-hidden="true" />
             Variante erzeugen
           </button>
           <button className="btn" aria-expanded={give} onClick={() => setGive((g) => !g)}>
-            <Send size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconSend size={16} strokeWidth={1.5} aria-hidden="true" />
             An Team geben
           </button>
         </>

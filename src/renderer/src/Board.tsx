@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, Bookmark, Check, ChevronLeft, ChevronRight, ExternalLink, FolderInput, FolderOpen, Layers, Maximize2, Plus, RotateCcw, Search, Sparkles, X } from 'lucide-react'
 import { CATEGORIES, TEAMS, type ArtifactView, type Block, type Card, type Category, type TeamId } from '../../shared/types'
 import { BLOCK_LABEL, istMedium, MAIN_ORIGINS, linksIn, originLabel } from '../../shared/boardShared'
 import { MAX_SEND_CARDS } from '../../shared/types'
@@ -20,6 +19,7 @@ import { isVideoLink } from '../../shared/watch'
 import { CloudNote } from './Cloud' // Cloud-Eingang
 import './board.css'
 import { prefillChat } from './Chat'
+import { IconArrowLeft, IconBookmark, IconChevronLeft, IconChevronRight, IconCross, IconExpandDiag, IconExternal, IconFolderIn, IconFolderOpen, IconLayers, IconPlus, IconRotateCcw, IconSearch, IconSpark, IconTick } from './icons'
 
 /*
  * MEDIEN: Dieselbe Ansicht mit medien=true zeigt, was die Teams erzeugt haben (Bilder, Videos, 3D, Canvas-Screens,
@@ -339,7 +339,7 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
             <CatDot category={c.category} />
             {c.title}
           </button>
-          <IconButton icon={X} className="bo-open-tab-x" label={`${c.title} schließen`} onClick={() => close(c.id)} />
+          <IconButton icon={IconCross} className="bo-open-tab-x" label={`${c.title} schließen`} onClick={() => close(c.id)} />
         </span>
       ))}
     </div>
@@ -349,6 +349,8 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
     <>
       {!current && (
         <header className="bo-head">
+          {/* Pfad wie in jeder Kopfzeile (PageHeader): so steht der Titel überall auf derselben Höhe. */}
+          <div className="crumb">Bibliothek</div>
           <h1 className="bo-title">{medien ? 'Medien' : 'Referenz-Board'}</h1>
           <p className="bo-stats num">{stats}</p>
         </header>
@@ -386,7 +388,7 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
           <CloudNote compact />
           {view === 'bausteine' && blocks.length > 0 && (
             <button type="button" className="bo-btn-main" onClick={() => setEditing({ name: '', kind: 'figur', cards: [] })}>
-              <Plus size={16} strokeWidth={2} aria-hidden="true" />
+              <IconPlus size={16} strokeWidth={2} aria-hidden="true" />
               Neuer Baustein
             </button>
           )}
@@ -447,15 +449,6 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
             if (links.length) void addLinks(links)
           }}
         >
-          {medien && (
-            <div className="bo-bar">
-              <label className="bo-field bo-search">
-                <Search size={16} strokeWidth={1.75} aria-hidden="true" />
-                <input type="search" aria-label="Medien durchsuchen" placeholder="Medien durchsuchen…" value={query} onChange={(e) => setQuery(e.target.value)} />
-              </label>
-              <InfoTip label="Was in den Medien liegt" text="Hier liegt, was die Teams erzeugt oder geholt haben: Bilder, Videos, 3D-Modelle, Canvas-Screens, Texte und Artifacts. Das Referenz-Board bleibt für deine eigenen Referenzen. Gefällt dir ein Ergebnis als Vorlage, hol es mit „Als Referenz merken“ ins Board." />
-            </div>
-          )}
           {!medien && view !== 'bausteine' && (
             <form
               className="bo-bar"
@@ -465,15 +458,15 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
               }}
             >
               <label className="bo-field bo-search">
-                <Search size={16} strokeWidth={1.75} aria-hidden="true" />
+                <IconSearch size={16} strokeWidth={1.75} aria-hidden="true" />
                 <input type="search" aria-label="Board durchsuchen" placeholder="Board durchsuchen…" value={query} onChange={(e) => setQuery(e.target.value)} />
               </label>
               <label className="bo-field bo-add">
-                <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+                <IconPlus size={16} strokeWidth={1.75} aria-hidden="true" />
                 <input ref={addInput} aria-label="Links oder Text hinzufügen" placeholder="Link oder Text einfügen…" value={draft} onChange={(e) => setDraft(e.target.value)} />
               </label>
               <button className="bo-btn-main" type="submit" disabled={adding}>
-                <Plus size={16} strokeWidth={2} aria-hidden="true" />
+                <IconPlus size={16} strokeWidth={2} aria-hidden="true" />
                 {adding ? 'Fügt hinzu' : 'Hinzufügen'}
               </button>
               <ScreenRecordButton onMessage={say} />
@@ -497,7 +490,8 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
           ) : (
             <section className="bo-section" aria-labelledby="bo-list-title">
               <div className="bo-section-head">
-                <h2 id="bo-list-title" className="bo-h2">
+                {/* In den Medien steht der Name schon im Titel darüber: die Überschrift bleibt nur für Vorleser. */}
+                <h2 id="bo-list-title" className={medien ? 'bo-h2 sr-only' : 'bo-h2'}>
                   {medien ? 'Medien' : view === 'eingang' ? 'Eingang' : 'Sammlung'}
                 </h2>
                 <div className="bo-pills" role="group" aria-label="Kategorie">
@@ -509,8 +503,16 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
                   ))}
                 </div>
                 <span className="grow" />
+                {/* Medien: die Suche steht in derselben Zeile wie die Filter, eine Werkzeugleiste statt zwei. */}
+                {medien && (
+                  <label className="bo-field bo-search bo-search-inline">
+                    <IconSearch size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <input type="search" aria-label="Medien durchsuchen" placeholder="Medien durchsuchen…" value={query} onChange={(e) => setQuery(e.target.value)} />
+                  </label>
+                )}
                 <Select label="Art" className="bo-select-filter" value={kind} onChange={setKind} options={KIND_FILTERS.map((k) => ({ value: k.id, label: k.label }))} />
                 <Select label="Herkunft" className="bo-select-filter" value={origin} onChange={setOrigin} options={origins.map((o) => ({ value: o, label: o === 'alle' ? 'Alle Herkünfte' : o === 'datei' ? 'Dateien' : originLabel(o) }))} />
+                {medien && <InfoTip label="Was in den Medien liegt" text="Hier liegt, was die Teams erzeugt oder geholt haben: Bilder, Videos, 3D-Modelle, Canvas-Screens, Texte und Artifacts. Das Referenz-Board bleibt für deine eigenen Referenzen. Gefällt dir ein Ergebnis als Vorlage, hol es mit „Als Referenz merken“ ins Board." />}
               </div>
               {!all ? (
                 <p className="muted" role="status">
@@ -557,25 +559,25 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
               </span>
               {medien && (
                 <button className="bo-btn-main" onClick={() => void merken(selected)}>
-                  <Bookmark size={16} strokeWidth={2} aria-hidden="true" />
+                  <IconBookmark size={16} strokeWidth={2} aria-hidden="true" />
                   Als Referenz merken
                 </button>
               )}
               {!medien && view === 'eingang' && (
                 <button className="bo-btn-main" onClick={() => void triage('keep')}>
-                  <Check size={16} strokeWidth={2} aria-hidden="true" />
+                  <IconTick size={16} strokeWidth={2} aria-hidden="true" />
                   In die Sammlung
                 </button>
               )}
-              <MenuButton text="Einordnen in" label="Einordnen in Kategorie" icon={FolderInput} className="bo-btn" items={CATEGORIES.map((c) => ({ id: c, label: c }))} onSelect={(c) => void triage('keep', c as Category)} />
+              <MenuButton text="Einordnen in" label="Einordnen in Kategorie" icon={IconFolderIn} className="bo-btn" items={CATEGORIES.map((c) => ({ id: c, label: c }))} onSelect={(c) => void triage('keep', c as Category)} />
               <button className="bo-btn" onClick={() => setEditing({ name: '', kind: 'figur', cards: selected })}>
-                <Layers size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconLayers size={16} strokeWidth={1.5} aria-hidden="true" />
                 Baustein anlegen
               </button>
               {!medien && (
                 <Tip text="Das Design-Team schlägt aus diesen Karten einen Stil-Baustein vor. Du bestätigst ihn danach.">
                   <button className="bo-btn" onClick={() => void deriveStyle()}>
-                    <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <IconSpark size={16} strokeWidth={1.5} aria-hidden="true" />
                     Stil ableiten
                   </button>
                 </Tip>
@@ -590,7 +592,7 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
                   Verwerfen
                 </button>
               )}
-              <IconButton icon={X} className="bo-icon-btn" label="Auswahl aufheben (Esc)" tip="Auswahl aufheben (Esc)" onClick={() => setSelected([])} />
+              <IconButton icon={IconCross} className="bo-icon-btn" label="Auswahl aufheben (Esc)" tip="Auswahl aufheben (Esc)" onClick={() => setSelected([])} />
             </div>
           )}
         </div>
@@ -789,7 +791,7 @@ function Tile({
             </span>
             {blocks.length > 0 && (
               <span className="bo-meta-block">
-                <Layers size={12} strokeWidth={1.5} aria-hidden="true" />
+                <IconLayers size={12} strokeWidth={1.5} aria-hidden="true" />
                 {blocks.length === 1 ? blocks[0].name : `${blocks.length} Bausteine`}
               </span>
             )}
@@ -798,7 +800,7 @@ function Tile({
       </button>
       <label className="bo-check">
         <input type="checkbox" checked={selected} onChange={() => onToggle(card.id)} aria-label={`${card.title} auswählen`} tabIndex={-1} />
-        <span aria-hidden="true">{selected && <Check size={12} strokeWidth={2.5} />}</span>
+        <span aria-hidden="true">{selected && <IconTick size={12} strokeWidth={2.5} />}</span>
       </label>
     </div>
   )
@@ -814,13 +816,13 @@ export function ModelActions({ card, onMessage }: { card: Card; onMessage?: (tex
     <>
       <Tip text={opener === 'blender' ? 'Startet Blender und lädt die Datei in eine leere Szene.' : 'Blender wurde auf diesem Rechner nicht gefunden.'}>
         <button className="btn with-icon" disabled={!opener} onClick={() => void window.bax.openModel(card.id, 'open').then(report)}>
-          <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconExternal size={16} strokeWidth={1.5} aria-hidden="true" />
           {opener === 'standard' ? 'Mit Standardprogramm öffnen' : 'In Blender öffnen'}
         </button>
       </Tip>
       <Tip text="Zeigt die Datei im Ordner. Von dort kannst du sie in einen Web-Betrachter ziehen, BaxOS lädt sie nirgendwohin hoch.">
         <button className="btn with-icon" onClick={() => void window.bax.openModel(card.id, 'folder').then(report)}>
-          <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconFolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
           Im Ordner zeigen
         </button>
       </Tip>
@@ -901,8 +903,8 @@ function Lightbox({
           {card.kind === 'artifact' && <div className="bo-big-empty muted">Artifact, Inhalt unter Details</div>}
           {cards.length > 1 && (
             <>
-              <IconButton icon={ChevronLeft} className="bo-big-nav prev" label="Vorherige Karte (Pfeil links)" tip="Vorherige (←)" onClick={() => go(-1)} />
-              <IconButton icon={ChevronRight} className="bo-big-nav next" label="Nächste Karte (Pfeil rechts)" tip="Nächste (→)" onClick={() => go(1)} />
+              <IconButton icon={IconChevronLeft} className="bo-big-nav prev" label="Vorherige Karte (Pfeil links)" tip="Vorherige (←)" onClick={() => go(-1)} />
+              <IconButton icon={IconChevronRight} className="bo-big-nav next" label="Nächste Karte (Pfeil rechts)" tip="Nächste (→)" onClick={() => go(1)} />
             </>
           )}
         </div>
@@ -914,7 +916,7 @@ function Lightbox({
             </span>
             <Tip text="Schließen (Esc)">
               <button type="button" className="icon-btn" aria-label="Schließen" onClick={onClose}>
-                <X size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconCross size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </Tip>
           </div>
@@ -924,27 +926,27 @@ function Lightbox({
             <span className="chip">{card.category}</span>
             {inBlocks.map((b) => (
               <span key={b.id} className="chip bo-chip-block">
-                <Layers size={12} strokeWidth={1.5} aria-hidden="true" />
+                <IconLayers size={12} strokeWidth={1.5} aria-hidden="true" />
                 {BLOCK_LABEL[b.kind]} {b.name}
               </span>
             ))}
           </div>
           <div className="bo-big-actions">
             <button className="btn with-icon" aria-pressed={selected} onClick={onToggle}>
-              <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconTick size={16} strokeWidth={1.5} aria-hidden="true" />
               {selected ? 'Ausgewählt' : 'Auswählen'}
             </button>
             {card.kind === 'model' && <ModelActions card={card} onMessage={setMsg} />}
             {card.kind === 'url' && card.url && (
               <a className="btn with-icon" href={card.url} target="_blank" rel="noreferrer">
-                <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconExternal size={16} strokeWidth={1.5} aria-hidden="true" />
                 Seite öffnen
               </a>
             )}
             <LinkVideoButton card={card} />
             <span className="grow" />
             <button className="btn with-icon" onClick={onDetails}>
-              <Maximize2 size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconExpandDiag size={16} strokeWidth={1.5} aria-hidden="true" />
               Details
             </button>
           </div>
@@ -1072,7 +1074,7 @@ function Detail({
     >
       <div className="bo-detail-top">
           <button type="button" className="bo-back" onClick={onBack}>
-            <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+            <IconArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
             {backLabel}
           </button>
           {index >= 0 && list.length > 1 && (
@@ -1084,8 +1086,8 @@ function Detail({
           <span className="grow" />
           {list.length > 1 && index >= 0 && (
             <span className="bo-detail-nav">
-              <IconButton icon={ChevronLeft} className="bo-icon-btn" label="Vorherige Karte (Pfeil links)" tip="Vorherige (←)" onClick={() => go(-1)} />
-              <IconButton icon={ChevronRight} className="bo-icon-btn" label="Nächste Karte (Pfeil rechts)" tip="Nächste (→)" onClick={() => go(1)} />
+              <IconButton icon={IconChevronLeft} className="bo-icon-btn" label="Vorherige Karte (Pfeil links)" tip="Vorherige (←)" onClick={() => go(-1)} />
+              <IconButton icon={IconChevronRight} className="bo-icon-btn" label="Nächste Karte (Pfeil rechts)" tip="Nächste (→)" onClick={() => go(1)} />
             </span>
           )}
       </div>
@@ -1128,7 +1130,7 @@ function Detail({
               // Spielbar aus Claude importiert: durchklicken wie in der Claude-App, abgeschottet wie im Canvas.
               <div className="bo-spiel">
                 <PlayFrame id={view.play} title={card.title} w="100%" h="100%" run={playRun} className="bo-spiel-frame" />
-                <IconButton icon={RotateCcw} className="icon-btn bo-spiel-restart" label="Neu starten" tip="Neu starten: zurück zum Anfangszustand" onClick={() => setPlayRun((r) => r + 1)} />
+                <IconButton icon={IconRotateCcw} className="icon-btn bo-spiel-restart" label="Neu starten" tip="Neu starten: zurück zum Anfangszustand" onClick={() => setPlayRun((r) => r + 1)} />
               </div>
             ) : view.artifact.kind === 'html' ? (
               <iframe title={card.title} sandbox="" srcDoc={view.content} />
@@ -1165,12 +1167,12 @@ function Detail({
           {onMerken && (
             <Tip text="Holt das Ergebnis ins Referenz-Board. Dort gilt es als deine Referenz, die Teams als Vorlage nutzen.">
               <button type="button" className="bo-btn wide" onClick={onMerken}>
-                <Bookmark size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconBookmark size={16} strokeWidth={1.5} aria-hidden="true" />
                 Als Referenz merken
               </button>
             </Tip>
           )}
-          {canRebuild && <RebuildButton card={card} label="Auf dem Canvas weiterbauen" className="bo-btn-main wide" icon={<Plus size={16} strokeWidth={2} aria-hidden="true" />} />}
+          {canRebuild && <RebuildButton card={card} label="Auf dem Canvas weiterbauen" className="bo-btn-main wide" icon={<IconPlus size={16} strokeWidth={2} aria-hidden="true" />} />}
           <div className="bo-side-pair">
             <MenuButton text="Einem Team geben" label="Einem Team geben" className="bo-btn" items={TEAMS.map((t) => ({ id: t.id, label: t.name }))} onSelect={(t) => onGive(t as TeamId)} tip="Öffnet den Chat des Teams mit einem vorausgefüllten Auftrag zu dieser Karte. Gesendet wird erst, wenn du willst." />
             <button type="button" className="bo-btn" onClick={onBlock}>
@@ -1180,7 +1182,7 @@ function Detail({
           {card.kind === 'url' && card.url && (
             <div className="bo-side-pair">
               <a className="bo-btn" href={card.url} target="_blank" rel="noreferrer">
-                <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconExternal size={16} strokeWidth={1.5} aria-hidden="true" />
                 Seite öffnen
               </a>
               <LinkVideoButton card={card} />
@@ -1218,7 +1220,7 @@ function Detail({
               <li key={t} className="bo-tag">
                 {t}
                 <button type="button" className="bo-tag-x" aria-label={`Tag ${t} entfernen`} onClick={() => saveTags(tags.filter((x) => x !== t))}>
-                  <X size={12} strokeWidth={2} aria-hidden="true" />
+                  <IconCross size={12} strokeWidth={2} aria-hidden="true" />
                 </button>
               </li>
             ))}
@@ -1264,7 +1266,7 @@ function Detail({
             <ul className="bo-used">
               {blocks.map((b) => (
                 <li key={b.id} className="bo-used-row">
-                  <Layers size={14} strokeWidth={1.5} aria-hidden="true" />
+                  <IconLayers size={14} strokeWidth={1.5} aria-hidden="true" />
                   <span className="grow">
                     {BLOCK_LABEL[b.kind]} · {b.name}
                   </span>

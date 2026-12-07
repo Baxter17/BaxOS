@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import { addEdge, Background, Controls, Handle, Position, ReactFlow, useEdgesState, useNodesState, type Connection, type Edge, type Node, type NodeProps } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { Check, ChevronDown, FileText, ImageOff, ImagePlus, Layers, LayoutGrid, Pencil, Play, Plus, Save, Search, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
 import { BLOCK_KINDS, TEAMS, type Block, type Card, type ConnectorInfo, type MotionBoard, type MotionNode, type TeamId } from '../../shared/types'
 import { BLOCK_LABEL, originLabel } from '../../shared/boardShared'
 import { AutoTextarea, CARD_KIND, IconButton, MenuButton, PageHeader, plain, Select, teamName } from './ui'
@@ -10,6 +10,7 @@ import { asset, CardMedia, CardPreview, hostOf, Thumb, thumbOf, useDuration } fr
 import { placePop } from './tooltip'
 import './board.css'
 import './motion.css'
+import { IconChevronDown, IconDisk, IconDocument, IconGrid, IconLayers, IconPencil, IconPictureAdd, IconPictureOff, IconPlay, IconPlus, IconSearch, IconTick } from './icons'
 
 type Data = MotionNode['data'] & { kind: MotionNode['type']; cards: Card[]; blocks: Block[]; set: (patch: MotionNode['data']) => void }
 const LABEL: Record<MotionNode['type'], string> = { referenz: 'Referenz', prompt: 'Prompt', generierung: 'Generierung', ergebnis: 'Ergebnis', baustein: 'Baustein der Marke' }
@@ -22,7 +23,7 @@ function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
       {k !== 'referenz' && k !== 'prompt' && k !== 'baustein' && <Handle type="target" position={Position.Left} />}
       {k === 'prompt' && <Handle type="target" position={Position.Left} />}
       <span className={k === 'baustein' ? 'chip bo-chip-block' : 'chip'}>
-        {k === 'baustein' && <Layers size={12} strokeWidth={1.5} aria-hidden="true" />}
+        {k === 'baustein' && <IconLayers size={12} strokeWidth={1.5} aria-hidden="true" />}
         {LABEL[k]}
       </span>
       {k === 'baustein' && <BlockNode data={data} />}
@@ -37,7 +38,7 @@ function Box({ data }: NodeProps<Node<Data>>): React.JSX.Element {
       )}
       {k === 'ergebnis' && (
         <span className="mnode-media mnode-out">
-          <Gap icon={LayoutGrid} text="Erscheint in den Medien" />
+          <Gap icon={IconGrid} text="Erscheint in den Medien" />
         </span>
       )}
       {k !== 'ergebnis' && <Handle type="source" position={Position.Right} />}
@@ -82,7 +83,7 @@ function VideoFace({ card, small }: { card: Card; small: boolean }): React.JSX.E
         card.asset && <video className="bo-video" src={`${asset(card.asset)}#t=0.1`} muted playsInline preload="metadata" aria-hidden="true" tabIndex={-1} />
       )}
       <span className="bo-playring" aria-hidden="true">
-        <Play size={16} strokeWidth={1.5} fill="currentColor" />
+        <IconPlay size={16} strokeWidth={1.5} fill="currentColor" />
       </span>
       {!small && <Duration card={card} />}
     </span>
@@ -117,7 +118,7 @@ function CardFace({ card, small = false }: { card: Card; small?: boolean }): Rea
   }
   const excerpt = plain(card.text || card.note || '').trim()
   if (card.kind === 'text' || (card.kind === 'artifact' && !src && excerpt))
-    return <span className="bo-pv bo-pv-text">{excerpt ? <span className="bo-text-quote">{excerpt.slice(0, 220)}</span> : <FileText size={16} strokeWidth={1.5} aria-hidden="true" />}</span>
+    return <span className="bo-pv bo-pv-text">{excerpt ? <span className="bo-text-quote">{excerpt.slice(0, 220)}</span> : <IconDocument size={16} strokeWidth={1.5} aria-hidden="true" />}</span>
   return <CardPreview card={card} mini={small} />
 }
 
@@ -129,7 +130,7 @@ function Mosaic({ cards }: { cards: Card[] }): React.JSX.Element {
         cards.slice(0, 4).map((c) => <Thumb key={c.id} card={c} />)
       ) : (
         <span className="bo-thumb bo-thumb-empty">
-          <Layers size={16} strokeWidth={1.5} />
+          <IconLayers size={16} strokeWidth={1.5} />
         </span>
       )}
     </span>
@@ -300,7 +301,7 @@ function PickPop({ anchor, items, value, text, onPick, onClose }: { anchor: RefO
       onMouseDown={(e) => !(e.target as HTMLElement).closest('input') && e.preventDefault()}
     >
       <div className="picker-search">
-        <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+        <IconSearch size={16} strokeWidth={1.5} aria-hidden="true" />
         <input
           ref={search}
           aria-label={text.search}
@@ -338,7 +339,7 @@ function PickPop({ anchor, items, value, text, onPick, onClose }: { anchor: RefO
                 {it.face}
                 {it.id === value && (
                   <span className="mpick-check" aria-hidden="true">
-                    <Check size={16} strokeWidth={1.5} />
+                    <IconTick size={16} strokeWidth={1.5} />
                   </span>
                 )}
               </span>
@@ -384,7 +385,7 @@ function NodePick({ state, face, title, meta, label, items, value, text, onPick 
             <span className="mnode-title">{title}</span>
             {meta && <span className="mnode-meta">{meta}</span>}
           </span>
-          <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
         </span>
       </button>
       {open && (
@@ -416,7 +417,7 @@ function RefNode({ data }: { data: Data }): React.JSX.Element {
   return (
     <NodePick
       state={card ? 'filled' : missing ? 'missing' : 'empty'}
-      face={card ? <CardFace card={card} /> : missing ? <Gap icon={ImageOff} text="Nicht mehr im Board" /> : <Gap icon={ImagePlus} text="Noch keine Karte" />}
+      face={card ? <CardFace card={card} /> : missing ? <Gap icon={IconPictureOff} text="Nicht mehr im Board" /> : <Gap icon={IconPictureAdd} text="Noch keine Karte" />}
       title={card ? name : missing ? 'Andere Karte wählen' : 'Karte wählen'}
       label={card ? `Referenz: ${name}, ${CARD_KIND[card.kind]}. Andere Karte wählen` : missing ? 'Karte nicht mehr im Board. Andere Karte wählen' : 'Karte aus dem Board wählen'}
       items={items}
@@ -440,7 +441,7 @@ function BlockNode({ data }: { data: Data }): React.JSX.Element {
   return (
     <NodePick
       state={b ? 'filled' : missing ? 'missing' : 'empty'}
-      face={b ? <Mosaic cards={shown} /> : missing ? <Gap icon={ImageOff} text="Nicht mehr im Board" /> : <Gap icon={Layers} text={items.length ? 'Noch kein Baustein' : 'Noch keine Bausteine im Board'} />}
+      face={b ? <Mosaic cards={shown} /> : missing ? <Gap icon={IconPictureOff} text="Nicht mehr im Board" /> : <Gap icon={IconLayers} text={items.length ? 'Noch kein Baustein' : 'Noch keine Bausteine im Board'} />}
       title={b ? b.name : missing ? 'Anderen Baustein wählen' : 'Baustein wählen'}
       meta={b ? `${BLOCK_LABEL[b.kind]}${b.usage ? ` · ${b.usage}` : ''}` : undefined}
       label={b ? `Baustein: ${b.name}, ${BLOCK_LABEL[b.kind]}. Anderen Baustein wählen` : missing ? 'Baustein nicht mehr im Board. Anderen Baustein wählen' : 'Baustein wählen'}
@@ -559,7 +560,7 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
           ) : (
             <Select className="motion-name" label="Board wählen" value={id ?? ''} onChange={(v) => void save().then(() => show(boards.find((b) => b.id === v)!, cards))} options={boards.map((b) => ({ value: b.id, label: b.id === id ? name || b.name : b.name }))} />
           )}
-          <IconButton icon={Pencil} label="Board umbenennen" aria-pressed={renaming} onMouseDown={(e) => renaming && e.preventDefault()} onClick={() => setRenaming((r) => !r)} />
+          <IconButton icon={IconPencil} label="Board umbenennen" aria-pressed={renaming} onMouseDown={(e) => renaming && e.preventDefault()} onClick={() => setRenaming((r) => !r)} />
           <button
             className="btn ghost"
             onClick={() =>
@@ -570,17 +571,17 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
               })
             }
           >
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
             Neues Board
           </button>
         </div>
         <div className="group">
-          <MenuButton text="Element" label="Element hinzufügen" icon={Plus} items={(['baustein', 'referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => ({ id: t, label: LABEL[t] }))} onSelect={(t) => add(t as MotionNode['type'])} />
+          <MenuButton text="Element" label="Element hinzufügen" icon={IconPlus} items={(['baustein', 'referenz', 'prompt', 'generierung', 'ergebnis'] as const).map((t) => ({ id: t, label: LABEL[t] }))} onSelect={(t) => add(t as MotionNode['type'])} />
         </div>
         <span className="grow" />
         <div className="group">
           <button className="btn" onClick={() => void save().then(() => setMsg({ text: 'Gespeichert' }))}>
-            <Save size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconDisk size={16} strokeWidth={1.5} aria-hidden="true" />
             Speichern
           </button>
           <Select label="Team für die Ausführung" value={team} onChange={(v) => setTeam(v as TeamId)} options={TEAMS.filter((t) => t.id !== 'coding').map((t) => ({ value: t.id, label: t.name, lead: <span className="dot" aria-hidden="true" style={{ background: `var(${t.colorVar})` }} /> }))} />
@@ -594,7 +595,7 @@ export function Motion({ onOpenTeam, onOpenConnections }: { onOpenTeam: (team: T
                 .finally(() => setRunning(false))
             }}
           >
-            <Play size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconPlay size={16} strokeWidth={1.5} aria-hidden="true" />
             {running ? 'Startet' : 'Ausführen'}
           </button>
         </div>

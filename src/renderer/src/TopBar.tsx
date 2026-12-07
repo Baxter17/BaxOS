@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { GraduationCap, Lightbulb, Plus } from 'lucide-react'
 import type { Suggestion, TeamId } from '../../shared/types'
 import { MasterAvatar, needsYou, useAttention } from './Master'
 import { NewChatDialog } from './NewChat'
 import { teamColor, teamName, Tip, useMedia, useOutside } from './ui'
 import './topbar.css'
+import { IconBulb, IconMortarboard, IconPlus } from './icons'
 
 const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
 
@@ -95,7 +95,7 @@ export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenC
             aria-expanded={list}
             onClick={() => setList((x) => !x)}
           >
-            <Lightbulb size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconBulb size={16} strokeWidth={1.5} aria-hidden="true" />
             {!narrow && <span>Vorschläge</span>}
             {proposals > 0 && <span className="count">{proposals}</span>}
           </button>
@@ -117,7 +117,7 @@ export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenC
       <div className="top-anchor">
         <Tip text={`Neuer Chat (${mod}N)`} describe={narrow}>
           <button ref={newBtn} type="button" className="top-new" aria-label={narrow ? 'Neuer Chat' : undefined} aria-keyshortcuts={window.bax.platform === 'darwin' ? 'Meta+N' : 'Control+N'} aria-haspopup="dialog" aria-expanded={newChat} onClick={() => onNewChat(!newChat)}>
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
             {!narrow && <span>Neuer Chat</span>}
           </button>
         </Tip>
@@ -165,7 +165,7 @@ function SuggestionList({ list, onClose, onOpenSkills }: { list: Suggestion[]; o
       <div className="top-pop-head">
         <h2 className="grow">Vorschläge</h2>
         <button type="button" className="btn ghost" onClick={onOpenSkills}>
-          <GraduationCap size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconMortarboard size={16} strokeWidth={1.5} aria-hidden="true" />
           Skills und Lernen
         </button>
       </div>

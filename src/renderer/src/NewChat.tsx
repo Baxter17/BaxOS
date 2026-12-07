@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Sparkles } from 'lucide-react'
 import { TEAMS, type ChatTarget, type TeamId } from '../../shared/types'
 import { useMic } from './Mic'
 import { AutoTextarea, teamColor, teamName, Tip, useOutside } from './ui'
+import { IconArrowUp, IconSpark } from './icons'
 
 /** Auswahl „Master entscheidet“ oder ein Team, als Chips mit Pfeiltasten. */
 export function TargetChips({ value, onChange, label, busy }: { value: ChatTarget; onChange: (t: ChatTarget) => void; label: string; busy?: Record<string, boolean> }): React.JSX.Element {
@@ -20,7 +20,7 @@ export function TargetChips({ value, onChange, label, busy }: { value: ChatTarge
     <div ref={box} className="target-chips" role="radiogroup" aria-label={label} onKeyDown={move}>
       {all.map((t) => (
         <button key={t} type="button" role="radio" data-target={t} aria-checked={value === t} tabIndex={value === t ? 0 : -1} className={value === t ? 'target-chip on' : 'target-chip'} onClick={() => onChange(t)}>
-          {t === 'master' ? <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" /> : <span className="dot" aria-hidden="true" style={{ background: teamColor(t) }} />}
+          {t === 'master' ? <IconSpark size={16} strokeWidth={1.5} aria-hidden="true" /> : <span className="dot" aria-hidden="true" style={{ background: teamColor(t) }} />}
           {t === 'master' ? 'Master entscheidet' : teamName(t)}
           {t !== 'master' && busy?.[t] && <span className="sr-only">, arbeitet gerade</span>}
         </button>
@@ -107,7 +107,7 @@ export function NewChatDialog({ initial, onClose, onOpen, onOpenConnections }: {
           {mic.button}
           <Tip text={empty && target !== 'master' ? 'Leeren Chat anlegen (Enter)' : 'Chat anlegen und starten (Enter)'}>
             <button className="send" type="submit" aria-label={empty && target !== 'master' ? 'Leeren Chat anlegen' : 'Chat anlegen und starten'} disabled={blocked}>
-              <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+              <IconArrowUp size={16} strokeWidth={2} aria-hidden="true" />
             </button>
           </Tip>
         </div>

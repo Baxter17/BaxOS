@@ -10,7 +10,8 @@ export interface Size {
   width: number
   height: number
 }
-export type Side = 'top' | 'bottom'
+/** right: neben dem Auslöser, für die Symbolleiste am linken Rand. Passt er dort nicht, gilt top. */
+export type Side = 'top' | 'bottom' | 'right'
 export interface Placement {
   left: number
   top: number
@@ -30,6 +31,14 @@ const clamp = (v: number, lo: number, hi: number): number => (hi < lo ? lo : Mat
  * passt er auf keine, nimmt er die mit mehr Platz. Waagerecht mittig zum Auslöser, an die Fensterränder geklemmt.
  */
 export function placeTip(anchor: Box, tip: Size, view: Size, prefer: Side = 'top', gap = TIP_GAP, margin = TIP_MARGIN): Placement {
+  if (prefer === 'right') {
+    const left = anchor.left + anchor.width + gap
+    if (left + tip.width <= view.width - margin) {
+      const top = clamp(anchor.top + anchor.height / 2 - tip.height / 2, margin, view.height - margin - tip.height)
+      return { left: Math.round(left), top: Math.round(top), side: 'right' }
+    }
+    prefer = 'top'
+  }
   const above = anchor.top - gap - margin
   const below = view.height - (anchor.top + anchor.height) - gap - margin
   const fits = (s: Side): boolean => tip.height <= (s === 'top' ? above : below)

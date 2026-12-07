@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { RefreshCw, TriangleAlert } from 'lucide-react'
 import type { ProjektWissen } from '../../shared/projektwissenTypes'
 import { InfoTip, niceDate, Switch } from './ui'
 import './projektwissen.css'
+import { IconRefresh, IconWarning } from './icons'
 
 /*
  * PROJEKTWISSEN: Block beim Projekt unter Verbindungen. Was das Team vom Projekt lädt (Zählung aus dem letzten Start)
@@ -67,7 +67,7 @@ export function ProjektWissenFeld({ projectId }: { projectId: string }): React.J
           )}
         </div>
         <button className="btn ghost compact" disabled={busy} onClick={pruefen}>
-          <RefreshCw size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconRefresh size={16} strokeWidth={1.5} aria-hidden="true" />
           {busy ? 'Prüft' : 'Prüfen'}
         </button>
       </div>
@@ -78,7 +78,7 @@ export function ProjektWissenFeld({ projectId }: { projectId: string }): React.J
             Projekt-Hooks ausführen
           </Switch>
           <p className="pw-warn">
-            <TriangleAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconWarning size={16} strokeWidth={1.5} aria-hidden="true" />
             <span>
               {w.hooks.length ? `Das Projekt hat Hooks (${w.hooks.join(', ')}). ` : 'Das Projekt hat gerade keine Hooks. '}
               Hooks starten Programme aus dem Projekt ohne Freigabe durch BaxOS. Schalte das nur für Projekte ein, denen du vertraust.

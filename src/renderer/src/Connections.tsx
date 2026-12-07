@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronDown, FileCog, FolderOpen, Plug, SlidersHorizontal, Smartphone, Users, Wrench, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus, VideoStatus } from '../../shared/uiTypes'
 import type { UpdateInfo } from '../../shared/updateTypes'
@@ -11,6 +11,7 @@ import { ProjektWissenFeld } from './ProjektWissen' // PROJEKTWISSEN
 import { CloudRow } from './Cloud' // Cloud-Eingang
 // REMOTE: Cloud-Server
 import { CloudServerRow } from './Remote'
+import { IconChevronDown, IconDocSettings, IconFolderOpen, IconPeople, IconPhone, IconPlug, IconSliders, IconWrench } from './icons'
 
 /**
  * Einstellungen (0.30): eine Seite mit linker Unternavigation. Jede Zeile bleibt die bewährte Komponente von
@@ -19,11 +20,11 @@ import { CloudServerRow } from './Remote'
 export type SettingsSection = 'allgemein' | 'teams' | 'verbindungen' | 'handy' | 'erweitert'
 
 export const SECTIONS: { id: SettingsSection; label: string; icon: LucideIcon; intro: string }[] = [
-  { id: 'allgemein', label: 'Allgemein', icon: SlidersHorizontal, intro: 'Wie BaxOS mit dir arbeitet: Freigaben, Diktat und Updates.' },
-  { id: 'teams', label: 'Teams und Modelle', icon: Users, intro: 'Welches Claude-Modell in den Teams plant, ausführt, prüft und kritisiert.' },
-  { id: 'verbindungen', label: 'Konten und Verbindungen', icon: Plug, intro: 'Anmeldungen und Dienste, mit denen die Teams arbeiten.' },
-  { id: 'handy', label: 'Handy und Cloud', icon: Smartphone, intro: 'BaxOS von unterwegs erreichen und Aufgaben auf deinem Server laufen lassen.' },
-  { id: 'erweitert', label: 'Erweitert', icon: Wrench, intro: 'Browser, weitere Dienste und die Dateien von BaxOS.' }
+  { id: 'allgemein', label: 'Allgemein', icon: IconSliders, intro: 'Wie BaxOS mit dir arbeitet: Freigaben, Diktat und Updates.' },
+  { id: 'teams', label: 'Teams und Modelle', icon: IconPeople, intro: 'Welches Claude-Modell in den Teams plant, ausführt, prüft und kritisiert.' },
+  { id: 'verbindungen', label: 'Konten und Verbindungen', icon: IconPlug, intro: 'Anmeldungen und Dienste, mit denen die Teams arbeiten.' },
+  { id: 'handy', label: 'Handy und Cloud', icon: IconPhone, intro: 'BaxOS von unterwegs erreichen und Aufgaben auf deinem Server laufen lassen.' },
+  { id: 'erweitert', label: 'Erweitert', icon: IconWrench, intro: 'Browser, weitere Dienste und die Dateien von BaxOS.' }
 ]
 
 /** Bereich jeder bekannten Zeile. Alles andere (weitere Dienste) steht unter „Erweitert“. */
@@ -93,7 +94,7 @@ function ConnRow({ id, title, tip, state, action, status, children, desc, defaul
           <h3 className="conn-name" id={`conn-${id}-title`}>
             {hasBody ? (
               <button type="button" className="conn-toggle" aria-expanded={open} aria-controls={`conn-${id}-body`} aria-describedby={text ? `conn-${id}-desc` : undefined} onClick={() => setOpen((o) => !o)}>
-                <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span className="ellipsis">{title}</span>
               </button>
             ) : (
@@ -423,11 +424,11 @@ function FilesRow(): React.JSX.Element {
       action={
         <span className="conn-actions">
           <button type="button" className="btn ghost" onClick={() => void window.bax.openVault()}>
-            <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconFolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
             Gedächtnis-Ordner
           </button>
           <button type="button" className="btn ghost" onClick={() => void window.bax.openSettings()}>
-            <FileCog size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconDocSettings size={16} strokeWidth={1.5} aria-hidden="true" />
             Einstellungsdatei
           </button>
         </span>

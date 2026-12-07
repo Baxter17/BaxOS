@@ -1,6 +1,7 @@
 import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Boxes, CalendarCheck, Cuboid, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CodeXml, Info, Megaphone, Newspaper, PenTool, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
+import { IconAlert, IconCheck, IconChevronDown, IconChevronRight, IconCircleDashed, IconCode, IconCross, IconCube, IconDocument, IconInfo, IconMegaphone, IconNib, IconSpark, IconTick, IconWarning, IconWindow } from './icons'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 
@@ -59,16 +60,24 @@ type TipChild = ReactElement<{
  * aria-label, bleibt es bei der Benennung, damit Vorleser nichts doppelt sagen.
  * toggle: ein Klick öffnet und schließt (für das Info-Zeichen).
  * describe={false}: nur sehend, wenn der Text nichts zur Benennung hinzufügt (etwa ein Kürzel aus aria-keyshortcuts).
+ * off: zeigt nichts (etwa in der aufgeklappten Leiste, wo der Name schon dasteht). Der Auslöser bleibt dasselbe
+ * Element, damit Übergänge beim Umschalten weich bleiben.
  */
-export function Tip({ text, children, side = 'top', toggle = false, describe = true }: { text: ReactNode; children: TipChild; side?: Side; toggle?: boolean; describe?: boolean }): React.JSX.Element {
+export function Tip({ text, children, side = 'top', toggle = false, describe = true, off = false }: { text: ReactNode; children: TipChild; side?: Side; toggle?: boolean; describe?: boolean; off?: boolean }): React.JSX.Element {
   const id = useId()
   const [open, setOpen] = useState(false)
+  const offRef = useRef(off)
+  offRef.current = off
+  useEffect(() => {
+    if (off) setOpen(false)
+  }, [off])
   const [pos, setPos] = useState<Placement | null>(null)
   const anchor = useRef<HTMLElement | null>(null)
   const box = useRef<HTMLDivElement>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const clear = (): void => clearTimeout(timer.current)
   const show = useCallback((el: HTMLElement, delay: number) => {
+    if (offRef.current) return
     anchor.current = el
     clearTimeout(timer.current)
     if (delay) timer.current = setTimeout(() => setOpen(true), delay)
@@ -162,7 +171,7 @@ export function InfoTip({ text, label, side }: { text: ReactNode; label: string;
   return (
     <Tip text={text} side={side} toggle>
       <button type="button" className="tip-info" aria-label={label}>
-        <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+        <IconInfo size={16} strokeWidth={1.5} aria-hidden="true" />
       </button>
     </Tip>
   )
@@ -210,7 +219,7 @@ export const fmt = new Intl.NumberFormat('de-DE')
 /* ── Bausteine der Richtung „Werkstatt bei Abendlicht“ (0.16, docs/DESIGN.md) ───────────────────────── */
 
 /** Symbol je Team auf seiner Kachel. Coding und Content teilen den Anfangsbuchstaben, deshalb Symbole. */
-export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: CodeXml, design: PenTool, marketing: Megaphone, content: Newspaper, assistenz: CalendarCheck, baxos: Boxes, '3d': Cuboid }
+export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: IconCode, design: IconNib, marketing: IconMegaphone, content: IconDocument, assistenz: IconCheck, baxos: IconWindow, '3d': IconCube }
 
 /**
  * Teamkachel: abgerundetes Quadrat in der pastellenen Teamfarbe mit dunklem Symbol (wie die Buchstaben-Kacheln bei
@@ -219,7 +228,7 @@ export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: CodeXml, design: 
  */
 export function TeamTile({ team: id, size = 'm', className }: { team: TeamId | 'master'; size?: 's' | 'm' | 'l'; className?: string }): React.JSX.Element {
   const t = id === 'master' ? null : team(id)
-  const Icon = t ? TEAM_ICON[t.id] : Sparkles
+  const Icon = t ? TEAM_ICON[t.id] : IconSpark
   const px = size === 's' ? 12 : size === 'm' ? 16 : 20
   return (
     <span className={`team-tile ${size}${t ? '' : ' master'}${className ? ` ${className}` : ''}`} aria-hidden="true" style={t ? { background: `var(${t.colorVar})` } : undefined}>
@@ -229,7 +238,7 @@ export function TeamTile({ team: id, size = 'm', className }: { team: TeamId | '
 }
 
 export type PillTone = 'live' | 'wait' | 'ok' | 'error' | 'idle' | 'accent'
-const PILL_ICON: Record<Exclude<PillTone, 'live'>, LucideIcon> = { wait: CircleAlert, ok: CircleCheck, error: TriangleAlert, idle: CircleDashed, accent: Sparkles }
+const PILL_ICON: Record<Exclude<PillTone, 'live'>, LucideIcon> = { wait: IconAlert, ok: IconCheck, error: IconWarning, idle: IconCircleDashed, accent: IconSpark }
 
 /**
  * Zustands-Pille: getönte Fläche mit Symbol und Wort, nie nur Farbe. live: lebendige Lampe (arbeitet),
@@ -421,7 +430,7 @@ export function Menu({ label, items, onSelect, onClose, className, empty }: { la
             {i.lead ?? (i.icon ? <i.icon size={16} strokeWidth={1.5} aria-hidden="true" /> : null)}
             <span className="grow ellipsis">{i.label}</span>
             {i.hint && <span className="menu-hint">{i.hint}</span>}
-            {radio && <Check size={16} strokeWidth={1.5} aria-hidden="true" className={i.checked ? 'menu-check' : 'menu-check off'} />}
+            {radio && <IconTick size={16} strokeWidth={1.5} aria-hidden="true" className={i.checked ? 'menu-check' : 'menu-check off'} />}
           </button>
         </div>
       ))}
@@ -606,7 +615,7 @@ export function Select<T extends string>({ value, options, onChange, label, id, 
       >
         {current?.lead}
         <span className={current ? 'select-value' : 'select-value placeholder'}>{current?.label ?? placeholder ?? ''}</span>
-        <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="select-chev" />
+        <IconChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="select-chev" />
       </button>
       {open &&
         createPortal(
@@ -630,7 +639,7 @@ export function Select<T extends string>({ value, options, onChange, label, id, 
                   {o.lead}
                   <span className="grow ellipsis">{o.label}</span>
                   {o.hint && <span className="menu-hint">{o.hint}</span>}
-                  <Check size={16} strokeWidth={1.5} aria-hidden="true" className={o.value === value ? 'menu-check' : 'menu-check off'} />
+                  <IconTick size={16} strokeWidth={1.5} aria-hidden="true" className={o.value === value ? 'menu-check' : 'menu-check off'} />
                 </div>
               </div>
             ))}
@@ -718,7 +727,7 @@ export function Disclosure({ summary, children, className, open, onToggle, small
   return (
     <details className={['disclosure', small ? 'small' : '', className ?? ''].filter(Boolean).join(' ')} open={open} onToggle={onToggle}>
       <summary>
-        <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="disclosure-chev" />
+        <IconChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="disclosure-chev" />
         <span className="disclosure-label">{summary}</span>
         {aside}
       </summary>
@@ -812,7 +821,7 @@ export function Dialog({ title, titleExtra, head, size = 'm', onClose, onEscape,
           {titleExtra}
           <span className="grow" />
           {head}
-          <IconButton icon={X} label={closeLabel} tip={`${closeLabel} (Esc)`} onClick={onClose} />
+          <IconButton icon={IconCross} label={closeLabel} tip={`${closeLabel} (Esc)`} onClick={onClose} />
         </div>
       )}
       <div className={['dialog-body', flush ? 'flush' : '', bodyClassName ?? ''].filter(Boolean).join(' ')}>{children}</div>

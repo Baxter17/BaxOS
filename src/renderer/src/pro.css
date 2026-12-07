@@ -1,0 +1,230 @@
+/*
+ * PRO (0.65, Nacht ab 0.66): BaxOS als Kommandozentrale für Agent-Teams und Bibliothek. Letzte Schicht (main.tsx),
+ * nur Tokens aus tokens.css (docs/DESIGN.md, „Nacht-Rahmen“).
+ *
+ * 1. Rahmen: dunkler Grund mit warmem Licht (Oliv oben links, Bronze unten rechts). Seitenleiste und Inhalt sind zwei
+ *    schwebende Flächen mit Haarlinie und Radius --radius-panel, die Tabs eine Pillen-Leiste darüber. Kein Grün im Grund.
+ * 2. Seitenleiste: kleine ruhige Abschnittsnamen, graue Pille für die Auswahl, Zahlen rechts ohne Farbe.
+ * 3. Schrift und Kopfzeilen: Titel in Outfit, leicht statt fett, ein Maß für alle Ansichten.
+ * 4. Akzent: Hauptaktionen als flaches Lime mit dunkler Schrift und leichtem Schein, keine Verläufe.
+ * 5. Zentrale (Übersicht): Kennzahlen, Agent-Teams als Karten, links was auf dich wartet.
+ * 6. Chat: feste Lesebreite für Verlauf und Eingabe, die eingeklappte Leiste ohne zweiten Umschalter.
+ * 7. Bibliothek (Referenz-Board und Medien): Suche und Filter in einer Zeile, Karten im Maß der übrigen App.
+ */
+
+/* ── 1. Rahmen ── */
+html, body, #root { background: var(--shell); }
+.shell { background: radial-gradient(1100px 700px at 0% 0%, var(--shell-olive), transparent 60%), radial-gradient(1000px 900px at 100% 35%, var(--shell-bronze), transparent 62%), radial-gradient(900px 600px at 40% 110%, var(--shell-umber), transparent 60%), var(--shell); }
+.shell > .app { gap: var(--frame); padding: 0 var(--frame) var(--frame); }
+
+.tabbar { background: transparent; border-bottom: 0; height: 48px; align-items: center; padding: 0 var(--space-3); gap: var(--space-2); }
+.tabbar.mac { padding-left: 84px; }
+.tab-strip { -webkit-app-region: no-drag; display: inline-flex; align-items: center; gap: 2px; min-width: 0; max-width: 100%; height: 36px; padding: 3px; border-radius: var(--radius-pill); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line); overflow: hidden; }
+.tabbar .tab { flex: 0 1 200px; height: 30px; max-width: 220px; padding: 0 var(--space-2) 0 var(--space-3); gap: var(--space-2); font-size: var(--text-13); color: var(--text-muted); border-radius: var(--radius-pill); box-shadow: none; }
+.tabbar .tab:hover { background: var(--nav-hover); color: var(--text-soft); }
+.tabbar .tab.active { background: var(--bo-pill-on); color: var(--text); box-shadow: inset 0 0 0 1px var(--bo-pill-on-line); }
+.tabbar .tab .team-tile { width: 16px; height: 16px; border-radius: var(--radius-s); }
+.tabbar .tab .team-tile svg { width: 11px; height: 11px; }
+.tab-close { border-radius: var(--radius-pill); }
+.tab-add { width: 30px; height: 30px; margin-left: 0; color: var(--text-muted); border-radius: var(--radius-pill); }
+.tab-add:hover { background: var(--nav-hover); color: var(--text); }
+
+.nav, .main { border-radius: var(--radius-panel); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line), var(--panel-shadow); backdrop-filter: blur(24px) saturate(120%); }
+.nav { margin: 0; border: 0; }
+.main { margin: 0; }
+.main.bo-main, .main.lit-main { background: var(--panel-fill); }
+/* Seiten und Bibliothek liegen direkt auf dem Rahmen: Titel und Karten schweben einzeln im warmen Licht.
+   Arbeitsflächen wie der Chat bleiben eine eigene Fläche. */
+.main.page, .main.bo-main, .main.lit-main { background: transparent; box-shadow: none; backdrop-filter: none; }
+.main.page .panel, .main.bo-main .bo-card { background: var(--card-fill); border-color: var(--panel-line); backdrop-filter: blur(12px); }
+.main.page .attention.lead { background: var(--card-fill-hover); border-color: var(--border-hover); }
+/* Kein farbiges Licht mehr im Inhalt: das warme Licht liegt auf dem Rahmen und scheint durch. */
+.main::before, .main.lit-main::before, .main.bo-main::before { content: none; }
+
+/* ── 2. Symbolleiste und Chatspalte (0.67, wie admin-OS) ──
+   Links eine schmale Pillen-Leiste nur mit Symbolen, Namen als Tooltip. Ist ein Team offen, steht daneben eine Spalte
+   mit dessen Chats, wie die Inbox-Spalte bei admin-OS. Übersicht, Master und Bibliothek bekommen die volle Breite. */
+/* Morph: nur die Breite der Leiste ändert sich. Symbole bleiben an ihrer Stelle (feste Spalte --rail-btn), die Auswahl-Pille
+   wächst mit, Namen blenden kurz nach dem Aufziehen ein und beim Einklappen sofort aus, Zahlen gleiten an den rechten Rand. */
+.nav.rail { --rail-pad: calc((var(--rail-w) - var(--rail-btn)) / 2); width: var(--rail-w); flex: none; align-items: stretch; overflow: hidden; padding: var(--space-2) 0; border-radius: calc(var(--rail-w) / 2); transition: width var(--morph) var(--ease-morph), border-radius var(--morph) var(--ease-morph); }
+.nav.rail.open { width: var(--rail-w-open); border-radius: var(--radius-panel); }
+.nav.rail .identity { padding: 0 calc(var(--rail-pad) - 4px) var(--space-1); }
+.nav.rail .identity-btn { width: 100%; height: 44px; padding: 0 8px; display: flex; align-items: center; gap: var(--space-3); border-radius: var(--radius-pill); overflow: hidden; }
+.nav.rail .identity-btn .brand-logo { flex: none; width: 28px; height: 28px; }
+.nav.rail .identity-name { font-family: var(--font-display); font-size: var(--text-17); font-weight: var(--title-weight); color: var(--text); }
+.rail-scroll { flex: 1; min-height: 0; width: 100%; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; }
+.rail-scroll::-webkit-scrollbar { display: none; }
+.rail-group { display: flex; flex-direction: column; gap: 0; padding: 0 var(--rail-pad); }
+.rail-rule { flex: none; align-self: center; width: 24px; margin: 6px 0; border: 0; border-top: 1px solid var(--panel-line); transition: width var(--morph) var(--ease-morph); }
+.nav.rail.open .rail-rule { width: calc(100% - var(--rail-pad) * 2); }
+.rail-btn { position: relative; flex: none; width: 100%; height: var(--rail-btn); display: flex; align-items: center; padding: 0; overflow: hidden; border-radius: var(--radius-pill); color: var(--text-muted); text-align: left; transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease), box-shadow var(--fast) var(--ease); }
+.rail-btn:hover { background: var(--nav-hover); color: var(--text); }
+.rail-btn[aria-current='page'] { background: var(--select-fill); color: var(--text); box-shadow: inset 0 0 0 1px var(--select-line); }
+/* Eigene Symbole (icons.tsx): Der Umriss bleibt, der Körper füllt sich leicht im aktiven Bereich. Details liegen als Linien darüber. */
+.rail-btn[aria-current='page'] .bx-icon { fill: currentColor; fill-opacity: 0.22; }
+.rail-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.rail-ico { position: relative; flex: none; width: var(--rail-btn); height: var(--rail-btn); display: grid; place-items: center; }
+/* Namen, Kürzel und Zustand: eingeklappt unsichtbar und leicht links, aufgeklappt an ihrem Platz. */
+:is(.rail-label, .rail-key, .rail-state) { white-space: nowrap; opacity: 0; transform: translateX(-6px); transition: opacity 90ms var(--ease), transform var(--morph) var(--ease-morph); }
+.nav.rail.open :is(.rail-label, .rail-key, .rail-state) { opacity: 1; transform: none; transition: opacity 200ms var(--ease) 90ms, transform var(--morph) var(--ease-morph); }
+.rail-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-left: 2px; font-size: var(--text-13); font-weight: 500; }
+.rail-key { flex: none; margin-right: 10px; padding: 0 var(--space-1); border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--border-strong); font-size: var(--text-11); color: var(--text-muted); }
+.rail-state { flex: none; margin-right: 12px; font-size: var(--text-11); font-weight: 500; color: var(--text-muted); }
+.rail-state.wait { color: var(--warn); }
+/* Zahl als kleine Lime-Marke: eingeklappt oben rechts am Symbol, aufgeklappt rechts in der Zeile. */
+.rail-badge { position: absolute; top: 1px; left: 20px; min-width: 16px; height: 16px; padding: 0 4px; display: grid; place-items: center; border-radius: var(--radius-pill); background: var(--accent-fill); color: var(--on-accent); font-size: var(--text-11); font-weight: 700; line-height: 1; box-shadow: 0 0 0 2px var(--shell); transition: left var(--morph) var(--ease-morph), top var(--morph) var(--ease-morph), box-shadow var(--morph) var(--ease-morph); }
+.nav.rail.open .rail-badge { left: calc(100% - 28px); top: 10px; box-shadow: none; }
+.rail-team .team-tile { width: 28px; height: 28px; border-radius: var(--radius-pill); }
+.rail-team .team-tile svg { width: 15px; height: 15px; }
+.rail-team .rail-lamp { right: 1px; bottom: 1px; width: 10px; height: 10px; border-color: var(--shell); }
+/* Wartet ein Team auf dich, trägt sein Kreis einen Ring in der Warnfarbe: sichtbar auf einen Blick, nicht nur als Punkt. */
+.rail-team:has(.rail-lamp.wait) .team-tile { box-shadow: 0 0 0 2px var(--shell), 0 0 0 4px var(--warn); }
+.rail-foot { flex: none; display: flex; flex-direction: column; gap: 0; padding: var(--space-1) var(--rail-pad) 0; }
+.rail-foot .update-btn { width: var(--rail-btn); height: var(--rail-btn); min-height: 0; padding: 0; justify-content: center; border-radius: var(--radius-pill); font-size: 0; }
+.rail-foot .update-btn svg { width: 18px; height: 18px; }
+/* Der Pfeil zum Aufklappen dreht sich mit dem Morph um. */
+.rail-toggle .rail-ico svg { transition: transform var(--morph) var(--ease-morph); }
+.nav.rail.open .rail-toggle .rail-ico svg { transform: rotate(180deg); }
+
+.nav-ctx { width: var(--ctx-w); flex: none; display: flex; flex-direction: column; min-height: 0; padding: var(--space-3); border-radius: var(--radius-panel); background: var(--panel-fill); box-shadow: inset 0 0 0 1px var(--panel-line), var(--panel-shadow); backdrop-filter: blur(24px) saturate(120%); animation: side-in var(--open-in) var(--ease) backwards; }
+.ctx-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-1) var(--space-3); }
+.ctx-head .team-tile { width: 36px; height: 36px; border-radius: var(--radius-pill); }
+.ctx-head .team-tile svg { width: 18px; height: 18px; }
+.ctx-id { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ctx-title { margin: 0; font-family: var(--font-display); font-size: var(--text-18); font-weight: var(--title-weight); letter-spacing: -0.01em; color: var(--text); }
+.ctx-state { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-12); color: var(--text-muted); }
+.ctx-state.wait { color: var(--warn); }
+.ctx-state .chat-lamp.lamp-arbeitet { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.ctx-label { height: 28px; display: flex; align-items: center; padding: 0 var(--nav-pad); font-size: var(--text-12); color: var(--text-muted); }
+.ctx-scroll { flex: 1; min-height: 0; overflow-y: auto; margin: 0 calc(-1 * var(--space-1)); padding: 0 var(--space-1); }
+.ctx-empty { margin: 0; padding: var(--space-1) var(--nav-pad); font-size: var(--text-12); color: var(--text-muted); }
+.nav-ctx .nav-chats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.nav-ctx .nav-chat { width: 100%; height: 34px; padding: 0 var(--nav-pad); gap: var(--space-2); border-radius: var(--radius-ctl); font-size: var(--text-13); color: var(--text-soft); }
+.nav-ctx .nav-chat:hover { background: var(--nav-hover); color: var(--text); }
+.nav-ctx .nav-chat[aria-current='page'] { background: var(--select-fill); color: var(--text); box-shadow: inset 0 0 0 1px var(--select-line); }
+.nav-ctx .nav-chat.more { padding-left: var(--nav-pad); color: var(--text-muted); }
+.nav-key { padding: 0 var(--space-1); border-radius: var(--radius-s); box-shadow: inset 0 0 0 1px var(--border-strong); font-size: var(--text-11); color: var(--text-muted); }
+
+/* ── 3. Schrift und Kopfzeilen: ein Maß für jede Ansicht ── */
+.title, .ov-greet, .set-title, .sk-h, .bo-title, .dialog-title { font-family: var(--font-display); font-weight: var(--title-weight); }
+.title, .bo-title { font-size: var(--text-28); letter-spacing: -0.015em; line-height: 1.15; }
+.ov-greet { font-size: var(--text-34); letter-spacing: -0.02em; }
+.crumb { font-size: var(--text-12); font-weight: 400; letter-spacing: 0; text-transform: none; color: var(--text-muted); }
+/* Pfad und Titel stehen auf jeder Seite oben an derselben Stelle, auch wenn darunter noch eine Zeile folgt. */
+.main > .header { min-height: 64px; align-items: flex-start; }
+.main > .header.ov-hero { min-height: 0; padding-top: 0; }
+.bo-head { min-height: 64px; display: flex; flex-direction: column; justify-content: flex-start; gap: 0; }
+.bo-head > .bo-stats { margin-top: var(--space-1); }
+.panel { border-radius: var(--radius-panel); }
+/* Alle Seiten in derselben Spalte: Master, Termine und Chats beginnen an derselben Kante wie die Zentrale. */
+.main.page { --page-max: 1180px; }
+/* Oberster Eintrag im Master: hervorgehoben durch eine hellere Fläche, nicht durch Grün. */
+.attention.lead { background: var(--surface-raised); border-color: var(--border-hover); }
+.ov2-h, .bo-h2 { font-family: var(--font-display); font-size: var(--text-16); font-weight: var(--title-weight); letter-spacing: -0.005em; }
+.count.quiet { color: var(--text-muted); }
+
+/* ── 4. Akzent: flaches Lime, dunkle Schrift, leichter Schein, kein Verlauf ── */
+.btn.primary, .bo-side .btn.primary, .bo-btn-main, .send:not(:disabled):not(.stop) { background: var(--accent-fill); color: var(--on-accent); box-shadow: var(--accent-glow); }
+.btn.primary:hover:not(:disabled), .bo-side .btn.primary:hover:not(:disabled), .bo-btn-main:hover:not(:disabled), .send:not(:disabled):not(.stop):hover { background: var(--accent-fill-hover); box-shadow: var(--accent-glow-hover); }
+.btn.primary:disabled, .bo-side .btn.primary:disabled { background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--bo-line); color: var(--text-muted); }
+.master-avatar { background: var(--accent-fill); }
+.master-badge.waiting .master-badge-text { color: var(--text); }
+.bo-mini-hero { background: var(--bo-raised); }
+.bo-card.selected .bo-check span { background: var(--accent-fill); }
+.ov2-card.lit { border-color: var(--border-strong); background: var(--surface); }
+.composer:focus-within, .composer-xl:focus-within { border-color: var(--border-hover); box-shadow: inset 0 1px 0 var(--edge-light); }
+/* Elemente wie bei admin-OS: Knöpfe als Pillen, Symbolknöpfe rund, „Neuer Chat“ als Lime-Pille, eigene Nachrichten
+   als Lime-Blase mit dunkler Schrift. */
+.btn, .top-chip, .master-badge, .select { border-radius: var(--radius-pill); }
+.icon-btn, .tip-info { border-radius: var(--radius-pill); }
+.top-new { border-radius: var(--radius-pill); border-color: transparent; background: var(--accent-fill); color: var(--on-accent); box-shadow: none; }
+.top-new svg { color: var(--on-accent); }
+.top-new:hover { border-color: transparent; background: var(--accent-fill-hover); box-shadow: none; }
+.msg.mine { border-color: transparent; background: var(--accent-fill); color: var(--on-accent); box-shadow: none; border-radius: var(--radius-card) var(--radius-card) var(--radius-s) var(--radius-card); }
+.msg.mine :is(.msg-text, .msg-frage) { color: var(--on-accent); }
+
+/* ── 5. Zentrale ── */
+.ov2 > .ov-quick { border-radius: var(--radius-2xl); box-shadow: inset 0 1px 0 var(--edge-light); }
+.ov2-quick { margin-top: calc(-1 * var(--space-2)); }
+/* Eingabe der Zentrale: eine Zeile hoch, wächst beim Schreiben. Die Kennzahlen bleiben ohne Scrollen sichtbar. */
+.ov2 > .ov-quick { padding: var(--space-3) var(--space-4); gap: var(--space-2); background: var(--card-fill); border-color: var(--panel-line); backdrop-filter: blur(12px); }
+.ov-quick .composer-plain { min-height: 44px; }
+
+.pro-kpis { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
+.pro-kpi { position: relative; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: var(--space-4) var(--space-4) var(--space-3); border-radius: var(--radius-panel); background: var(--card-fill); box-shadow: inset 0 0 0 1px var(--panel-line); }
+.pro-kpi-label { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); font-size: var(--text-12); font-weight: 500; }
+.pro-kpi-label svg { color: var(--text-muted); }
+.pro-kpi-value { font-family: var(--font-display); font-size: var(--kpi-size); font-weight: var(--title-weight); line-height: 1.1; letter-spacing: -0.015em; color: var(--text); font-variant-numeric: tabular-nums; }
+.pro-kpi-sub { color: var(--text-muted); font-size: var(--text-12); }
+.pro-kpi.live .pro-kpi-label svg { color: var(--accent); }
+.pro-kpi.warn .pro-kpi-label svg { color: var(--warn); }
+
+.pro-grid { grid-template-columns: minmax(320px, 1fr) minmax(0, 1.7fr); align-items: start; }
+.ov2.overview { padding-bottom: var(--space-8); }
+.pro-teams { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.pro-sec-head { display: flex; min-height: 28px; align-items: baseline; gap: var(--space-3); padding: 0 var(--space-1); }
+.pro-sec-head .ov2-h { flex: 1; }
+.pro-sec-meta { color: var(--text-muted); font-size: var(--text-12); }
+.pro-team-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--team-card-min), 1fr)); gap: var(--space-3); }
+.pro-team-grid > li { display: flex; }
+
+.pro-team { flex: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); text-align: left; border-radius: var(--radius-panel); background: var(--card-fill); box-shadow: inset 0 0 0 1px var(--panel-line); transition: background-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.pro-team:hover { background: var(--card-fill-hover); box-shadow: inset 0 0 0 1px var(--border-hover); transform: translateY(-1px); }
+.pro-team:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* Kein Schimmer je Karte: mehrere Teams arbeiten gleichzeitig, Zustand tragen Pille, Lampe und Schrittbalken. */
+.pro-team-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.pro-team-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pro-team-name { font-family: var(--font-display); font-size: var(--text-16); font-weight: var(--title-weight); color: var(--text); letter-spacing: -0.005em; }
+.pro-team-focus { font-size: var(--text-12); color: var(--text-muted); }
+.pro-team-state { flex: none; display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; height: 22px; padding: 0 var(--space-2); border-radius: var(--radius-pill); font-size: var(--text-11); font-weight: 500; color: var(--text-muted); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pro-team-state.live { color: var(--text); background: var(--bo-field); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.pro-team-state.live .chat-lamp { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.pro-team-state.wait { color: var(--warn); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); }
+.pro-team-state.idle .chat-lamp { background: var(--text-muted); opacity: 0.6; }
+.pro-team-task { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.pro-team-text { color: var(--text); font-size: var(--text-13); font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.pro-team-idle { color: var(--text-muted); font-size: var(--text-13); line-height: 1.4; }
+.pro-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1); }
+.pro-step { height: 4px; border-radius: var(--radius-pill); background: var(--bo-raised); }
+.pro-step.done { background: var(--accent); }
+.pro-step.now { background: var(--accent-line); animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
+.pro-team-meta { display: flex; align-items: center; gap: var(--space-2); justify-content: space-between; min-width: 0; color: var(--text-muted); font-size: var(--text-12); }
+.pro-team-cost { flex: none; color: var(--text-soft); }
+.pro-team-foot { display: flex; align-items: center; justify-content: space-between; margin-top: auto; padding-top: var(--space-3); border-top: 1px solid var(--panel-line); color: var(--text-muted); font-size: var(--text-12); }
+.pro-team-go { display: inline-flex; align-items: center; gap: 2px; color: var(--text-muted); transition: color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.pro-team:hover .pro-team-go { color: var(--text); transform: translateX(2px); }
+
+.pro-grid > .ov2-card { position: sticky; top: 0; margin-top: calc(28px + var(--space-3)); }
+@media (max-width: 1100px) {
+  .pro-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pro-grid { grid-template-columns: minmax(0, 1fr); }
+  .pro-grid > .ov2-card { position: static; margin-top: 0; }
+}
+
+/* ── 6. Chat: Verlauf und Eingabe in einer Lesebreite, mittig ── */
+.chat > .thread > .thread-col, .chat > .composer, .chat > .chat-approvals, .chat > .queue { width: 100%; max-width: var(--chat-max); margin-inline: auto; }
+/* Die eingeklappte Leiste zeigt nur Team, Zustand und Todos: auf- und zuklappen bleibt beim Knopf in der Kopfzeile. */
+.facts-rail { border: 0; background: transparent; padding-top: var(--space-3); }
+.facts-rail .rail-btn { display: none; }
+.rail-lamp { border-color: var(--bg); }
+
+/* ── 7. Bibliothek: Suche und Filter in einer Zeile, die beim Scrollen oben bleibt ── */
+.bo-stats { color: var(--text-muted); font-size: var(--text-13); }
+.bo-field { height: 38px; border-radius: var(--radius-pill); }
+.bo-search { max-width: 480px; }
+.bo-section-head { position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--space-2)); padding: var(--space-2); border-radius: var(--radius-pill); background: color-mix(in srgb, var(--shell) 72%, transparent); backdrop-filter: blur(14px); box-shadow: inset 0 0 0 1px var(--panel-line); }
+.bo-search-inline { flex: 0 1 260px; min-width: 160px; height: 30px; }
+.bo-search-inline input { font-size: var(--text-12); }
+.bo-pill { height: 28px; padding: 0 var(--space-3); font-size: var(--text-12); font-weight: 500; }
+.bo-pill-count { font-size: var(--text-11); }
+.select.bo-select-filter { height: 30px; font-size: var(--text-12); border-radius: var(--radius-pill); }
+.bo-grid { gap: var(--space-4); }
+.bo-card { border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 0 0 1px var(--panel-line); }
+.bo-card-media { border-bottom: 1px solid var(--bo-line); }
+.bo-card-body { padding: var(--space-3) var(--space-4) var(--space-4); gap: var(--space-1); }
+.bo-card-title { font-size: var(--text-14); }
+
+@media (prefers-reduced-motion: reduce) {
+  .nav-state .chat-lamp.lamp-arbeitet, .pro-team-state.live .chat-lamp, .pro-step.now { animation: none; }
+  .pro-team, .pro-team:hover, .pro-team-go, .pro-team:hover .pro-team-go { transition: none; transform: none; }
+}

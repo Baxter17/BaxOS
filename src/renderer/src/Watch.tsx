@@ -1,10 +1,10 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from 'react'
-import { Circle, Download, Eye, Square } from 'lucide-react'
 import { TEAMS, type Card } from '../../shared/types'
 import { clock, cutsText, isVideoLink, isYoutube, YOUTUBE_HINT, type WatchSource, type WatchTarget } from '../../shared/watch'
 import { addBoardFile } from './boardMedia'
 import { Dialog, InfoTip, Select, Switch, teamName } from './ui'
 import { startWatchRunner, WATCH_PROGRESS } from './watchSplit'
+import { IconCircle, IconDownload, IconEye, IconStop } from './icons'
 
 /*
  * ZUSCHAUEN: „Teams zeigen“ und „Gesehen“ im Video-Detail, „Bildschirm aufnehmen“ im Board (Aufnahme selbst App-weit),
@@ -53,7 +53,7 @@ export function WatchPanel({ card, video }: { card: Card; video: RefObject<HTMLV
             void window.bax.watchStart(card.id, team).then(setMsg)
           }}
         >
-          <Eye size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconEye size={16} strokeWidth={1.5} aria-hidden="true" />
           Teams zeigen
         </button>
         <InfoTip label="So sehen Teams Videos" text="BaxOS löst Schlüsselbilder, Bewegungsstreifen und den gesprochenen Text heraus. Claude wertet sie aus und legt eine Seh-Notiz im Gedächtnis des Teams ab. Ab drei Bewegungsregeln entsteht ein Baustein-Entwurf." />
@@ -143,7 +143,7 @@ export function LinkVideoButton({ card, onDone }: { card: Card; onDone?: (c: Car
   return (
     <>
       <button className="btn with-icon" disabled={state === 'loading'} onClick={() => void load(false)}>
-        <Download size={16} strokeWidth={1.5} aria-hidden="true" />
+        <IconDownload size={16} strokeWidth={1.5} aria-hidden="true" />
         {state === 'loading' ? 'Lädt Video' : 'Video laden'}
       </button>
       {state === 'consent' && (
@@ -296,7 +296,7 @@ export function RecorderBar(): React.JSX.Element | null {
       {since !== null && (
         <button className="rec-stop" type="button" onClick={() => recorder.stop()} aria-label={`Bildschirmaufnahme beenden, läuft seit ${time}`}>
           <span className="rec-dot" aria-hidden="true" />
-          <Square size={14} strokeWidth={1.5} aria-hidden="true" />
+          <IconStop size={14} strokeWidth={1.5} aria-hidden="true" />
           Stopp <span className="num">{time}</span>
         </button>
       )}
@@ -327,14 +327,14 @@ export function ScreenRecordButton({ onMessage }: { onMessage: (text: string, er
   if (since !== null)
     return (
       <button className="btn danger with-icon" type="button" onClick={() => recorder.stop()}>
-        <Square size={16} strokeWidth={1.5} aria-hidden="true" />
+        <IconStop size={16} strokeWidth={1.5} aria-hidden="true" />
         Stopp <span className="num">{time}</span>
       </button>
     )
   return (
     <>
       <button className="btn with-icon" type="button" onClick={() => void open()}>
-        <Circle size={16} strokeWidth={1.5} aria-hidden="true" />
+        <IconCircle size={16} strokeWidth={1.5} aria-hidden="true" />
         Bildschirm aufnehmen
       </button>
       {sources && (

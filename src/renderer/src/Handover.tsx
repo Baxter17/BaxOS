@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, CircleAlert, FileText, ListTodo, MessagesSquare, Pencil } from 'lucide-react'
 import { TEAMS, type ChatView } from '../../shared/types'
 import { todoCount, type HandoverView, type TodoView } from '../../shared/handover'
 import type { StandKey } from '../../shared/chatStand'
@@ -7,6 +6,7 @@ import { Markdown } from './Markdown'
 import { AutoTextarea, Dialog, Disclosure, IconButton, InfoTip, niceDate, TeamTile, Tip } from './ui'
 import { useChats } from './Chats'
 import './handover.css'
+import { IconAlert, IconArrowUpRight, IconBubble, IconDocument, IconListTodo, IconPencil, IconTick } from './icons'
 
 /*
  * Stand-Datei und Todos eines Chats in der Oberfläche: Abschnitte für die rechte Leiste, die Ansicht der ganzen
@@ -63,7 +63,7 @@ export function StandBody({ view, onOpen }: { view: HandoverView; onOpen: () => 
             <ul className="fk-open" aria-label="Offen laut Stand">
               {view.offen.map((o) => (
                 <li key={o}>
-                  <CircleAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <IconAlert size={16} strokeWidth={1.5} aria-hidden="true" />
                   <span>
                     <span className="sr-only">Offen: </span>
                     {strip(o)}
@@ -76,7 +76,7 @@ export function StandBody({ view, onOpen }: { view: HandoverView; onOpen: () => 
       )}
       <div className="ho-actions">
         <button type="button" className="btn ghost" onClick={onOpen}>
-          <FileText size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconDocument size={16} strokeWidth={1.5} aria-hidden="true" />
           Ganz ansehen
         </button>
         <InfoTip label="Hinweis zum Stand" text="BaxOS pflegt diese Datei nach jeder Aufgabe. „Notizen von dir“ fasst es nie an." />
@@ -85,7 +85,7 @@ export function StandBody({ view, onOpen }: { view: HandoverView; onOpen: () => 
   )
 }
 
-const STATE_ICON = { offen: CircleAlert, 'in Arbeit': ListTodo, erledigt: Check } as const
+const STATE_ICON = { offen: IconAlert, 'in Arbeit': IconListTodo, erledigt: IconTick } as const
 
 function TodoRow({ t, dir }: { t: TodoView; dir: 'in' | 'out' }): React.JSX.Element {
   const Icon = STATE_ICON[t.state]
@@ -138,7 +138,7 @@ export function TodosBody({ view, busy, onWork }: { view: HandoverView; busy: bo
           {fresh > 0 && (
             <div className="ho-actions">
               <button type="button" className="btn" disabled={busy} onClick={onWork}>
-                <ListTodo size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconListTodo size={16} strokeWidth={1.5} aria-hidden="true" />
                 Todos abarbeiten
               </button>
               {busy && <span className="muted">wartet, das Team arbeitet</span>}
@@ -171,7 +171,7 @@ export function UsedChats({ ids }: { ids: string[] }): React.JSX.Element {
     <>
       {list.map((c) => (
         <button key={c.id} type="button" className="fk-link fk-chip" onClick={() => void window.bax.openChatById(c.id)}>
-          <MessagesSquare size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconBubble size={16} strokeWidth={1.5} aria-hidden="true" />
           <span className="fk-chip-text">{c.title}</span>
         </button>
       ))}
@@ -209,7 +209,7 @@ export function StandDialog({ chatId, onClose }: { chatId: string; onClose: () =
       head={
         <Tip text="Datei mit dem Programm öffnen, das du für Markdown nutzt, zum Beispiel Obsidian">
           <button type="button" className="btn ghost compact" onClick={() => void window.bax.openStandFile(chatId)}>
-            <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
             Datei öffnen
           </button>
         </Tip>
@@ -238,7 +238,7 @@ export function StandDialog({ chatId, onClose }: { chatId: string; onClose: () =
             <span className="grow" />
             {editing !== s.key && (
               <IconButton
-                icon={Pencil}
+                icon={IconPencil}
                 className="icon-btn compact ho-edit-btn"
                 label={`${s.title} bearbeiten`}
                 tip="Bearbeiten"
@@ -302,7 +302,7 @@ export function TodoChip({ n, onClick }: { n?: number; onClick: () => void }): R
   if (!n) return null
   return (
     <button type="button" className="todo-chip" onClick={onClick}>
-      <ListTodo size={16} strokeWidth={1.5} aria-hidden="true" />
+      <IconListTodo size={16} strokeWidth={1.5} aria-hidden="true" />
       {todoCount(n)}
     </button>
   )

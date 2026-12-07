@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, ArrowUp, CalendarDays, Check, ChevronDown, LayoutGrid, Plus, Sparkles, TriangleAlert, X } from 'lucide-react'
-import { TEAMS, type AttentionItem, type ChatTarget, type ChatView, type Task, type TeamId } from '../../shared/types'
+import { type LucideIcon } from 'lucide-react'
+import { IconArrowRight, IconArrowUp, IconBubble, IconCalendar, IconChevronDown, IconChevronRight, IconCross, IconPin, IconPulse, IconSpark, IconTick, IconTray, IconWallet, IconWarning } from './icons'
+import { TEAMS, type AttentionItem, type ChatTarget, type ChatView, type Task, type TeamDef, type TeamId, type UsageSummary } from '../../shared/types'
 import type { CheckState } from '../../shared/uiTypes'
 import { isLoginError } from './labels'
 import { KIND, needsYou, useAttention } from './Master'
@@ -45,11 +46,20 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
   const { items } = useAttention()
   const name = useUserName()
   const [tasks, setTasks] = useState<Partial<Record<TeamId, Task | null>>>({})
+  const [usage, setUsage] = useState<UsageSummary | null>(null)
   useEffect(() => {
+    // PRO: Verbrauch heute für die Kennzahlen; nach jedem Ende einer Aufgabe neu.
+    const loadUsage = (): void => void window.bax.usageToday().then(setUsage, () => setUsage(null))
+    loadUsage()
+    const offIdle = window.bax.onAgentEvent((e) => e.type === 'idle' && loadUsage())
     for (const t of TEAMS) void window.bax.task(t.id).then((task) => setTasks((m) => ({ ...m, [t.id]: task })))
-    return window.bax.onAgentEvent((e) => {
+    const offTask = window.bax.onAgentEvent((e) => {
       if (e.type === 'task') setTasks((m) => ({ ...m, [e.team]: e.task }))
     })
+    return () => {
+      offIdle()
+      offTask()
+    }
   }, [])
 
   const now = new Date()
@@ -88,16 +98,12 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
       <div className="overview ov2">
         <QuickTask busy={busy} onSent={onSent} area={quick} onOpenChat={onOpenChat} onOpenConnections={() => onOpenConnections('diktat')} />
         <nav className="ov2-quick" aria-label="Schnellzugriffe">
-          <button type="button" className="btn ghost" onClick={onNewChat}>
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-            Neuer Chat
-          </button>
           <button type="button" className="btn ghost" onClick={onOpenBoard}>
-            <LayoutGrid size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconPin size={16} />
             Referenz-Board
           </button>
           <button type="button" className="btn ghost" onClick={onOpenTermine}>
-            <CalendarDays size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconCalendar size={16} />
             Termine
           </button>
         </nav>
@@ -105,38 +111,9 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
         {login && <LoginAttention item={login} onOpenTeam={onOpenTeam} onOpenConnections={() => onOpenConnections('claude')} />}
         <StartList tasks={tasks} onOpenConnections={onOpenConnections} onFocusQuick={() => quick.current?.focus()} />
 
-        <div className="ov2-grid">
-          <section className="panel ov2-card" aria-labelledby="ov2-run">
-            <h2 id="ov2-run" className="ov2-h">
-              Läuft gerade
-              {running.length > 0 && <span className="count quiet">{running.length}</span>}
-            </h2>
-            {running.length === 0 ? (
-              <p className="ov2-empty">Alle Teams sind frei.</p>
-            ) : (
-              <ul className="ov2-list">
-                {running.map((t) => (
-                  <li key={t.id}>
-                    <button type="button" className="ov2-row" onClick={() => onOpenTeam(t.id)}>
-                      <TeamTile team={t.id} size="s" />
-                      <span className="ov2-row-body">
-                        <span className="ellipsis ov2-row-title" title={tasks[t.id]?.text}>
-                          {tasks[t.id]?.text ?? `${t.name} arbeitet`}
-                        </span>
-                        <span className="ellipsis ov2-row-meta">
-                          {t.name} · {whereNow(tasks[t.id])}
-                        </span>
-                      </span>
-                      <StatePill tone={tasks[t.id]?.paused ? 'wait' : 'live'} small>
-                        {tasks[t.id]?.paused ? 'wartet' : 'arbeitet'}
-                      </StatePill>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+        <Kpis running={running.length} open={open.length} kinds={kinds} chats={chats} usage={usage} />
 
+        <div className="ov2-grid pro-grid">
           <section className={open.length ? 'panel ov2-card lit' : 'panel ov2-card'} aria-labelledby="ov2-wait">
             <h2 id="ov2-wait" className="ov2-h">
               Wartet auf dich
@@ -178,14 +155,33 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
             )}
             {otherFaults.length > 0 && (
               <p className="ov2-faults">
-                <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+                <IconWarning size={16} strokeWidth={1.75} aria-hidden="true" />
                 {otherFaults.length === 1 ? 'Ein Fehler oder eine Unterbrechung' : `${otherFaults.length} Fehler oder Unterbrechungen`}
               </p>
             )}
             <button type="button" className="btn ov2-more" onClick={onOpenMaster}>
               Zum Master
-              <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
+              <IconArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
+          </section>
+
+          <section className="pro-teams" aria-labelledby="ov2-teams">
+            <div className="pro-sec-head">
+              <h2 id="ov2-teams" className="ov2-h">
+                Agent-Teams
+                <span className="count quiet">{TEAMS.length}</span>
+              </h2>
+              <span className="pro-sec-meta">
+                <span className="num">{running.length}</span> aktiv · <span className="num">{TEAMS.length - running.length}</span> bereit
+              </span>
+            </div>
+            <ul className="pro-team-grid">
+              {TEAMS.map((t) => (
+                <li key={t.id}>
+                  <TeamCard team={t} task={tasks[t.id]} busy={!!busy[t.id]} waiting={open.find((i) => i.team === t.id)?.title} chats={(chats ?? []).filter((c) => c.team === t.id && !c.archived).length} onOpen={() => onOpenTeam(t.id)} />
+                </li>
+              ))}
+            </ul>
           </section>
         </div>
         {onOpenChat && <TodoWaiting onOpenChat={onOpenChat} />}
@@ -229,7 +225,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
         className="composer-plain"
         aria-label={team === 'master' ? 'Aufgabe an den Master' : `Aufgabe an das ${teamName(team)}-Team`}
         placeholder={team === 'master' ? 'Was soll passieren' : `Was soll ${teamName(team)} tun`}
-        rows={2}
+        rows={1}
         value={text}
         onChange={(e) => {
           setText(e.target.value)
@@ -241,16 +237,16 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
       <div className="composer-bar">
         <div className="chip-wrap">
           <button ref={trigger} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={pick} aria-label={`${team === 'master' ? 'Master entscheidet' : `Team ${label}`}, ändern`} onClick={() => setPick((x) => !x)}>
-            {team === 'master' ? <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" /> : <TeamTile team={team} size="s" />}
+            {team === 'master' ? <IconSpark size={16} /> : <TeamTile team={team} size="s" />}
             {label}
-            <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
           {pick && (
             <Menu
               label="Team"
               className="up"
               items={[
-                { id: 'master', label: 'Master entscheidet', checked: team === 'master', lead: <Sparkles size={16} strokeWidth={1.5} aria-hidden="true" /> },
+                { id: 'master', label: 'Master entscheidet', checked: team === 'master', lead: <IconSpark size={16} /> },
                 ...TEAMS.map((t) => ({ id: t.id, label: t.name, checked: t.id === team, hint: busy[t.id] ? 'arbeitet' : undefined, lead: <TeamTile team={t.id} size="s" /> }))
               ]}
               onClose={(restore) => {
@@ -276,7 +272,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
         {mic.button}
         <Tip text="Neuer Chat (Enter)">
           <button className="send" type="submit" aria-label="Senden" disabled={!text.trim() || mic.recording}>
-            <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+            <IconArrowUp size={16} strokeWidth={2} aria-hidden="true" />
           </button>
         </Tip>
       </div>
@@ -358,7 +354,7 @@ function StartList({ tasks, onOpenConnections, onFocusQuick }: { tasks: Partial<
           <span className="num">{done}</span> von <span className="num">3</span> erledigt
         </span>
         <IconButton
-          icon={X}
+          icon={IconCross}
           label="Erste Schritte ausblenden"
           onClick={() => {
             localStorage.setItem(START_KEY, 'weg')
@@ -370,7 +366,7 @@ function StartList({ tasks, onOpenConnections, onFocusQuick }: { tasks: Partial<
         {steps.map((x, i) => (
           <li key={x.id} className={x.done ? 'done' : i === current ? 'now' : ''} aria-current={i === current ? 'step' : undefined}>
             <span className="start-num" aria-hidden="true">
-              {x.done ? <Check size={14} strokeWidth={2} /> : <span className="num">{i + 1}</span>}
+              {x.done ? <IconTick size={14} strokeWidth={2} /> : <span className="num">{i + 1}</span>}
             </span>
             <span className="grow start-body">
               <span className="start-title">
@@ -389,5 +385,91 @@ function StartList({ tasks, onOpenConnections, onFocusQuick }: { tasks: Partial<
         ))}
       </ol>
     </section>
+  )
+}
+
+const usd = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+
+/** PRO: Kennzahlen der Zentrale. Nur, was BaxOS wirklich weiß: Teams, offene Punkte, Chats, Verbrauch heute. */
+function Kpis({ running, open, kinds, chats, usage }: { running: number; open: number; kinds: string; chats: ChatView[] | null; usage: UsageSummary | null }): React.JSX.Element {
+  const live = (chats ?? []).filter((c) => !c.archived && c.state !== 'ruhig')
+  const fresh = live.filter((c) => c.unread || c.state === 'neu').length
+  const tiles: { id: string; label: string; value: string; sub: string; Icon: LucideIcon; tone?: 'warn' | 'live' }[] = [
+    { id: 'teams', label: 'Teams aktiv', value: String(running), sub: `von ${TEAMS.length} Teams`, Icon: IconPulse, tone: running > 0 ? 'live' : undefined },
+    { id: 'wait', label: 'Wartet auf dich', value: String(open), sub: open ? kinds : 'Nichts offen', Icon: IconTray, tone: open > 0 ? 'warn' : undefined },
+    { id: 'chats', label: 'Chats in Bewegung', value: String(live.length), sub: fresh ? `${fresh} mit neuer Antwort` : 'Keine neuen Antworten', Icon: IconBubble },
+    { id: 'cost', label: 'Verbrauch heute', value: usage ? usd.format(usage.costUsd) : '–', sub: usage ? `${usage.runs} ${usage.runs === 1 ? 'Lauf' : 'Läufe'}` : 'Noch keine Daten', Icon: IconWallet }
+  ]
+  return (
+    <ul className="pro-kpis" aria-label="Kennzahlen">
+      {tiles.map(({ id, label, value, sub, Icon, tone }) => (
+        <li key={id} className={tone ? `pro-kpi ${tone}` : 'pro-kpi'}>
+          <span className="pro-kpi-label">
+            <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
+            {label}
+          </span>
+          <span className="pro-kpi-value num">{value}</span>
+          <span className="pro-kpi-sub ellipsis" title={sub}>
+            {sub}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/** PRO: Karte eines Agent-Teams. Zustand mit Lampe und Wort, laufende Aufgabe mit den vier Schritten und dem Budget. */
+function TeamCard({ team, task, busy, waiting, chats, onOpen }: { team: TeamDef; task: Task | null | undefined; busy: boolean; waiting?: string; chats: number; onOpen: () => void }): React.JSX.Element {
+  const active = busy && !!task
+  const step = task ? STEP_OF[task.status] : -1
+  const state = waiting !== undefined ? { cls: 'wait', lamp: 'wartet', word: 'wartet auf dich' } : busy ? { cls: 'live', lamp: 'arbeitet', word: 'arbeitet' } : { cls: 'idle', lamp: 'ruhig', word: 'bereit' }
+  const share = task?.costUsd !== undefined && task.budgetUsd ? Math.min(1, task.costUsd / task.budgetUsd) : null
+  return (
+    <button type="button" className={`pro-team ${state.cls}`} onClick={onOpen} aria-label={`${team.name}, ${state.word}${active ? `: ${task!.text}` : ''}`}>
+      <span className="pro-team-head">
+        <TeamTile team={team.id} />
+        <span className="pro-team-id">
+          <span className="pro-team-name">{team.name}</span>
+          <span className="pro-team-focus ellipsis" title={team.focus}>
+            {team.focus}
+          </span>
+        </span>
+        <span className={`pro-team-state ${state.cls}`}>
+          <span className={`chat-lamp lamp-${state.lamp}`} aria-hidden="true" />
+          {state.word}
+        </span>
+      </span>
+      {active ? (
+        <span className="pro-team-task">
+          <span className="pro-team-text" title={task!.text}>
+            {task!.text}
+          </span>
+          <span className="pro-steps" aria-hidden="true">
+            {STEPS.map((label, i) => (
+              <span key={label} className={i < step ? 'pro-step done' : i === step ? 'pro-step now' : 'pro-step'} title={label} />
+            ))}
+          </span>
+          <span className="pro-team-meta">
+            <span className="ellipsis">{whereNow(task)}</span>
+            {share !== null && (
+              <span className="num pro-team-cost">
+                {usd.format(task!.costUsd!)} von {usd.format(task!.budgetUsd!)}
+              </span>
+            )}
+          </span>
+        </span>
+      ) : (
+        <span className="pro-team-idle">{waiting ? <span className="pro-team-text" title={waiting}>{waiting}</span> : busy ? `${team.name} arbeitet` : 'Bereit für die nächste Aufgabe'}</span>
+      )}
+      <span className="pro-team-foot">
+        <span>
+          <span className="num">{chats}</span> {chats === 1 ? 'Chat' : 'Chats'}
+        </span>
+        <span className="pro-team-go">
+          Öffnen
+          <IconChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
+        </span>
+      </span>
+    </button>
   )
 }

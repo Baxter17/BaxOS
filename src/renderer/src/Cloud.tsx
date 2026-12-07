@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import type { CloudStatus } from '../../shared/cloudTypes'
 import { qrMatrix, qrPath } from '../../shared/qr'
-import { RefreshCw, X } from 'lucide-react'
 import { Disclosure } from './ui'
 import './cloud.css'
+import { IconCross, IconRefresh } from './icons'
 
 /*
  * Cloud-Eingang in der Oberfläche: Zeile unter Verbindungen (CloudRow), Hinweis im Board (CloudNote) und
@@ -306,7 +306,7 @@ export function CloudNote({ compact = false }: { compact?: boolean }): React.JSX
           {st.syncing ? 'Gleicht ab' : st.lastError ? 'Abgleich gestört' : `Handy abgeglichen ${cloudTime(st.lastSync)}`}
         </span>
         <button type="button" className="btn compact" disabled={st.syncing} onClick={now}>
-          <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+          <IconRefresh size={14} strokeWidth={1.75} aria-hidden="true" />
           Jetzt abgleichen
         </button>
       </span>
@@ -374,7 +374,7 @@ export function CloudArrivals({ onOpen }: { onOpen: () => void }): React.JSX.Ele
 function IconButtonX({ onClick }: { onClick: () => void }): React.JSX.Element {
   return (
     <button type="button" className="cl-toast-x" aria-label="Meldung schließen" onClick={onClick}>
-      <X size={14} strokeWidth={1.75} aria-hidden="true" />
+      <IconCross size={14} strokeWidth={1.75} aria-hidden="true" />
     </button>
   )
 }

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { GitMerge, GitPullRequestDraft, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
 import type { ImplementOptions } from '../../shared/implementTypes'
 import { Dialog, InfoTip } from './ui'
 import './implement.css'
+import { IconMerge, IconPullDraft } from './icons'
 
 /*
  * Fenster hinter dem Knopf „In VS Code umsetzen“ im Canvas. Fragt nur, was noch nicht feststeht: das Projekt
@@ -160,8 +161,8 @@ export function ImplementDialog({ elementIds, onClose, onStarted }: Props): Reac
               <InfoTip label="Hinweis zum Zusammenführen" text="Nie bei roten oder laufenden Prüfungen, bei Konflikt oder wenn das Repo eine Durchsicht verlangt. Änderbar unter Verbindungen beim Projekt." />
             </span>
             <div className="form-value im-choices" role="radiogroup" aria-label="Was am Ende passiert">
-              <Choice on={merge === true} icon={GitMerge} title="Umsetzen und zusammenführen" sub={`in ${project.target}`} disabled={!!project.mergeBlocked} onPick={() => (setMerge(true), setError(''))} />
-              <Choice on={merge === false} icon={GitPullRequestDraft} title="Nur umsetzen" sub="Ich führe selbst zusammen" onPick={() => (setMerge(false), setError(''))} />
+              <Choice on={merge === true} icon={IconMerge} title="Umsetzen und zusammenführen" sub={`in ${project.target}`} disabled={!!project.mergeBlocked} onPick={() => (setMerge(true), setError(''))} />
+              <Choice on={merge === false} icon={IconPullDraft} title="Nur umsetzen" sub="Ich führe selbst zusammen" onPick={() => (setMerge(false), setError(''))} />
             </div>
           </>
         )}
