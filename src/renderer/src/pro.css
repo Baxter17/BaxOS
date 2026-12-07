@@ -55,6 +55,8 @@ html, body, #root, .shell { background: var(--shell); }
 .nav-state.wait { color: var(--warn); }
 .nav-state .chat-lamp.lamp-arbeitet { animation: lamp-pulse var(--pulse) var(--ease) infinite alternate; }
 .nav-item[aria-current='page'] .nav-state.live { color: var(--accent-text); }
+/* Offenes Team mit gewähltem Chat: nur hellere Schrift, die Auswahl trägt allein die Chatzeile. */
+.nav-team.has-active > .nav-item:not([aria-current='page']) { background: transparent; }
 
 /* ── 3. Kopfzeilen und Karten ── */
 .crumb { font-size: var(--text-11); font-weight: 600; letter-spacing: var(--label-track); text-transform: uppercase; color: var(--text-muted); }
@@ -76,13 +78,12 @@ html, body, #root, .shell { background: var(--shell); }
 .pro-kpi-value { font-family: var(--font-display); font-size: var(--kpi-size); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; }
 .pro-kpi-sub { color: var(--text-muted); font-size: var(--text-12); }
 .pro-kpi.live .pro-kpi-label svg { color: var(--accent); }
-.pro-kpi.live .pro-kpi-value { color: var(--accent-text); }
 .pro-kpi.warn .pro-kpi-label svg { color: var(--warn); }
-.pro-kpi.warn::after { content: ''; position: absolute; top: var(--space-4); right: var(--space-4); width: 7px; height: 7px; border-radius: 1px; transform: rotate(45deg); background: var(--warn); }
 
-.pro-grid { grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr); align-items: start; }
+.pro-grid { grid-template-columns: minmax(320px, 1fr) minmax(0, 1.7fr); align-items: start; }
+.ov2.overview { padding-bottom: var(--space-8); }
 .pro-teams { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
-.pro-sec-head { display: flex; align-items: baseline; gap: var(--space-3); padding: 0 var(--space-1); }
+.pro-sec-head { display: flex; min-height: 28px; align-items: baseline; gap: var(--space-3); padding: 0 var(--space-1); }
 .pro-sec-head .ov2-h { flex: 1; }
 .pro-sec-meta { color: var(--text-muted); font-size: var(--text-12); }
 .pro-team-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--team-card-min), 1fr)); gap: var(--space-3); }
@@ -91,9 +92,7 @@ html, body, #root, .shell { background: var(--shell); }
 .pro-team { flex: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; padding: var(--space-4); text-align: left; border-radius: var(--radius-panel); background: var(--surface); box-shadow: inset 0 0 0 1px var(--border), inset 0 1px 0 var(--edge-light); transition: background-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease); }
 .pro-team:hover { background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--border-hover), inset 0 1px 0 var(--edge-light); transform: translateY(-1px); }
 .pro-team:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.pro-team.live { box-shadow: inset 0 0 0 1px var(--accent-line), inset 0 1px 0 var(--edge-light); background: linear-gradient(var(--accent-soft), transparent 70%) var(--surface); }
-.pro-team.live:hover { background: linear-gradient(var(--accent-soft), transparent 70%) var(--surface-raised); }
-.pro-team.wait { box-shadow: inset 0 0 0 1px var(--warn-line), inset 0 1px 0 var(--edge-light); }
+/* Kein Schimmer je Karte: mehrere Teams arbeiten gleichzeitig, Zustand tragen Pille, Lampe und Schrittbalken. */
 .pro-team-head { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .pro-team-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .pro-team-name { font-family: var(--font-display); font-size: var(--text-15); font-weight: 700; color: var(--text); letter-spacing: -0.01em; }
@@ -104,8 +103,8 @@ html, body, #root, .shell { background: var(--shell); }
 .pro-team-state.wait { color: var(--warn); background: var(--warn-soft); box-shadow: inset 0 0 0 1px var(--warn-line); }
 .pro-team-state.idle .chat-lamp { background: var(--text-muted); opacity: 0.6; }
 .pro-team-task { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.pro-team-text { color: var(--text); font-size: var(--text-13); font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.pro-team-idle { color: var(--text-muted); font-size: var(--text-13); min-height: calc(var(--text-13) * 1.4 * 2); }
+.pro-team-text { color: var(--text); font-size: var(--text-13); font-weight: 500; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.pro-team-idle { color: var(--text-muted); font-size: var(--text-13); line-height: 1.4; }
 .pro-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-1); }
 .pro-step { height: 4px; border-radius: var(--radius-pill); background: var(--bo-raised); }
 .pro-step.done { background: var(--accent); }
@@ -116,11 +115,11 @@ html, body, #root, .shell { background: var(--shell); }
 .pro-team-go { display: inline-flex; align-items: center; gap: 2px; color: var(--text-muted); transition: color var(--fast) var(--ease), transform var(--fast) var(--ease); }
 .pro-team:hover .pro-team-go { color: var(--text); transform: translateX(2px); }
 
-.pro-grid > .ov2-card { position: sticky; top: 0; }
+.pro-grid > .ov2-card { position: sticky; top: 0; margin-top: calc(28px + var(--space-3)); }
 @media (max-width: 1100px) {
   .pro-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pro-grid { grid-template-columns: minmax(0, 1fr); }
-  .pro-grid > .ov2-card { position: static; order: -1; }
+  .pro-grid > .ov2-card { position: static; margin-top: 0; }
 }
 
 /* ── 5. Bibliothek: Werkzeugleiste und Filter bleiben beim Scrollen oben, Karten im Maß der übrigen App ── */

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Activity, ArrowRight, ArrowUp, CalendarDays, Check, ChevronDown, ChevronRight, CircleDollarSign, Inbox, LayoutGrid, MessagesSquare, Plus, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
+import { Activity, ArrowRight, ArrowUp, CalendarDays, Check, ChevronDown, ChevronRight, CircleDollarSign, Inbox, LayoutGrid, MessagesSquare, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
 import { TEAMS, type AttentionItem, type ChatTarget, type ChatView, type Task, type TeamDef, type TeamId, type UsageSummary } from '../../shared/types'
 import type { CheckState } from '../../shared/uiTypes'
 import { isLoginError } from './labels'
@@ -97,10 +97,6 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
       <div className="overview ov2">
         <QuickTask busy={busy} onSent={onSent} area={quick} onOpenChat={onOpenChat} onOpenConnections={() => onOpenConnections('diktat')} />
         <nav className="ov2-quick" aria-label="Schnellzugriffe">
-          <button type="button" className="btn ghost" onClick={onNewChat}>
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-            Neuer Chat
-          </button>
           <button type="button" className="btn ghost" onClick={onOpenBoard}>
             <LayoutGrid size={16} strokeWidth={1.5} aria-hidden="true" />
             Referenz-Board
@@ -117,25 +113,6 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
         <Kpis running={running.length} open={open.length} kinds={kinds} chats={chats} usage={usage} />
 
         <div className="ov2-grid pro-grid">
-          <section className="pro-teams" aria-labelledby="ov2-teams">
-            <div className="pro-sec-head">
-              <h2 id="ov2-teams" className="ov2-h">
-                Agent-Teams
-                <span className="count quiet">{TEAMS.length}</span>
-              </h2>
-              <span className="pro-sec-meta">
-                <span className="num">{running.length}</span> aktiv · <span className="num">{TEAMS.length - running.length}</span> bereit
-              </span>
-            </div>
-            <ul className="pro-team-grid">
-              {TEAMS.map((t) => (
-                <li key={t.id}>
-                  <TeamCard team={t} task={tasks[t.id]} busy={!!busy[t.id]} waiting={open.find((i) => i.team === t.id)?.title} chats={(chats ?? []).filter((c) => c.team === t.id && !c.archived).length} onOpen={() => onOpenTeam(t.id)} />
-                </li>
-              ))}
-            </ul>
-          </section>
-
           <section className={open.length ? 'panel ov2-card lit' : 'panel ov2-card'} aria-labelledby="ov2-wait">
             <h2 id="ov2-wait" className="ov2-h">
               Wartet auf dich
@@ -186,6 +163,25 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
               <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </section>
+
+          <section className="pro-teams" aria-labelledby="ov2-teams">
+            <div className="pro-sec-head">
+              <h2 id="ov2-teams" className="ov2-h">
+                Agent-Teams
+                <span className="count quiet">{TEAMS.length}</span>
+              </h2>
+              <span className="pro-sec-meta">
+                <span className="num">{running.length}</span> aktiv · <span className="num">{TEAMS.length - running.length}</span> bereit
+              </span>
+            </div>
+            <ul className="pro-team-grid">
+              {TEAMS.map((t) => (
+                <li key={t.id}>
+                  <TeamCard team={t} task={tasks[t.id]} busy={!!busy[t.id]} waiting={open.find((i) => i.team === t.id)?.title} chats={(chats ?? []).filter((c) => c.team === t.id && !c.archived).length} onOpen={() => onOpenTeam(t.id)} />
+                </li>
+              ))}
+            </ul>
+          </section>
         </div>
         {onOpenChat && <TodoWaiting onOpenChat={onOpenChat} />}
       </div>
@@ -228,7 +224,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
         className="composer-plain"
         aria-label={team === 'master' ? 'Aufgabe an den Master' : `Aufgabe an das ${teamName(team)}-Team`}
         placeholder={team === 'master' ? 'Was soll passieren' : `Was soll ${teamName(team)} tun`}
-        rows={2}
+        rows={1}
         value={text}
         onChange={(e) => {
           setText(e.target.value)
