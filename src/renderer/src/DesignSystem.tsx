@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { FileUp, FolderOpen, Plus } from 'lucide-react'
 import type { ProjectInfo } from '../../shared/types'
 import { STATE_LABEL, TOKEN_LABEL, type DesignSystemView, type DesignToken, type ElementSummary, type TokenType } from '../../shared/canvasTypes'
 import { toPx } from '../../shared/designCheck'
 import { AutoTextarea, InfoTip, niceDate, Select, Switch } from './ui'
+import { IconDocUp, IconFolderOpen, IconPlus } from './icons'
 
 const ORDER: TokenType[] = ['farbe', 'abstand', 'radius', 'schriftgroesse', 'schriftgewicht', 'schrift', 'schatten', 'sonstiges']
 
@@ -127,7 +127,7 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
           </h3>
           <Select id="ds-project" label="Projekt" compact className="full" value={project} onChange={setProject} disabled={!projects.length} placeholder="Kein Projekt verbunden" options={projects.map((p) => ({ value: p.id, label: p.name }))} />
           <button className={systems.length ? 'btn compact block' : 'btn primary compact block'} disabled={!project} onClick={() => void importFrom()}>
-            <FileUp size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconDocUp size={16} strokeWidth={1.5} aria-hidden="true" />
             Tokens übernehmen
           </button>
           <button
@@ -137,7 +137,7 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
               if (f) await importFrom(f)
             }}
           >
-            <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconFolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
             Aus Datei übernehmen
           </button>
         </div>
@@ -158,7 +158,7 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
           </h3>
           <input className="ds-name-input" aria-label="Name des neuen Systems" placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
           <button className="btn compact block" type="submit" disabled={!name.trim()}>
-            <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
             System anlegen
           </button>
         </form>

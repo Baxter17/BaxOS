@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WebviewTag } from 'electron'
-import { Info, RotateCw, X } from 'lucide-react'
 import { chatIdFromUrl, isLoginUrl, MARK_COLORS, marksCss, type ChatMark, type MarkColor } from '../../shared/chatmarks'
 import { IconButton, InfoTip, PageHeader, Tip } from './ui'
+import { IconCross, IconInfo, IconRotateCw } from './icons'
 
 const COLORS = Object.keys(MARK_COLORS) as MarkColor[]
 
@@ -186,7 +186,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
           {page !== 'bereit' ? '' : hint || (chatId ? (current ? `Markiert: ${MARK_COLORS[current.color].label}` : 'Nicht markiert') : 'Kein Chat offen')}
         </span>
         <IconButton
-          icon={RotateCw}
+          icon={IconRotateCw}
           label="Neu laden"
           onClick={() => {
             setPage('laedt')
@@ -232,7 +232,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
       )}
       {onLogin && (
         <div className="statusline claude-login" role="note">
-          <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconInfo size={16} strokeWidth={1.5} aria-hidden="true" />
           <span className="statusline-text">Hier mit „Mit E-Mail fortfahren“ anmelden. Die Google-Anmeldung sperrt Google in eingebetteten Fenstern.</span>
           <InfoTip
             label="So meldest du dich an"
@@ -284,7 +284,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
                   <span className="mark-title">{m.title}</span>
                   <span className="sr-only">, {MARK_COLORS[m.color].label}</span>
                 </button>
-                <IconButton icon={X} className="icon-btn compact" label={`Markierung von ${m.title} entfernen`} onClick={() => void window.bax.unmarkChat(m.id).then(load)} />
+                <IconButton icon={IconCross} className="icon-btn compact" label={`Markierung von ${m.title} entfernen`} onClick={() => void window.bax.unmarkChat(m.id).then(load)} />
               </div>
             ))}
           </aside>

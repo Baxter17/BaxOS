@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
-import { Plus, X } from 'lucide-react'
 import type { TeamId } from '../../shared/types'
 import { TeamTile } from './ui'
+import { IconCross, IconPlus } from './icons'
 
 export interface TabInfo {
   id: string
@@ -49,13 +49,13 @@ export function TabBar({ tabs, active, onSelect, onClose, onAdd, extra }: { tabs
                   onClose(t.id)
                 }}
               >
-                <X size={14} strokeWidth={1.5} aria-hidden="true" />
+                <IconCross size={14} strokeWidth={1.5} aria-hidden="true" />
               </button>
             )}
           </div>
         ))}
         <button type="button" className="tab-add" aria-label="Neuer Tab" title="Neuer Tab (Strg+T)" onClick={onAdd}>
-          <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
         </button>
       </div>
       {extra}

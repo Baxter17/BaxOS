@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { Cloud, Copy, Laptop } from 'lucide-react'
 import type { Task } from '../../shared/types'
 import type { RemoteStatus } from '../../shared/remoteTypes'
 import { Menu, Tip } from './ui'
 import './remote.css'
+import { IconCloud, IconCopy, IconLaptop } from './icons'
 
 /*
  * Cloud-Coding (Teil 3) in der Oberfläche: Umschalter „Lokal | Cloud“ im Eingabefeld des Coding-Chats,
@@ -53,7 +53,7 @@ export function WhereChip({ value, onChange, project, open, onToggle, onClose, t
   // Ohne Server oder Projekt gilt immer „Lokal“, auch wenn früher „Cloud“ gewählt war.
   const where: Where = usable ? value : 'lokal'
   const why = !ready ? 'Cloud-Server unter Verbindungen einrichten' : !project ? 'Nur mit verbundenem Projekt' : where === 'cloud' ? 'Läuft auf deinem Server, auch wenn der PC aus ist' : 'Läuft auf diesem PC'
-  const Icon = where === 'cloud' ? Cloud : Laptop
+  const Icon = where === 'cloud' ? IconCloud : IconLaptop
   return (
     <div className="chip-wrap">
       <Tip text={why}>
@@ -67,8 +67,8 @@ export function WhereChip({ value, onChange, project, open, onToggle, onClose, t
           label="Wo die Aufgabe läuft"
           className="up wide"
           items={[
-            { id: 'lokal', label: 'Lokal', icon: Laptop, hint: 'dieser PC', checked: where === 'lokal' },
-            { id: 'cloud', label: 'Cloud', icon: Cloud, hint: 'dein Server', checked: where === 'cloud' }
+            { id: 'lokal', label: 'Lokal', icon: IconLaptop, hint: 'dieser PC', checked: where === 'lokal' },
+            { id: 'cloud', label: 'Cloud', icon: IconCloud, hint: 'dein Server', checked: where === 'cloud' }
           ]}
           onClose={onClose}
           onSelect={(id) => {
@@ -95,7 +95,7 @@ export function CloudLine({ task }: { task: Task }): React.JSX.Element | null {
   return (
     <div className="tl live cloud-line" role="status">
       <span className="tl-icon" aria-hidden="true">
-        <Cloud size={16} strokeWidth={1.5} />
+        <IconCloud size={16} strokeWidth={1.5} />
       </span>
       <span className="tl-body">
         <span className="tl-title">In der Cloud{(r.jobs ?? 1) > 1 ? ', Nachbesserung' : ''}</span>
@@ -175,7 +175,7 @@ function Cmd({ text, label }: { text: string; label: string }): React.JSX.Elemen
             })
           }
         >
-          <Copy size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconCopy size={16} strokeWidth={1.5} aria-hidden="true" />
         </button>
       </Tip>
     </div>

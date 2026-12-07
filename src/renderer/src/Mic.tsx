@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
-import { Mic as MicIcon, Square, X } from 'lucide-react'
 import { clock, encodeWav, insertText, level, MAX_SECONDS, resample, TARGET_RATE } from './dictation'
 import { IconButton, Tip } from './ui'
+import { IconCross, IconMic, IconStop } from './icons'
 
 /*
  * Diktat im Eingabefeld: erster Klick nimmt auf, zweiter Klick beendet, der erkannte Text landet an der
@@ -228,7 +228,7 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
       disabled={state.kind === 'busy' || state.kind === 'starting'}
       onClick={toggle}
     >
-      {recording ? <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" /> : <MicIcon size={16} strokeWidth={1.5} aria-hidden="true" />}
+      {recording ? <IconStop size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" /> : <IconMic size={16} strokeWidth={1.5} aria-hidden="true" />}
     </button>
     </Tip>
   )
@@ -288,7 +288,7 @@ export function useMic({ target, value, setValue, onOpenConnections }: MicOption
           </button>
         )}
         <IconButton
-          icon={X}
+          icon={IconCross}
           className="icon-btn compact"
           label="Hinweis schließen"
           onClick={() => {

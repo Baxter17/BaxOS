@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ImplementSettingsPatch, ImplementSettingsView } from '../../shared/implementTypes'
-import { Pencil } from 'lucide-react'
 import { AutoTextarea, InfoTip } from './ui'
 import './implement.css'
+import { IconPencil } from './icons'
 
 /*
  * Block „Umsetzung“ beim Projekt unter Verbindungen: was am Ende passiert, Zielzweig, Prüfbefehle.
@@ -109,7 +109,7 @@ export function ImplementSettings({ projectId, name }: { projectId: string; name
             )}
             <span className="chip im-source">{v.custom ? 'von dir' : 'im Projekt erkannt'}</span>
             <button type="button" className="btn ghost compact" onClick={() => (setLines(v.checks.join('\n')), setEditing(true))}>
-              <Pencil size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconPencil size={16} strokeWidth={1.5} aria-hidden="true" />
               Ändern
             </button>
           </div>

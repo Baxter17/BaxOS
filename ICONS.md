@@ -41,9 +41,24 @@ function svg(n, { body, lines = [], solid = [] }) {
 ## Größen
 
 - 18er-Zeichnung: Symbolleiste 18 px, Befehlspalette und Schnellzugriffe 16 px, Kennzahlen 14 px.
+- 16er-Zeichnung: alle übrigen Symbole (Knöpfe, Menüs, Status, Listen), gezeigt bei 12–16 px.
 - 16er-Zeichnung: Teamkacheln 11–20 px (Tabs 11, Leiste 15, Listen 16, Kopf der Chatspalte 18). Lücken geprüft bei 15 px.
 
 ## Gemeinsame Teile
+
+Im 16er-Raster nutzen alle Symbole genau diese Grundformen (Strichmitte):
+
+```js
+RING = circ(8, 8, 5.75) // Kreis: Status, Haken, Hinweis, Globus
+FRAME = sq(2.75, 2.75, 13.25, 13.25, 2.5) // Quadrat: Seitenleisten, Diskette, Schrägstrich
+WIDE = sq(2.25, 3.5, 13.75, 12.5, 2.5) // Querformat: Bild, Kamera, Fenster
+DOC = sq(3.25, 2.25, 12.75, 13.75, 2.5) // Dokument
+FOLDER = unite(sq(2.25, 4.75, 13.75, 12.75, 2.25), sq(2.25, 3.25, 7.25, 7, 1.5)) // Ordner mit Reiter
+BUBBLE = unite(sq(2.25, 2.75, 13.75, 11.25, 3), 'M4.5 10L4.25 13.75L8.5 10.5Z') // Sprechblase
+CHEVRON = 'M4.75 6.25L8 9.5L11.25 6.25' // Winkel nach unten, die anderen gedreht
+ARROW = ['M8 13V3.25', 'M4 7.25L8 3.25L12 7.25'] // Pfeil nach oben, die anderen gedreht
+HEAD = circ(8, 5.5, 2.5); SHOULDERS = 'M3.25 13.5C3.75 10.75 5.75 9.5 8 9.5S12.25 10.75 12.75 13.5'
+```
 
 - Schale `tray` (Master, „Wartet auf dich“): `sq(2.75, 3.75, 15.25, 14.25, 3)`.
 - Sprechblase `bubble` (Claude-App, „Chats in Bewegung“): `unite(sq(2.75, 3.25, 15.25, 12.75, 3.5), 'M5 11L4.75 15.25L9.5 11.5Z')`.
@@ -56,8 +71,13 @@ function svg(n, { body, lines = [], solid = [] }) {
 - Motion ist eine Kugel mit Bewegungsstrichen, Video ein Rahmen mit Play statt Klappe.
 - Assistenz zeigt einen Haken im Kreis, nicht den Kalender, damit sie sich von „Termine“ unterscheidet. BaxOS-Team ist ein App-Fenster, nicht das Logo.
 - `strokeWidth` aus Props wird ignoriert, weil die Lücken für 1,5 gezeichnet sind.
-- Übrige lucide-Symbole (Pfeile, Status, Menüs) bleiben vorerst. Neue eigene Symbole kommen nach denselben Regeln dazu.
+- Seit 0.70 zeigt der Renderer keine lucide-Symbole mehr; nur der Typ `LucideIcon` bleibt als Schnittstelle. Ein Test prüft das.
+- Zusatzzeichen (Plus, Pfeil, Zweig) stehen meist innen in der Grundform (Ordner, Dokument, Kiste, Sprechblase). Unten rechts (MOD, Mitte 12/12) nur bei Bild + Plus: Ein Biss aus Ordner oder Dokument ließ bei 16 px zu wenig Form übrig.
+- Kleine Punkte (i, Ausrufezeichen, Augen) sind kleine Achtecke oder Kreise mit Radius ≥ 0,75: Vollflächen bekommen den Strich mit, kleinere Kreise zeigen ein Loch.
+- Drehpfeile: Bogen um 8/8 mit r 5,25, Spitze 2,5 lang im 45°-Winkel zur Bewegungsrichtung, Lücke oben rechts. Gegenrichtung gespiegelt.
+- Einstellungsdatei zeigt Regler statt Zahnrad, wie „Einstellungen“.
+- Schwächste Symbole bei 16 px: Rückfrage (Fragezeichen in der Blase), Personen, Archivdatei, Bild + Plus. Bei Bedarf zuerst diese neu zeichnen.
 
 ## Nachbarn
 
-Neue Symbole neben `dashboard`, `tray` und `gallery` (18er) bzw. `document` und `cube` (16er) rendern.
+Neue Symbole neben `dashboard`, `tray` und `gallery` (18er) bzw. `document`, `check` und `cube` (16er) rendern.

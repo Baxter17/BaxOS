@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Archive, ArchiveRestore, Bot, Bug, Check, Camera, MoreHorizontal, Pencil, Clapperboard, Cpu, FileText, GitBranch, Globe, Image as ImageIcon, LayoutGrid, Link2, Megaphone, MessageCircleQuestion, MessageSquareText, Music2, PanelRight, Pause, Play, Plug, Plus, Puzzle, Receipt, Search, ShieldAlert, ShieldCheck, Sparkles, Square, ListChecks, CircleDot, Upload, Workflow as WorkflowIcon, X, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
 import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { acceptFiles, MAX_ATTACHMENTS, ownText, parseAttachmentSection, tooMany, type OutgoingFile } from '../../shared/attachments'
 import { referenceSection } from '../../shared/referenz'
@@ -21,7 +21,8 @@ import { TODO_WORK_TEXT } from '../../shared/todos'
 import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote'
 import { frageMoeglich } from '../../shared/zwischenfrage'
 import { anhaltbar, fortsetzbar, HALT_ORT } from '../../shared/anhalten'
-import type { TeamProjektSkills } from '../../shared/projektwissenTypes' // PROJEKTWISSEN
+import type { TeamProjektSkills } from '../../shared/projektwissenTypes'
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBot, IconBranch, IconBubbleQuestion, IconBubbleText, IconBug, IconCamera, IconChip, IconCircleDot, IconCross, IconDocument, IconDots, IconFilm, IconGlobe, IconGrid, IconLink, IconListChecks, IconMegaphone, IconMotion, IconNote, IconPanelRight, IconPause, IconPencil, IconPicture, IconPlay, IconPlug, IconPlus, IconPuzzle, IconReceipt, IconSearch, IconShieldAlert, IconShieldCheck, IconSpark, IconStop, IconTick, IconUpload } from './icons'
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -52,12 +53,12 @@ const MODELS: { id: Model; label: string; hint: string }[] = [
 /** Modus des Eingabefelds, solange eine Aufgabe dieses Chats läuft, pausiert oder wartet. */
 type Modus = 'master' | 'aenderung' | 'auftrag'
 const MODI: Record<Modus, { label: string; icon: LucideIcon; hint: string }> = {
-  master: { label: 'Master', icon: MessageCircleQuestion, hint: 'antwortet, gibt Änderungen ans Team' },
-  aenderung: { label: 'Änderung', icon: Pencil, hint: 'geht sofort ans Team, Fertiges bleibt' },
-  auftrag: { label: 'Auftrag', icon: MessageSquareText, hint: 'startet nach der laufenden Aufgabe' }
+  master: { label: 'Master', icon: IconBubbleQuestion, hint: 'antwortet, gibt Änderungen ans Team' },
+  aenderung: { label: 'Änderung', icon: IconPencil, hint: 'geht sofort ans Team, Fertiges bleibt' },
+  auftrag: { label: 'Auftrag', icon: IconBubbleText, hint: 'startet nach der laufenden Aufgabe' }
 }
-const LINK_ICON: Record<string, LucideIcon> = { meta: Megaphone, lexware: Receipt, motion: Clapperboard, chrome: Globe, github: GitBranch, instagram: Camera, tiktok: Music2, youtube: Play, chatgpt: Bot, gemini: Bot }
-const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: ImageIcon, url: Link2, text: FileText, artifact: FileText, video: ImageIcon, model: FileText }
+const LINK_ICON: Record<string, LucideIcon> = { meta: IconMegaphone, lexware: IconReceipt, motion: IconFilm, chrome: IconGlobe, github: IconBranch, instagram: IconCamera, tiktok: IconNote, youtube: IconPlay, chatgpt: IconBot, gemini: IconBot }
+const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: IconPicture, url: IconLink, text: IconDocument, artifact: IconDocument, video: IconPicture, model: IconDocument }
 
 const SLASH = /(^|\s)\/([a-z0-9][a-z0-9-]*)/gi
 const slashAt = (text: string, caret: number): { start: number; query: string } | null => {
@@ -400,7 +401,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
           <div className="menu-anchor">
             <Tip text="Umbenennen, archivieren, anderes Team">
               <button ref={menuBtn} type="button" className="icon-btn" aria-label="Chat-Aktionen" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
-                <MoreHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconDots size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </Tip>
             {menu && (
@@ -408,8 +409,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                 label="Chat-Aktionen"
                 className="down-right"
                 items={[
-                  { id: 'rename', label: 'Umbenennen', icon: Pencil },
-                  { id: 'archive', label: chat.archived ? 'Aus dem Archiv holen' : 'Archivieren', icon: chat.archived ? ArchiveRestore : Archive },
+                  { id: 'rename', label: 'Umbenennen', icon: IconPencil },
+                  { id: 'archive', label: chat.archived ? 'Aus dem Archiv holen' : 'Archivieren', icon: chat.archived ? IconArchiveRestore : IconArchive },
                   ...TEAMS.filter((t) => t.id !== team.id).map((t, i) => ({ id: `move:${t.id}`, label: t.name, group: i === 0 ? (chat.started ? 'Abbrechen und im anderen Team neu starten' : 'In anderes Team verschieben') : undefined, lead: <TeamTile team={t.id} size="s" /> }))
                 ]}
                 onClose={(restore) => {
@@ -426,7 +427,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
             )}
           </div>
         )}
-        <IconButton icon={PanelRight} label={panel ? 'Leiste einklappen' : 'Leiste aufklappen'} aria-pressed={panel} aria-controls="chat-side" onClick={() => togglePanel(!panel)} />
+        <IconButton icon={IconPanelRight} label={panel ? 'Leiste einklappen' : 'Leiste aufklappen'} aria-pressed={panel} aria-controls="chat-side" onClick={() => togglePanel(!panel)} />
       </PageHeader>
       <div className="chat-layout">
         <section className="chat" aria-label={`Chat ${chat?.title ?? team.name}, ${team.name}`}>
@@ -727,9 +728,9 @@ const EXAMPLES: Record<TeamId, string[]> = {
 /** Leerer Chat: Teamkachel, was das Team kann, Beispiele als Chips und echte Einstiege (Workflows, Skills, Fehler untersuchen). */
 function ChatStart({ team, flows, skills, project, onCommand, onDebug, onExample }: { team: TeamDef; flows: Workflow[]; skills: SkillInfo[]; project?: string; onCommand: (slug: string) => void; onDebug: () => void; onExample: (text: string) => void }): React.JSX.Element {
   const entries: { key: string; icon: LucideIcon; title: string; hint: string; run: () => void }[] = []
-  if (project) entries.push({ key: 'debug', icon: Bug, title: 'Fehler untersuchen', hint: `in ${project}`, run: onDebug })
-  for (const w of [...flows].sort((a, b) => b.runs - a.runs).slice(0, 2)) entries.push({ key: w.id, icon: WorkflowIcon, title: w.name, hint: `Workflow, /${flowSlug(w)}`, run: () => onCommand(flowSlug(w)) })
-  for (const s of skills.filter((s) => !(project && s.slug === 'fehler-untersuchen'))) if (entries.length < 3) entries.push({ key: s.slug, icon: Puzzle, title: s.name, hint: `Skill, /${s.slug}`, run: () => onCommand(s.slug) })
+  if (project) entries.push({ key: 'debug', icon: IconBug, title: 'Fehler untersuchen', hint: `in ${project}`, run: onDebug })
+  for (const w of [...flows].sort((a, b) => b.runs - a.runs).slice(0, 2)) entries.push({ key: w.id, icon: IconMotion, title: w.name, hint: `Workflow, /${flowSlug(w)}`, run: () => onCommand(flowSlug(w)) })
+  for (const s of skills.filter((s) => !(project && s.slug === 'fehler-untersuchen'))) if (entries.length < 3) entries.push({ key: s.slug, icon: IconPuzzle, title: s.name, hint: `Skill, /${s.slug}`, run: () => onCommand(s.slug) })
   return (
     <div className="chat-start">
       <TeamTile team={team.id} size="l" />
@@ -738,7 +739,7 @@ function ChatStart({ team, flows, skills, project, onCommand, onDebug, onExample
       <div className="example-chips" role="group" aria-label="Beispiele, setzen den Text ins Eingabefeld">
         {EXAMPLES[team.id].map((x) => (
           <button key={x} type="button" className="example-chip" onClick={() => onExample(x)}>
-            <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" />
+            <IconSpark size={14} strokeWidth={1.75} aria-hidden="true" />
             {x}
           </button>
         ))}
@@ -922,7 +923,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
               }}
               onMouseEnter={() => setPick(i)}
             >
-              {c.kind === 'skill' ? <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" /> : <WorkflowIcon size={16} strokeWidth={1.5} aria-hidden="true" />}
+              {c.kind === 'skill' ? <IconPuzzle size={16} strokeWidth={1.5} aria-hidden="true" /> : <IconMotion size={16} strokeWidth={1.5} aria-hidden="true" />}
               <span className="slash-name">/{c.slug}</span>
               <span className="menu-hint grow ellipsis">{c.kind === 'skill' ? c.name : c.hint}</span>
             </div>
@@ -931,7 +932,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
       )}
       {dropping && (
         <div className="drop-zone" aria-hidden="true">
-          <Upload size={20} strokeWidth={1.5} />
+          <IconUpload size={20} strokeWidth={1.5} />
           <span>Dateien hier ablegen</span>
           <span className="drop-sub">Alle Dateitypen, höchstens {MAX_ATTACHMENTS}, je bis 500 MB</span>
         </div>
@@ -962,7 +963,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
                     p.inputRef.current?.focus()
                   }}
                 >
-                  <X size={12} strokeWidth={2} aria-hidden="true" />
+                  <IconCross size={12} strokeWidth={2} aria-hidden="true" />
                 </button>
               </Tip>
             </li>
@@ -1047,7 +1048,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
               aria-expanded={open === 'plus' || open === 'cards'}
               onClick={() => (open === 'cards' ? setOpen(null) : toggle('plus'))}
             >
-              <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </Tip>
           <input
@@ -1069,8 +1070,8 @@ function Composer(p: ComposerProps): React.JSX.Element {
               label="Anhängen"
               className="up"
               items={[
-                { id: 'files', label: 'Dateien wählen', icon: FileText },
-                { id: 'cards', label: 'Karten aus dem Board', icon: LayoutGrid }
+                { id: 'files', label: 'Dateien wählen', icon: IconDocument },
+                { id: 'cards', label: 'Karten aus dem Board', icon: IconGrid }
               ]}
               onClose={close}
               onSelect={(id) => {
@@ -1096,7 +1097,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
               <>
                 <span className="link-icons" aria-hidden="true">
                   {p.links.slice(0, 3).map((l) => {
-                    const I = LINK_ICON[l.id] ?? Plug
+                    const I = LINK_ICON[l.id] ?? IconPlug
                     return <I key={l.id} size={16} strokeWidth={1.5} />
                   })}
                 </span>
@@ -1113,7 +1114,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
             <Menu
               label="Verbindungen dieses Teams"
               className="up"
-              items={[...p.links.map((l) => ({ id: `l-${l.id}`, label: l.label, icon: LINK_ICON[l.id] ?? Plug, group: undefined as string | undefined })), { id: 'open', label: 'Verbindungen öffnen', icon: Plug, group: p.links.length ? 'Einstellen' : undefined }]}
+              items={[...p.links.map((l) => ({ id: `l-${l.id}`, label: l.label, icon: LINK_ICON[l.id] ?? IconPlug, group: undefined as string | undefined })), { id: 'open', label: 'Verbindungen öffnen', icon: IconPlug, group: p.links.length ? 'Einstellen' : undefined }]}
               onClose={close}
               onSelect={(id) => {
                 close(id !== 'open')
@@ -1126,7 +1127,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           <div className="chip-wrap">
             <Tip text="Skill wählen, oder / im Text tippen">
               <button ref={(el) => void (triggers.current.skills = el)} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={open === 'skills'} aria-label={`${skillMenu.length} Skills`} onClick={() => toggle('skills')}>
-                <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconPuzzle size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span className="num">{skillMenu.length}</span>
               </button>
             </Tip>
@@ -1156,8 +1157,8 @@ function Composer(p: ComposerProps): React.JSX.Element {
                 className="up wide"
                 items={[
                   ...(p.canAsk ? (['master', 'aenderung'] as const).map((id) => ({ id, label: MODI[id].label, icon: MODI[id].icon, checked: p.modus === id, hint: MODI[id].hint })) : []),
-                  { id: 'auftrag', label: 'Auftrag', icon: MessageSquareText, checked: p.modus === 'auftrag', ...(p.canAsk ? { hint: MODI.auftrag.hint } : {}) },
-                  ...(p.project ? [{ id: 'debug', label: 'Fehler untersuchen', icon: Bug, checked: false, hint: p.project }] : [])
+                  { id: 'auftrag', label: 'Auftrag', icon: IconBubbleText, checked: p.modus === 'auftrag', ...(p.canAsk ? { hint: MODI.auftrag.hint } : {}) },
+                  ...(p.project ? [{ id: 'debug', label: 'Fehler untersuchen', icon: IconBug, checked: false, hint: p.project }] : [])
                 ]}
                 onClose={close}
                 onSelect={(id) => {
@@ -1172,7 +1173,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
         {p.project && <WhereChip value={p.where} onChange={p.setWhere} project={p.project} open={open === 'where'} onToggle={() => toggle('where')} onClose={close} triggerRef={(el) => void (triggers.current.where = el)} />}
         <div className="chip-wrap">
           <button ref={(el) => void (triggers.current.model = el)} type="button" className={p.model === 'auto' ? 'chip-btn' : 'chip-btn on'} aria-haspopup="menu" aria-expanded={open === 'model'} aria-label={`Modell ${current.label}`} onClick={() => toggle('model')}>
-            <Cpu size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconChip size={16} strokeWidth={1.5} aria-hidden="true" />
             {current.label}
           </button>
           {open === 'model' && (
@@ -1199,28 +1200,28 @@ function Composer(p: ComposerProps): React.JSX.Element {
         {p.busy && p.canHalt && (
           <Tip text={p.halting ? 'Wird angehalten, sobald der laufende Schritt abbricht' : 'Anhalten, später fortsetzen, etwa vor dem Ausschalten'}>
             <button type="button" className="send stop" aria-label="Anhalten" aria-disabled={p.halting || undefined} onClick={() => !p.halting && p.onHalt()}>
-              <Pause size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconPause size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </Tip>
         )}
         {p.busy && p.canCancel && (
           <Tip text="Laufende Aufgabe abbrechen">
             <button type="button" className="send stop" aria-label="Laufende Aufgabe abbrechen" onClick={p.onCancel}>
-              <Square size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
+              <IconStop size={12} strokeWidth={1.5} fill="currentColor" aria-hidden="true" />
             </button>
           </Tip>
         )}
         {p.halted && !p.draft.trim() ? (
           <Tip text="Fortsetzen, wo die Aufgabe stand. Erledigtes wird nicht wiederholt">
             <button type="button" className="send" aria-label="Fortsetzen" disabled={mic.recording} onClick={p.onResume}>
-              <Play size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconPlay size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </Tip>
         ) : (
           (!p.busy || p.draft.trim()) && (
             <Tip text={p.modus === 'master' ? 'An den Master (Enter): er antwortet oder gibt die Änderung ans Team' : p.modus === 'aenderung' ? 'Ans Team (Enter): es macht mit der Änderung weiter, Fertiges bleibt' : p.halted ? 'Einreihen, startet nach der angehaltenen Aufgabe (Enter)' : p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
               <button type="submit" className="send" aria-label={p.modus === 'master' ? 'An den Master' : p.modus === 'aenderung' ? 'Änderung senden' : p.busy || p.halted ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
-                <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+                <IconArrowUp size={16} strokeWidth={2} aria-hidden="true" />
               </button>
             </Tip>
           )
@@ -1247,7 +1248,7 @@ function CardPicker({ attached, onToggle, onClose }: { attached: Card[]; onToggl
   return (
     <div ref={box} className="menu up picker" role="dialog" aria-label="Karten aus dem Board">
       <div className="picker-search">
-        <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+        <IconSearch size={16} strokeWidth={1.5} aria-hidden="true" />
         <input
           autoFocus
           role="combobox"
@@ -1303,7 +1304,7 @@ function CardPicker({ attached, onToggle, onClose }: { attached: Card[]; onToggl
               <span className="grow ellipsis">{c.title || CARD_KIND[c.kind]}</span>
               {on ? (
                 <span className="menu-hint pick-on">
-                  <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <IconTick size={16} strokeWidth={1.5} aria-hidden="true" />
                   angehängt
                 </span>
               ) : (
@@ -1511,12 +1512,12 @@ function CritiqueText({ text }: { text: string }): React.JSX.Element {
 
 /** Symbol und Ton je Absender einer Meldung im Verlauf (Zeitleiste wie bei Vetted). */
 function noteLook(who: string, text: string): { icon: LucideIcon; tone: string } {
-  if (who === 'Master') return { icon: Sparkles, tone: 'accent' }
-  if (who === 'Plan') return { icon: ListChecks, tone: '' }
-  if (who === 'Kritik') return { icon: MessageSquareText, tone: '' }
-  if (who === 'Prüfung') return /nicht bestanden|durchgefallen|fehlgeschlagen/i.test(text) ? { icon: ShieldAlert, tone: 'error' } : /bestanden/i.test(text) ? { icon: ShieldCheck, tone: 'ok' } : { icon: ShieldCheck, tone: '' }
-  if (who === 'Ausführung') return { icon: Play, tone: '' }
-  return { icon: CircleDot, tone: '' }
+  if (who === 'Master') return { icon: IconSpark, tone: 'accent' }
+  if (who === 'Plan') return { icon: IconListChecks, tone: '' }
+  if (who === 'Kritik') return { icon: IconBubbleText, tone: '' }
+  if (who === 'Prüfung') return /nicht bestanden|durchgefallen|fehlgeschlagen/i.test(text) ? { icon: IconShieldAlert, tone: 'error' } : /bestanden/i.test(text) ? { icon: IconShieldCheck, tone: 'ok' } : { icon: IconShieldCheck, tone: '' }
+  if (who === 'Ausführung') return { icon: IconPlay, tone: '' }
+  return { icon: IconCircleDot, tone: '' }
 }
 
 /**
@@ -1531,7 +1532,7 @@ function HaltLine({ task, onResume, onDiscard }: { task: Task; onResume: () => P
   return (
     <div className="tl wait halt-line" role="status">
       <span className="tl-icon" aria-hidden="true">
-        <Pause size={16} strokeWidth={1.5} />
+        <IconPause size={16} strokeWidth={1.5} />
       </span>
       <span className="tl-body">
         <span className="tl-title">{title}</span>
@@ -1549,7 +1550,7 @@ function HaltLine({ task, onResume, onDiscard }: { task: Task; onResume: () => P
                 void onResume().finally(() => setPending(false))
               }}
             >
-              <Play size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconPlay size={16} strokeWidth={1.5} aria-hidden="true" />
               Fortsetzen
             </button>
           </Tip>
@@ -1840,7 +1841,7 @@ function FactsRail({ team, task, running, todos, onOpen }: { team: TeamDef; task
     <aside className="facts-rail" aria-label={`Team ${team.name}, Leiste eingeklappt`}>
       <Tip text={`${team.name}: ${state}. Klick zeigt Team, Besetzung und Stand.`}>
         <button type="button" className="rail-btn" aria-label={`Leiste aufklappen: ${team.name}, ${state}`} aria-expanded={false} aria-controls="chat-side" onClick={onOpen}>
-          <PanelRight size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconPanelRight size={16} strokeWidth={1.5} aria-hidden="true" />
         </button>
       </Tip>
       <span className="rail-team" aria-hidden="true">

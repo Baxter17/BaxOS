@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowRight, ArrowUp, Check, ChevronDown, ChevronRight, TriangleAlert, X, type LucideIcon } from 'lucide-react'
-import { IconBubble, IconCalendar, IconPin, IconPulse, IconSpark, IconTray, IconWallet } from './icons'
+import { type LucideIcon } from 'lucide-react'
+import { IconArrowRight, IconArrowUp, IconBubble, IconCalendar, IconChevronDown, IconChevronRight, IconCross, IconPin, IconPulse, IconSpark, IconTick, IconTray, IconWallet, IconWarning } from './icons'
 import { TEAMS, type AttentionItem, type ChatTarget, type ChatView, type Task, type TeamDef, type TeamId, type UsageSummary } from '../../shared/types'
 import type { CheckState } from '../../shared/uiTypes'
 import { isLoginError } from './labels'
@@ -155,13 +155,13 @@ export function Overview({ busy, chats, onOpenTeam, onOpenChat, onOpenMaster, on
             )}
             {otherFaults.length > 0 && (
               <p className="ov2-faults">
-                <TriangleAlert size={16} strokeWidth={1.75} aria-hidden="true" />
+                <IconWarning size={16} strokeWidth={1.75} aria-hidden="true" />
                 {otherFaults.length === 1 ? 'Ein Fehler oder eine Unterbrechung' : `${otherFaults.length} Fehler oder Unterbrechungen`}
               </p>
             )}
             <button type="button" className="btn ov2-more" onClick={onOpenMaster}>
               Zum Master
-              <ArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
+              <IconArrowRight size={16} strokeWidth={1.75} aria-hidden="true" />
             </button>
           </section>
 
@@ -239,7 +239,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
           <button ref={trigger} type="button" className="chip-btn" aria-haspopup="menu" aria-expanded={pick} aria-label={`${team === 'master' ? 'Master entscheidet' : `Team ${label}`}, ändern`} onClick={() => setPick((x) => !x)}>
             {team === 'master' ? <IconSpark size={16} /> : <TeamTile team={team} size="s" />}
             {label}
-            <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconChevronDown size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
           {pick && (
             <Menu
@@ -272,7 +272,7 @@ function QuickTask({ busy, onSent, area, onOpenChat, onOpenConnections }: { busy
         {mic.button}
         <Tip text="Neuer Chat (Enter)">
           <button className="send" type="submit" aria-label="Senden" disabled={!text.trim() || mic.recording}>
-            <ArrowUp size={16} strokeWidth={2} aria-hidden="true" />
+            <IconArrowUp size={16} strokeWidth={2} aria-hidden="true" />
           </button>
         </Tip>
       </div>
@@ -354,7 +354,7 @@ function StartList({ tasks, onOpenConnections, onFocusQuick }: { tasks: Partial<
           <span className="num">{done}</span> von <span className="num">3</span> erledigt
         </span>
         <IconButton
-          icon={X}
+          icon={IconCross}
           label="Erste Schritte ausblenden"
           onClick={() => {
             localStorage.setItem(START_KEY, 'weg')
@@ -366,7 +366,7 @@ function StartList({ tasks, onOpenConnections, onFocusQuick }: { tasks: Partial<
         {steps.map((x, i) => (
           <li key={x.id} className={x.done ? 'done' : i === current ? 'now' : ''} aria-current={i === current ? 'step' : undefined}>
             <span className="start-num" aria-hidden="true">
-              {x.done ? <Check size={14} strokeWidth={2} /> : <span className="num">{i + 1}</span>}
+              {x.done ? <IconTick size={14} strokeWidth={2} /> : <span className="num">{i + 1}</span>}
             </span>
             <span className="grow start-body">
               <span className="start-title">
@@ -467,7 +467,7 @@ function TeamCard({ team, task, busy, waiting, chats, onOpen }: { team: TeamDef;
         </span>
         <span className="pro-team-go">
           Öffnen
-          <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
+          <IconChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
         </span>
       </span>
     </button>

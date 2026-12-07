@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
-import { ChevronDown, RotateCcw, Search, X } from 'lucide-react'
 import { num, type GraphSettings, type Group } from './model'
 import { Tip } from '../ui'
+import { IconChevronDown, IconCross, IconRotateCcw, IconSearch } from '../icons'
 
 interface Props {
   settings: GraphSettings
@@ -26,19 +26,19 @@ export function Panel(p: Props): React.JSX.Element {
         <span className="gx-panel-title">Einstellungen</span>
         <Tip text="Zurücksetzen">
           <button className="gx-icon" onClick={p.onReset} aria-label="Einstellungen zurücksetzen">
-            <RotateCcw size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconRotateCcw size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </Tip>
         <Tip text="Schließen">
           <button className="gx-icon" onClick={p.onClose} aria-label="Einstellungen schließen">
-            <X size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconCross size={16} strokeWidth={1.5} aria-hidden="true" />
           </button>
         </Tip>
       </div>
       <div className="gx-panel-body">
         <Section title="Filter">
           <label className="gx-search">
-            <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconSearch size={16} strokeWidth={1.5} aria-hidden="true" />
             <input
               type="search"
               aria-label="Notizen im Netz suchen"
@@ -114,7 +114,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   return (
     <section className="gx-section">
       <button className="gx-section-head" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-        <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="gx-chevron" />
+        <IconChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="gx-chevron" />
         {title}
       </button>
       <div id={id} className="gx-section-body" hidden={!open}>

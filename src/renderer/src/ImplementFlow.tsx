@@ -1,8 +1,9 @@
-import { ArrowUpRight, Check, CircleX, Hourglass, Minus, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
 import type { Task } from '../../shared/types'
 import type { FlowStepState } from '../../shared/implementTypes'
 import { flowSteps } from '../../shared/implementFlow'
 import './implement.css'
+import { IconArrowUpRight, IconCircleCross, IconHourglass, IconMinus, IconTick } from './icons'
 
 /*
  * Ablauf einer Umsetzung für die rechte Leiste: Umsetzung, Projektprüfung, Prüfung und Kritik, Push,
@@ -11,7 +12,7 @@ import './implement.css'
  * neben dem Fortschritt der Aufgabe nichts gleich stark leuchtet.
  */
 
-const ICON: Partial<Record<FlowStepState, LucideIcon>> = { failed: CircleX, wait: Hourglass, off: Minus }
+const ICON: Partial<Record<FlowStepState, LucideIcon>> = { failed: IconCircleCross, wait: IconHourglass, off: IconMinus }
 const STATE_TEXT: Record<FlowStepState, string> = { done: 'erledigt', now: 'läuft', open: 'offen', failed: 'nicht bestanden', wait: 'wartet', off: 'entfällt' }
 
 export function ImplementFlow({ task }: { task: Task }): React.JSX.Element | null {
@@ -31,7 +32,7 @@ export function ImplementFlow({ task }: { task: Task }): React.JSX.Element | nul
                 <span className="step-mark lamp" aria-hidden="true" />
               ) : (
                 <span className="step-mark" aria-hidden="true">
-                  {s.state === 'done' ? <Check size={12} strokeWidth={2} /> : i + 1}
+                  {s.state === 'done' ? <IconTick size={12} strokeWidth={2} /> : i + 1}
                 </span>
               )}
               <span className="step-body">
@@ -51,7 +52,7 @@ export function ImplementFlow({ task }: { task: Task }): React.JSX.Element | nul
       {ship?.prUrl && (
         <a className="btn ghost compact im-pr" href={ship.prUrl} target="_blank" rel="noreferrer">
           Pull Request {ship.prNumber ? <span className="num">#{ship.prNumber}</span> : null}
-          <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" />
         </a>
       )}
     </div>

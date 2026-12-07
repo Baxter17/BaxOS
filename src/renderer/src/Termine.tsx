@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
 import { agenda, dayOf, shiftDay, timeOf, type AgendaDay } from '../../shared/agenda'
 import type { CalEvent, CalendarView, EventInput } from '../../shared/types'
-import { Plus, RotateCw } from 'lucide-react'
 import { InfoTip, PageHeader } from './ui'
+import { IconPlus, IconRotateCw } from './icons'
 
 const DAYS = 14
 const dayTitle = new Intl.DateTimeFormat('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })
@@ -79,12 +79,12 @@ export function Termine({ onOpenConnections }: { onOpenConnections: () => void }
           <>
             {editable && (
               <button className="btn primary" onClick={() => setForm({ input: empty(today) })} disabled={!!form}>
-                <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
                 Neuer Termin
               </button>
             )}
             <button className="btn ghost" onClick={() => reload(true)}>
-              <RotateCw size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconRotateCw size={16} strokeWidth={1.5} aria-hidden="true" />
               Neu laden
             </button>
           </>

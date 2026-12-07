@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Background, Controls, NodeResizer, ReactFlow, SelectionMode, type Node, type NodeChangeset, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import '@xyflow/react/dist/style.css'
-import { MessageSquarePlus, MousePointer2, Move, Palette, Play, Plus, Redo2, RotateCcw, Undo2 } from 'lucide-react'
 import type { Card, TeamId } from '../../shared/types'
 import { STATE_LABEL, type CanvasElement, type CanvasState, type DesignSystemView, type ElementPatch, type ElementSummary } from '../../shared/canvasTypes'
 import { offSystem, tokenCss } from '../../shared/designCheck'
@@ -13,6 +12,7 @@ import { CanvasPanel } from './CanvasPanel'
 import { DesignSystemPage } from './DesignSystem'
 import { IconButton, InfoTip, MenuButton, Select } from './ui'
 import './canvas.css'
+import { IconBubblePlus, IconMove, IconPalette, IconPlay, IconPlus, IconPointer, IconRedo, IconRotateCcw, IconUndo } from './icons'
 
 /** Höhe des Kopfs über jedem Element. */
 export const HEAD = 28
@@ -88,10 +88,10 @@ function ElementNode({ data, selected }: NodeProps<Node<NodeData>>): React.JSX.E
         {play && (
           <>
             <button type="button" className={live ? 'btn compact nodrag cv-play on' : 'btn compact nodrag cv-play'} aria-pressed={live} onClick={live ? data.onLeave : () => data.onEnter(e.id)} title={live ? 'Zurück zum Bearbeiten: verschieben und Größe ändern (Esc)' : 'Ansehen: Klicks gehen in den Prototyp'}>
-              {live ? <Move size={14} strokeWidth={1.5} aria-hidden="true" /> : <Play size={14} strokeWidth={1.5} aria-hidden="true" />}
+              {live ? <IconMove size={14} strokeWidth={1.5} aria-hidden="true" /> : <IconPlay size={14} strokeWidth={1.5} aria-hidden="true" />}
               <span>{live ? 'Bearbeiten' : 'Ansehen'}</span>
             </button>
-            <IconButton icon={RotateCcw} className="icon-btn nodrag cv-restart" label="Neu starten" tip="Neu starten: zurück zum Anfangszustand" onClick={() => setRun((r) => r + 1)} />
+            <IconButton icon={IconRotateCcw} className="icon-btn nodrag cv-restart" label="Neu starten" tip="Neu starten: zurück zum Anfangszustand" onClick={() => setRun((r) => r + 1)} />
           </>
         )}
         {live && !play && (
@@ -518,7 +518,7 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
       <div className="cv-bar view-bar" aria-label="Canvas">
         <div className="group">
           <Select label="Canvas-Seite" value={pageId} onChange={setPageId} disabled={showSystem} className="cv-page-select" options={(st?.pages ?? []).map((p) => ({ value: p.id, label: p.name }))} />
-          <IconButton icon={Plus} label="Neue Seite" onClick={() => void addPage()} disabled={showSystem} />
+          <IconButton icon={IconPlus} label="Neue Seite" onClick={() => void addPage()} disabled={showSystem} />
           <button
             type="button"
             className={confirmPage ? 'btn danger compact' : 'btn ghost compact'}
@@ -531,23 +531,23 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
           </button>
         </div>
         <div className="group">
-          <MenuButton text="Neues Element" label="Neues Element" icon={Plus} disabled={showSystem} items={TEMPLATES.map((t) => ({ id: t.id, label: t.label }))} onSelect={(id) => void addElement(id)} />
+          <MenuButton text="Neues Element" label="Neues Element" icon={IconPlus} disabled={showSystem} items={TEMPLATES.map((t) => ({ id: t.id, label: t.label }))} onSelect={(id) => void addElement(id)} />
           {!showSystem && (
             <div className="segment" role="group" aria-label="Werkzeug">
               <button aria-pressed={mode === 'edit'} aria-label="Anpassen" onClick={() => setMode('edit')}>
-                <MousePointer2 size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconPointer size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span className="cv-seg-label">Anpassen</span>
               </button>
               <button aria-pressed={mode === 'pin'} aria-label="Notiz anheften" onClick={() => setMode('pin')}>
-                <MessageSquarePlus size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconBubblePlus size={16} strokeWidth={1.5} aria-hidden="true" />
                 <span className="cv-seg-label">Notiz anheften</span>
               </button>
             </div>
           )}
         </div>
         <div className="group">
-          <IconButton icon={Undo2} label="Rückgängig" onClick={() => void step(undo, redo, true)} disabled={!undo.current.length || showSystem} />
-          <IconButton icon={Redo2} label="Wiederholen" onClick={() => void step(redo, undo, false)} disabled={!redo.current.length || showSystem} />
+          <IconButton icon={IconUndo} label="Rückgängig" onClick={() => void step(undo, redo, true)} disabled={!undo.current.length || showSystem} />
+          <IconButton icon={IconRedo} label="Wiederholen" onClick={() => void step(redo, undo, false)} disabled={!redo.current.length || showSystem} />
           <InfoTip label="So geht der Canvas" text="Auf freier Fläche ziehen (oder Umschalt+Klick) wählt mehrere Elemente, dann geht Alle freigeben, Duplizieren und Entf. Ein Klick wählt ein Element: Ziehen verschiebt, die Ecken ändern die Größe. Ein Doppelklick geht hinein, dann wählt ein Klick einen Teil zum Anpassen. Esc, „Fertig“ oder ein Klick daneben geht wieder heraus. Mit dem Mausrad zoomst du, der Knopf links unten zeigt alles." />
         </div>
         <span className="grow" />
@@ -560,7 +560,7 @@ export function CanvasView({ reveal, cards, onOpenCard, onOpenTeam }: { reveal?:
             setShowSystem((x) => !x)
           }}
         >
-          <Palette size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconPalette size={16} strokeWidth={1.5} aria-hidden="true" />
           <span className="btn-text">Design-System</span>
         </button>
       </div>

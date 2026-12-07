@@ -1,11 +1,11 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { ChevronDown, FolderOpen, Maximize, SlidersHorizontal, ZoomIn, ZoomOut } from 'lucide-react'
 import type { GraphData } from '../../shared/types'
 import { GraphEngine } from './graph/engine'
 import { colorVar, DEFAULTS, groupOf, groups as makeGroups, label, num, visible, type GraphSettings } from './graph/model'
 import { Panel } from './graph/Panel'
 import { Tip } from './ui'
 import './graph.css'
+import { IconChevronDown, IconExpand, IconFolderOpen, IconSliders, IconZoomIn, IconZoomOut } from './icons'
 
 export interface GraphHandle {
   focus: (id: string) => void
@@ -165,7 +165,7 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
           <button className="gx-legend-head" aria-expanded={settings.legendOpen} onClick={() => set({ legendOpen: !settings.legendOpen })}>
             <span className="grow">{settings.groupBy === 'team' ? 'Teams' : 'Arten'}</span>
             <span className="gx-num">{num(total)}</span>
-            <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="gx-chevron" />
+            <IconChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="gx-chevron" />
           </button>
           {settings.legendOpen && allGroups.map((g) => {
             const off = hidden.has(g.key)
@@ -201,24 +201,24 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
           <div className="gx-tools" role="group" aria-label="Ansicht">
             <Tip text="Verkleinern">
               <button className="gx-icon" onClick={() => engineRef.current?.zoomBy(0.8)} aria-label="Verkleinern">
-                <ZoomOut size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconZoomOut size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </Tip>
             <Tip text="Vergrößern">
               <button className="gx-icon" onClick={() => engineRef.current?.zoomBy(1.25)} aria-label="Vergrößern">
-                <ZoomIn size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconZoomIn size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </Tip>
             <Tip text="Einpassen">
               <button className="gx-icon" onClick={() => engineRef.current?.fit()} aria-label="Einpassen">
-                <Maximize size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconExpand size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </Tip>
           </div>
           {!settings.panelOpen && (
             <Tip text="Einstellungen öffnen">
               <button className="gx-icon gx-boxed" onClick={() => set({ panelOpen: true })} aria-label="Einstellungen öffnen" aria-expanded={false}>
-                <SlidersHorizontal size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconSliders size={16} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </Tip>
           )}
@@ -270,7 +270,7 @@ export function Graph({ data, loaded, settings, onSettings, selected, onSelect, 
           <h2>Das Gedächtnis ist noch leer</h2>
           <Tip text="Notizen entstehen, wenn Teams aus ihren Sitzungen lernen oder du Notizen mit Verweisen in diesen Ordner legst.">
             <button className="btn" onClick={() => void window.bax.openVault()}>
-              <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconFolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
               Gedächtnis-Ordner öffnen
             </button>
           </Tip>

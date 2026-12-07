@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, FileArchive, FileText, FolderGit2, History, Info, Minus, TriangleAlert } from 'lucide-react'
 import { TEAMS, type SkillInfo, type TeamId } from '../../shared/types'
 import type { SkillImportItem, SkillImportLoad, SkillImportPreview, SkillImportResult } from '../../shared/skillImportTypes'
 import { Markdown } from './Markdown'
 import { Disclosure, fmt, InfoTip, Select, teamName } from './ui'
+import { IconDocZip, IconDocument, IconFolderBranch, IconHistory, IconInfo, IconMinus, IconTick, IconWarning } from './icons'
 
 /*
  * Skills importieren: ZIP, SKILL.md oder GitHub-Repo. Erst die Vorschau mit allem, was hereinkäme,
@@ -173,7 +173,7 @@ export function SkillImport({ skills, onDone }: { skills: SkillInfo[] | null; on
               if (repo.trim()) run('github', () => window.bax.skillImportGithub(repo))
             }}
           >
-            <FolderGit2 size={16} strokeWidth={1.5} aria-hidden="true" className="si-lead" />
+            <IconFolderBranch size={16} strokeWidth={1.5} aria-hidden="true" className="si-lead" />
             <input className="grow" aria-label="GitHub-Repo" placeholder="GitHub: owner/repo oder Adresse, auch mit /tree/main/ordner" value={repo} onChange={(e) => setRepo(e.target.value)} disabled={!!busy} />
             <button className="btn" type="submit" disabled={!!busy || !repo.trim()}>
               {busy === 'github' ? 'Lädt Repo' : 'Repo laden'}
@@ -181,11 +181,11 @@ export function SkillImport({ skills, onDone }: { skills: SkillInfo[] | null; on
           </form>
           <div className="flow-run">
             <button className="btn" onClick={() => run('zip', () => window.bax.skillImportPick('zip'))} disabled={!!busy}>
-              <FileArchive size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconDocZip size={16} strokeWidth={1.5} aria-hidden="true" />
               {busy === 'zip' ? 'Liest ZIP' : 'ZIP wählen'}
             </button>
             <button className="btn" onClick={() => run('datei', () => window.bax.skillImportPick('datei'))} disabled={!!busy}>
-              <FileText size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconDocument size={16} strokeWidth={1.5} aria-hidden="true" />
               {busy === 'datei' ? 'Liest Datei' : 'SKILL.md wählen'}
             </button>
             <span className="muted si-drop">{busy === 'drop' ? 'Liest Datei' : 'oder .zip und .md hierher ziehen'}</span>
@@ -213,7 +213,7 @@ export function SkillImport({ skills, onDone }: { skills: SkillInfo[] | null; on
           </div>
           {preview.notes.map((n) => (
             <p key={n} className="si-note">
-              <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconInfo size={16} strokeWidth={1.5} aria-hidden="true" />
               {n}
             </p>
           ))}
@@ -286,7 +286,7 @@ function CheckBox({ checked, mixed, disabled, label, onChange }: { checked: bool
   return (
     <label className={`si-check${checked ? ' on' : mixed ? ' mixed' : ''}${disabled ? ' off' : ''}`}>
       <input ref={ref} type="checkbox" checked={checked} disabled={disabled} aria-label={label} onChange={(e) => onChange(e.target.checked)} />
-      <span aria-hidden="true">{checked ? <Check size={12} strokeWidth={2.5} /> : mixed ? <Minus size={12} strokeWidth={2.5} /> : null}</span>
+      <span aria-hidden="true">{checked ? <IconTick size={12} strokeWidth={2.5} /> : mixed ? <IconMinus size={12} strokeWidth={2.5} /> : null}</span>
     </label>
   )
 }
@@ -309,25 +309,25 @@ function ImportRow({ previewId, item, on, team, clash, existing, onToggle, onTea
         <ul className="si-notes">
           {item.invalid && (
             <li className="bad">
-              <TriangleAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconWarning size={16} strokeWidth={1.5} aria-hidden="true" />
               Nicht übernehmbar: {item.invalid}
             </li>
           )}
           {!item.invalid && existing && (
             <li>
-              <History size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconHistory size={16} strokeWidth={1.5} aria-hidden="true" />
               Gibt es im Team {teamName(team)} schon (Version {existing.version}). Ist der Inhalt anders, wird es Version {nextVersion(existing.version)}: Die alte Anleitung bleibt abrufbar, Dateien mit gleichem Namen werden ersetzt.
             </li>
           )}
           {clash && (
             <li className="warn">
-              <TriangleAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconWarning size={16} strokeWidth={1.5} aria-hidden="true" />
               Ein anderer gewählter Skill heißt genauso und geht ins selbe Team.
             </li>
           )}
           {item.notes.map((n) => (
             <li key={n}>
-              <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconInfo size={16} strokeWidth={1.5} aria-hidden="true" />
               {n}
             </li>
           ))}
@@ -365,7 +365,7 @@ function ImportResult({ r }: { r: SkillImportResult }): React.JSX.Element {
       <ul>
         {r.installed.map((x) => (
           <li key={`${x.team}/${x.slug}`}>
-            <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconTick size={16} strokeWidth={1.5} aria-hidden="true" />
             <span className="grow">
               {x.name} im Team {teamName(x.team)}
               <span className="muted">

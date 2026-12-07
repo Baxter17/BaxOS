@@ -1,7 +1,7 @@
 import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Info, Sparkles, TriangleAlert, X, type LucideIcon } from 'lucide-react'
-import { IconCheck, IconCode, IconCube, IconDocument, IconMegaphone, IconNib, IconSpark, IconWindow } from './icons'
+import { type LucideIcon } from 'lucide-react'
+import { IconAlert, IconCheck, IconChevronDown, IconChevronRight, IconCircleDashed, IconCode, IconCross, IconCube, IconDocument, IconInfo, IconMegaphone, IconNib, IconSpark, IconTick, IconWarning, IconWindow } from './icons'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 
@@ -171,7 +171,7 @@ export function InfoTip({ text, label, side }: { text: ReactNode; label: string;
   return (
     <Tip text={text} side={side} toggle>
       <button type="button" className="tip-info" aria-label={label}>
-        <Info size={16} strokeWidth={1.5} aria-hidden="true" />
+        <IconInfo size={16} strokeWidth={1.5} aria-hidden="true" />
       </button>
     </Tip>
   )
@@ -238,7 +238,7 @@ export function TeamTile({ team: id, size = 'm', className }: { team: TeamId | '
 }
 
 export type PillTone = 'live' | 'wait' | 'ok' | 'error' | 'idle' | 'accent'
-const PILL_ICON: Record<Exclude<PillTone, 'live'>, LucideIcon> = { wait: CircleAlert, ok: CircleCheck, error: TriangleAlert, idle: CircleDashed, accent: Sparkles }
+const PILL_ICON: Record<Exclude<PillTone, 'live'>, LucideIcon> = { wait: IconAlert, ok: IconCheck, error: IconWarning, idle: IconCircleDashed, accent: IconSpark }
 
 /**
  * Zustands-Pille: getönte Fläche mit Symbol und Wort, nie nur Farbe. live: lebendige Lampe (arbeitet),
@@ -430,7 +430,7 @@ export function Menu({ label, items, onSelect, onClose, className, empty }: { la
             {i.lead ?? (i.icon ? <i.icon size={16} strokeWidth={1.5} aria-hidden="true" /> : null)}
             <span className="grow ellipsis">{i.label}</span>
             {i.hint && <span className="menu-hint">{i.hint}</span>}
-            {radio && <Check size={16} strokeWidth={1.5} aria-hidden="true" className={i.checked ? 'menu-check' : 'menu-check off'} />}
+            {radio && <IconTick size={16} strokeWidth={1.5} aria-hidden="true" className={i.checked ? 'menu-check' : 'menu-check off'} />}
           </button>
         </div>
       ))}
@@ -615,7 +615,7 @@ export function Select<T extends string>({ value, options, onChange, label, id, 
       >
         {current?.lead}
         <span className={current ? 'select-value' : 'select-value placeholder'}>{current?.label ?? placeholder ?? ''}</span>
-        <ChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="select-chev" />
+        <IconChevronDown size={16} strokeWidth={1.5} aria-hidden="true" className="select-chev" />
       </button>
       {open &&
         createPortal(
@@ -639,7 +639,7 @@ export function Select<T extends string>({ value, options, onChange, label, id, 
                   {o.lead}
                   <span className="grow ellipsis">{o.label}</span>
                   {o.hint && <span className="menu-hint">{o.hint}</span>}
-                  <Check size={16} strokeWidth={1.5} aria-hidden="true" className={o.value === value ? 'menu-check' : 'menu-check off'} />
+                  <IconTick size={16} strokeWidth={1.5} aria-hidden="true" className={o.value === value ? 'menu-check' : 'menu-check off'} />
                 </div>
               </div>
             ))}
@@ -727,7 +727,7 @@ export function Disclosure({ summary, children, className, open, onToggle, small
   return (
     <details className={['disclosure', small ? 'small' : '', className ?? ''].filter(Boolean).join(' ')} open={open} onToggle={onToggle}>
       <summary>
-        <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="disclosure-chev" />
+        <IconChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="disclosure-chev" />
         <span className="disclosure-label">{summary}</span>
         {aside}
       </summary>
@@ -821,7 +821,7 @@ export function Dialog({ title, titleExtra, head, size = 'm', onClose, onEscape,
           {titleExtra}
           <span className="grow" />
           {head}
-          <IconButton icon={X} label={closeLabel} tip={`${closeLabel} (Esc)`} onClick={onClose} />
+          <IconButton icon={IconCross} label={closeLabel} tip={`${closeLabel} (Esc)`} onClick={onClose} />
         </div>
       )}
       <div className={['dialog-body', flush ? 'flush' : '', bodyClassName ?? ''].filter(Boolean).join(' ')}>{children}</div>

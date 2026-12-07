@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
-import { ArrowUpRight, Check, ChevronRight, CircleAlert, CircleCheck, CircleSlash, CircleX, FileText, Hourglass, Image as ImageIcon, Layers, Link2, Plug, Puzzle, type LucideIcon } from 'lucide-react'
+import { type LucideIcon } from 'lucide-react'
 import { TEAMS, type Card, type SkillInfo, type Suggestion, type Task, type TeamDef } from '../../shared/types'
 import { ownText } from '../../shared/attachments'
 import type { RoleModels } from '../../shared/uiTypes'
@@ -10,6 +10,7 @@ import { factsFocus, isRunning } from './accent'
 import './facts.css'
 import { ImplementFlow } from './ImplementFlow'
 import { StandBody, StandDialog, TodosBody, UsedChats, useHandover } from './Handover'
+import { IconAlert, IconArrowUpRight, IconCheck, IconChevronRight, IconCircleCross, IconCircleSlash, IconDocument, IconHourglass, IconLayers, IconLink, IconPicture, IconPlug, IconPuzzle, IconTick } from './icons'
 
 /*
  * Rechte Leiste im Chat: auf einen Blick lesbar. Oben „Jetzt“ (Schritt, Laufzeit, Kosten als dünner Balken),
@@ -47,8 +48,8 @@ function loadClosed(team: string): Set<string> {
   }
 }
 
-const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: ImageIcon, url: Link2, text: FileText, artifact: FileText, video: ImageIcon, model: FileText }
-const STEP_ICON = { done: Check, failed: CircleX, stopped: CircleSlash, wait: Hourglass } as const
+const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: IconPicture, url: IconLink, text: IconDocument, artifact: IconDocument, video: IconPicture, model: IconDocument }
+const STEP_ICON = { done: IconTick, failed: IconCircleCross, stopped: IconCircleSlash, wait: IconHourglass } as const
 /** Zustand rechts neben dem Schritt, wie im Ablauf der Umsetzung. */
 const STEP_STATE: Record<string, string> = { done: 'erledigt', now: 'läuft', wait: 'wartet', failed: 'gescheitert', stopped: 'beendet' }
 const SOURCE: Record<OpenItem['source'], string> = { ausfuehrung: 'Aus der Antwort', pruefung: 'Prüfung', kritik: 'Kritik', rueckfrage: 'Rückfrage', verbindung: 'Verbindung', wartet: 'Wartet auf dich' }
@@ -231,7 +232,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
             <div className="tech-body">
               <ol className="steps fk-steps" aria-label="Ablauf der Aufgabe">
                 {steps.map((st, i) => {
-                  const Icon = st.state === 'done' ? CircleCheck : st.state in STEP_ICON ? STEP_ICON[st.state as keyof typeof STEP_ICON] : null
+                  const Icon = st.state === 'done' ? IconCheck : st.state in STEP_ICON ? STEP_ICON[st.state as keyof typeof STEP_ICON] : null
                   const current = st.state === 'now' || st.state === 'wait' || st.state === 'failed' || st.state === 'stopped'
                   return (
                     <li key={i} className={st.state} aria-current={current ? 'step' : undefined}>
@@ -289,14 +290,14 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
             {task.outputs && task.outputs.length > 0 && (
               <ul className="fk-rows" aria-label="Entstanden">
                 {task.outputs.map((o) => {
-                  const Icon = KIND_ICON[o.kind] ?? FileText
+                  const Icon = KIND_ICON[o.kind] ?? IconDocument
                   return (
                     <li key={o.cardId}>
                       <Tip text="Öffnen">
                         <button className="fk-row fk-out" onClick={() => void window.bax.openInApp({ kind: 'card', id: o.cardId })}>
                           <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
                           <span className="grow ellipsis">{o.title || 'Ohne Titel'}</span>
-                          <ArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-go" />
+                          <IconArrowUpRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-go" />
                         </button>
                       </Tip>
                     </li>
@@ -307,7 +308,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
             {changes}
             {task.status === 'freigegeben' && open.length === 0 && (
               <p className="fk-none">
-                <Check size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconTick size={16} strokeWidth={1.5} aria-hidden="true" />
                 Nichts offen
               </p>
             )}
@@ -323,7 +324,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
             {open.map((o) => (
               <Tip key={o.text} text={SOURCE[o.source]} describe={false}>
                 <li>
-                  <CircleAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+                  <IconAlert size={16} strokeWidth={1.5} aria-hidden="true" />
                   <span>
                     <span className="sr-only">{SOURCE[o.source]}: </span>
                     {o.text}
@@ -351,7 +352,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
                 <dd>
                   {usedSkills.map((s) => (
                     <button key={s.ref} className="fk-link fk-chip" onClick={() => void window.bax.openInApp({ kind: 'skills' })}>
-                      <Puzzle size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <IconPuzzle size={16} strokeWidth={1.5} aria-hidden="true" />
                       <span className="fk-chip-text">
                         {s.name}
                         {s.team !== team.id && <span className="muted"> · {s.team === 'projekt' ? 'Projekt' : teamName(s.team)}</span>}
@@ -368,7 +369,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
                 <dd>
                   {task.canvasUsed.map((c) => (
                     <span key={c.id} className="fk-chip">
-                      <Layers size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <IconLayers size={16} strokeWidth={1.5} aria-hidden="true" />
                       <span className="fk-chip-text">{c.name}</span>
                     </span>
                   ))}
@@ -381,7 +382,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
                 <dd>
                   {task.blocksUsed.map((b) => (
                     <span key={b.id} className="fk-chip">
-                      <Layers size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <IconLayers size={16} strokeWidth={1.5} aria-hidden="true" />
                       <span className="fk-chip-text">{b.name}</span>
                     </span>
                   ))}
@@ -402,7 +403,7 @@ export function Facts({ team, task, links, changes, chatId, busy = false, onWork
                 <dd>
                   {conns.map((c) => (
                     <span key={c} className="fk-chip">
-                      <Plug size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <IconPlug size={16} strokeWidth={1.5} aria-hidden="true" />
                       <span className="fk-chip-text">{c}</span>
                     </span>
                   ))}
@@ -444,7 +445,7 @@ function Section({ team, id, title, count, tone, countTone, meta, open, onToggle
     <section className={tone ? `fk-sec fk-hl ${tone}` : 'fk-sec'} aria-labelledby={`${bodyId}-h`}>
       <h3 id={`${bodyId}-h`}>
         <button className="fk-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
-          <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-chev" />
+          <IconChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-chev" />
           <span className="fk-title">{title}</span>
           {count !== undefined && <span className={`count ${countTone === 'warn' ? 'open' : countTone === 'accent' ? 'lit' : 'quiet'}`}>{count}</span>}
           <span className="grow" />
@@ -462,7 +463,7 @@ const STATE_CLASS: Record<AgentView['state'], string> = { arbeitet: 'live', fert
 
 /** Häkchen für fertig, sonst die Lampe in der Farbe des Zustands. Der Zustand steht immer auch als Wort daneben. */
 const Mark = ({ state }: { state: AgentView['state'] }): React.JSX.Element =>
-  state === 'fertig' ? <Check size={12} strokeWidth={2} aria-hidden="true" className="fk-tick" /> : <span className="fk-lamp" aria-hidden="true" />
+  state === 'fertig' ? <IconTick size={12} strokeWidth={2} aria-hidden="true" className="fk-tick" /> : <span className="fk-lamp" aria-hidden="true" />
 
 /**
  * Team als knappe Zeilen: je Rolle eine Zeile mit Lampe und Zustand, Kritiker als eine Zeile „Kritik · 3 Blickwinkel“,
@@ -523,7 +524,7 @@ function AgentGroupRow({ group, live, now }: { group: AgentGroup; live: boolean;
   const button = (
     <button type="button" className="fk-group-toggle" aria-expanded={open} aria-controls={listId} onClick={() => setOpen((v) => !v)}>
       <span className="fk-agent-name">{groupLabel(group)}</span>
-      <ChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-chev" />
+      <IconChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="fk-chev" />
     </button>
   )
   return (

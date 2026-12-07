@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Archive, ArchiveRestore, Pencil, Plus } from 'lucide-react'
 import { LAMP_LABEL } from '../../shared/chats'
 import type { ChatLamp, ChatView, TeamDef } from '../../shared/types'
 import { IconButton, listDate, PageHeader } from './ui'
+import { IconArchive, IconArchiveRestore, IconPencil, IconPlus } from './icons'
 
 /** Alle Chats mit Zustand, live über das Ereignis „chats:changed“. */
 export function useChats(): ChatView[] | null {
@@ -48,7 +48,7 @@ export function ChatsScreen({ team, chats, onOpen, onNew }: { team: TeamDef; cha
               Aktuell
             </button>
             <button type="button" aria-pressed={archive} onClick={() => setArchive(true)}>
-              <Archive size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconArchive size={16} strokeWidth={1.5} aria-hidden="true" />
               Archiv
               {archived > 0 && <span className="count quiet">{archived}</span>}
             </button>
@@ -66,7 +66,7 @@ export function ChatsScreen({ team, chats, onOpen, onNew }: { team: TeamDef; cha
             <span className="grow">{archive ? 'Nichts im Archiv.' : 'Noch kein Chat in diesem Team.'}</span>
             {!archive && (
               <button type="button" className="btn" onClick={onNew}>
-                <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
                 Neuer Chat
               </button>
             )}
@@ -87,8 +87,8 @@ export function ChatsScreen({ team, chats, onOpen, onNew }: { team: TeamDef; cha
                   </button>
                 )}
                 <span className="row-tools">
-                  {editing !== c.id && <IconButton icon={Pencil} className="icon-btn compact" label={`„${c.title}“ umbenennen`} onClick={() => setEditing(c.id)} />}
-                  <IconButton icon={c.archived ? ArchiveRestore : Archive} className="icon-btn compact" label={c.archived ? `„${c.title}“ aus dem Archiv holen` : `„${c.title}“ archivieren`} onClick={() => void window.bax.archiveChat(c.id, !c.archived)} />
+                  {editing !== c.id && <IconButton icon={IconPencil} className="icon-btn compact" label={`„${c.title}“ umbenennen`} onClick={() => setEditing(c.id)} />}
+                  <IconButton icon={c.archived ? IconArchiveRestore : IconArchive} className="icon-btn compact" label={c.archived ? `„${c.title}“ aus dem Archiv holen` : `„${c.title}“ archivieren`} onClick={() => void window.bax.archiveChat(c.id, !c.archived)} />
                 </span>
               </li>
             ))}

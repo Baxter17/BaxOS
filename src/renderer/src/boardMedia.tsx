@@ -1,8 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Box, FileText, Film, Link2, Play } from 'lucide-react'
 import { TEAMS, type Card, type Category } from '../../shared/types'
 import { originLabel } from '../../shared/boardShared'
 import { plain, useMedia } from './ui'
+import { IconCube, IconDocument, IconFilm, IconLink, IconPlay } from './icons'
 
 /** Gemeinsame Teile für Board, Bausteine, Bilder und Motion: Vorschau einer Karte, Marken, Raster. */
 
@@ -33,7 +33,7 @@ export const useReducedMotion = (): boolean => useMedia('(prefers-reduced-motion
 export function Thumb({ card, className = '' }: { card: Card; className?: string }): React.JSX.Element {
   const src = thumbOf(card)
   if (src) return <img className={`bo-thumb ${className}`} src={asset(src)} alt="" loading="lazy" decoding="async" draggable={false} />
-  const Icon = card.kind === 'video' ? Film : card.kind === 'model' ? Box : card.kind === 'url' ? Link2 : FileText
+  const Icon = card.kind === 'video' ? IconFilm : card.kind === 'model' ? IconCube : card.kind === 'url' ? IconLink : IconDocument
   return (
     <span className={`bo-thumb bo-thumb-empty ${className}`} aria-hidden="true">
       <Icon size={16} strokeWidth={1.5} />
@@ -93,7 +93,7 @@ function Placeholder({ card }: { card: Card }): React.JSX.Element {
     )
   return (
     <span className="bo-ph">
-      <FileText size={16} strokeWidth={1.5} aria-hidden="true" />
+      <IconDocument size={16} strokeWidth={1.5} aria-hidden="true" />
       <span className="bo-ph-sub">Artifact</span>
     </span>
   )
@@ -120,7 +120,7 @@ export function CardMedia({ card, active }: { card: Card; active: boolean }): Re
         {play && card.asset && <video ref={video} className="bo-video" src={asset(card.asset)} muted loop playsInline autoPlay preload="auto" aria-hidden="true" />}
         {!play && (
           <span className="bo-play" aria-hidden="true">
-            <Play size={16} strokeWidth={1.5} />
+            <IconPlay size={16} strokeWidth={1.5} />
           </span>
         )}
       </>
@@ -262,7 +262,7 @@ export function CardPreview({ card, active = false, mini = false }: { card: Card
         {playing && <video className="bo-video" src={asset(card.asset!)} muted loop playsInline autoPlay preload="auto" aria-hidden="true" />}
         {!playing && (
           <span className="bo-playring" aria-hidden="true">
-            <Play size={mini ? 14 : 22} strokeWidth={0} fill="currentColor" />
+            <IconPlay size={mini ? 14 : 22} strokeWidth={0} fill="currentColor" />
           </span>
         )}
         {!mini && duration !== undefined && (
@@ -326,7 +326,7 @@ export function CardPreview({ card, active = false, mini = false }: { card: Card
   }
   return (
     <span className="bo-pv bo-pv-text">
-      {mini ? <FileText size={18} strokeWidth={1.5} aria-hidden="true" /> : <span className="bo-text-quote">{plain(card.text ?? '').slice(0, 220)}</span>}
+      {mini ? <IconDocument size={18} strokeWidth={1.5} aria-hidden="true" /> : <span className="bo-text-quote">{plain(card.text ?? '').slice(0, 220)}</span>}
     </span>
   )
 }

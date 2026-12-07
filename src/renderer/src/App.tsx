@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowDownToLine, FileCog, FolderOpen, PanelLeftClose, UserRound, type LucideIcon } from 'lucide-react'
-import { IconBubble, IconCalendar, IconChevrons, IconDashboard, IconFilm, IconGallery, IconGraph, IconMortarboard, IconMotion, IconPicture, IconPin, IconSearch, IconSliders, IconTray } from './icons'
+import { type LucideIcon } from 'lucide-react'
+import { IconBubble, IconCalendar, IconChevrons, IconDashboard, IconDocSettings, IconDownloadLine, IconFilm, IconFolderOpen, IconGallery, IconGraph, IconMortarboard, IconMotion, IconPanelLeftClose, IconPerson, IconPicture, IconPin, IconSearch, IconSliders, IconTray } from './icons'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { istMedium } from '../../shared/boardShared'
@@ -487,12 +487,12 @@ function Identity({ onConnections, onHide }: { onConnections: () => void; onHide
           label="BaxOS"
           className="identity-menu"
           items={[
-            { id: 'name', label: 'Wie soll ich dich nennen?', icon: UserRound, hint: name || undefined },
+            { id: 'name', label: 'Wie soll ich dich nennen?', icon: IconPerson, hint: name || undefined },
             { id: 'connections', label: 'Einstellungen', icon: IconSliders },
-            { id: 'update', label: 'Nach Updates suchen', icon: ArrowDownToLine, hint: updateNote || undefined },
-            { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: FolderOpen },
-            { id: 'settings', label: 'Einstellungsdatei öffnen', icon: FileCog },
-            { id: 'hide', label: 'Seitenleiste ausblenden', icon: PanelLeftClose, hint: `${mod}B` }
+            { id: 'update', label: 'Nach Updates suchen', icon: IconDownloadLine, hint: updateNote || undefined },
+            { id: 'vault', label: 'Gedächtnis-Ordner öffnen', icon: IconFolderOpen },
+            { id: 'settings', label: 'Einstellungsdatei öffnen', icon: IconDocSettings },
+            { id: 'hide', label: 'Seitenleiste ausblenden', icon: IconPanelLeftClose, hint: `${mod}B` }
           ]}
           onClose={close}
           onSelect={(id) => {

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Markdown } from './Markdown'
-import { FolderOpen, X } from 'lucide-react'
 import type { GraphData, Note, NoteMeta } from '../../shared/types'
 import { Graph, type GraphHandle } from './Graph'
 import { colorVar, filterNotes, isArchived, label, loadSettings, noteDate, saveSettings, TEAM_LABEL, TYPE_LABEL, type GraphSettings } from './graph/model'
 import { PageHeader, Select, Switch, Tip } from './ui'
 import './graph.css'
+import { IconCross, IconFolderOpen } from './icons'
 
 export function Memory(): React.JSX.Element {
   const [query, setQuery] = useState('')
@@ -128,7 +128,7 @@ export function Memory(): React.JSX.Element {
         </div>
         <span className="grow" />
         <button className="btn ghost" onClick={() => void window.bax.openVault()}>
-          <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconFolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
           Gedächtnis-Ordner öffnen
         </button>
       </div>
@@ -172,7 +172,7 @@ export function Memory(): React.JSX.Element {
                   </span>
                   <Tip text="Schließen">
                     <button className="gx-icon" onClick={() => setId(null)} aria-label="Notiz schließen">
-                      <X size={16} strokeWidth={1.5} aria-hidden="true" />
+                      <IconCross size={16} strokeWidth={1.5} aria-hidden="true" />
                     </button>
                   </Tip>
                 </div>

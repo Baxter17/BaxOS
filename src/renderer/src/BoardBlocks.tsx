@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Layers, Plus, Trash2, X } from 'lucide-react'
 import { BLOCK_KINDS, TEAMS, type Block, type BlockKind, type Card, type TeamId } from '../../shared/types'
 import { BLOCK_LABEL, originLabel } from '../../shared/boardShared'
 import { AutoTextarea, Dialog, IconButton, InfoTip, MenuButton, Switch, teamName } from './ui'
 import { Thumb } from './boardMedia'
 import './board.css'
+import { IconCross, IconLayers, IconPlus, IconTrash } from './icons'
 
 /** Bausteine der Marke im Board: Übersicht nach Art und Bearbeiten. */
 
@@ -56,7 +56,7 @@ export function BlocksView({ blocks, cards, onEdit, onNew }: { blocks: Block[]; 
           So legst du einen an: In der Sammlung Karten wählen und „Baustein anlegen“, oder im Canvas ein Element wählen und „Als Vorlage“ klicken.
         </p>
         <button className="btn primary with-icon" onClick={onNew}>
-          <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
           Neuer Baustein
         </button>
       </div>
@@ -88,7 +88,7 @@ export function BlocksView({ blocks, cards, onEdit, onNew }: { blocks: Block[]; 
                         shown.slice(0, 4).map((c) => <Thumb key={c.id} card={c} />)
                       ) : (
                         <span className="bo-thumb bo-thumb-empty">
-                          <Layers size={16} strokeWidth={1.5} />
+                          <IconLayers size={16} strokeWidth={1.5} />
                         </span>
                       )}
                     </span>
@@ -178,7 +178,7 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
           </button>
         ) : (
           <button type="button" className="btn danger ghost" onClick={() => setConfirm(true)}>
-            <Trash2 size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconTrash size={16} strokeWidth={1.5} aria-hidden="true" />
             Baustein löschen
           </button>
         ))
@@ -259,7 +259,7 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
                 Karten <span className="count quiet">{b.cards.length}</span>
               </span>
               <button type="button" className="btn compact" aria-expanded={picking} onClick={() => setPicking((p) => !p)}>
-                <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconPlus size={16} strokeWidth={1.5} aria-hidden="true" />
                 Karten hinzufügen
               </button>
             </div>
@@ -274,7 +274,7 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
                       <span className="bo-editor-card-title" title={c.title}>
                         {c.title}
                       </span>
-                      <IconButton icon={X} className="remove-x" label={`${c.title} entfernen`} onClick={() => set({ cards: b.cards.filter((x) => x !== id) })} />
+                      <IconButton icon={IconCross} className="remove-x" label={`${c.title} entfernen`} onClick={() => set({ cards: b.cards.filter((x) => x !== id) })} />
                     </li>
                   )
                 })}
@@ -327,7 +327,7 @@ export function BlockPicker({
       .filter((b) => b.kind === k && !value.includes(b.id))
       .map((b, i) => ({ id: b.id, label: b.name, hint: b.standard ? 'Standard' : undefined, group: i === 0 ? BLOCK_LABEL[k] : undefined }))
   )
-  return <MenuButton className={className} text={usable.length ? label : 'Keine Bausteine'} label={label} icon={Layers} disabled={!usable.length || value.length >= max} items={items} empty="Alle gewählt" onSelect={(id) => onChange([...value, id].slice(-max))} />
+  return <MenuButton className={className} text={usable.length ? label : 'Keine Bausteine'} label={label} icon={IconLayers} disabled={!usable.length || value.length >= max} items={items} empty="Alle gewählt" onSelect={(id) => onChange([...value, id].slice(-max))} />
 }
 
 /** Gewählte Bausteine als Zeile (Vorschau, Name, Art, entfernen). */
@@ -345,14 +345,14 @@ export function BlockChips({ blocks, cards, value, onChange }: { blocks: Block[]
               <Thumb card={first} />
             ) : (
               <span className="bo-thumb bo-thumb-empty">
-                <Layers size={16} strokeWidth={1.5} />
+                <IconLayers size={16} strokeWidth={1.5} />
               </span>
             )}
             <span className="bo-chosen-text">
               <span className="bo-chosen-name">{b.name}</span>
               <span className="muted">{BLOCK_LABEL[b.kind]}</span>
             </span>
-            <IconButton icon={X} className="icon-btn compact bo-chosen-remove" label={`Baustein ${b.name} entfernen`} onClick={() => onChange(value.filter((x) => x !== b.id))} />
+            <IconButton icon={IconCross} className="icon-btn compact bo-chosen-remove" label={`Baustein ${b.name} entfernen`} onClick={() => onChange(value.filter((x) => x !== b.id))} />
           </span>
         )
       })}

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Box, ExternalLink, FolderOpen, Grid3x3, Maximize, RotateCw, Sun } from 'lucide-react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -9,6 +8,7 @@ import { ModelActions } from './Board'
 import { asset, fmtSize } from './boardMedia'
 import { IconButton, listDate, Tip } from './ui'
 import './viewer3d.css'
+import { IconCube, IconExpand, IconExternal, IconFolderOpen, IconGrid9, IconRotateCw, IconSun } from './icons'
 
 /*
  * 3D-Ansicht im Referenz-Board: zeigt Modelle (.glb) aus dem Board zum Anschauen. Kein Bearbeiten.
@@ -217,11 +217,11 @@ function Stage({ card }: { card: Card }): React.JSX.Element {
     <div className="v3-stage">
       <div className="v3-canvas" ref={host} aria-label={`3D-Ansicht von ${card.title}`} role="img" />
       <div className="v3-tools" role="toolbar" aria-label="Ansicht">
-        <IconButton icon={Maximize} label="Ansicht zurücksetzen" onClick={reset} />
-        <IconButton icon={RotateCw} label={spin ? 'Drehen anhalten' : 'Automatisch drehen'} aria-pressed={spin} onClick={() => setSpin((v) => !v)} />
-        <IconButton icon={Box} label={wire ? 'Fläche zeigen' : 'Drahtgitter zeigen'} aria-pressed={wire} onClick={() => setWire((v) => !v)} />
-        <IconButton icon={Grid3x3} label={grid ? 'Raster ausblenden' : 'Raster einblenden'} aria-pressed={grid} onClick={() => setGrid((v) => !v)} />
-        <IconButton icon={Sun} label={`Hintergrund: ${bg}`} onClick={nextBg} />
+        <IconButton icon={IconExpand} label="Ansicht zurücksetzen" onClick={reset} />
+        <IconButton icon={IconRotateCw} label={spin ? 'Drehen anhalten' : 'Automatisch drehen'} aria-pressed={spin} onClick={() => setSpin((v) => !v)} />
+        <IconButton icon={IconCube} label={wire ? 'Fläche zeigen' : 'Drahtgitter zeigen'} aria-pressed={wire} onClick={() => setWire((v) => !v)} />
+        <IconButton icon={IconGrid9} label={grid ? 'Raster ausblenden' : 'Raster einblenden'} aria-pressed={grid} onClick={() => setGrid((v) => !v)} />
+        <IconButton icon={IconSun} label={`Hintergrund: ${bg}`} onClick={nextBg} />
       </div>
       {noGl ? (
         <p className="v3-note muted">Die 3D-Ansicht braucht WebGL, das auf diesem Rechner gerade nicht verfügbar ist. „In Blender öffnen“ geht trotzdem.</p>
@@ -346,12 +346,12 @@ export function Viewer3D({ cards, onOpenCard, pick, onOpenChat }: { cards: Card[
           <div className="v3-actions">
             <Tip text={`Öffnet eine Kopie von Fassung ${scene.scene.fassung}. Deine Änderungen dort überschreibt das Team nicht.`}>
               <button type="button" className="btn primary with-icon" onClick={() => void openScene(scene.scene.id, 'blender')}>
-                <ExternalLink size={16} strokeWidth={1.5} aria-hidden="true" />
+                <IconExternal size={16} strokeWidth={1.5} aria-hidden="true" />
                 In Blender öffnen
               </button>
             </Tip>
             <button type="button" className="btn with-icon" onClick={() => void openScene(scene.scene.id, 'folder')}>
-              <FolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconFolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
               Ordner zeigen
             </button>
             {scene.scene.chatId && onOpenChat && (

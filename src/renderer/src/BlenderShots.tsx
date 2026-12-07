@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { ChevronLeft, ChevronRight, Cuboid, Maximize2, X } from 'lucide-react'
 import type { ChatMessage } from '../../shared/types'
 import { IconButton, listDate, Tip } from './ui'
 import './blenderShots.css'
+import { IconChevronLeft, IconChevronRight, IconCross, IconCube, IconExpandDiag } from './icons'
 
 /*
  * 3D: Vorschau und Probe aus Blender als Bilder im Chat (Entwurf 0.41.1). Klick zeigt ein Bild groß, mit Blättern.
@@ -25,7 +25,7 @@ export function BlenderShots({ m }: { m: ChatMessage }): React.JSX.Element {
   return (
     <div className="tl">
       <span className="tl-icon" aria-hidden="true">
-        <Cuboid size={14} strokeWidth={1.75} />
+        <IconCube size={14} strokeWidth={1.75} />
       </span>
       <div className="tl-body">
         <div className="shots">
@@ -48,7 +48,7 @@ export function BlenderShots({ m }: { m: ChatMessage }): React.JSX.Element {
           </ul>
           <div className="shots-actions">
             <button type="button" className="btn compact with-icon" onClick={() => setBig(0)}>
-              <Maximize2 size={13} strokeWidth={1.75} aria-hidden="true" />
+              <IconExpandDiag size={13} strokeWidth={1.75} aria-hidden="true" />
               Groß ansehen
             </button>
             {m.scene && (
@@ -112,7 +112,7 @@ function ShotViewer({ images, index, title, onIndex, onClose }: { images: { asse
           </span>
           <Tip text="Schließen (Esc)">
             <button type="button" className="icon-btn" aria-label="Schließen" onClick={onClose}>
-              <X size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconCross size={16} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </Tip>
         </div>
@@ -120,8 +120,8 @@ function ShotViewer({ images, index, title, onIndex, onClose }: { images: { asse
           <img key={im.asset} src={src(im.asset)} alt={im.label} />
           {images.length > 1 && (
             <>
-              <IconButton icon={ChevronLeft} className="bo-big-nav prev" label="Vorheriges Bild (Pfeil links)" tip="Vorheriges (←)" onClick={() => go(-1)} />
-              <IconButton icon={ChevronRight} className="bo-big-nav next" label="Nächstes Bild (Pfeil rechts)" tip="Nächstes (→)" onClick={() => go(1)} />
+              <IconButton icon={IconChevronLeft} className="bo-big-nav prev" label="Vorheriges Bild (Pfeil links)" tip="Vorheriges (←)" onClick={() => go(-1)} />
+              <IconButton icon={IconChevronRight} className="bo-big-nav next" label="Nächstes Bild (Pfeil rechts)" tip="Nächstes (→)" onClick={() => go(1)} />
             </>
           )}
         </div>

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BookOpen, Bot, Check, FolderGit2, History, Minus, SquareSlash, TriangleAlert } from 'lucide-react'
 import { TEAMS, type SkillInfo, type Suggestion, type TeamId, type Workflow } from '../../shared/types'
 import type { ProjektEintrag, ProjektWissen } from '../../shared/projektwissenTypes'
 import { lineDiff, outcomeText } from '../../shared/diff'
@@ -9,6 +8,7 @@ import { AutoTextarea, Disclosure, InfoTip, niceDate, PageHeader, Select, Switch
 import { rateLevel } from './accent'
 import { SkillImport } from './SkillImport'
 import './skills.css'
+import { IconBook, IconBot, IconFolderBranch, IconHistory, IconMinus, IconSquareSlash, IconTick, IconWarning } from './icons'
 
 const teamName = (id: string): string => (id === 'lernen' ? 'Lernmaterial' : nameOf(id))
 
@@ -223,7 +223,7 @@ function SuggestionRow({ s, onDone }: { s: Suggestion; onDone: () => void }): Re
   )
 }
 
-const RATE_ICON = { gut: Check, mittel: Minus, schwach: TriangleAlert } as const
+const RATE_ICON = { gut: IconTick, mittel: IconMinus, schwach: IconWarning } as const
 
 /** Erfolgsquote als Schlüsselwert: Marke mit Symbol, Wort und Zahl, nie nur Farbe. */
 function Rate({ o }: { o: { runs: number; passed: number } | undefined }): React.JSX.Element | null {
@@ -294,13 +294,13 @@ function SkillRow({ skill, onDone, onRemoved }: { skill: SkillInfo; onDone: () =
           </div>
         </div>
         <button className="btn ghost compact" aria-expanded={shown === skill.version} onClick={() => setShown(shown === skill.version ? null : skill.version)}>
-          <BookOpen size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconBook size={16} strokeWidth={1.5} aria-hidden="true" />
           {shown === skill.version ? 'Anleitung ausblenden' : 'Anleitung ansehen'}
         </button>
       </div>
       {reg && (
         <div className="skill-warn" role="status">
-          <TriangleAlert size={16} strokeWidth={1.5} aria-hidden="true" />
+          <IconWarning size={16} strokeWidth={1.5} aria-hidden="true" />
           <div className="grow">
             <strong>Seit der letzten Änderung besteht dieser Skill seltener.</strong>
             <div className="muted">
@@ -308,7 +308,7 @@ function SkillRow({ skill, onDone, onRemoved }: { skill: SkillInfo; onDone: () =
             </div>
           </div>
           <button className="btn" disabled={busy} onClick={() => rollback(reg.previous)}>
-            <History size={16} strokeWidth={1.5} aria-hidden="true" />
+            <IconHistory size={16} strokeWidth={1.5} aria-hidden="true" />
             Vorherige Version zurückholen
           </button>
         </div>
@@ -401,7 +401,7 @@ function ProjektGruppe({ w }: { w: ProjektWissen }): React.JSX.Element {
       summary={
         <>
           <span className="sk-projekt-tile" aria-hidden="true">
-            <FolderGit2 size={16} strokeWidth={1.5} />
+            <IconFolderBranch size={16} strokeWidth={1.5} />
           </span>
           <span>Aus dem Projekt {w.name}</span>
           <span className="count quiet">{total}</span>
@@ -428,7 +428,7 @@ function ProjektGruppe({ w }: { w: ProjektWissen }): React.JSX.Element {
   )
 }
 
-const KIND_ICON = { Skill: SquareSlash, Befehl: SquareSlash, Agent: Bot } as const
+const KIND_ICON = { Skill: IconSquareSlash, Befehl: IconSquareSlash, Agent: IconBot } as const
 
 function ProjektZeile({ e, kind, projectId }: { e: ProjektEintrag; kind: 'Skill' | 'Befehl' | 'Agent'; projectId?: string }): React.JSX.Element {
   const Icon = KIND_ICON[kind]

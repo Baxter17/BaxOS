@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, CornerDownLeft, FileText, LayoutGrid, MessagesSquare, Mic, PanelLeft, Play, Plus, Search, Send, type LucideIcon } from 'lucide-react'
-import { IconBubble, IconCalendar, IconDashboard, IconFilm, IconGallery, IconGraph, IconMortarboard, IconMotion, IconPicture, IconPin, IconSliders, IconTray } from './icons'
+import { type LucideIcon } from 'lucide-react'
+import { IconArrowLeft, IconBubble, IconCalendar, IconDashboard, IconDocument, IconEnter, IconFilm, IconGallery, IconGraph, IconGrid, IconMic, IconMortarboard, IconMotion, IconPanelLeft, IconPicture, IconPin, IconPlay, IconPlus, IconSearch, IconSend, IconSliders, IconTray } from './icons'
 import { TEAMS, type Card, type ChatView, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { LAMP_LABEL } from '../../shared/chats'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, IconButton, teamColor, teamName, type Area } from './ui'
@@ -99,12 +99,12 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
       ...(Object.keys(AREA_LABEL) as Area[]).map((a) => ({ id: `area-${a}`, group: 'Gehe zu', label: AREA_LABEL[a], icon: AREA_ICON[a], ...(a === 'connections' ? { keywords: 'verbindungen konten modelle cloud diktat updates' } : {}), run: go({ kind: 'area', area: a }) })),
       ...TEAMS.map((t) => ({ id: `team-${t.id}`, group: 'Gehe zu', label: `${t.name}-Chat`, team: t.id, hint: busy[t.id] ? 'arbeitet' : undefined, keywords: `team ${t.focus}`, run: go({ kind: 'team', team: t.id }) })),
       // In der Gruppe „Aufgabe“, direkt vor „Aufgabe an …“: Gruppen müssen zusammenhängen, ihr Name ist der Schlüssel.
-      { id: 'new-chat', group: 'Aufgabe', label: 'Neuer Chat', icon: Plus, hint: window.bax.platform === 'darwin' ? '⌘N' : 'Strg+N', keywords: 'chat anlegen master team', run: go({ kind: 'new-chat' }) },
-      ...TEAMS.map((t) => ({ id: `task-${t.id}`, group: 'Aufgabe', label: `Aufgabe an ${t.name}`, icon: Send, team: t.id, hint: busy[t.id] ? 'arbeitet gerade' : undefined, keywords: 'senden auftrag', run: () => setMode({ kind: 'task', team: t.id }) })),
-      ...flows.map((f) => ({ id: `flow-${f.id}`, group: 'Workflow starten', label: f.name, icon: Play, team: f.team, hint: teamName(f.team), keywords: `workflow ${f.auftrag}`, run: () => setMode({ kind: 'flow', flow: f }) })),
-      { id: 'sidebar', group: 'Darstellung', label: 'Seitenleiste ein- oder ausblenden', icon: PanelLeft, keywords: 'navigation', run: go({ kind: 'sidebar' }) },
+      { id: 'new-chat', group: 'Aufgabe', label: 'Neuer Chat', icon: IconPlus, hint: window.bax.platform === 'darwin' ? '⌘N' : 'Strg+N', keywords: 'chat anlegen master team', run: go({ kind: 'new-chat' }) },
+      ...TEAMS.map((t) => ({ id: `task-${t.id}`, group: 'Aufgabe', label: `Aufgabe an ${t.name}`, icon: IconSend, team: t.id, hint: busy[t.id] ? 'arbeitet gerade' : undefined, keywords: 'senden auftrag', run: () => setMode({ kind: 'task', team: t.id }) })),
+      ...flows.map((f) => ({ id: `flow-${f.id}`, group: 'Workflow starten', label: f.name, icon: IconPlay, team: f.team, hint: teamName(f.team), keywords: `workflow ${f.auftrag}`, run: () => setMode({ kind: 'flow', flow: f }) })),
+      { id: 'sidebar', group: 'Darstellung', label: 'Seitenleiste ein- oder ausblenden', icon: IconPanelLeft, keywords: 'navigation', run: go({ kind: 'sidebar' }) },
       // Diktat im sichtbaren Eingabefeld (Chat oder Schnellfeld der Übersicht).
-      { id: 'dictate', group: 'Diktat', label: 'Diktat starten oder beenden', icon: Mic, hint: MIC_KEY_LABEL, keywords: 'mikrofon sprechen sprache aufnahme', run: () => (onClose(), setTimeout(() => window.dispatchEvent(new Event(DICTATE_EVENT)), 60)) }
+      { id: 'dictate', group: 'Diktat', label: 'Diktat starten oder beenden', icon: IconMic, hint: MIC_KEY_LABEL, keywords: 'mikrofon sprechen sprache aufnahme', run: () => (onClose(), setTimeout(() => window.dispatchEvent(new Event(DICTATE_EVENT)), 60)) }
     ]
     const q = norm(query.trim())
     const found = q
@@ -116,9 +116,9 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
       : all.filter((i) => i.group !== 'Darstellung')
     return [
       ...found,
-      ...cards.map((c) => ({ id: `card-${c.id}`, group: 'Board-Karten', label: c.title, icon: LayoutGrid, hint: `${CARD_KIND[c.kind]} · ${c.category}`, run: go({ kind: 'card', id: c.id }) })),
-      ...chatHits(chats, q).map((c) => ({ id: `chat-${c.id}`, group: 'Chats', label: c.title, icon: MessagesSquare, team: c.team, hint: [c.team ? teamName(c.team) : 'beim Master', LAMP_LABEL[c.state], c.archived ? 'archiviert' : ''].filter(Boolean).join(' · '), run: go({ kind: 'chat', id: c.id }) })),
-      ...notes.map((n) => ({ id: `note-${n.id}`, group: 'Notizen', label: n.title, icon: FileText, hint: n.team, run: go({ kind: 'note', id: n.id }) }))
+      ...cards.map((c) => ({ id: `card-${c.id}`, group: 'Board-Karten', label: c.title, icon: IconGrid, hint: `${CARD_KIND[c.kind]} · ${c.category}`, run: go({ kind: 'card', id: c.id }) })),
+      ...chatHits(chats, q).map((c) => ({ id: `chat-${c.id}`, group: 'Chats', label: c.title, icon: IconBubble, team: c.team, hint: [c.team ? teamName(c.team) : 'beim Master', LAMP_LABEL[c.state], c.archived ? 'archiviert' : ''].filter(Boolean).join(' · '), run: go({ kind: 'chat', id: c.id }) })),
+      ...notes.map((n) => ({ id: `note-${n.id}`, group: 'Notizen', label: n.title, icon: IconDocument, hint: n.team, run: go({ kind: 'note', id: n.id }) }))
     ]
   }, [query, flows, cards, notes, busy, chats, onGo])
 
@@ -201,7 +201,7 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
         {mode.kind === 'root' ? (
           <>
             <div className="palette-input">
-              <Search size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconSearch size={16} strokeWidth={1.5} aria-hidden="true" />
               <input
                 ref={input}
                 role="combobox"
@@ -242,7 +242,7 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
                         </span>
                         <span className="grow ellipsis">{i.label}</span>
                         {i.hint && <span className="muted">{i.hint}</span>}
-                        {selected && <CornerDownLeft size={16} strokeWidth={1.5} className="palette-enter" aria-hidden="true" />}
+                        {selected && <IconEnter size={16} strokeWidth={1.5} className="palette-enter" aria-hidden="true" />}
                       </div>
                     )
                   })}
@@ -253,7 +253,7 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
         ) : (
           <div className="palette-sub">
             <div className="palette-sub-head">
-              <IconButton icon={ArrowLeft} label="Zurück" tip="Zurück (Esc)" tabIndex={-1} onClick={back} />
+              <IconButton icon={IconArrowLeft} label="Zurück" tip="Zurück (Esc)" tabIndex={-1} onClick={back} />
               {subTeam && <span className="dot" aria-hidden="true" style={{ background: teamColor(subTeam) }} />}
               <span className="grow">{subTitle}</span>
               {subTeam && busy[subTeam] && <span className="muted">arbeitet gerade</span>}

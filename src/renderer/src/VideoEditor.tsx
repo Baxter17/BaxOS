@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Clapperboard, Crop, FileText, Plus, Save, Search, Trash2, X } from 'lucide-react'
 import { Dialog, IconButton, MenuButton, PageHeader, Select, teamName } from './ui'
 import { asset } from './boardMedia'
 import type { Card } from '../../shared/types'
@@ -7,6 +6,7 @@ import { SKRIPT_FORMAT_NAME, type EditorCanvasElement, type VideoSkript, type Vi
 import { ALLE_SYMBOLE, EDITOR_TYPEN, editorPlan, geschaetzteDauer, skriptZeilen, STANDARD_STIL, type EditorEingabe, type EditorStil, type EditorSzene, type EditorTyp, type SzenenWahl } from '../../shared/videoEditor'
 import type { Symbol as VSymbol } from '../../shared/video'
 import './video-editor.css'
+import { IconCrop, IconCross, IconDisk, IconDocument, IconFilm, IconPlus, IconSearch, IconTrash } from './icons'
 
 /*
  * VIDEO-EDITOR: Skript + Screens + Stil → Drehbuch → Video, ohne Agent. Reiter Editor, Skripte (Ablage des
@@ -264,7 +264,7 @@ function Editor({ z, setZ, skripte, cards, status, onCards, onOpenCard }: { z: Z
             <span className="grow" />
             {saved && <span className="muted ve-small" role="status">{saved}</span>}
             <button type="button" className="btn compact" disabled={!z.skript.trim()} onClick={speichern}>
-              <Save size={14} strokeWidth={1.5} aria-hidden="true" /> {z.skriptId ? 'Skript speichern' : 'Als Skript ablegen'}
+              <IconDisk size={14} strokeWidth={1.5} aria-hidden="true" /> {z.skriptId ? 'Skript speichern' : 'Als Skript ablegen'}
             </button>
           </div>
         </div>
@@ -354,7 +354,7 @@ function Editor({ z, setZ, skripte, cards, status, onCards, onOpenCard }: { z: Z
           )}
           {blocker && <p className="ve-warn">{blocker}</p>}
           <button type="button" className="btn primary ve-start" disabled={!plan.drehbuch || busy || !!blocker} onClick={render}>
-            <Clapperboard size={16} strokeWidth={1.5} aria-hidden="true" /> {busy ? 'Video entsteht …' : 'Video erstellen'}
+            <IconFilm size={16} strokeWidth={1.5} aria-hidden="true" /> {busy ? 'Video entsteht …' : 'Video erstellen'}
           </button>
           <p className="muted ve-small" role="status">
             {busy ? progress || 'Läuft' : 'Rendert in BaxOS (einige Minuten) und landet in den Medien.'}
@@ -436,7 +436,7 @@ function Musik({ value, onChange }: { value: EditorStil['musik']; onChange: (v: 
         }}
       >
         <input className="grow" aria-label="Musik bei Openverse suchen" placeholder="Openverse: calm piano" value={q} onChange={(e) => setQ(e.target.value)} />
-        <IconButton icon={Search} label="Suchen" type="submit" />
+        <IconButton icon={IconSearch} label="Suchen" type="submit" />
       </form>
       {msg && <span className="muted ve-small">{msg}</span>}
       {hits.length > 0 && (
@@ -532,7 +532,7 @@ function Screens({ gewaehlt, images, update }: { gewaehlt: Gewaehlt[]; images: C
               <span className="ve-picked-name" title={g.label}>
                 {g.label}
               </span>
-              <IconButton icon={X} label={`${g.label} entfernen`} onClick={() => update((cur) => cur.filter((x) => x.id !== g.id))} />
+              <IconButton icon={IconCross} label={`${g.label} entfernen`} onClick={() => update((cur) => cur.filter((x) => x.id !== g.id))} />
             </li>
           ))}
         </ol>
@@ -558,7 +558,7 @@ function Screens({ gewaehlt, images, update }: { gewaehlt: Gewaehlt[]; images: C
                     <span className="ve-thumb-name" title={`${e.name} · ${e.w}×${e.h}`}>
                       {e.name}
                     </span>
-                    <IconButton icon={Crop} label={`Ausschnitt aus ${e.name} wählen`} onClick={() => setCrop(e)} disabled={!t} />
+                    <IconButton icon={IconCrop} label={`Ausschnitt aus ${e.name} wählen`} onClick={() => setCrop(e)} disabled={!t} />
                   </div>
                 )
               })}
@@ -754,7 +754,7 @@ function Skripte({ skripte, onOpen }: { skripte: VideoSkript[]; onOpen: (s: Vide
         <p className="muted">Eigene Ablage, getrennt vom Referenz-Board. Das Content-Team legt Skripte hier ab („Schreib mir 3 Reel-Skripte zu Nebenkosten“).</p>
         <span className="grow" />
         <button type="button" className="btn" onClick={() => setEdit({ titel: '', text: '' })}>
-          <Plus size={14} strokeWidth={1.5} aria-hidden="true" /> Neues Skript
+          <IconPlus size={14} strokeWidth={1.5} aria-hidden="true" /> Neues Skript
         </button>
       </div>
       {!skripte.length && <p className="muted ve-empty">Noch keine Skripte.</p>}
@@ -764,7 +764,7 @@ function Skripte({ skripte, onOpen }: { skripte: VideoSkript[]; onOpen: (s: Vide
           const n = skriptZeilen(s.text).length
           return (
             <li key={s.id} className="ve-skript">
-              <FileText size={16} strokeWidth={1.5} aria-hidden="true" />
+              <IconDocument size={16} strokeWidth={1.5} aria-hidden="true" />
               <div className="grow">
                 <div className="ve-skript-title">{s.titel}</div>
                 <div className="muted ve-small">
@@ -784,7 +784,7 @@ function Skripte({ skripte, onOpen }: { skripte: VideoSkript[]; onOpen: (s: Vide
                   Wirklich löschen
                 </button>
               ) : (
-                <IconButton icon={Trash2} label={`${s.titel} löschen`} onClick={() => setWeg(s.id)} />
+                <IconButton icon={IconTrash} label={`${s.titel} löschen`} onClick={() => setWeg(s.id)} />
               )}
             </li>
           )
