@@ -125,6 +125,8 @@ export interface PipelineDeps {
   budgetFactor?: () => number
   /** Schwelle, ab der eine Aufgabe als sehr token-intensiv gilt. Fehlt: keine Nachfrage. */
   tokenSchwelle?: () => number
+  /** AUTO-MODUS: nur echter Verbrauch zählt, die Schätzung der Stufe fragt nicht schon vor dem Start. */
+  tokenNurVerbrauch?: () => boolean
   /** Fragt Thomas, ob eine sehr token-intensive Aufgabe weiterarbeiten darf. */
   tokenFreigabe?(task: Task, stand: TokenStand): Promise<boolean>
   /** Verbindungen, die die Aufgabe dem Text nach braucht und die dem Team fehlen. */
@@ -620,7 +622,7 @@ export class Pipeline {
   private async tokenPruefen(task: Task): Promise<void> {
     this.haltNow(task, 'executor')
     if (!this.d.tokenSchwelle || !this.d.tokenFreigabe) return
-    const stand: TokenStand = { schwelle: this.d.tokenSchwelle(), schaetzung: task.plan?.art === 'frage' ? BUDGET.S : BUDGET[task.plan?.komplexitaet ?? 'M'], verbraucht: task.tokens }
+    const stand: TokenStand = { schwelle: this.d.tokenSchwelle(), schaetzung: this.d.tokenNurVerbrauch?.() ? 0 : task.plan?.art === 'frage' ? BUDGET.S : BUDGET[task.plan?.komplexitaet ?? 'M'], verbraucht: task.tokens }
     if (!tokenFragt(stand, task.tokenFreigabe)) return
     const ok = await this.d.tokenFreigabe(task, stand)
     if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')

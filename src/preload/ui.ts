@@ -17,6 +17,8 @@ export const uiApi: UiApi = {
   tokenSchwelle: () => ipcRenderer.invoke('settings:tokenSchwelle'),
   setTokenSchwelle: (n) => ipcRenderer.invoke('settings:setTokenSchwelle', n),
   autoApprove: () => ipcRenderer.invoke('settings:autoApprove'),
+  autoModus: () => ipcRenderer.invoke('settings:autoModus'),
+  setAutoModus: (on) => ipcRenderer.invoke('settings:setAutoModus', on),
   review: () => ipcRenderer.invoke('settings:review'),
   setReview: (on: boolean) => ipcRenderer.invoke('settings:setReview', on),
   setAutoApprove: (on) => ipcRenderer.invoke('settings:setAutoApprove', on),
@@ -42,7 +44,8 @@ export const uiApi: UiApi = {
     ipcRenderer.on('video:progress', fn)
     return () => ipcRenderer.removeListener('video:progress', fn)
   },
-  videoMusikSuchen: (q) => ipcRenderer.invoke('video:musikSuchen', q),
+  videoKlangVarianten: (input) => ipcRenderer.invoke('video:klangVarianten', input),
+  videoKlangMarke: () => ipcRenderer.invoke('video:klangMarke'),
   videoVorlagen: () => ipcRenderer.invoke('video:vorlagen'),
   videoVorlageSave: (v) => ipcRenderer.invoke('video:vorlageSave', v),
   videoVorlageRemove: (name) => ipcRenderer.invoke('video:vorlageRemove', name),

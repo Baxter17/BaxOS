@@ -3,7 +3,7 @@ import type { ProjectInfo } from '../../shared/types'
 import { STATE_LABEL, TOKEN_LABEL, type DesignSystemView, type DesignToken, type ElementSummary, type TokenType } from '../../shared/canvasTypes'
 import { toPx } from '../../shared/designCheck'
 import { AutoTextarea, InfoTip, niceDate, Select, Switch } from './ui'
-import { IconDocUp, IconFolderOpen, IconPlus } from './icons'
+import { IconDocUp, IconDocZip, IconFolderOpen, IconPlus } from './icons'
 
 const ORDER: TokenType[] = ['farbe', 'abstand', 'radius', 'schriftgroesse', 'schriftgewicht', 'schrift', 'schatten', 'sonstiges']
 
@@ -14,7 +14,7 @@ function Swatches({ type, tokens }: { type: TokenType; tokens: DesignToken[] }):
         {tokens.map((t) => (
           <div key={t.name} className="ds-color">
             <span className="ds-chip" style={{ background: t.value }} aria-hidden="true" />
-            <span className="ds-name">{t.name}</span>
+            <span className="ds-name" title={t.usage ? `${t.name}: ${t.usage}` : t.name}>{t.name}</span>
             <span className="ds-val mono">{t.value}</span>
           </div>
         ))}
@@ -25,7 +25,7 @@ function Swatches({ type, tokens }: { type: TokenType; tokens: DesignToken[] }):
       <div className="ds-rows">
         {tokens.map((t) => (
           <div key={t.name} className="ds-row">
-            <span className="ds-name">{t.name}</span>
+            <span className="ds-name" title={t.usage ? `${t.name}: ${t.usage}` : t.name}>{t.name}</span>
             <span className="ds-bar" style={{ width: Math.min(240, Math.max(2, toPx(t.value) ?? 0)) }} aria-hidden="true" />
             <span className="ds-val mono">{t.value}</span>
           </div>
@@ -38,7 +38,7 @@ function Swatches({ type, tokens }: { type: TokenType; tokens: DesignToken[] }):
         {tokens.map((t) => (
           <div key={t.name} className="ds-color">
             <span className="ds-radius" style={{ borderRadius: t.value }} aria-hidden="true" />
-            <span className="ds-name">{t.name}</span>
+            <span className="ds-name" title={t.usage ? `${t.name}: ${t.usage}` : t.name}>{t.name}</span>
             <span className="ds-val mono">{t.value}</span>
           </div>
         ))}
@@ -49,7 +49,7 @@ function Swatches({ type, tokens }: { type: TokenType; tokens: DesignToken[] }):
       <div className="ds-rows">
         {tokens.map((t) => (
           <div key={t.name} className="ds-row">
-            <span className="ds-name">{t.name}</span>
+            <span className="ds-name" title={t.usage ? `${t.name}: ${t.usage}` : t.name}>{t.name}</span>
             <span className="ds-sample" style={type === 'schriftgroesse' ? { fontSize: Math.min(40, toPx(t.value) ?? 13) } : type === 'schriftgewicht' ? { fontWeight: Number(t.value) || 400 } : { fontFamily: t.value }}>
               Miete eingegangen
             </span>
@@ -62,7 +62,7 @@ function Swatches({ type, tokens }: { type: TokenType; tokens: DesignToken[] }):
     <div className="ds-rows">
       {tokens.map((t) => (
         <div key={t.name} className="ds-row">
-          <span className="ds-name">{t.name}</span>
+          <span className="ds-name" title={t.usage ? `${t.name}: ${t.usage}` : t.name}>{t.name}</span>
           <span className="ds-val mono grow">{t.value}</span>
         </div>
       ))}
@@ -74,6 +74,9 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
   const [id, setId] = useState('')
   const [projects, setProjects] = useState<ProjectInfo[]>([])
   const [project, setProject] = useState('')
+  const [candidates, setCandidates] = useState<{ file: string; rel: string }[] | null>(null)
+  const [rel, setRel] = useState('')
+  const [over, setOver] = useState(false)
   const [name, setName] = useState('')
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null)
   const [rules, setRules] = useState('')
@@ -83,6 +86,19 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
       if (p[0]) setProject(p[0].id)
     })
   }, [])
+  useEffect(() => {
+    if (!project) return
+    let live = true
+    setCandidates(null)
+    void window.bax.designCandidates(project).then((c) => {
+      if (!live) return
+      setCandidates(c)
+      setRel(c[0]?.rel ?? '')
+    })
+    return () => {
+      live = false
+    }
+  }, [project])
   useEffect(() => {
     if (!systems.some((s) => s.id === id) && systems[0]) setId(systems[0].id)
   }, [systems, id])
@@ -97,11 +113,20 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
       if (r && typeof r === 'object' && 'id' in r) setId(String((r as { id: string }).id))
     }
   }
-  const importFrom = async (file?: string): Promise<void> => {
+  /** Schon aus derselben Datei übernommen: dieses System neu einlesen statt ein zweites anzulegen. */
+  const sameSource = (file?: string): string | undefined => (file ? systems.find((x) => x.source?.path === file)?.id : undefined)
+  const importFromProject = async (): Promise<void> => {
     setMsg({ text: 'Wird übernommen' })
-    // Aus demselben Projekt schon übernommen: dieses System neu einlesen statt ein zweites anzulegen.
-    const existing = file ? undefined : systems.find((x) => x.source?.projectId === project)
-    result(await window.bax.designImport({ projectId: file ? undefined : project, file, systemId: existing?.id }), 'Tokens übernommen')
+    const file = candidates?.find((c) => c.rel === rel)?.file
+    result(await window.bax.designImport({ projectId: project, rel, systemId: sameSource(file) }), 'Tokens übernommen')
+  }
+  const importFrom = async (file: string): Promise<void> => {
+    setMsg({ text: 'Wird übernommen' })
+    result(await window.bax.designImport({ file, systemId: sameSource(file) }), 'Tokens übernommen')
+  }
+  const importDropped = async (f: File): Promise<void> => {
+    setMsg({ text: 'Wird übernommen' })
+    result(await window.bax.designImportDropped(f), 'Tokens übernommen')
   }
 
   return (
@@ -119,17 +144,51 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
             </li>
           ))}
         </ul>
-        {!systems.length && <p className="muted">Noch keins. Übernimm die Tokens aus deinem Projekt.</p>}
+        {!systems.length && <p className="muted">Noch keins. Übernimm die Tokens aus deinem Projekt oder einem Claude-Design-System.</p>}
         <div className="ds-new" role="group" aria-labelledby="ds-from">
           <h3 id="ds-from" className="ds-sub">
             Aus Projekt
-            <InfoTip label="Was übernommen wird" text="BaxOS liest DesignTokens.dart oder tokens.css und schreibt die Datei nie. Ändert sie sich, steht hier ein Hinweis." />
+            <InfoTip label="Was übernommen wird" text="BaxOS sucht im Projekt nach Token-Dateien (DesignTokens.dart, theme.dart, tokens.css, tokens.json …) und schreibt sie nie. Ändert sich die Datei, steht hier ein Hinweis." />
           </h3>
           <Select id="ds-project" label="Projekt" compact className="full" value={project} onChange={setProject} disabled={!projects.length} placeholder="Kein Projekt verbunden" options={projects.map((p) => ({ value: p.id, label: p.name }))} />
-          <button className={systems.length ? 'btn compact block' : 'btn primary compact block'} disabled={!project} onClick={() => void importFrom()}>
+          {candidates && candidates.length > 1 && <Select id="ds-file" label="Datei" compact className="full" value={rel} onChange={setRel} options={candidates.map((c) => ({ value: c.rel, label: c.rel }))} />}
+          {candidates && candidates.length === 0 && project && <p className="muted ds-hint">Keine Token-Datei im Projekt gefunden.</p>}
+          <button className={systems.length ? 'btn compact block' : 'btn primary compact block'} disabled={!project || !candidates?.length} onClick={() => void importFromProject()}>
             <IconDocUp size={16} strokeWidth={1.5} aria-hidden="true" />
             Tokens übernehmen
           </button>
+        </div>
+        <div
+          className={`ds-new ds-drop${over ? ' over' : ''}`}
+          role="group"
+          aria-labelledby="ds-claude"
+          onDragOver={(e) => {
+            if (!e.dataTransfer.types.includes('Files')) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'copy'
+            setOver(true)
+          }}
+          onDragLeave={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false)
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            setOver(false)
+            const f = e.dataTransfer.files[0]
+            if (f) void importDropped(f)
+          }}
+        >
+          <h3 id="ds-claude" className="ds-sub">
+            Claude-Design-System oder Datei
+            <InfoTip
+              label="Claude-Design-System übernehmen"
+              text="Lade das Design-System auf claude.ai herunter, als ZIP, als Ordner oder nur seine tokens.json, und zieh es hierher. Übernommen werden Farben (erstes Thema), Abstände, Rundungen, Schriften und Schatten, die Hinweise zu jedem Token und die README als Regeln. Auch DesignTokens.dart, tokens.css und tokens.json im W3C-Format gehen."
+            />
+          </h3>
+          <p className="ds-drop-hint">
+            <IconDocZip size={16} strokeWidth={1.5} aria-hidden="true" />
+            ZIP, Ordner oder Datei hierher ziehen
+          </p>
           <button
             className="btn compact block"
             onClick={async () => {
@@ -138,7 +197,7 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
             }}
           >
             <IconFolderOpen size={16} strokeWidth={1.5} aria-hidden="true" />
-            Aus Datei übernehmen
+            Datei wählen
           </button>
         </div>
         <form
@@ -174,7 +233,7 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
             <h2>{s.name}</h2>
             {s.source && (
               <span className="muted">
-                aus <span className="code">{s.source.path.split(/[\\/]/).slice(-2).join('/')}</span> · {niceDate(s.source.at, true)}
+                {s.source.kind === 'claude' ? 'Claude-Design-System, ' : ''}aus <span className="code">{s.source.path.split(/[\\/]/).slice(-2).join('/')}</span> · {niceDate(s.source.at, true)}
               </span>
             )}
             <span className="grow" />
@@ -185,7 +244,7 @@ export function DesignSystemPage({ systems, elements, onOpenElement }: { systems
           {s.stale && (
             <div className="statusline warn ds-stale" role="status">
               <span className="dot" aria-hidden="true" />
-              <span className="statusline-text">{s.stale === 'geaendert' ? 'Die Datei im Projekt hat sich seit der Übernahme geändert.' : 'Die Datei im Projekt fehlt.'}</span>
+              <span className="statusline-text">{s.stale === 'geaendert' ? 'Die Quelldatei hat sich seit der Übernahme geändert.' : 'Die Quelldatei fehlt.'}</span>
               {s.stale === 'geaendert' && (
                 <button className="btn compact" onClick={() => void window.bax.designImport({ file: s.source!.path, systemId: s.id }).then((r) => result(r, 'Neu eingelesen'))}>
                   Neu einlesen

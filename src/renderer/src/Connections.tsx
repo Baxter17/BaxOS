@@ -330,17 +330,31 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
   )
 }
 
-/** Automatik-Freigaben: ein Schalter, gleiche Logik wie bisher in „Rollen und Modelle“. */
+/** Freigaben: Auto-Modus (Standard) wie bei Claude Code. Aus: eine Freigabe pro Anfrage, dazu der alte Schalter für Leichtes. */
 function AutoApproveRow(): React.JSX.Element {
+  const [modus, setModus] = useState(true)
   const [auto, setAuto] = useState(false)
-  useEffect(() => void window.bax.autoApprove().then(setAuto), [])
+  useEffect(() => {
+    void window.bax.autoModus().then(setModus)
+    void window.bax.autoApprove().then(setAuto)
+  }, [])
   return (
-    <ConnRow
-      id="automatik"
-      title="Unriskantes automatisch freigeben"
-      tip="BaxOS gibt leichte Werkzeuge selbst frei, auch verkettet: Tests, Typprüfung, Analyse, Bauen, Installieren aus der Projektdatei (zum Beispiel npx tsc, npx vitest, npm run build, flutter analyze). Lesebefehle im Projekt laufen ohne Rückfrage. Alles andere fragt einmal pro Anfrage, danach arbeitet das Team durch. Veröffentlichen, Löschen, sehr token-intensive Aufgaben und Unklares fragen immer einzeln. Gesperrte Befehle bleiben gesperrt."
-      action={<Switch checked={auto} label="Unriskantes automatisch freigeben" onChange={(v) => void window.bax.setAutoApprove(v).then(setAuto)} />}
-    />
+    <>
+      <ConnRow
+        id="auto-modus"
+        title="Auto-Modus für Freigaben"
+        tip="Wie der Auto-Modus von Claude Code: Die Teams arbeiten ohne Rückfrage, auch beim Bauen, Testen, Installieren, Git im Arbeitsordner und beim Erzeugen von Bildern und Videos. Unklares prüft BaxOS kurz selbst. Eine Karte kommt nur bei Heiklem: Veröffentlichen, Senden, Push, Deploy, Löschen in Diensten, Zugangsdaten. Gesperrtes bleibt gesperrt, das Budget gilt weiter."
+        action={<Switch checked={modus} label="Auto-Modus für Freigaben" onChange={(v) => void window.bax.setAutoModus(v).then(setModus)} />}
+      />
+      {!modus && (
+        <ConnRow
+          id="automatik"
+          title="Unriskantes automatisch freigeben"
+          tip="BaxOS gibt leichte Werkzeuge selbst frei, auch verkettet: Tests, Typprüfung, Analyse, Bauen, Installieren aus der Projektdatei (zum Beispiel npx tsc, npx vitest, npm run build, flutter analyze). Lesebefehle im Projekt laufen ohne Rückfrage. Alles andere fragt einmal pro Anfrage, danach arbeitet das Team durch. Veröffentlichen, Löschen, sehr token-intensive Aufgaben und Unklares fragen immer einzeln. Gesperrte Befehle bleiben gesperrt."
+          action={<Switch checked={auto} label="Unriskantes automatisch freigeben" onChange={(v) => void window.bax.setAutoApprove(v).then(setAuto)} />}
+        />
+      )}
+    </>
   )
 }
 
@@ -355,7 +369,7 @@ function TokenRow(): React.JSX.Element {
     <ConnRow
       id="token-schwelle"
       title="Freigabe ab so vielen Token"
-      tip="Erreicht eine Aufgabe diese Schwelle, fragt BaxOS dich einzeln: vor dem Start nach der Schätzung (klein 60.000, mittel 200.000, groß 500.000), später nach dem echten Verbrauch. Nach deinem Ja fragt BaxOS erst wieder, wenn noch einmal so viel verbraucht ist."
+      tip="Erreicht eine Aufgabe diese Schwelle, fragt BaxOS dich einzeln, nach dem echten Verbrauch. Ohne Auto-Modus schon vor dem Start nach der Schätzung (klein 60.000, mittel 200.000, groß 500.000). Nach deinem Ja fragt BaxOS erst wieder, wenn noch einmal so viel verbraucht ist."
       action={<Select label="Freigabe ab so vielen Token" value={String(n)} onChange={(v) => void window.bax.setTokenSchwelle(Number(v)).then(setN)} options={SCHWELLEN.map((x) => ({ value: String(x), label: `${x.toLocaleString('de-DE')} Token${x === 500_000 ? ' (Standard)' : ''}` }))} />}
     />
   )
@@ -1454,7 +1468,7 @@ function VideoRow(): React.JSX.Element {
           Übernehmen
         </button>
       </form>
-      <Secret name="ELEVENLABS_API_KEY" label="ElevenLabs-Schlüssel" tip="ElevenLabs, Profil, API Keys. Rechte: Text to Speech." set={!!st?.key} onChange={load} />
+      <Secret name="ELEVENLABS_API_KEY" label="ElevenLabs-Schlüssel" tip="ElevenLabs, Profil, API Keys. Rechte: Text to Speech, Sound Effects und Music (für Erzähler, Geräusche und Musik)." set={!!st?.key} onChange={load} />
       <form
         className="secret"
         onSubmit={(e) => {

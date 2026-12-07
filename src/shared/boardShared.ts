@@ -16,7 +16,7 @@ export const ORIGIN_LABEL: Record<string, string> = { x: 'X', reddit: 'Reddit', 
 export const MAIN_ORIGINS = ['x', 'reddit', 'pinterest', 'mobbin', 'figma'] as const
 export const originLabel = (o: string | undefined): string => (o ? (ORIGIN_LABEL[o] ?? o) : '')
 
-export const BLOCK_LABEL: Record<BlockKind, string> = { figur: 'Figur', bewegung: 'Bewegung', stil: 'Stil', vorlage: 'Vorlage' }
+export const BLOCK_LABEL: Record<BlockKind, string> = { figur: 'Figur', bewegung: 'Bewegung', stil: 'Stil', vorlage: 'Vorlage', klang: 'Klang' }
 
 /** Alle http(s)-Adressen in einem eingefügten Text, ohne Doppelte, höchstens 50. */
 export function linksIn(text: string): string[] {

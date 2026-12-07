@@ -131,6 +131,9 @@ export type ElementSummary = Omit<CanvasElement, 'versions'> & { version: Canvas
 export type TokenType = 'farbe' | 'abstand' | 'radius' | 'schriftgroesse' | 'schriftgewicht' | 'schrift' | 'schatten' | 'sonstiges'
 export const TOKEN_LABEL: Record<TokenType, string> = { farbe: 'Farben', abstand: 'Abstände', radius: 'Rundungen', schriftgroesse: 'Schriftgrößen', schriftgewicht: 'Schriftgewichte', schrift: 'Schriften', schatten: 'Schatten', sonstiges: 'Sonstiges' }
 
+/** Art der Quelle: Flutter, CSS, Token-JSON (W3C) oder ein Claude-Design-System. */
+export type TokenFileKind = 'dart' | 'css' | 'json' | 'claude'
+
 export interface DesignToken {
   /** Name als CSS-Variable ohne „--“, z. B. „primary“ oder „space-4“. */
   name: string
@@ -139,6 +142,8 @@ export interface DesignToken {
   value: string
   /** Name in der Quelldatei, z. B. „DesignTokens.primary“. */
   source?: string
+  /** Wofür der Token gedacht ist (aus der Quelle, etwa „Seitenhintergrund“). */
+  usage?: string
 }
 
 export interface DesignSystem {
@@ -148,7 +153,7 @@ export interface DesignSystem {
   /** Kurze Liste in Markdown: was gilt, was nie. */
   rules: string
   /** Aus einer Projektdatei übernommen: Pfad, Art und Prüfsumme bei der Übernahme. */
-  source?: { kind: 'dart' | 'css'; path: string; hash: string; at: string; projectId?: string }
+  source?: { kind: TokenFileKind; path: string; hash: string; at: string; projectId?: string }
   /** Standard für dieses Projekt. */
   projectId?: string
   standard?: boolean
@@ -234,6 +239,11 @@ export interface CanvasApi {
   designSave(input: Partial<DesignSystem> & { name: string }): Promise<DesignSystem | string>
   designRemove(id: string): Promise<void>
   /** Übernimmt Tokens aus einem verbundenen Projekt (DesignTokens.dart oder tokens.css). */
-  designImport(input: { systemId?: string; projectId?: string; file?: string; name?: string }): Promise<DesignSystem | string>
+  /** file: beliebiger Pfad (Dateiauswahl), rel: Datei im Projekt (aus designCandidates). */
+  designImport(input: { systemId?: string; projectId?: string; file?: string; rel?: string; name?: string }): Promise<DesignSystem | string>
+  /** Gezogene Datei oder gezogener Ordner (etwa ein heruntergeladenes Claude-Design-System). */
+  designImportDropped(file: File, systemId?: string): Promise<DesignSystem | string>
+  /** Token-Dateien im Projekt, beste zuerst. */
+  designCandidates(projectId: string): Promise<{ file: string; rel: string }[]>
   designPickFile(): Promise<string | null>
 }

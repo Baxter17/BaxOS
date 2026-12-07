@@ -6,7 +6,7 @@ import { SKRIPT_FORMAT_NAME, type EditorCanvasElement, type VideoSkript, type Vi
 import { ALLE_SYMBOLE, EDITOR_TYPEN, editorPlan, geschaetzteDauer, skriptZeilen, STANDARD_STIL, type EditorEingabe, type EditorStil, type EditorSzene, type EditorTyp, type SzenenWahl } from '../../shared/videoEditor'
 import type { Symbol as VSymbol } from '../../shared/video'
 import './video-editor.css'
-import { IconCrop, IconCross, IconDisk, IconDocument, IconFilm, IconPlus, IconSearch, IconTrash } from './icons'
+import { IconCrop, IconCross, IconDisk, IconDocument, IconFilm, IconPlus, IconTrash } from './icons'
 
 /*
  * VIDEO-EDITOR: Skript + Screens + Stil → Drehbuch → Video, ohne Agent. Reiter Editor, Skripte (Ablage des
@@ -28,14 +28,16 @@ interface Zustand {
   stil: EditorStil
   wahl: Record<number, SzenenWahl>
   logo: string
+  /** Zuletzt erzeugte Musik-Varianten (zum Anhören und Wählen). */
+  klang: KlangVariante[]
 }
-const LEER: Zustand = { skriptId: '', titel: '', skript: '', screens: [], stil: STANDARD_STIL, wahl: {}, logo: '' }
+const LEER: Zustand = { skriptId: '', titel: '', skript: '', screens: [], stil: STANDARD_STIL, wahl: {}, logo: '', klang: [] }
 const KEY = 'bax.videoEditor'
 
 function laden(): Zustand {
   try {
     const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Zustand> | null
-    return v ? { ...LEER, ...v, stil: { ...STANDARD_STIL, ...(v.stil ?? {}) } } : LEER
+    return v ? { ...LEER, ...v, stil: { ...STANDARD_STIL, ...(v.stil ?? {}) }, klang: Array.isArray(v.klang) ? v.klang.filter((k) => k && /^[0-9a-f]{16}$/.test(k.id) && typeof k.dauer === 'number').slice(0, 2) : [] } : LEER
   } catch {
     return LEER
   }
@@ -342,7 +344,7 @@ function Editor({ z, setZ, skripte, cards, status, onCards, onOpenCard }: { z: Z
             <input type="range" min={1.2} max={6} step={0.1} value={z.stil.tempo} onChange={(e) => stil({ tempo: Number(e.target.value) })} />
           </label>
           <Seg label="Erzähler" value={z.stil.erzaehler ? 'an' : 'aus'} options={[['aus', 'Aus'], ['an', 'Stimme (ElevenLabs)']]} onChange={(v) => stil({ erzaehler: v === 'an' })} />
-          <Musik value={z.stil.musik} onChange={(musik) => stil({ musik })} />
+          <Musik stil={z.stil} dauer={dauer} keyDa={!!status?.key} varianten={z.klang} onVarianten={(klang) => setZ((v) => ({ ...v, klang }))} onChange={stil} />
         </div>
         <div className="ve-card ve-go">
           {plan.fehler.length > 0 && (
@@ -394,69 +396,105 @@ function Seg<T extends string>({ label, value, options, onChange }: { label: str
   )
 }
 
-function Musik({ value, onChange }: { value: EditorStil['musik']; onChange: (v: EditorStil['musik']) => void }): React.JSX.Element {
-  const [q, setQ] = useState('')
-  const [hits, setHits] = useState<{ id: string; title: string; creator: string; dauer?: number; license: string }[]>([])
+/** Eine erzeugte Musik-Variante (ElevenLabs), abgelegt unter ROOT/video/klang. */
+interface KlangVariante {
+  id: string
+  dauer: number
+}
+
+/**
+ * Musik: Keine, Ruhig (eingebaut) oder Erzeugt (ElevenLabs auf dem Klang-Baustein der Marke). Bei Erzeugt lassen sich
+ * zwei Varianten anhören und eine nehmen; ohne Wahl erzeugt BaxOS die Musik beim Rendern aus der Beschreibung.
+ */
+function Musik({ stil, dauer, keyDa, varianten, onVarianten, onChange }: { stil: EditorStil; dauer: number; keyDa: boolean; varianten: KlangVariante[]; onVarianten: (v: KlangVariante[]) => void; onChange: (p: Partial<EditorStil>) => void }): React.JSX.Element {
+  const [marke, setMarke] = useState<{ name: string; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
-  const [names, setNames] = useState<Record<string, string>>({})
-  const ov = value.startsWith('openverse:')
-  const suchen = (): void => {
-    if (!q.trim()) return
-    setMsg('Suche …')
-    void window.bax.videoMusikSuchen(q).then((r) => {
-      if (typeof r === 'string') {
-        setMsg(r)
-        setHits([])
-      } else {
-        setMsg(r.length ? '' : 'Nichts gefunden.')
-        setHits(r)
-      }
-    })
+  useEffect(() => void window.bax.videoKlangMarke().then(setMarke), [])
+  const erzeugt = stil.musik === 'beschreibung' || stil.musik.startsWith('klang:')
+  const text = stil.musikBeschreibung ?? ''
+  const waehlen = (v: 'keine' | 'ruhig' | 'erzeugt'): void => {
+    if (v !== 'erzeugt') return onChange({ musik: v })
+    if (erzeugt) return
+    // Leere Beschreibung mit dem Klang-Baustein vorbelegen.
+    onChange({ musik: 'beschreibung', ...(!text.trim() && marke?.text ? { musikBeschreibung: marke.text.slice(0, 300) } : {}) })
+  }
+  const erzeugen = (): void => {
+    if (busy || !text.trim() || !keyDa) return
+    setBusy(true)
+    setMsg('')
+    void window.bax
+      .videoKlangVarianten({ beschreibung: text, dauer })
+      .then((r) => {
+        if (typeof r === 'string') return setMsg(r)
+        onVarianten(r)
+        // Neue Varianten ersetzen die alten. Bis du eine nimmst, erzeugt BaxOS beim Rendern selbst.
+        onChange({ musik: 'beschreibung' })
+        if (r.length < 2) setMsg('Nur eine Variante hat geklappt.')
+      })
+      .catch(() => setMsg('Die Musik konnte nicht erzeugt werden.'))
+      .finally(() => setBusy(false))
   }
   return (
     <div className="ve-field">
       <span>Musik</span>
       <div className="segment wrap" role="group" aria-label="Musik">
-        <button type="button" aria-pressed={value === 'keine'} onClick={() => onChange('keine')}>
+        <button type="button" aria-pressed={stil.musik === 'keine'} onClick={() => waehlen('keine')}>
           Keine
         </button>
-        <button type="button" aria-pressed={value === 'ruhig'} onClick={() => onChange('ruhig')}>
+        <button type="button" aria-pressed={stil.musik === 'ruhig'} onClick={() => waehlen('ruhig')}>
           Ruhig
         </button>
-        <button type="button" aria-pressed={ov} onClick={() => !ov && setMsg('Suchbegriff eingeben, am besten auf Englisch (z. B. „calm piano“).')}>
-          Openverse …
+        <button type="button" aria-pressed={erzeugt} onClick={() => waehlen('erzeugt')}>
+          Erzeugt
         </button>
       </div>
-      {ov && <span className="muted ve-small">Gewählt: {names[value] ?? value.slice(10, 18)} · Namensnennung steht in der Notiz der Karte</span>}
-      <form
-        className="ve-row"
-        onSubmit={(e) => {
-          e.preventDefault()
-          suchen()
-        }}
-      >
-        <input className="grow" aria-label="Musik bei Openverse suchen" placeholder="Openverse: calm piano" value={q} onChange={(e) => setQ(e.target.value)} />
-        <IconButton icon={IconSearch} label="Suchen" type="submit" />
-      </form>
-      {msg && <span className="muted ve-small">{msg}</span>}
-      {hits.length > 0 && (
-        <ul className="ve-hits">
-          {hits.map((h) => (
-            <li key={h.id}>
-              <button
-                type="button"
-                aria-pressed={value === `openverse:${h.id}`}
-                onClick={() => {
-                  setNames((n) => ({ ...n, [`openverse:${h.id}`]: h.title }))
-                  onChange(`openverse:${h.id}`)
-                }}
-              >
-                <b>{h.title}</b> · {h.creator}
-                {h.dauer ? ` · ${Math.round(h.dauer)} s` : ''} · {h.license}
-              </button>
-            </li>
-          ))}
-        </ul>
+      {stil.musik.startsWith('openverse:') && <span className="muted ve-small">Gewählt ist ein altes Stück aus dem Netz. Wähl neu, wenn du es ersetzen willst.</span>}
+      {erzeugt && (
+        <div className="ve-klang">
+          <label className="ve-field">
+            <span>Beschreibung</span>
+            <textarea
+              className="ve-klang-text"
+              rows={3}
+              maxLength={300}
+              aria-label="Musik beschreiben"
+              placeholder="Stimmung, Instrumente, Tempo. Etwa: warmes Klavier, leiser Beat, 90 BPM"
+              value={text}
+              onChange={(e) => onChange({ musikBeschreibung: e.target.value })}
+            />
+          </label>
+          <span className="muted ve-small">{marke ? `Der Markenklang „${marke.name}“ (Baustein) kommt immer dazu.` : 'Tipp: Leg unter Bausteine einen Klang an, dann klingen alle Videos nach deiner Marke.'}</span>
+          {!keyDa && <p className="ve-warn">Für erzeugte Musik fehlt der ElevenLabs-Schlüssel (Einstellungen › Video).</p>}
+          <div className="ve-row">
+            <button type="button" className="btn compact" disabled={busy || !keyDa || !text.trim()} onClick={erzeugen}>
+              {busy ? 'Musik entsteht …' : varianten.length ? 'Neu erzeugen' : '2 Varianten erzeugen'}
+            </button>
+            <span className="muted ve-small" role="status">
+              {busy ? 'Das dauert bis zu ein paar Minuten.' : msg}
+            </span>
+          </div>
+          {varianten.length > 0 && (
+            <ul className="ve-klang-list">
+              {varianten.map((v, i) => {
+                const ref = `klang:${v.id}` as const
+                const gewaehlt = stil.musik === ref
+                return (
+                  <li key={v.id} className="ve-klang-row">
+                    <span className="ve-small">
+                      Variante {i + 1} · {sek(v.dauer)}
+                    </span>
+                    <audio controls preload="none" src={`bax-asset://a/klang/${v.id}.mp3`} aria-label={`Variante ${i + 1} anhören`} />
+                    <button type="button" className="ve-chip" aria-pressed={gewaehlt} onClick={() => onChange({ musik: gewaehlt ? 'beschreibung' : ref })}>
+                      {gewaehlt ? 'Genommen' : 'Nehmen'}
+                    </button>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {stil.musik === 'beschreibung' && <span className="muted ve-small">Ohne Wahl erzeugt BaxOS die Musik beim Rendern aus der Beschreibung.</span>}
+        </div>
       )}
     </div>
   )

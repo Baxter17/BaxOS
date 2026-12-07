@@ -124,6 +124,9 @@
 .ds-item[aria-current='true'] { background: var(--surface-active); border-color: var(--border-strong); color: var(--text); }
 .ds-new { display: flex; flex-direction: column; gap: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-3); }
 .ds-sub { display: flex; align-items: center; gap: var(--space-1); margin: 0; font-size: var(--text-12); font-weight: 400; color: var(--text-muted); }
+.ds-hint { margin: 0; font-size: var(--text-12); }
+.ds-drop-hint { margin: 0; display: flex; align-items: center; justify-content: center; gap: var(--space-1); min-height: 56px; padding: var(--space-2); border: 1px dashed var(--border-strong); border-radius: var(--radius-m); font-size: var(--text-12); color: var(--text-muted); text-align: center; transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease), background-color var(--fast) var(--ease); }
+.ds-drop.over .ds-drop-hint { border-color: var(--accent-line); color: var(--accent-text); background: var(--surface-raised); }
 .ds-new input { width: 100%; min-width: 0; height: var(--control-s); min-height: var(--control-s); font-size: var(--text-12); }
 .ds-main { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-4); }
 .ds-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; }

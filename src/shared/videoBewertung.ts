@@ -129,7 +129,7 @@ export function bibliothekAbstand(v: { schnitte?: { anzahl: number; mittlererAbs
  */
 export function messGrenzen(m: Messwerte, bib: number | null, ruhig = false): string[] {
   const out: string[] = []
-  if (m.ton === null) out.push('Das Video hat keine Tonspur. Reels brauchen Musik: musik_suchen, dann musik_holen in den public-Ordner und mit <Audio> einbinden.')
+  if (m.ton === null) out.push('Das Video hat keine Tonspur. Reels brauchen Musik: mit klang_erzeugen (art musik, ordner …/public) in Worten beschreiben und mit <Audio> einbinden.')
   else if (typeof m.ton === 'number' && m.ton < STUMM_DB) out.push(`Der Ton ist praktisch stumm (${zahl(m.ton)} dB im Mittel).`)
   // Ruhige Formate (ausdrücklich so im Brief): Tempo und Stillstand misst der Brief, nicht die Bibliothek.
   if (ruhig) return out

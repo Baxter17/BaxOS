@@ -17,6 +17,8 @@ export const ASSET_MIME: Record<string, string> = {
   '.m4v': 'video/mp4',
   '.mov': 'video/quicktime',
   '.webm': 'video/webm',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.html': 'text/plain; charset=utf-8',

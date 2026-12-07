@@ -17,7 +17,10 @@ export interface Punkt {
   y: number
 }
 
-/** Optional in jeder Szene: Geräusch von Openverse zum Szenenbeginn („openverse:<id>“). */
+/**
+ * Optional in jeder Szene: Geräusch zum Szenenbeginn. Eine kurze Beschreibung („leiser Whoosh“), die BaxOS beim
+ * Render in Szenenlänge erzeugt (ElevenLabs), ein gewählter Klang („klang:<id>“) oder ein altes „openverse:<id>“.
+ */
 export type Szene = SzeneBasis & { geraeusch?: string; uebergang?: Uebergang; /** Mindestdauer in Sekunden (0,8 bis 15). */ dauer?: number }
 /** Übergang in diese Szene. Ohne Angabe wechseln zoom, schieben und kreis ab. */
 export type Uebergang = 'zoom' | 'schieben' | 'kreis' | 'wisch' | 'schnitt' | 'durchflug' | 'blitz' | 'lichtleck' | 'fokus' | 'abblende' | 'whip-hoch' | 'whip-runter' | 'whip-rechts'
@@ -101,15 +104,27 @@ export interface Drehbuch {
   stil?: VideoStil
   titel: string
   format: VideoFormat
-  /** ruhig = eingebaute Musik, keine, oder ein Stück von Openverse („openverse:<id>“). */
-  musik: 'ruhig' | 'keine' | `openverse:${string}`
+  /**
+   * ruhig = eingebaute Musik, keine = ohne Musik, beschreibung = BaxOS erzeugt die Musik beim Render aus
+   * musikBeschreibung (ElevenLabs, auf dem Klang-Baustein der Marke), klang:<id> = ein gewähltes, schon erzeugtes
+   * Stück. openverse:<id> gibt es nur noch in alten Drehbüchern.
+   */
+  musik: 'ruhig' | 'keine' | 'beschreibung' | `klang:${string}` | `openverse:${string}`
+  /** Musik in Worten: Stimmung, Instrumente, Tempo (höchstens 300 Zeichen). */
+  musikBeschreibung?: string
   /** false = ohne Erzählerstimme; die sprecher-Sätze stehen dann nur als Untertitel im Bild. */
   erzaehler: boolean
   szenen: Szene[]
 }
 
-/** Verweis auf ein Stück bei Openverse. */
+/** Verweis auf ein Stück bei Openverse (nur alte Drehbücher). */
 export const OPENVERSE_REF = /^openverse:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
+/** Verweis auf einen erzeugten Klang (Musik oder Geräusch) unter ROOT/video/klang. */
+export const KLANG_REF = /^klang:([0-9a-f]{16})$/
+export const MAX_MUSIK_BESCHREIBUNG = 300
+export const MAX_GERAEUSCH = 160
+/** Ein erzeugtes Geräusch läuft höchstens so lange (Sekunden), auch wenn die Szene länger ist. */
+export const GERAEUSCH_MAX_SEK = 6
 
 export const SZENEN_TYPEN = ['hook', 'screen', 'bild', 'clip', 'zahl', 'liste', 'aussage', 'symbol', 'outro', 'frei', 'modell', 'motiv'] as const
 export const MAX_SZENEN = 12
@@ -268,9 +283,19 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (!titel) f.push('titel fehlt.')
   const format: VideoFormat = o.format === '4:5' ? '4:5' : '9:16'
   if (o.format !== undefined && o.format !== '9:16' && o.format !== '4:5') f.push('format muss "9:16" oder "4:5" sein.')
-  const ov = typeof o.musik === 'string' ? OPENVERSE_REF.exec(o.musik.trim()) : null
-  const musik: Drehbuch['musik'] = o.musik === 'keine' ? 'keine' : ov ? `openverse:${ov[1].toLowerCase()}` : 'ruhig'
-  if (typeof o.musik === 'string' && o.musik.startsWith('openverse') && !ov) f.push('musik: Openverse-Stücke als "openverse:<id>" angeben (ID aus musik_suchen).')
+  const mb = str(o.musikBeschreibung)
+  if (mb.length > MAX_MUSIK_BESCHREIBUNG) f.push(`musikBeschreibung hat höchstens ${MAX_MUSIK_BESCHREIBUNG} Zeichen.`)
+  const mw = typeof o.musik === 'string' ? o.musik.trim() : o.musik
+  const ov = typeof mw === 'string' ? OPENVERSE_REF.exec(mw) : null
+  const kl = typeof mw === 'string' ? KLANG_REF.exec(mw.toLowerCase()) : null
+  // Eine Beschreibung ohne Verweis heißt: BaxOS erzeugt die Musik beim Render. „keine“ und Verweise gehen vor.
+  let musik: Drehbuch['musik'] = 'ruhig'
+  if (mw === 'keine') musik = 'keine'
+  else if (kl) musik = `klang:${kl[1]}`
+  else if (ov) musik = `openverse:${ov[1].toLowerCase()}`
+  else if (mw === 'beschreibung' || ((mw === undefined || mw === null || mw === '' || mw === 'ruhig') && mb)) musik = 'beschreibung'
+  else if (mw !== undefined && mw !== null && mw !== '' && mw !== 'ruhig') f.push('musik ist "ruhig", "keine", "beschreibung" (mit musikBeschreibung: Stimmung, Instrumente, Tempo) oder "klang:<id>" (ID aus klang_erzeugen).')
+  if (musik === 'beschreibung' && !mb) f.push('musik "beschreibung" braucht musikBeschreibung (Stimmung, Instrumente, Tempo).')
   const roh = Array.isArray(o.szenen) ? o.szenen : []
   if (roh.length < 1) f.push('Mindestens eine Szene.')
   if (roh.length > MAX_SZENEN) f.push(`Höchstens ${MAX_SZENEN} Szenen.`)
@@ -422,9 +447,13 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
     }
     const g = str(s.geraeusch)
     if (g && szenen.length) {
-      const m = OPENVERSE_REF.exec(g)
-      if (!m) f.push(`${n}: geraeusch als "openverse:<id>" angeben (ID aus musik_suchen mit art geraeusch).`)
-      else szenen[szenen.length - 1].geraeusch = `openverse:${m[1].toLowerCase()}`
+      const ovg = OPENVERSE_REF.exec(g)
+      const klg = KLANG_REF.exec(g.toLowerCase())
+      if (klg) szenen[szenen.length - 1].geraeusch = `klang:${klg[1]}`
+      else if (ovg) szenen[szenen.length - 1].geraeusch = `openverse:${ovg[1].toLowerCase()}`
+      else if (/^(klang|openverse):/i.test(g)) f.push(`${n}: geraeusch "${g.slice(0, 40)}" ist kein gültiger Verweis. Nimm "klang:<id>" aus klang_erzeugen oder beschreib das Geräusch in Worten.`)
+      else if (g.length > MAX_GERAEUSCH) f.push(`${n}: geraeusch hat höchstens ${MAX_GERAEUSCH} Zeichen (kurz beschreiben, z. B. "leiser Whoosh").`)
+      else szenen[szenen.length - 1].geraeusch = g
     }
   })
   // Hook vorn und Outro hinten sind die Regel für ganze Videos (Skill), aber kein Muss: Ein Outro allein, ein
@@ -438,7 +467,7 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (gesamt > MAX_SPRECHER_GESAMT) f.push(`Der Erzählertext ist zusammen länger als ${MAX_SPRECHER_GESAMT} Zeichen (etwa 60 s). Kürze ihn.`)
   if (f.length) return { ok: false, fehler: f }
   const stil = parseStil(o.stil)
-  return { ok: true, drehbuch: { titel, format, musik, erzaehler: o.erzaehler !== false, szenen, ...(stil ? { stil } : {}) } }
+  return { ok: true, drehbuch: { titel, format, musik, ...(mb && musik !== 'keine' ? { musikBeschreibung: mb } : {}), erzaehler: o.erzaehler !== false, szenen, ...(stil ? { stil } : {}) } }
 }
 
 /** Stil nur mit gültigen Werten übernehmen, Unbekanntes fällt still weg. */

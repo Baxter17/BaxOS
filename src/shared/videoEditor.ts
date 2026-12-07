@@ -40,7 +40,10 @@ export interface EditorStil {
   /** Sekunden je Szene (Mindestdauer). */
   tempo: number
   erzaehler: boolean
+  /** keine, ruhig (eingebaut), beschreibung (erzeugt beim Render) oder klang:<id> (gewählte Variante). */
   musik: Drehbuch['musik']
+  /** Musik in Worten für ElevenLabs (bei beschreibung und klang:<id>). */
+  musikBeschreibung: string
 }
 
 export const STANDARD_STIL: EditorStil = {
@@ -56,7 +59,8 @@ export const STANDARD_STIL: EditorStil = {
   untertitel: false,
   tempo: 2.6,
   erzaehler: false,
-  musik: 'ruhig'
+  musik: 'ruhig',
+  musikBeschreibung: ''
 }
 
 export interface EditorEingabe {
@@ -276,7 +280,9 @@ export function editorPlan(e: EditorEingabe): EditorErgebnis {
     tempo: e.stil.tempo
   }
   const titel = e.titel.trim() || zeilen[0].slice(0, 60)
-  let drehbuch: Drehbuch | null = fehler.length ? null : { titel, format: e.stil.format, musik: e.stil.musik, erzaehler: e.stil.erzaehler, szenen: out, stil }
+  // Die Beschreibung zählt nur bei erzeugter Musik; bei „Ruhig“ würde sie sonst das Erzeugen auslösen.
+  const mb = e.stil.musik === 'beschreibung' || e.stil.musik.startsWith('klang:') ? (e.stil.musikBeschreibung ?? '').trim() : ''
+  let drehbuch: Drehbuch | null = fehler.length ? null : { titel, format: e.stil.format, musik: e.stil.musik, ...(mb ? { musikBeschreibung: mb } : {}), erzaehler: e.stil.erzaehler, szenen: out, stil }
   // Dieselbe Prüfung wie beim Render: was sie ablehnt, sperrt schon hier den Knopf.
   if (drehbuch) {
     const p = parseDrehbuch(drehbuch)

@@ -79,9 +79,9 @@ describe('Leser für tokens.css', () => {
     expect(t.length).toBeGreaterThan(30)
   })
 
-  it('erste Definition gilt, Verweise auf andere Variablen fallen weg', () => {
-    const t = parseCssTokens(':root{--a:#fff;--gap-s:4px;--b:var(--a)} .dark{--a:#000} /* --x: 1px */')
-    expect(t.map((x) => `${x.name}=${x.value}`)).toEqual(['a=#fff', 'gap-s=4px'])
+  it('erste Definition gilt, Verweise bekommen den Wert, auf den sie zeigen', () => {
+    const t = parseCssTokens(':root{--a:#fff;--gap-s:4px;--b:var(--a);--c:var(--nicht-da)} .dark{--a:#000} /* --x: 1px */')
+    expect(t.map((x) => `${x.name}=${x.value}`)).toEqual(['a=#fff', 'gap-s=4px', 'b=#fff'])
   })
 })
 

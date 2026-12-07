@@ -1,11 +1,12 @@
 import type { IpcMain } from 'electron'
+import { relative, resolve, sep } from 'node:path'
 import type { AttentionItem, Card, Lane, Task, TeamId } from '../shared/types'
 import { laneTeam } from '../shared/types'
 import { TEAMS } from '../shared/types'
 import type { AssetSource, CanvasElement, DraftAnswerInput, ElementPatch } from '../shared/canvasTypes'
 import { STATE_LABEL } from '../shared/canvasTypes'
 import { Canvas, ELEMENT_ID, type WriteCtx } from './canvas'
-import { DesignSystems, findTokenFile, systemBrief, systemDetail } from './designSystem'
+import { DesignSystems, findTokenFiles, systemBrief, systemDetail } from './designSystem'
 import { DraftGate, nurEntwurf, UI_TEAMS, uiSteps } from './draftGate'
 import type { Board } from './board'
 
@@ -420,12 +421,23 @@ export function createCanvasHub(d: HubDeps) {
       changed()
     })
     ipc.handle('design:pickFile', () => d.pickFile())
+    ipc.handle('design:candidates', (_e, projectId: unknown) => {
+      const proj = typeof projectId === 'string' ? d.projects().find((p) => p.id === projectId) : undefined
+      return proj ? findTokenFiles(proj.path).map((file) => ({ file, rel: relative(proj.path, file).split(sep).join('/') })) : []
+    })
     ipc.handle('design:import', (_e, input: unknown) => {
       const i = (input ?? {}) as Record<string, unknown>
       const proj = typeof i.projectId === 'string' ? d.projects().find((p) => p.id === i.projectId) : undefined
       let file = str(i.file, 2000)
-      if (!file && proj) file = findTokenFile(proj.path) ?? ''
-      if (!file) return proj ? `Im Projekt ${proj.name} fand sich keine DesignTokens.dart und keine tokens.css. Wähle die Datei selbst.` : 'Wähle ein Projekt oder eine Datei.'
+      // Datei aus dem Projekt: nur relativ und nur innerhalb des Projektordners.
+      const rel = str(i.rel, 1000)
+      if (!file && proj && rel) {
+        const abs = resolve(proj.path, rel)
+        if (abs !== proj.path && !abs.startsWith(proj.path + sep)) return 'Die Datei liegt nicht im Projekt.'
+        file = abs
+      }
+      if (!file && proj) file = findTokenFiles(proj.path)[0] ?? ''
+      if (!file) return proj ? `Im Projekt ${proj.name} fand sich keine Token-Datei (DesignTokens.dart, theme.dart, tokens.css, tokens.json). Wähle die Datei selbst.` : 'Wähle ein Projekt oder eine Datei.'
       const r = systems.importFile(file, { systemId: str(i.systemId, 40) || undefined, name: str(i.name, 60) || proj?.name, projectId: proj?.id, base: proj?.path })
       if (typeof r !== 'string') changed()
       return r
