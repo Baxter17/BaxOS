@@ -2,7 +2,7 @@ import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeH
 import { createPortal } from 'react-dom'
 import { type LucideIcon } from 'lucide-react'
 import { IconAlert, IconCheck, IconChevronDown, IconChevronRight, IconCircleDashed, IconCode, IconCross, IconCube, IconDocument, IconInfo, IconMegaphone, IconNib, IconSpark, IconTick, IconWarning, IconWindow } from './icons'
-import { useExit, useExitOf } from './motion'
+import { useExit, useExitOf } from './bewegung'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
 

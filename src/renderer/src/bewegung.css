@@ -4,7 +4,7 @@
  * Öffnen: --view-in/--open-in mit --ease (bremst sanft ab). Schließen: --exit mit --ease-in (kürzer, beschleunigt).
  */
 
-/* ── Schließen: stumme Abbilder aus motion.ts (ghostOut) blenden aus ── */
+/* ── Schließen: stumme Abbilder aus bewegung.ts (ghostOut) blenden aus ── */
 @keyframes fade-out { to { opacity: 0; } }
 @keyframes pop-out { to { opacity: 0; transform: translateY(4px) scale(0.98); } }
 @keyframes card-close { to { opacity: 0; transform: scale(0.96); } }
@@ -14,7 +14,7 @@
 .dialog-backdrop.leaving > .dialog, .palette-backdrop.leaving > .palette { animation: pop-out var(--exit) var(--ease-in) forwards !important; }
 .bo-big-backdrop.leaving > .bo-big { animation: card-close var(--exit) var(--ease-in) forwards !important; }
 
-/* ── Ansichtswechsel (View Transitions, motion.ts viewTransition) ── */
+/* ── Ansichtswechsel (View Transitions, bewegung.ts viewTransition) ── */
 /* Ansichtswechsel: Die alte Ansicht blendet an ihrer Stelle kurz aus, die neue steht sofort da und kommt mit ihrem
    eigenen view-in (ui2.css). Gleiche Teile wie Symbolleiste und Kopfknöpfe decken sich, nichts springt oder streckt sich. */
 /* Das neue Abbild ist deckend; das alte muss darüber liegen, sonst wäre es ein harter Schnitt. */

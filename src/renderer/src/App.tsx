@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { type LucideIcon } from 'lucide-react'
 import { IconBubble, IconCalendar, IconChevrons, IconDashboard, IconDocSettings, IconDownloadLine, IconFilm, IconFolderOpen, IconGallery, IconGraph, IconMortarboard, IconMotion, IconPanelLeftClose, IconPerson, IconPicture, IconPin, IconSearch, IconSliders, IconTray } from './icons'
-import { viewTransition } from './motion'
+import { viewTransition } from './bewegung'
 import { TEAMS, type AttentionItem, type ChatView, type TeamDef, type TeamId } from '../../shared/types'
 import { lastUsed, sidebarChats } from '../../shared/chats'
 import { istMedium } from '../../shared/boardShared'
@@ -53,7 +53,7 @@ export function App(): React.JSX.Element {
     const id = newTabId()
     return { tabs: [{ id, screen: { kind: 'overview' } }], active: id }
   })
-  // Jeder Wechsel von Ansicht oder Tab läuft als Ansichtswechsel (motion.ts): alt blendet aus, neu ein, die Teamkachel wandert.
+  // Jeder Wechsel von Ansicht oder Tab läuft als Ansichtswechsel (bewegung.ts): alt blendet aus, neu ein, die Teamkachel wandert.
   const setTabState = useCallback((u: (st: typeof tabState) => typeof tabState): void => viewTransition(() => setTabStateNow(u)), [])
   const screen: Screen = (tabState.tabs.find((t) => t.id === tabState.active) ?? tabState.tabs[0]).screen
   const setScreen = useCallback(

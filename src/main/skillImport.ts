@@ -34,6 +34,12 @@ export const MAX_SKILLS = 500
 const FILES_SHOWN = 200
 /** Download von GitHub bricht nach so langer Zeit ab. */
 export const DOWNLOAD_TIMEOUT_MS = 120_000
+/** Ab dieser Repo-Größe (laut GitHub) lädt BaxOS nicht das ganze Archiv, sondern nur die Skill-Ordner einzeln. */
+export const LARGE_REPO_BYTES = 60 * 1024 * 1024
+/** Höchstens so viele Dateien lädt der Einzelabruf aus einem großen Repo. */
+export const MAX_SINGLE_FILES = 2000
+/** So viele Dateien lädt der Einzelabruf gleichzeitig. */
+const PARALLEL = 8
 
 /** Fehler mit einem Satz für Thomas. */
 export class ImportError extends Error {}
@@ -497,6 +503,9 @@ export function refCandidates(rest: string[]): { ref?: string; path: string }[] 
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
+/** Archiv größer als erlaubt: dann lädt BaxOS die Skill-Ordner einzeln (stageGithubTree). */
+class TooBigError extends ImportError {}
+
 class HttpError extends ImportError {
   constructor(
     readonly status: number,
@@ -509,7 +518,7 @@ class HttpError extends ImportError {
 /** Liest den Körper einer Antwort, höchstens max Byte. */
 async function readCapped(res: Response, max: number): Promise<Buffer> {
   const len = Number(res.headers.get('content-length') ?? '')
-  if (len > max) throw new ImportError(`Das Repo ist als Archiv größer als ${fmtBytes(max)}. So große Repos übernimmt BaxOS nicht; lad den Skill-Ordner als ZIP herunter und importier die Datei.`)
+  if (len > max) throw new TooBigError(`Das Repo ist als Archiv größer als ${fmtBytes(max)}.`)
   if (!res.body) return Buffer.from(await res.arrayBuffer())
   const reader = res.body.getReader()
   const chunks: Buffer[] = []
@@ -520,7 +529,7 @@ async function readCapped(res: Response, max: number): Promise<Buffer> {
     total += value.byteLength
     if (total > max) {
       await reader.cancel().catch(() => undefined)
-      throw new ImportError(`Das Repo ist als Archiv größer als ${fmtBytes(max)}. So große Repos übernimmt BaxOS nicht; lad den Skill-Ordner als ZIP herunter und importier die Datei.`)
+      throw new TooBigError(`Das Repo ist als Archiv größer als ${fmtBytes(max)}.`)
     }
     chunks.push(Buffer.from(value))
   }
@@ -560,24 +569,173 @@ async function zipball(g: GithubRef, ref: string | undefined, deps: { fetch: Fet
   }
 }
 
+const apiHeaders = (token: string | undefined, accept = 'application/vnd.github+json'): Record<string, string> => ({ Accept: accept, 'User-Agent': 'BaxOS', 'X-GitHub-Api-Version': '2022-11-28', ...(token ? { Authorization: `Bearer ${token}` } : {}) })
+const encPath = (p: string): string => p.split('/').map(encodeURIComponent).join('/')
+
+/** Fehlermeldung zu einer abgelehnten Antwort von GitHub (gleiche Sätze wie beim Archiv). */
+function httpError(res: Response): HttpError {
+  if (res.status === 404) return new HttpError(404, 'Repo oder Branch nicht gefunden. Prüf die Adresse. Für ein privates Repo trag unter Verbindungen ein GitHub-Token ein.')
+  if (res.status === 401) return new HttpError(401, 'GitHub lehnt das Token ab. Prüf es unter Verbindungen.')
+  if (res.status === 403 || res.status === 429) {
+    const limited = res.headers.get('x-ratelimit-remaining') === '0' || res.status === 429
+    return new HttpError(res.status, limited ? 'GitHub begrenzt gerade die Abrufe. Versuch es später noch einmal oder trag unter Verbindungen ein GitHub-Token ein.' : 'GitHub verweigert den Zugriff auf dieses Repo.')
+  }
+  return new HttpError(res.status, `GitHub meldet einen Fehler (${res.status}). Versuch es später noch einmal.`)
+}
+
+/** Ein Abruf mit Zeitgrenze. Antwortet GitHub nicht, ein Satz für Thomas. */
+async function call(fetch: Fetch, url: string, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+  try {
+    return await fetch(url, { headers, redirect: 'follow', signal })
+  } catch {
+    throw new ImportError(signal.aborted ? 'GitHub antwortet nicht. Versuch es gleich noch einmal.' : 'GitHub ist nicht erreichbar. Prüf die Internetverbindung.')
+  }
+}
+
+/** Größe des Repos laut GitHub in Byte, oder null, wenn die Abfrage nicht klappt (dann wie bisher über das Archiv). */
+async function repoBytes(g: GithubRef, deps: { fetch: Fetch; token?: string }): Promise<number | null> {
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), 20_000)
+  try {
+    for (const token of deps.token ? [deps.token, undefined] : [undefined]) {
+      const res = await call(deps.fetch, `https://api.github.com/repos/${g.owner}/${g.repo}`, apiHeaders(token), ac.signal).catch(() => null)
+      if (!res) return null
+      if (res.ok) {
+        const v = (await res.json().catch(() => null)) as { size?: unknown } | null
+        return typeof v?.size === 'number' ? v.size * 1024 : null
+      }
+      if (!token || ![401, 403, 404].includes(res.status)) return null
+    }
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/**
+ * Großes Repo: Dateiliste über die API (2 Abrufe), dann nur die Dateien der Skill-Ordner einzeln von raw.githubusercontent.com.
+ * Dateien, die stageFiles ohnehin auslässt (versteckt, Zugangsdaten, zu groß), werden gar nicht erst geladen.
+ */
+async function stageGithubTree(g: GithubRef, c: { ref?: string; path: string }, deps: { fetch: Fetch; token?: string; timeoutMs: number }): Promise<Staged> {
+  const ac = new AbortController()
+  const timer = setTimeout(() => ac.abort(), deps.timeoutMs)
+  try {
+    // Ein Token, das GitHub ablehnt, wird für öffentliche Repos einmal weggelassen, wie beim Archiv.
+    let token = deps.token
+    const api = async (url: string, accept?: string): Promise<Response> => {
+      let res = await call(deps.fetch, url, apiHeaders(token, accept), ac.signal)
+      if (!res.ok && token && [401, 403, 404].includes(res.status)) {
+        token = undefined
+        res = await call(deps.fetch, url, apiHeaders(undefined, accept), ac.signal)
+      }
+      if (!res.ok) throw httpError(res)
+      return res
+    }
+    const sha = (await (await api(`https://api.github.com/repos/${g.owner}/${g.repo}/commits/${encPath(c.ref ?? 'HEAD')}`, 'application/vnd.github.sha')).text()).trim()
+    if (!/^[0-9a-f]{40}$/.test(sha)) throw new ImportError('GitHub liefert keinen gültigen Stand für diesen Branch.')
+    const tree = (await (await api(`https://api.github.com/repos/${g.owner}/${g.repo}/git/trees/${sha}?recursive=1`)).json().catch(() => null)) as { tree?: { path?: unknown; mode?: unknown; type?: unknown; size?: unknown }[]; truncated?: unknown } | null
+    if (!tree || !Array.isArray(tree.tree)) throw new ImportError('GitHub liefert keine Dateiliste für dieses Repo.')
+    if (tree.truncated === true) throw new ImportError('Das Repo hat zu viele Dateien für eine Vorschau. Gib den Ordner des Skills direkt an, etwa …/tree/main/skills/name.')
+
+    const sub = c.path ? safeRelPath(c.path) : null
+    const entries: { path: string; full: string; size: number }[] = []
+    let links = 0
+    for (const e of tree.tree) {
+      if (e.type !== 'blob' || typeof e.path !== 'string') continue
+      const full = safeRelPath(e.path)
+      if (!full) continue
+      let path = full
+      if (sub) {
+        if (!path.startsWith(`${sub}/`)) continue
+        path = path.slice(sub.length + 1)
+      }
+      if (e.mode === '120000') {
+        links++
+        continue
+      }
+      entries.push({ path, full, size: typeof e.size === 'number' ? e.size : 0 })
+    }
+    if (sub && !entries.length) throw new ImportError(`Den Ordner „${c.path}“ gibt es in diesem Repo nicht.`)
+
+    // Welche Dateien gehören zu einem Skill: dieselbe Regel wie in stageFiles (tiefster Ordner mit SKILL.md).
+    const dirs = [...new Set(entries.filter((f) => isSkillMd(f.path)).map((f) => parentDir(f.path)))].sort((a, b) => b.split('/').length - a.split('/').length || b.length - a.length)
+    const wanted = entries.filter((f) => {
+      const d = dirs.find((x) => x === '' || f.path.startsWith(`${x}/`))
+      if (d === undefined) return false
+      if (isSkillMd(f.path) && parentDir(f.path) === d) return f.size <= MAX_SKILL_MD_BYTES
+      return skipReason(d ? f.path.slice(d.length + 1) : f.path, f.size) === null
+    })
+    const bytes = wanted.reduce((a, f) => a + f.size, 0)
+    if (wanted.length > MAX_SINGLE_FILES || bytes > MAX_TOTAL_BYTES) {
+      throw new ImportError(`Die Skills in diesem Repo haben zusammen ${wanted.length} Dateien (${fmtBytes(bytes)}). Gib den Ordner eines einzelnen Skills an, etwa …/tree/main/skills/name.`)
+    }
+
+    // Laden, höchstens PARALLEL gleichzeitig. Am festen Stand (sha), damit Liste und Inhalt zusammenpassen.
+    const data = new Map<string, Buffer>()
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < wanted.length) {
+        const f = wanted[next++]
+        const res = await call(deps.fetch, `https://raw.githubusercontent.com/${g.owner}/${g.repo}/${sha}/${encPath(f.full)}`, { 'User-Agent': 'BaxOS', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ac.signal)
+        if (!res.ok) throw httpError(res)
+        try {
+          data.set(f.path, await readCapped(res, Math.max(f.size, 1) + 1024))
+        } catch (err) {
+          if (err instanceof TooBigError) throw new ImportError(`Die Datei „${f.full}“ ist größer als angekündigt.`)
+          throw new ImportError(ac.signal.aborted ? 'Der Download von GitHub dauert zu lange. Versuch es noch einmal oder gib den Ordner eines einzelnen Skills an.' : 'Der Download von GitHub brach ab. Versuch es noch einmal.')
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(PARALLEL, wanted.length) }, worker))
+
+    const files: SourceFile[] = entries.map((f) => ({
+      path: f.path,
+      size: data.get(f.path)?.length ?? f.size,
+      read: () => {
+        const b = data.get(f.path)
+        // Nicht geladen heißt: stageFiles lässt die Datei ohnehin aus. Kommt sie doch hierher, ist das ein Fehler in BaxOS.
+        if (!b) throw new ImportError(`Die Datei „${f.path}“ wurde nicht geladen.`)
+        return b
+      }
+    }))
+    const label = `github.com/${g.owner}/${g.repo}${c.ref ? `/tree/${c.ref}` : ''}${c.path ? `/${c.path}` : ''}`
+    return stageFiles(files, { source: label, kind: 'github', fallbackName: c.path ? lastPart(c.path) : g.repo, links })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 /**
  * Lädt ein Repo (oder einen Ordner daraus) als ZIP über die GitHub-API und baut die Vorschau.
  * Mit Token auch private Repos. Lehnt GitHub das Token ab, wird einmal ohne Token versucht (öffentliche Repos).
+ * Große Repos (laut GitHub über LARGE_REPO_BYTES, oder das Archiv sprengt die Grenze): nur die Skill-Ordner, Datei für Datei.
  */
 export async function stageGithub(input: string, deps: { fetch: Fetch; token?: string; maxBytes?: number; timeoutMs?: number }): Promise<Staged> {
   const g = parseGithub(input)
   if (!g) throw new ImportError('Das ist keine GitHub-Adresse. Erwartet wird owner/repo oder https://github.com/owner/repo.')
   const opts = { fetch: deps.fetch, maxBytes: deps.maxBytes ?? MAX_ARCHIVE_BYTES, timeoutMs: deps.timeoutMs ?? DOWNLOAD_TIMEOUT_MS }
+  const large = ((await repoBytes(g, deps)) ?? 0) > Math.min(LARGE_REPO_BYTES, opts.maxBytes)
   let last: ImportError | null = null
   for (const c of refCandidates(g.rest)) {
-    let buf: Buffer
     try {
+      if (large) return await stageGithubTree(g, c, { fetch: deps.fetch, token: deps.token, timeoutMs: opts.timeoutMs })
+      let buf: Buffer
       try {
-        buf = await zipball(g, c.ref, { ...opts, token: deps.token })
+        try {
+          buf = await zipball(g, c.ref, { ...opts, token: deps.token })
+        } catch (err) {
+          if (!(err instanceof HttpError) || !deps.token || ![401, 403, 404].includes(err.status)) throw err
+          buf = await zipball(g, c.ref, opts)
+        }
       } catch (err) {
-        if (!(err instanceof HttpError) || !deps.token || ![401, 403, 404].includes(err.status)) throw err
-        buf = await zipball(g, c.ref, opts)
+        // Archiv doch zu groß (Größe laut GitHub fehlte oder war zu klein): Skill-Ordner einzeln.
+        if (err instanceof TooBigError) return await stageGithubTree(g, c, { fetch: deps.fetch, token: deps.token, timeoutMs: opts.timeoutMs })
+        throw err
       }
+      const { files, links } = zipFiles(buf, { strip: true, sub: c.path || undefined })
+      if (c.path && !files.length) throw new ImportError(`Den Ordner „${c.path}“ gibt es in diesem Repo nicht.`)
+      const label = `github.com/${g.owner}/${g.repo}${c.ref ? `/tree/${c.ref}` : ''}${c.path ? `/${c.path}` : ''}`
+      return stageFiles(files, { source: label, kind: 'github', fallbackName: c.path ? lastPart(c.path) : g.repo, links })
     } catch (err) {
       // Nicht gefunden: vielleicht enthält der Branch-Name einen Schrägstrich, nächste Aufteilung versuchen.
       if (err instanceof HttpError && err.status === 404) {
@@ -586,10 +744,6 @@ export async function stageGithub(input: string, deps: { fetch: Fetch; token?: s
       }
       throw err
     }
-    const { files, links } = zipFiles(buf, { strip: true, sub: c.path || undefined })
-    if (c.path && !files.length) throw new ImportError(`Den Ordner „${c.path}“ gibt es in diesem Repo nicht.`)
-    const label = `github.com/${g.owner}/${g.repo}${c.ref ? `/tree/${c.ref}` : ''}${c.path ? `/${c.path}` : ''}`
-    return stageFiles(files, { source: label, kind: 'github', fallbackName: c.path ? lastPart(c.path) : g.repo, links })
   }
   throw last ?? new ImportError('Repo nicht gefunden.')
 }

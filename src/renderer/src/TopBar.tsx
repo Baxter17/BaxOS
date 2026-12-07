@@ -5,7 +5,7 @@ import { NewChatDialog } from './NewChat'
 import { teamColor, teamName, Tip, useMedia, useOutside } from './ui'
 import './topbar.css'
 import { IconBulb, IconMortarboard, IconPlus } from './icons'
-import { useExitOf } from './motion'
+import { useExitOf } from './bewegung'
 
 const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type LucideIcon } from 'lucide-react'
 import { IconArrowLeft, IconBubble, IconCalendar, IconDashboard, IconDocument, IconEnter, IconFilm, IconGallery, IconGraph, IconGrid, IconMic, IconMortarboard, IconMotion, IconPanelLeft, IconPicture, IconPin, IconPlay, IconPlus, IconSearch, IconSend, IconSliders, IconTray } from './icons'
-import { useExit } from './motion'
+import { useExit } from './bewegung'
 import { TEAMS, type Card, type ChatView, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { LAMP_LABEL } from '../../shared/chats'
 import { AREA_LABEL, AutoTextarea, CARD_KIND, IconButton, teamColor, teamName, type Area } from './ui'

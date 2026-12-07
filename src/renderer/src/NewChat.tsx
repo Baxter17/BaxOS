@@ -3,7 +3,7 @@ import { TEAMS, type ChatTarget, type TeamId } from '../../shared/types'
 import { useMic } from './Mic'
 import { AutoTextarea, teamColor, teamName, Tip, useOutside } from './ui'
 import { IconArrowUp, IconSpark } from './icons'
-import { useExitOf } from './motion'
+import { useExitOf } from './bewegung'
 
 /** Auswahl „Master entscheidet“ oder ein Team, als Chips mit Pfeiltasten. */
 export function TargetChips({ value, onChange, label, busy }: { value: ChatTarget; onChange: (t: ChatTarget) => void; label: string; busy?: Record<string, boolean> }): React.JSX.Element {
