@@ -257,7 +257,11 @@ describe('GitHub', () => {
         return ok(repoZip)
       }
     })
-    expect(calls).toEqual([{ url: 'https://api.github.com/repos/a/b/zipball', auth: 'Bearer geheim' }])
+    // Erst die Größe des Repos (ohne brauchbare Antwort: wie bisher über das Archiv), dann das Archiv
+    expect(calls).toEqual([
+      { url: 'https://api.github.com/repos/a/b', auth: 'Bearer geheim' },
+      { url: 'https://api.github.com/repos/a/b/zipball', auth: 'Bearer geheim' }
+    ])
     expect(st.preview).toMatchObject({ source: 'github.com/a/b', kind: 'github' })
     expect(st.preview.items.map((x) => x.path)).toEqual(['skills/docx', 'skills/pdf'])
   })
@@ -270,7 +274,7 @@ describe('GitHub', () => {
         return url.endsWith('/zipball/feature/x') ? ok(zip([{ name: 'a-b-1/skills/pdf/SKILL.md', data: skillMd('pdf', 'PDFs') }])) : new Response('', { status: 404 })
       }
     })
-    expect(urls).toEqual(['https://api.github.com/repos/a/b/zipball/feature', 'https://api.github.com/repos/a/b/zipball/feature/x'])
+    expect(urls.filter((u) => u.includes('zipball'))).toEqual(['https://api.github.com/repos/a/b/zipball/feature', 'https://api.github.com/repos/a/b/zipball/feature/x'])
     expect(st.preview.source).toBe('github.com/a/b/tree/feature/x/skills/pdf')
     expect(st.preview.items).toHaveLength(1)
     expect(st.preview.items[0]).toMatchObject({ id: '', name: 'pdf' })
@@ -280,9 +284,9 @@ describe('GitHub', () => {
     const auths: (string | undefined)[] = []
     await stageGithub('a/b', {
       token: 'alt',
-      fetch: async (_u, init) => {
+      fetch: async (u, init) => {
         const auth = (init?.headers as Record<string, string>)?.Authorization
-        auths.push(auth)
+        if (u.includes('zipball')) auths.push(auth)
         return auth ? new Response('', { status: 401 }) : ok(repoZip)
       }
     })
@@ -290,7 +294,6 @@ describe('GitHub', () => {
     await expect(stageGithub('a/b', { fetch: async () => new Response('', { status: 404 }) })).rejects.toThrow(/nicht gefunden/)
     await expect(stageGithub('a/b', { fetch: async () => new Response('', { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) })).rejects.toThrow(/begrenzt/)
     await expect(stageGithub('a/b', { fetch: async () => Promise.reject(new Error('offline')) })).rejects.toThrow(/nicht erreichbar/)
-    await expect(stageGithub('a/b', { maxBytes: 100, fetch: async () => ok(repoZip) })).rejects.toThrow(/größer als/)
     await expect(stageGithub('a/b/tree/main/gibtsnicht', { fetch: async () => ok(repoZip) })).rejects.toThrow(/Den Ordner „gibtsnicht“ gibt es/)
     await expect(stageGithub('https://gitlab.com/a/b', { fetch: async () => ok(repoZip) })).rejects.toThrow(/keine GitHub-Adresse/)
   })
@@ -441,5 +444,81 @@ describe('Befunde der Prüfung', () => {
     const items = stageFiles(files, { source: 'x', kind: 'zip', fallbackName: 'x' }).preview.items
     expect(items.filter((x) => !x.invalid)).toHaveLength(fit)
     expect(items[fit].invalid).toMatch(/zu viel Anleitungstext/)
+  })
+})
+
+describe('GitHub: große Repos', () => {
+  const SHA = 'a'.repeat(40)
+  const md = skillMd('opuscar', 'Kurzfilme in Code')
+  // Repo wie lemo-opuscar: ein kleiner Skill-Ordner, daneben große Bibliothek
+  const tree = {
+    truncated: false,
+    tree: [
+      { path: 'README.md', mode: '100644', type: 'blob', size: 100 },
+      { path: 'styles', mode: '040000', type: 'tree' },
+      { path: 'styles/poster.jpg', mode: '100644', type: 'blob', size: 90 * 1024 * 1024 },
+      { path: 'plugin/skills/opuscar/SKILL.md', mode: '100644', type: 'blob', size: Buffer.byteLength(md) },
+      { path: 'plugin/skills/opuscar/scripts/setup.sh', mode: '100644', type: 'blob', size: 8 },
+      { path: 'plugin/skills/opuscar/.env', mode: '100644', type: 'blob', size: 5 },
+      { path: 'plugin/skills/opuscar/link', mode: '120000', type: 'blob', size: 4 },
+      { path: 'tools/dir/SKILL.md', mode: '100644', type: 'blob', size: Buffer.byteLength(skillMd('dir', 'Verzeichnis')) }
+    ]
+  }
+  const raw: Record<string, string> = { 'plugin/skills/opuscar/SKILL.md': md, 'plugin/skills/opuscar/scripts/setup.sh': 'echo hi', 'tools/dir/SKILL.md': skillMd('dir', 'Verzeichnis') }
+  const json = (v: unknown): Response => new Response(JSON.stringify(v), { status: 200 })
+  const github = (opts: { size?: number; zipBytes?: number; tree?: unknown } = {}) => {
+    const urls: string[] = []
+    const fetch = async (url: string): Promise<Response> => {
+      urls.push(url)
+      if (url === 'https://api.github.com/repos/l/opus') return opts.size === undefined ? new Response('', { status: 500 }) : json({ size: opts.size })
+      if (url.includes('/zipball')) return new Response(new Uint8Array(16), { status: 200, headers: { 'content-length': String(opts.zipBytes ?? 16) } })
+      if (url.includes('/commits/')) return new Response(SHA, { status: 200 })
+      if (url.includes(`/git/trees/${SHA}?recursive=1`)) return json(opts.tree ?? tree)
+      const m = /^https:\/\/raw\.githubusercontent\.com\/l\/opus\/a{40}\/(.+)$/.exec(url)
+      if (m && raw[decodeURIComponent(m[1])] !== undefined) return new Response(raw[decodeURIComponent(m[1])], { status: 200 })
+      return new Response('', { status: 404 })
+    }
+    return { urls, fetch }
+  }
+
+  it('lädt bei großem Repo nur die Skill-Ordner, Datei für Datei', async () => {
+    const gh = github({ size: 150 * 1024 })
+    const st = await stageGithub('https://github.com/l/opus', { fetch: gh.fetch })
+    expect(gh.urls.some((u) => u.includes('zipball'))).toBe(false)
+    expect(gh.urls).toContain('https://api.github.com/repos/l/opus/commits/HEAD')
+    // Nur Skill-Dateien, keine Bibliothek, keine versteckten Dateien, keine Verknüpfungen
+    const rawUrls = gh.urls.filter((u) => u.includes('raw.githubusercontent.com')).sort()
+    expect(rawUrls).toEqual([
+      `https://raw.githubusercontent.com/l/opus/${SHA}/plugin/skills/opuscar/SKILL.md`,
+      `https://raw.githubusercontent.com/l/opus/${SHA}/plugin/skills/opuscar/scripts/setup.sh`,
+      `https://raw.githubusercontent.com/l/opus/${SHA}/tools/dir/SKILL.md`
+    ])
+    expect(st.preview.items.map((x) => x.path)).toEqual(['plugin/skills/opuscar', 'tools/dir'])
+    const opus = st.items.get('plugin/skills/opuscar')!
+    expect(opus.description).toBe('Kurzfilme in Code')
+    expect(opus.files.map((f) => [f.rel, f.read().toString()])).toEqual([['scripts/setup.sh', 'echo hi']])
+    expect(st.preview.notes.join(' ')).toContain('1 Verknüpfung')
+  })
+
+  it('Unterordner eines großen Repos', async () => {
+    const gh = github({ size: 150 * 1024 })
+    const st = await stageGithub('l/opus/tree/main/plugin/skills/opuscar', { fetch: gh.fetch })
+    expect(gh.urls).toContain('https://api.github.com/repos/l/opus/commits/main')
+    expect(st.preview.items.map((x) => x.name)).toEqual(['opuscar'])
+    expect(gh.urls.filter((u) => u.includes('raw.githubusercontent.com'))).toHaveLength(2)
+  })
+
+  it('Archiv sprengt die Grenze, obwohl die Größe fehlte: dann ebenfalls einzeln', async () => {
+    const gh = github({ zipBytes: 500 * 1024 * 1024 })
+    const st = await stageGithub('l/opus', { fetch: gh.fetch })
+    expect(gh.urls.some((u) => u.includes('zipball'))).toBe(true)
+    expect(st.preview.items).toHaveLength(2)
+  })
+
+  it('zu viele Dateien oder abgeschnittene Liste: ein Satz mit dem Ausweg', async () => {
+    const many = { truncated: false, tree: [{ path: 's/SKILL.md', mode: '100644', type: 'blob', size: 10 }, ...Array.from({ length: 2001 }, (_, i) => ({ path: `s/f${i}.txt`, mode: '100644', type: 'blob', size: 1 }))] }
+    await expect(stageGithub('l/opus', { fetch: github({ size: 150 * 1024, tree: many }).fetch })).rejects.toThrow(/Ordner eines einzelnen Skills/)
+    await expect(stageGithub('l/opus', { fetch: github({ size: 150 * 1024, tree: { truncated: true, tree: [] } }).fetch })).rejects.toThrow(/zu viele Dateien/)
+    await expect(stageGithub('l/opus/tree/main/gibtsnicht', { fetch: github({ size: 150 * 1024 }).fetch })).rejects.toThrow(/Den Ordner „gibtsnicht“ gibt es/)
   })
 })
