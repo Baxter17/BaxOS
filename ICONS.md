@@ -76,7 +76,7 @@ HEAD = circ(8, 5.5, 2.5); SHOULDERS = 'M3.25 13.5C3.75 10.75 5.75 9.5 8 9.5S12.2
 - Kleine Punkte (i, Ausrufezeichen, Augen) sind kleine Achtecke oder Kreise mit Radius ≥ 0,75: Vollflächen bekommen den Strich mit, kleinere Kreise zeigen ein Loch.
 - Drehpfeile: Bogen um 8/8 mit r 5,25, Spitze 2,5 lang im 45°-Winkel zur Bewegungsrichtung, Lücke oben rechts. Gegenrichtung gespiegelt.
 - Einstellungsdatei zeigt Regler statt Zahnrad, wie „Einstellungen“.
-- Schwächste Symbole bei 16 px: Rückfrage (Fragezeichen in der Blase), Personen, Archivdatei, Bild + Plus. Bei Bedarf zuerst diese neu zeichnen.
+- Schwächste Symbole bei 16 px: keine bekannten. Rückfrage ist ein Fragezeichen im Kreis (in der Blase war es zu klein), Personen zeigen zwei ganze Köpfe ohne Überdeckung, Archivdatei ist ein Dokument mit kleiner Archivkiste, Bild + Plus ist ein kleineres Bild mit dem Plus frei unten rechts (Plus im Bild las sich wie ein Gamepad).
 
 ## Nachbarn
 

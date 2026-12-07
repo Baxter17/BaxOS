@@ -22,7 +22,7 @@ import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote
 import { frageMoeglich } from '../../shared/zwischenfrage'
 import { anhaltbar, fortsetzbar, HALT_ORT } from '../../shared/anhalten'
 import type { TeamProjektSkills } from '../../shared/projektwissenTypes'
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBot, IconBranch, IconBubbleQuestion, IconBubbleText, IconBug, IconCamera, IconChip, IconCircleDot, IconCross, IconDocument, IconDots, IconFilm, IconGlobe, IconGrid, IconLink, IconListChecks, IconMegaphone, IconMotion, IconNote, IconPanelRight, IconPause, IconPencil, IconPicture, IconPlay, IconPlug, IconPlus, IconPuzzle, IconReceipt, IconSearch, IconShieldAlert, IconShieldCheck, IconSpark, IconStop, IconTick, IconUpload } from './icons'
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBot, IconBranch, IconBubbleText, IconBug, IconCamera, IconChip, IconCircleDot, IconCross, IconDocument, IconDots, IconFilm, IconGlobe, IconGrid, IconLink, IconListChecks, IconMegaphone, IconMotion, IconNote, IconPanelRight, IconPause, IconPencil, IconPicture, IconPlay, IconPlug, IconPlus, IconPuzzle, IconReceipt, IconSearch, IconShieldAlert, IconShieldCheck, IconSpark, IconStop, IconTick, IconUpload } from './icons'
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -53,7 +53,7 @@ const MODELS: { id: Model; label: string; hint: string }[] = [
 /** Modus des Eingabefelds, solange eine Aufgabe dieses Chats läuft, pausiert oder wartet. */
 type Modus = 'master' | 'aenderung' | 'auftrag'
 const MODI: Record<Modus, { label: string; icon: LucideIcon; hint: string }> = {
-  master: { label: 'Master', icon: IconBubbleQuestion, hint: 'antwortet, gibt Änderungen ans Team' },
+  master: { label: 'Master', icon: IconSpark, hint: 'antwortet, gibt Änderungen ans Team' },
   aenderung: { label: 'Änderung', icon: IconPencil, hint: 'geht sofort ans Team, Fertiges bleibt' },
   auftrag: { label: 'Auftrag', icon: IconBubbleText, hint: 'startet nach der laufenden Aufgabe' }
 }
