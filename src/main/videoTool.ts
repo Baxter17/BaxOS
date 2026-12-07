@@ -6,7 +6,8 @@ import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
 import { spawn } from 'node:child_process'
-import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type RenderPlan } from './video'
+import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type KlangDeps, type RenderPlan } from './video'
+import { GERAEUSCH_SEK, klangPrompt, MUSIK_MS, type KlangArt, type KlangFetch, type KlangMeta, type Klaenge } from './klang'
 import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, bibliothekAbstand, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, tonAus, videoInfo, wunschUrteil, type Bewertung, type Messwerte, type VergleichsVideo, type Wuensche } from '../shared/videoBewertung'
 import { colorDiff, cutStep } from '../shared/watch'
 import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
@@ -45,8 +46,10 @@ export interface VideoDeps {
   assetPath: (asset: string) => string
   key: () => string | undefined
   fetch: Parameters<typeof elevenTts>[3]
-  /** Openverse-Stück laden (VIDEO + OPENVERSE). */
+  /** Openverse-Stück laden, nur noch für alte Drehbücher mit „openverse:<id>“. */
   audio?: (id: string) => Promise<{ file: string; credit: string }>
+  /** KLANG: Musik und Geräusche von ElevenLabs. marke = Text des Klang-Bausteins für das Team (leer = keiner). */
+  klang?: { store: Klaenge; marke: (team: TeamId) => string; fetch: KlangFetch }
   open: (resDir: string, plan: RenderPlan) => Promise<FrameSource & { image(t: number): Promise<{ toJPEG(q: number): Buffer; resize?(o: { width: number }): { toJPEG(q: number): Buffer } }> }>
   addVideo: (file: string, name: string, opts: { title: string; note: string; team: TeamId; poster: Buffer }) => Promise<Card | string>
   progress?: (team: TeamId, text: string) => void
@@ -644,6 +647,44 @@ export class VideoRenderer {
     if (existsSync(k)) weg(k, true)
   }
 
+  /** Klänge für den Render: gewählte Dateien und Erzeugen auf dem Markenklang (aus dem Zwischenspeicher, wenn schon da). */
+  private klangDeps(team: TeamId, key: string | undefined): KlangDeps | undefined {
+    const k = this.d.klang
+    if (!k) return undefined
+    const marke = k.marke(team)
+    return {
+      datei: (id) => k.store.file(id),
+      erzeugen: key ? async (art, beschreibung, dauer) => (await k.store.cached({ key, fetch: k.fetch }, art, beschreibung, klangPrompt(art, beschreibung, marke), dauer)).file : null
+    }
+  }
+
+  /**
+   * Einen neuen Klang erzeugen und ablegen (Werkzeug klang_erzeugen, Varianten im Editor). Jeder Aufruf klingt
+   * anders. Liefert die Angaben oder einen Fehlersatz.
+   */
+  async klangNeu(team: TeamId, art: KlangArt, beschreibung: string, dauer: number): Promise<KlangMeta | string> {
+    const k = this.d.klang
+    if (!k) return 'Erzeugte Musik und Geräusche sind hier nicht verfügbar.'
+    const key = this.d.key()
+    if (!key) return 'Für Musik und Geräusche fehlt der ElevenLabs-Schlüssel. Thomas trägt ihn unter Verbindungen, Video ein.'
+    const b = beschreibung.replace(/\s+/g, ' ').trim().slice(0, 300)
+    if (!b) return art === 'musik' ? 'Beschreib die Musik: Stimmung, Instrumente, Tempo.' : 'Beschreib das Geräusch, etwa „leiser Whoosh“.'
+    if (!Number.isFinite(dauer)) return 'dauer fehlt (Sekunden).'
+    const d = art === 'musik' ? Math.min(MUSIK_MS.max / 1000 - 2, Math.max(MUSIK_MS.min / 1000, dauer)) : Math.min(GERAEUSCH_SEK.max, Math.max(GERAEUSCH_SEK.min, dauer))
+    try {
+      return await k.store.create({ key, fetch: k.fetch }, art, b, klangPrompt(art, b, k.marke(team)), d)
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  /** Video-Editor: zwei Musik-Varianten zugleich. Liefert beide (oder die eine, die klappte) oder einen Fehlersatz. */
+  async klangVarianten(beschreibung: string, dauer: number): Promise<{ id: string; dauer: number }[] | string> {
+    const r = await Promise.all([0, 1].map(() => this.klangNeu('content', 'musik', beschreibung, dauer)))
+    const ok = r.filter((x): x is KlangMeta => typeof x !== 'string')
+    return ok.length ? ok.map((m) => ({ id: m.id, dauer: m.dauer })) : (r[0] as string)
+  }
+
   /** Werkzeug video_drehbuch: das Drehbuch einer gerenderten Video-Karte, zum Überarbeiten. */
   drehbuch(p: Record<string, unknown>): string {
     const id = typeof p.karte === 'string' ? p.karte.trim() : ''
@@ -668,6 +709,7 @@ export class VideoRenderer {
         drehbuch: db,
         cardFile: (cid, kind) => this.cardFile(cid, kind),
         tts: key ? (text) => elevenTts(text, voice, key, this.d.fetch) : null,
+        klang: this.klangDeps(team, key),
         voCache: { dir: join(this.d.root, 'video', 'erzaehler'), key: voice },
         toUrl: (f) => pathToFileURL(f).href,
         progress: say

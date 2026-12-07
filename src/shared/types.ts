@@ -363,10 +363,10 @@ export interface VideoHerkunft {
   szene?: string
 }
 
-export const BLOCK_KINDS = ['figur', 'bewegung', 'stil', 'vorlage'] as const
+export const BLOCK_KINDS = ['figur', 'bewegung', 'stil', 'vorlage', 'klang'] as const
 export type BlockKind = (typeof BLOCK_KINDS)[number]
 
-/** Wiederverwendbarer Baustein der Marke aus Karten des Boards (Erzähler-Figur, Bewegung, Stil, Vorlage). */
+/** Wiederverwendbarer Baustein der Marke aus Karten des Boards (Erzähler-Figur, Bewegung, Stil, Vorlage, Klang). */
 export interface Block {
   id: string
   name: string

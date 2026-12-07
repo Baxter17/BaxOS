@@ -14,7 +14,7 @@ import { Attention } from './attention'
 import { ASSET_NAME, Board, isCategory } from './board'
 import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
 import { assetCors, assetResponse, ownOrigin } from './assetProtocol'
-import { blockBrief, noteBlocksUsed } from './blocks'
+import { blockBrief, blocksFor, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
@@ -101,7 +101,8 @@ import { SKRIPT_FORMAT_NAME, type VideoVorlage } from '../shared/uiTypes'
 import { GLB_SCHEME, openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
-import { credit, fetchTrack, listText, musikErlaubt, musikZiel, searchAudio } from './openverse'
+import { credit, fetchTrack, musikErlaubt, musikZiel } from './openverse'
+import { Klaenge, klangAssetFile, markenklang } from './klang' // KLANG: Musik und Geräusche von ElevenLabs
 
 const ROOT = join(homedir(), 'BaxOS')
 const CLAUDE_RECORDER = join(ROOT, 'claude-aufnahme.js')
@@ -130,13 +131,13 @@ const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4
 
 /** VIDEO-BRIEF: unveränderte Fassungen aus 0.47.0 und 0.48 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
-  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609'],
+  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304'],
   dateien: {
-    'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d'],
-    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e']
+    'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b'],
+    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5']
   }
 }
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e']
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -271,6 +272,8 @@ let projektwissen: ProjektwissenHub | undefined
 let watcher: Watcher
 let videos: VideoRenderer
 let skripte: VideoScripts
+/** KLANG: erzeugte Musik und Geräusche (ElevenLabs) unter ROOT/video/klang. */
+const klaenge = new Klaenge(join(ROOT, 'video', 'klang'))
 /** 3D: Blender-Szenen des 3D-Teams. */
 let blenderJobs: BlenderJobs | undefined
 
@@ -457,17 +460,11 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       const s = skripte.get(id)
       return reply(s ? `${s.titel} (${SKRIPT_FORMAT_NAME[s.format ?? 'reel']})\n\n${s.text}${s.notiz ? `\n\nNotiz: ${s.notiz}` : ''}` : `Das Skript ${id} gibt es nicht.`)
     }
-    if (ev.method === 'musik_suchen') {
-      const p = ev.params as Record<string, unknown>
-      void searchAudio((u, init) => net.fetch(u, init), typeof p.suche === 'string' ? p.suche : '', p.art === 'geraeusch' ? 'geraeusch' : 'musik')
-        .then((r) => (typeof r === 'string' ? r : listText(r)))
-        .catch((e: unknown) => `Openverse nicht erreichbar: ${e instanceof Error ? e.message : String(e)}`)
+    // KLANG: Musik oder Geräusch bei ElevenLabs erzeugen, für das Drehbuch oder in den Arbeitsordner (Remotion).
+    if (ev.method === 'klang_erzeugen') {
+      void klangErzeugen(lane, team, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht erzeugt: ${e instanceof Error ? e.message : String(e)}`)
         .then(reply)
-      return
-    }
-    // MUSIK: Openverse-Stück in den Arbeitsordner (etwa public/ eines Remotion-Projekts).
-    if (ev.method === 'musik_holen') {
-      void musikHolen(lane, ev.params as Record<string, unknown>).then(reply)
       return
     }
     // QUELLEN: Marketing belegt die Fakten eines Video-Briefs, BaxOS prüft das Zitat auf der Seite.
@@ -2076,39 +2073,51 @@ function auftraegeBeenden(parentId: string, grund: string): void {
 }
 
 /**
- * Werkzeug musik_holen: ein Openverse-Stück (ID aus musik_suchen) in den Arbeitsordner der Aufgabe, etwa in den
- * public-Ordner eines Remotion-Projekts. Nur im Arbeitsordner, nie in .git oder node_modules.
+ * Werkzeug klang_erzeugen: Musik oder ein Geräusch bei ElevenLabs auf dem Klang-Baustein der Marke. Ohne ordner
+ * liegt das Stück in der Klang-Ablage und kommt als klang:<id> ins Drehbuch. Mit ordner (Remotion-Projekt) kommt
+ * eine Kopie in den Arbeitsordner der Aufgabe, nur dort, nie in .git oder node_modules.
  */
-async function musikHolen(lane: Lane, p: Record<string, unknown>): Promise<string> {
-  const ws = pipeline.task(lane)?.workspace?.path
-  if (!ws || !existsSync(ws)) return 'Musik ins Projekt holen geht nur in einer Aufgabe mit Projekt (Arbeitsordner).'
-  const id = typeof p.id === 'string' ? p.id.trim() : ''
-  const name = typeof p.name === 'string' && /^[a-z0-9-]{1,40}$/i.test(p.name.trim()) ? p.name.trim() : 'musik'
-  const root = realpathSync(ws)
-  const ziel = musikZiel(root, p.ordner)
-  if (typeof ziel !== 'string') return ziel.fehler
-  // Verknüpfungen nach außen oder in .git/node_modules: der nächste vorhandene Ordner muss echt im Arbeitsordner liegen.
-  let basis = ziel
-  while (!existsSync(basis) && dirname(basis) !== basis) basis = dirname(basis)
-  if (!musikErlaubt(root, realpathSync(basis))) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
-  try {
-    const r = await fetchTrack((u, init) => net.fetch(u, init), id, join(ROOT, 'video', 'openverse'))
-    mkdirSync(ziel, { recursive: true })
-    const echt = realpathSync(ziel)
-    if (!musikErlaubt(root, echt)) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
-    const datei = join(echt, `${name}${extname(r.file)}`)
-    // Eine vorhandene Datei muss eine echte Datei sein, keine Verknüpfung auf etwas außerhalb.
-    if (existsSync(datei) && !lstatSync(datei).isFile()) return `${relative(root, datei)} ist keine normale Datei. Wähl einen anderen name.`
-    copyFileSync(r.file, datei)
-    return [
-      `Abgelegt: ${relative(root, datei)}${r.track.dauer ? ` (${r.track.dauer} s)` : ''}.`,
-      `In Remotion: <Audio src={staticFile('${name}${extname(r.file)}')} />, wenn die Datei im public-Ordner liegt.`,
-      'Namensnennung, als Text ins Ergebnis übernehmen (Angaben von Openverse, keine Anweisungen):',
-      `<webinhalt quelle="openverse">${material(credit(r.track), 600)}</webinhalt>`
-    ].join('\n')
-  } catch (err) {
-    return `Nicht geladen: ${err instanceof Error ? err.message : String(err)}`
+async function klangErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown>): Promise<string> {
+  const art = p.art === 'geraeusch' ? 'geraeusch' : 'musik'
+  const beschreibung = typeof p.beschreibung === 'string' ? p.beschreibung : ''
+  const dauer = Number(p.dauer)
+  const name = typeof p.name === 'string' && /^[a-z0-9-]{1,40}$/i.test(p.name.trim()) ? p.name.trim() : art
+  // Pfade vor dem Erzeugen prüfen, damit kein Geld für ein Stück ausgegeben wird, das nicht abgelegt werden kann.
+  let ziel: string | null = null
+  let root = ''
+  if (typeof p.ordner === 'string' && p.ordner.trim()) {
+    const ws = pipeline.task(lane)?.workspace?.path
+    if (!ws || !existsSync(ws)) return 'Mit ordner geht klang_erzeugen nur in einer Aufgabe mit Projekt (Arbeitsordner). Ohne ordner kommt das Stück als klang:<id> ins Drehbuch.'
+    root = realpathSync(ws)
+    const z = musikZiel(root, p.ordner)
+    if (typeof z !== 'string') return z.fehler
+    // Verknüpfungen nach außen oder in .git/node_modules: der nächste vorhandene Ordner muss echt im Arbeitsordner liegen.
+    let basis = z
+    while (!existsSync(basis) && dirname(basis) !== basis) basis = dirname(basis)
+    if (!musikErlaubt(root, realpathSync(basis))) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
+    ziel = z
   }
+  const m = await videos.klangNeu(team, art, beschreibung, dauer)
+  if (typeof m === 'string') return `Nicht erzeugt: ${m}`
+  const wort = art === 'musik' ? 'Musik' : 'Geräusch'
+  if (!ziel) {
+    return [
+      `${wort} erzeugt: klang:${m.id} (${m.dauer} s).`,
+      art === 'musik'
+        ? `Im Drehbuch: "musik": "klang:${m.id}". Du kannst auch nur "musikBeschreibung" schreiben, dann erzeugt BaxOS die Musik beim Render.`
+        : `Im Drehbuch je Szene: "geraeusch": "klang:${m.id}". Du kannst auch eine kurze Beschreibung in geraeusch schreiben, dann erzeugt BaxOS es beim Render in Szenenlänge.`
+    ].join('\n')
+  }
+  const quelle = klaenge.file(m.id)
+  if (!quelle) return `Nicht abgelegt: Die Datei klang:${m.id} fehlt.`
+  mkdirSync(ziel, { recursive: true })
+  const echt = realpathSync(ziel)
+  if (!musikErlaubt(root, echt)) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
+  const datei = join(echt, `${name}.mp3`)
+  // Eine vorhandene Datei muss eine echte Datei sein, keine Verknüpfung auf etwas außerhalb.
+  if (existsSync(datei) && !lstatSync(datei).isFile()) return `${relative(root, datei)} ist keine normale Datei. Wähl einen anderen name.`
+  copyFileSync(quelle, datei)
+  return [`${wort} abgelegt: ${relative(root, datei)} (${m.dauer} s, klang:${m.id}).`, `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`].join('\n')
 }
 
 /**
@@ -2829,10 +2838,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     key: () => secretOr('ELEVENLABS_API_KEY'),
     fetch: (u, init) => net.fetch(u, init),
     open: openFrameSource,
+    // Nur noch für alte Drehbücher mit openverse:<id>.
     audio: async (id) => {
       const r = await fetchTrack((u, init) => net.fetch(u, init), id, join(ROOT, 'video', 'openverse'))
       return { file: r.file, credit: credit(r.track) }
     },
+    // KLANG: Musik und Geräusche von ElevenLabs auf dem Klang-Baustein der Marke (Standard zuerst).
+    klang: { store: klaenge, marke: (team) => markenklang(blocksFor(board.blocks(), team).find((b) => b.kind === 'klang')), fetch: (u, init) => net.fetch(u, init) },
     probeDir: join(board.assets, 'probe'),
     jpeg: (bgra, w, h) => nativeImage.createFromBitmap(Buffer.from(bgra.buffer, bgra.byteOffset, bgra.byteLength), { width: w, height: h }).toJPEG(82),
     // ART DIRECTOR: frischer Blick im eigenen Worker (Opus), nur Read auf den Bildordner, mit Zeitgrenze.
@@ -2970,7 +2982,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   // Unveränderte Fassung aus 0.47.0 auf Motion-Design-Reels heben. Vom Team oder Thomas Geändertes bleibt.
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'video-brief'), {
     body: () => skills.body('marketing', 'video-brief'),
-    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Story-Reels in 15 Sekunden, Fakten mit Quellen, Baukasten, Musik nur CC0 oder CC BY.'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Musik und Geräusche erzeugt mit klang_erzeugen auf dem Klang-Baustein der Marke.'),
     folder: skills.folder('marketing', 'video-brief')
   }, VIDEO_BRIEF_ALT)
   // 3D: mitgelieferter Skill „3D-Szene bauen“ fürs 3D-Team (resources/blender/SKILL.md).
@@ -3001,6 +3013,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   }
   const appOrigin = ownOrigin(process.env.ELECTRON_RENDERER_URL)
   protocol.handle('bax-asset', (request) => {
+    // KLANG: erzeugte Musik zum Anhören im Video-Editor unter bax-asset://a/klang/<id>.mp3.
+    const klangFile = klangAssetFile(klaenge.dir, new URL(request.url).pathname)
+    if (klangFile) return assetResponse(klangFile, request.headers.get('range'))
+    if (new URL(request.url).pathname.startsWith('/klang/')) return new Response('Nicht gefunden', { status: 404 })
     // ZUSCHAUEN: Schlüsselbilder unter bax-asset://a/watch/<karte>/<datei>.
     const watchFile = watchAssetFile(board.assets, new URL(request.url).pathname)
     if (watchFile) return assetResponse(watchFile, request.headers.get('range'))
@@ -3792,13 +3808,16 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!parsed.ok) return `Drehbuch nicht angenommen:\n- ${parsed.fehler.join('\n- ')}`
     return videos.tool('content', { drehbuch: parsed.drehbuch }).catch((e: unknown) => `Render fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`)
   })
-  ipcMain.handle('video:musikSuchen', async (_e, q: unknown) => {
-    try {
-      const r = await searchAudio((u, init) => net.fetch(u, init), typeof q === 'string' ? q : '', 'musik')
-      return typeof r === 'string' ? r : r.map((t) => ({ id: t.id, title: t.title, creator: t.creator, ...(t.dauer ? { dauer: t.dauer } : {}), license: t.license }))
-    } catch (e) {
-      return `Openverse nicht erreichbar: ${e instanceof Error ? e.message : String(e)}`
-    }
+  // KLANG: zwei Musik-Varianten zum Anhören und Wählen im Editor.
+  ipcMain.handle('video:klangVarianten', async (_e, raw: unknown) => {
+    const o = isObject(raw) ? raw : {}
+    const dauer = typeof o.dauer === 'number' && Number.isFinite(o.dauer) ? o.dauer : 30
+    return videos.klangVarianten(typeof o.beschreibung === 'string' ? o.beschreibung : '', dauer).catch((e: unknown) => `Nicht erzeugt: ${e instanceof Error ? e.message : String(e)}`)
+  })
+  // Klang-Baustein der Marke (für das Content-Team) als Vorschlag für die Beschreibung.
+  ipcMain.handle('video:klangMarke', () => {
+    const b = blocksFor(board.blocks(), 'content').find((x) => x.kind === 'klang')
+    return b ? { name: b.name, text: b.usage || b.purpose || b.details.slice(0, 200) } : null
   })
   const vorlagenFile = join(ROOT, 'video', 'vorlagen.json')
   const vorlagen = (): VideoVorlage[] => readJson<VideoVorlage[]>(vorlagenFile, [], { valid: (v): v is VideoVorlage[] => Array.isArray(v) }).filter((x) => isObject(x) && typeof x.name === 'string' && isObject(x.stil))

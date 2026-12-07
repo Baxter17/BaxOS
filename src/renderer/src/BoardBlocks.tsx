@@ -18,7 +18,8 @@ const KIND_HINT: Record<BlockKind, string> = {
   figur: 'Eine wiederkehrende Figur, etwa der Erzähler: mehrere Ansichten, gern auch die 3D-Datei.',
   bewegung: 'Eine Bewegung, die immer wieder vorkommt: Clip und wofür sie dient.',
   stil: 'Bildsprache, Farben, Schrift und was wir vermeiden, mit Beispielen.',
-  vorlage: 'Aufbau eines Posts, einer Anzeige oder eines Videos.'
+  vorlage: 'Aufbau eines Posts, einer Anzeige oder eines Videos.',
+  klang: 'Der Klang der Marke: Instrumente, Tempo, Stimmung und was wir vermeiden. Jede Musik und jedes Geräusch in Videos baut darauf auf.'
 }
 const PLACEHOLDER: Record<BlockKind, { name: string; purpose: string; usage: string }> = {
   figur: {
@@ -40,6 +41,11 @@ const PLACEHOLDER: Record<BlockKind, { name: string; purpose: string; usage: str
     name: 'Reel in drei Schritten',
     purpose: 'Erklär-Reels',
     usage: 'Haken, Beispiel, Aufruf, je ein Satz'
+  },
+  klang: {
+    name: 'Ruhiger Markenklang',
+    purpose: 'Musik und Geräusche in allen Videos',
+    usage: 'Warmes Klavier und leise Streicher, 80–95 BPM, ruhig und hochwertig'
   }
 }
 
@@ -231,7 +237,7 @@ export function BlockEditor({ draft, cards, onClose, onSaved }: { draft: BlockDr
               <AutoTextarea
                 rows={3}
                 value={b.details ?? ''}
-                placeholder={b.kind === 'stil' ? 'Farben #1A1A1D, #9A2140. Schrift: Systemschrift. Vermeiden: Verläufe' : 'Was ein Team noch wissen muss'}
+                placeholder={b.kind === 'stil' ? 'Farben #1A1A1D, #9A2140. Schrift: Systemschrift. Vermeiden: Verläufe' : b.kind === 'klang' ? 'Warmes Klavier und leise Streicher, 80–95 BPM, ruhig und hochwertig. Keine Vocals, kein EDM, keine Effekt-Spielereien.' : 'Was ein Team noch wissen muss'}
                 onChange={(e) => set({ details: e.target.value })}
               />
             </label>

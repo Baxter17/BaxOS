@@ -1454,7 +1454,7 @@ function VideoRow(): React.JSX.Element {
           Übernehmen
         </button>
       </form>
-      <Secret name="ELEVENLABS_API_KEY" label="ElevenLabs-Schlüssel" tip="ElevenLabs, Profil, API Keys. Rechte: Text to Speech." set={!!st?.key} onChange={load} />
+      <Secret name="ELEVENLABS_API_KEY" label="ElevenLabs-Schlüssel" tip="ElevenLabs, Profil, API Keys. Rechte: Text to Speech, Sound Effects und Music (für Erzähler, Geräusche und Musik)." set={!!st?.key} onChange={load} />
       <form
         className="secret"
         onSubmit={(e) => {

@@ -14,7 +14,7 @@ Thomas hat entschieden: In Reels bestimmen die Vergleichs-Bibliothek und die Ref
 - Akzentblau #0A84FF ist die Signatur, etwa beim Faden, bei Hervorhebungen und in der Endcard.
 - Sätze: Claims, Endcard und Vertrauens-Chips nur wie unter „Sätze“. In Story-Reels darf der Brief Hook- und Problemsätze neu schreiben, wenn sie eine echte Funktion betreffen, im Ton der Marke sind (Du-Form, sachlich, ohne Ausrufezeichen) und keine Zahl außer Demo-Zahlen und belegten Fakten enthalten.
 - Jede Tatsache (Datum, Gesetz, Frist) steht im Brief unter FAKTEN und hat eine geprüfte Quelle.
-- Musik nur unter CC0, CC BY oder gemeinfrei. CC BY-SA und NC nie.
+- Musik und Geräusche nur mit klang_erzeugen, auf dem Klang-Baustein der Marke. Keine Stücke aus dem Netz.
 - Nur echte Funktionen und die Demo-Zahlen. Nichts erfinden.
 - Die Endcard trägt den Master-Claim und `immomvp.de`.
 

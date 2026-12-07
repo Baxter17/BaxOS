@@ -49,9 +49,9 @@ TECHNIK (FEST)
 - Kein Bild steht länger als 1 s still, keine Bildidee länger als 2 s. Die ganze Fläche ist genutzt.
 
 TON
-- Musik (nur CC0, CC BY oder gemeinfrei): <Charakter>, etwa <BPM> BPM. openverse:<ID> „<Titel>“, Ersatz openverse:<ID>. Mit musik_holen nach <ordner>/public/ holen und mit <Audio> einbinden, Schnitte auf den Schlägen.
-- Akzente: <Whoosh oder Hit auf Schnitt X, Y> mit openverse:<ID> (musik_suchen, art geraeusch).
-- Die Namensnennung des Stücks gehört ins Ergebnis.
+- Musik: <Stimmung, Instrumente>, etwa <BPM> BPM, <was vermeiden>, ohne Gesang. Mit klang_erzeugen (art musik, dauer <S>, ordner <ordner>/public) erzeugen und mit <Audio> einbinden, Schnitte auf den Schlägen. Der Klang-Baustein der Marke kommt von selbst dazu.
+- Akzente: <Whoosh oder Hit auf Schnitt X, Y>, je eine kurze Beschreibung, mit klang_erzeugen (art geraeusch).
+- Keine Stücke aus dem Netz.
 
 MARKE
 - Fest: Logo unverändert, Inter, Akzentblau #0A84FF als Signatur, nur freigegebene Sätze, keine erfundenen Funktionen oder Zahlen.
@@ -90,7 +90,7 @@ ABGABE
 - Bei „nachbessern“ umsetzen, neu rendern und noch einmal bewerten, höchstens zwei Bewertungen.
 - Nennen:
   - Video-Karte und letzte Note
-  - Namensnennung der Musik
+  - Beschreibung der Musik, so wie sie erzeugt wurde
   - geänderte Dateien
   - was offen bleibt
   - die Vorschläge des Kritikers für die Vergleichs-Bibliothek

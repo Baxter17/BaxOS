@@ -82,8 +82,10 @@ export interface UiApi {
   /** Rendert ein Drehbuch aus dem Editor. Antwort: Ergebnis-Satz („Video im Board abgelegt. Karte: <id> …“ oder Fehler). */
   videoRender(drehbuch: import('./video').Drehbuch): Promise<string>
   onVideoProgress(cb: (text: string) => void): () => void
-  /** Musik bei Openverse suchen (frei, gewerblich nutzbar). Fehlersatz oder Treffer. */
-  videoMusikSuchen(q: string): Promise<{ id: string; title: string; creator: string; dauer?: number; license: string }[] | string>
+  /** KLANG: zwei Musik-Varianten bei ElevenLabs erzeugen (auf dem Klang-Baustein der Marke). Fehlersatz oder die Varianten. */
+  videoKlangVarianten(input: { beschreibung: string; dauer: number }): Promise<{ id: string; dauer: number }[] | string>
+  /** Klang-Baustein der Marke (Content-Team): Name und kurzer Text als Vorschlag für die Beschreibung, null ohne. */
+  videoKlangMarke(): Promise<{ name: string; text: string } | null>
   videoVorlagen(): Promise<VideoVorlage[]>
   videoVorlageSave(v: VideoVorlage): Promise<VideoVorlage[]>
   videoVorlageRemove(name: string): Promise<VideoVorlage[]>
