@@ -5,6 +5,7 @@ import { NewChatDialog } from './NewChat'
 import { teamColor, teamName, Tip, useMedia, useOutside } from './ui'
 import './topbar.css'
 import { IconBulb, IconMortarboard, IconPlus } from './icons'
+import { useExitOf } from './motion'
 
 const mod = window.bax.platform === 'darwin' ? '⌘' : 'Strg+'
 
@@ -140,6 +141,7 @@ export function TopBar({ newChat, onNewChat, onOpenMaster, onOpenSkills, onOpenC
 /** Kleine Liste der offenen Vorschläge direkt an der Leiste. */
 function SuggestionList({ list, onClose, onOpenSkills }: { list: Suggestion[]; onClose: (restore: boolean) => void; onOpenSkills: () => void }): React.JSX.Element {
   const box = useRef<HTMLDivElement>(null)
+  useExitOf(box)
   const [busy, setBusy] = useState<string | null>(null)
   useOutside(box, () => onClose(false))
   useEffect(() => box.current?.focus(), [])

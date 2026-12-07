@@ -3,6 +3,7 @@ import type { ChatMessage } from '../../shared/types'
 import { IconButton, listDate, Tip } from './ui'
 import './blenderShots.css'
 import { IconChevronLeft, IconChevronRight, IconCross, IconCube, IconExpandDiag } from './icons'
+import { useExit } from './motion'
 
 /*
  * 3D: Vorschau und Probe aus Blender als Bilder im Chat (Entwurf 0.41.1). Klick zeigt ein Bild groß, mit Blättern.
@@ -84,11 +85,12 @@ function ShotImg({ asset, label }: { asset: string; label: string }): React.JSX.
 /** Großansicht: Bild mittig, Pfeile und Tasten zum Blättern, Esc schließt. */
 function ShotViewer({ images, index, title, onIndex, onClose }: { images: { asset: string; label: string }[]; index: number; title: string; onIndex: (i: number) => void; onClose: () => void }): React.JSX.Element {
   const box = useRef<HTMLDivElement>(null)
+  const backdrop = useExit<HTMLDivElement>()
   useEffect(() => box.current?.focus(), [])
   const im = images[index]
   const go = (d: number): void => onIndex((index + d + images.length) % images.length)
   return (
-    <div className="dialog-backdrop bo-big-backdrop" onClick={onClose}>
+    <div ref={backdrop} className="dialog-backdrop bo-big-backdrop" onClick={onClose}>
       <div
         ref={box}
         tabIndex={-1}

@@ -427,7 +427,7 @@ function TeamCard({ team, task, busy, waiting, chats, onOpen }: { team: TeamDef;
   return (
     <button type="button" className={`pro-team ${state.cls}`} onClick={onOpen} aria-label={`${team.name}, ${state.word}${active ? `: ${task!.text}` : ''}`}>
       <span className="pro-team-head">
-        <TeamTile team={team.id} />
+        <TeamTile team={team.id} travel />
         <span className="pro-team-id">
           <span className="pro-team-name">{team.name}</span>
           <span className="pro-team-focus ellipsis" title={team.focus}>

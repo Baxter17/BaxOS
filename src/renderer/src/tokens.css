@@ -194,6 +194,12 @@
      Bei „weniger Bewegung“ entfällt alles (ui2.css). */
   --view-in: 200ms;
   --open-in: 220ms;
+  /* Schließen ist kürzer als Öffnen und beschleunigt aus der Ruhe (0.71) */
+  --exit: 150ms;
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  /* Ansichtswechsel: alte Ansicht blendet aus, geteilte Teile wandern */
+  --vt-out: 120ms;
+  --vt-move: 300ms;
   --view-shift: 6px;
   /* Seitenleiste: Spaltenbreite der Unternavigation in den Einstellungen und die schlanke Info-Leiste im Chat */
   --subnav-width: 240px;

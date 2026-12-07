@@ -20,6 +20,7 @@ import { CloudNote } from './Cloud' // Cloud-Eingang
 import './board.css'
 import { prefillChat } from './Chat'
 import { IconArrowLeft, IconBookmark, IconChevronLeft, IconChevronRight, IconCross, IconExpandDiag, IconExternal, IconFolderIn, IconFolderOpen, IconLayers, IconPlus, IconRotateCcw, IconSearch, IconSpark, IconTick } from './icons'
+import { useExit } from './motion'
 
 /*
  * MEDIEN: Dieselbe Ansicht mit medien=true zeigt, was die Teams erzeugt haben (Bilder, Videos, 3D, Canvas-Screens,
@@ -857,6 +858,7 @@ function Lightbox({
 }): React.JSX.Element {
   const card = cards[index]
   const box = useRef<HTMLDivElement>(null)
+  const backdrop = useExit<HTMLDivElement>()
   const reduced = useReducedMotion()
   const [msg, setMsg] = useState('')
   useEffect(() => box.current?.focus(), [])
@@ -865,7 +867,7 @@ function Lightbox({
   const src = thumbOf(card)
   const inBlocks = blocks.get(card.id) ?? []
   return (
-    <div className="dialog-backdrop bo-big-backdrop" onClick={onClose}>
+    <div ref={backdrop} className="dialog-backdrop bo-big-backdrop" onClick={onClose}>
       <div
         ref={box}
         tabIndex={-1}

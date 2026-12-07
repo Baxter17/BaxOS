@@ -383,7 +383,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const empty = messages?.length === 0 && !live && !running
   return (
     <>
-      <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'} lead={<TeamTile team={team.id} />}>
+      <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'} lead={<TeamTile team={team.id} travel />}>
         {renaming && chat && <RenameField chat={chat} className="rename-form header-rename" onDone={() => setRenaming(false)} />}
         <TodoChip
           n={chat?.todos}

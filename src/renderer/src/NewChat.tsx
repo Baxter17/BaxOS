@@ -3,6 +3,7 @@ import { TEAMS, type ChatTarget, type TeamId } from '../../shared/types'
 import { useMic } from './Mic'
 import { AutoTextarea, teamColor, teamName, Tip, useOutside } from './ui'
 import { IconArrowUp, IconSpark } from './icons'
+import { useExitOf } from './motion'
 
 /** Auswahl „Master entscheidet“ oder ein Team, als Chips mit Pfeiltasten. */
 export function TargetChips({ value, onChange, label, busy }: { value: ChatTarget; onChange: (t: ChatTarget) => void; label: string; busy?: Record<string, boolean> }): React.JSX.Element {
@@ -39,6 +40,7 @@ export function NewChatDialog({ initial, onClose, onOpen, onOpenConnections }: {
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const box = useRef<HTMLDivElement>(null)
+  useExitOf(box)
   const area = useRef<HTMLTextAreaElement>(null)
   const mic = useMic({ target: area, value: text, setValue: (v) => (setText(v), setError('')), onOpenConnections })
   useOutside(box, () => onClose(false))
