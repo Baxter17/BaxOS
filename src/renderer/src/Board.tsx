@@ -20,7 +20,7 @@ import { CloudNote } from './Cloud' // Cloud-Eingang
 import './board.css'
 import { prefillChat } from './Chat'
 import { IconArrowLeft, IconBookmark, IconChevronLeft, IconChevronRight, IconCross, IconExpandDiag, IconExternal, IconFolderIn, IconFolderOpen, IconLayers, IconPlus, IconRotateCcw, IconSearch, IconSpark, IconTick } from './icons'
-import { useExit } from './motion'
+import { useExit } from './bewegung'
 
 /*
  * MEDIEN: Dieselbe Ansicht mit medien=true zeigt, was die Teams erzeugt haben (Bilder, Videos, 3D, Canvas-Screens,

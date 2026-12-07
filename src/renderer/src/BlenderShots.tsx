@@ -3,7 +3,7 @@ import type { ChatMessage } from '../../shared/types'
 import { IconButton, listDate, Tip } from './ui'
 import './blenderShots.css'
 import { IconChevronLeft, IconChevronRight, IconCross, IconCube, IconExpandDiag } from './icons'
-import { useExit } from './motion'
+import { useExit } from './bewegung'
 
 /*
  * 3D: Vorschau und Probe aus Blender als Bilder im Chat (Entwurf 0.41.1). Klick zeigt ein Bild groß, mit Blättern.
