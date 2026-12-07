@@ -48,7 +48,7 @@ import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
 import { autoApplySkill, Skills, slugify } from './skills'
 import { ergebnisAktionen, extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
 import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
-import { accountInfos, accountsFor, allowedSecrets, browserImageBlocker, connectorInfos, BUDGET_FACTOR, budgetLevel, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
+import { accountInfos, accountsFor, addCustomConnector, allowedSecrets, removeCustomConnector, browserImageBlocker, connectorInfos, BUDGET_FACTOR, budgetLevel, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
 import { fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
 import { compactDue, compactTeam, type CompactState } from './compact'
@@ -4114,6 +4114,28 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (p.teams === 'alle') c.teams = 'alle'
     else if (Array.isArray(p.teams)) c.teams = p.teams.filter(isTeam)
     saveSettings(SETTINGS_FILE, st)
+  })
+  ipcMain.handle('connectors:add', (_e, input: unknown) => {
+    const p = (input && typeof input === 'object' ? input : {}) as { label?: unknown; url?: unknown; header?: unknown; token?: unknown }
+    const token = typeof p.token === 'string' ? p.token.trim() : ''
+    if (token && !secrets.available()) return 'Auf diesem Rechner ist keine sichere Ablage verfügbar. Der Schlüssel kann nicht gespeichert werden.'
+    const st = loadSettings(SETTINGS_FILE)
+    const r = addCustomConnector(st, { label: p.label, url: p.url, header: p.header, token: token ? true : false })
+    if ('error' in r) return r.error
+    // Erst den Schlüssel ablegen, dann die Verbindung speichern: Scheitert die Ablage, bleibt nichts Halbes zurück.
+    if (r.secret) {
+      const err = secrets.set(r.secret, token)
+      if (err) return err
+    }
+    saveSettings(SETTINGS_FILE, st)
+    return ''
+  })
+  ipcMain.handle('connectors:remove', (_e, id: unknown) => {
+    const st = loadSettings(SETTINGS_FILE)
+    const names = removeCustomConnector(st, id)
+    if (!names) return
+    saveSettings(SETTINGS_FILE, st)
+    for (const n of names) if (/^EIGEN_\w+_TOKEN$/.test(n)) secrets.set(n, '')
   })
   ipcMain.handle('secrets:set', (_e, name: unknown, value: unknown) => {
     if (typeof name !== 'string' || typeof value !== 'string' || !allowedSecrets(loadSettings(SETTINGS_FILE)).has(name)) return 'Unbekannte Zugangsdaten.'

@@ -493,6 +493,9 @@ export interface ConnectorInfo {
   /** Zugangsdaten, die diese Verbindung braucht. Werte verlassen den Main-Prozess nie. */
   secrets: { name: string; label: string; set: boolean }[]
   ready: boolean
+  /** Selbst angelegte Verbindung (eigener MCP-Server), mit ihrer Adresse. */
+  custom?: boolean
+  url?: string
 }
 
 export interface Project {
@@ -836,6 +839,9 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   graph(): Promise<GraphData>
   connectors(): Promise<ConnectorInfo[]>
   updateConnector(id: string, patch: { enabled?: boolean; teams?: TeamId[] | 'alle' }): Promise<void>
+  /** Eigene Verbindung anlegen. Mit token: der Schlüssel, er geht direkt in die sichere Ablage. Antwort: Fehlermeldung oder ''. */
+  addConnector(input: { label: string; url: string; header?: string; token?: string }): Promise<string>
+  removeConnector(id: string): Promise<void>
   setSecret(name: string, value: string): Promise<string>
   images(): Promise<ImageJob[]>
   imageStatus(): Promise<ImageStatus>

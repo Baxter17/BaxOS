@@ -566,3 +566,8 @@ p.studio-note { text-align: center; }
 
 /* PROJEKTWISSEN: Skills-Menü im Eingabefeld mit Team- und Projekt-Skills, bei vielen Einträgen rollbar. */
 .menu.skill-menu { max-height: min(520px, calc(100vh - 240px)); overflow-y: auto; overscroll-behavior: contain; }
+
+/* Eigene Verbindung (Einstellungen › Erweitert) */
+.conn-add { display: flex; flex-direction: column; gap: var(--space-2); }
+.conn-add-foot { display: flex; align-items: center; gap: var(--space-3); padding-left: calc(136px + var(--space-2)); }
+@media (max-width: 900px) { .conn-add-foot { padding-left: 0; } }

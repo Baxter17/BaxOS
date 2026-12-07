@@ -15,6 +15,8 @@ export interface ConnectorConfig {
   /** Werkzeugnamen, die ohne Rückfrage laufen dürfen (Regex). Alles andere braucht eine Freigabe im Master. */
   autoAllow: string
   hint: string
+  /** Selbst angelegt (Einstellungen › Erweitert › Eigene Verbindung). Nur solche lassen sich wieder entfernen. */
+  custom?: boolean
 }
 
 export interface Settings {
@@ -192,6 +194,70 @@ export function saveSettings(file: string, settings: Settings): void {
   writeJson(file, settings)
 }
 
+// ── Eigene Verbindungen: beliebige MCP-Server über eine Webadresse ──────────
+
+/** Adresse eines eigenen MCP-Servers: https, oder http nur auf diesem Rechner. Sonst null. */
+export function customUrl(v: unknown): string | null {
+  if (typeof v !== 'string' || v.length > 500 || /[\s$]/.test(v.trim())) return null
+  try {
+    const u = new URL(v.trim())
+    if (u.username || u.password) return null
+    if (u.protocol === 'https:') return u.toString()
+    if (u.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(u.hostname)) return u.toString()
+  } catch {
+    // keine gültige Adresse
+  }
+  return null
+}
+
+/** Name der Kopfzeile für den Schlüssel. Leer: Authorization mit „Bearer“. */
+const customHeader = (v: unknown): string | null => {
+  const h = typeof v === 'string' ? v.trim() : ''
+  if (!h) return 'Authorization'
+  return /^[A-Za-z][A-Za-z0-9-]{0,39}$/.test(h) && !/^(host|cookie|content-length|connection|transfer-encoding)$/i.test(h) ? h : null
+}
+
+/**
+ * Legt eine eigene Verbindung an. Gibt die neue ID zurück oder eine Fehlermeldung.
+ * Der Schlüssel steht nie in der Datei: Die Konfiguration verweist auf $EIGEN_…_TOKEN aus der sicheren Ablage.
+ * Agenten sehen den Namen nicht in ihrer Umgebung (policy.ts, agentEnv: alles mit TOKEN fehlt dort).
+ */
+export function addCustomConnector(settings: Settings, input: { label?: unknown; url?: unknown; header?: unknown; token?: unknown }): { id: string; secret: string | null } | { error: string } {
+  const label = cleanName(input.label)
+  if (!label) return { error: 'Gib der Verbindung einen Namen.' }
+  const url = customUrl(input.url)
+  if (!url) return { error: 'Die Adresse muss mit https:// beginnen (http:// nur für localhost).' }
+  const header = customHeader(input.header)
+  if (!header) return { error: 'Der Name der Kopfzeile ist ungültig. Leer lassen für „Authorization: Bearer …“.' }
+  if (Object.values(settings.connectors).some((c) => c.label.toLowerCase() === label.toLowerCase())) return { error: `Eine Verbindung „${label}“ gibt es schon.` }
+  // ID wird zum Servernamen der Werkzeuge (mcp__eigen-uizze__…). „chrome“ im Namen würde als Browser behandelt.
+  let slug = label.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/ß/g, 'ss').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'dienst'
+  if (/chrome|baxos/.test(slug)) slug = 'dienst'
+  let id = `eigen-${slug}`
+  for (let n = 2; settings.connectors[id]; n++) id = `eigen-${slug}-${n}`
+  const secret = input.token === false ? null : `EIGEN_${id.slice(6).toUpperCase().replace(/-/g, '_')}_TOKEN`
+  const headers = secret ? { [header]: header === 'Authorization' ? `Bearer $${secret}` : `$${secret}` } : undefined
+  settings.connectors[id] = {
+    label,
+    enabled: true,
+    teams: 'alle',
+    kind: 'mcp',
+    mcp: { type: 'http', url, ...(headers ? { headers } : {}) },
+    autoAllow: READ_ONLY,
+    hint: `Eigene Verbindung zu ${new URL(url).host}. Lese-Werkzeuge laufen ohne Rückfrage, alles andere fragt vorher im Master nach.`,
+    custom: true
+  }
+  return { id, secret }
+}
+
+/** Entfernt eine eigene Verbindung. Gibt die Namen ihrer Zugangsdaten zurück (zum Löschen aus der Ablage). */
+export function removeCustomConnector(settings: Settings, id: unknown): string[] | null {
+  const c = typeof id === 'string' ? settings.connectors[id] : undefined
+  if (!c?.custom || typeof id !== 'string') return null
+  delete settings.connectors[id]
+  return secretNames(c)
+}
+
 const SECRET_LABELS: Record<string, string> = { META_ADS_TOKEN: 'Zugangstoken', LEXWARE_API_TOKEN: 'API-Schlüssel', MOTION_MCP_URL: 'Server-Adresse', MOTION_MCP_TOKEN: 'Token', OPENAI_API_KEY: 'API-Schlüssel', GEMINI_API_KEY: 'API-Schlüssel', GITHUB_TOKEN: 'Token', FIGMA_TOKEN: 'Token', ELEVENLABS_API_KEY: 'API-Schlüssel', GCAL_ICS_URL: 'iCal-Adresse', GOOGLE_CLIENT_ID: 'Client-ID', GOOGLE_CLIENT_SECRET: 'Client-Secret' }
 
 /** Namen der Zugangsdaten, die eine Verbindung braucht ($NAME in ihrer Konfiguration). */
@@ -202,7 +268,8 @@ export function secretNames(c: ConnectorConfig): string[] {
 export function connectorInfos(settings: Settings, has: (name: string) => boolean): ConnectorInfo[] {
   return Object.entries(settings.connectors).map(([id, c]) => {
     const secrets = secretNames(c).map((name) => ({ name, label: SECRET_LABELS[name] ?? name, set: has(name) }))
-    return { id, label: c.label, enabled: c.enabled, teams: c.teams, hint: c.hint, secrets, ready: secrets.every((x) => x.set) }
+    const url = c.custom && typeof c.mcp?.url === 'string' ? c.mcp.url : undefined
+    return { id, label: c.label, enabled: c.enabled, teams: c.teams, hint: c.hint, secrets: secrets.map((x) => (/^EIGEN_\w+_TOKEN$/.test(x.name) ? { ...x, label: 'Token' } : x)), ready: secrets.every((x) => x.set), ...(c.custom ? { custom: true, url } : {}) }
   })
 }
 
