@@ -25,6 +25,21 @@ Ausnahme ist der Inhalt der App selbst (ImmoMVP-Screens aus `api.immoHandy`, `ca
 7. **Eigener Text:** Texte in Bauteilen lassen sich hier nicht ändern. Brauchst du eigenen Text (etwa „Miete offen: 780 €“ in einer Mitteilung), nimm eine Variante ohne Text, falls es eine gibt. Sonst leg den Text als eigene Ebene genau auf die Textstelle des Bauteils: Inter in gleicher Größe, Stärke und Farbe, darunter eine Fläche in genau der Hintergrundfarbe des Bauteils. Nenne das in deiner Antwort in einem Satz.
 8. **Bewegung:** Bewegt werden ganze Bauteile (einfliegen, fallen, skalieren, Kamera nah). Eine Mitteilung kommt als Ganzes von oben, ein Sheet als Ganzes von unten.
 
+## Zusammen mit api.immoHandy (Drehbuch mit video_rendern)
+
+`api.immoHandy` aus dem Skill „Video erstellen“ zeichnet zur App auch einen eigenen Rahmen, die Insel, eine Statusleiste und den Home-Balken. Liegt das Handy in einem Figma-Rahmen, blendest du diese Teile aus und behältst nur die App:
+
+```js
+h.el.style.boxShadow = 'none'
+h.el.querySelectorAll('.insel, .status, .heim').forEach((x) => { x.style.display = 'none' })
+```
+
+- **Größe:** `h.el` ist 390 × 844. Skalier es so, dass es den Bildschirm des Figma-Rahmens ganz füllt, mittig, im selben Maßstab wie der Rahmen. Den Bildschirm findest du als eigenes Bauteil im Kit („Screen“, „Display“, beim iPhone 17 Pro 402 × 874 pt) oder misst ihn am geholten Rahmen mit Read. Beispiel: Rahmen-Bild mit `groesse` 3 und 0,5-fach angezeigt, dann ist der Bildschirm 402 × 1,5 = 603 px breit, Faktor für `h.el` 603 / 390.
+- **Ebenen:** `h.el` unten, darüber die Statusleiste aus Figma (`<img data-karte>`), oben der Rahmen (`<img data-karte>`). Bewegst du das Handy, bewegst du alle drei zusammen (gemeinsames Eltern-Element).
+- **Mitteilung:** Statt `h.mitteilung` nimmst du die Mitteilung aus Figma und lässt sie als Ganzes von oben ins Display fallen (GSAP auf `y`). Das zählt als Handlung der App-Szene. Eigener Text wie unter 7.
+- `h.bezahlt`, `tippen`, `nah` und die übrigen Bausteine der App bleiben wie im Skill „Video erstellen“.
+- Ohne verbundene Figma-Bibliothek bleibt `api.immoHandy` so, wie es ist.
+
 ## Wenn etwas fehlt
 
 - Meldet `figma_elemente`, dass keine Bibliothek oder kein Token verbunden ist, sag Thomas das in einem Satz („Unter Verbindungen, Figma, die Kit-Datei eintragen“) und bau das Video trotzdem fertig, mit dem, was es gibt.

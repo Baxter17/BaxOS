@@ -1559,8 +1559,11 @@ async function figmaElementHolenForAgent(lane: Lane, p: Record<string, unknown>)
     const link = `https://www.figma.com/design/${lib.key}?node-id=${d.id.replace(':', '-')}`
     const basis = eindeutig(name && dateien.length === 1 ? name : dateiName(e))
     if (ordner) {
-      const rel = inProjektAblegen(pipeline.task(lane)?.workspace?.path, ordner, `${basis}.${d.ext}`, d.data)
-      if (typeof rel !== 'string') return rel.fehler
+      const rel = inProjektAblegen(pipeline.task(lane)?.workspace?.path, ordner, `${basis}.${d.ext}`, d.data, { ersetzen: !!name })
+      if (typeof rel !== 'string') {
+        zeilen.push(`${d.id}: nicht abgelegt. ${rel.fehler}`)
+        continue
+      }
       zeilen.push(`${d.id} (${titel(e)}${groesseText}): ${rel}. In Remotion: ${remotionAufruf(rel)}`)
     } else {
       const r = board.addFile(`${basis}.png`, d.data, 'agent', { title: titel(e), url: link, origin: 'figma', only: 'image', team, category: 'Content', tags: ['figma', 'figma-element'] })
@@ -3910,13 +3913,14 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     if (!fig) return { ok: false, text: 'Das ist kein Figma-Link auf eine Datei. Kopiere den Link aus Figma (figma.com/design/…).' }
     const token = secretOr('FIGMA_TOKEN')
     if (!token) return { ok: false, text: 'Trag zuerst oben das Figma-Token ein.' }
-    const st = loadSettings(SETTINGS_FILE)
-    const libs = st.figmaBibliotheken ?? []
-    if (libs.some((l) => l.key === fig.key)) return { ok: false, text: 'Diese Datei ist schon verbunden.' }
-    if (libs.length >= 12) return { ok: false, text: 'Höchstens 12 Bibliotheken. Entferne zuerst eine.' }
+    const vorher = figmaLibs()
+    if (vorher.some((l) => l.key === fig.key)) return { ok: false, text: 'Diese Datei ist schon verbunden.' }
+    if (vorher.length >= 12) return { ok: false, text: 'Höchstens 12 Bibliotheken. Entferne zuerst eine.' }
     const idx = await ladeIndex(fig.key, token, { dir: FIGMA_DIR, apiFetch: (u, init) => net.fetch(String(u), init as RequestInit), neu: true })
     if (typeof idx === 'string') return { ok: false, text: idx }
-    st.figmaBibliotheken = figmaBibliothekenOf([...libs, { key: fig.key, name: idx.datei }])
+    // Erst nach dem Lesen laden: in der Zwischenzeit gespeicherte Einstellungen bleiben erhalten.
+    const st = loadSettings(SETTINGS_FILE)
+    st.figmaBibliotheken = figmaBibliothekenOf([...(st.figmaBibliotheken ?? []), { key: fig.key, name: idx.datei }])
     saveSettings(SETTINGS_FILE, st)
     return { ok: true, text: `„${idx.datei}“: ${idx.elemente.length} Bauteile gefunden${idx.unvollstaendig ? ' (nicht alle Ebenen gelesen)' : ''}.` }
   })

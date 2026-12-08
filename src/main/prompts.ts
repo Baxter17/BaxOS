@@ -49,7 +49,7 @@ export const FIGMA_TEAMS: TeamDef['id'][] = ['content', 'design']
 export const FIGMA_PLAN_RULE =
   '- Zeigt das Ergebnis ein iPhone oder iOS-Oberfläche (Rahmen, Sperrbildschirm, Statusleiste, Mitteilung, Sheet, Menü, Buttons), nenne im auftrag den Skill „Figma-Elemente“: diese Teile kommen 1:1 aus der Figma-Bibliothek und werden nicht nachgezeichnet.'
 export const FIGMA_EXECUTOR_RULE =
-  '- Gerät und iOS-Oberfläche (iPhone-Rahmen, Dynamic Island, Statusleiste, Sperrbildschirm, Mitteilungen, Sheets, Menüs, Buttons) zeichnest du nicht selbst, auch nicht in CSS oder React. Hol sie mit figma_elemente und figma_element_holen 1:1 aus der Figma-Bibliothek von Thomas und bau sie unverändert ein, nach dem Skill „Figma-Elemente“. Das gilt auch, wenn ein anderer Skill ein selbst gezeichnetes Handy nennt: dessen App-Inhalt bleibt, Rahmen und Systemoberfläche kommen aus Figma. Ist keine Bibliothek verbunden, sag Thomas das in einem Satz und mach trotzdem fertig.'
+  '- Gerät und iOS-Oberfläche (iPhone-Rahmen, Dynamic Island, Statusleiste, Sperrbildschirm, Mitteilungen, Sheets, Menüs, Buttons) zeichnest du nicht selbst, auch nicht in CSS oder React. Hol sie mit figma_elemente und figma_element_holen 1:1 aus der Figma-Bibliothek von Thomas und bau sie unverändert ein, nach dem Skill „Figma-Elemente“. Das gilt auch für api.immoHandy: dessen App bleibt, Rahmen, Insel, Statusleiste und Home-Balken blendest du aus, und statt h.mitteilung kommt die Mitteilung aus Figma (so steht es im Skill). Ist keine Bibliothek verbunden, sag Thomas das in einem Satz und mach mit api.immoHandy wie bisher fertig.'
 
 /**
  * VIDEO-BRIEF: Das Marketing-Team schreibt das Drehbuch (Skill „Video-Brief“, resources/marketing/video-brief),

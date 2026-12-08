@@ -341,3 +341,68 @@ describe('Einbindung: Einstellungen, Regeln, Skill', async () => {
     for (const w of ['figma_elemente', 'figma_element_holen', 'staticFile', 'data-karte', 'unverändert']) expect(s.body).toContain(w)
   })
 })
+
+describe('Korrekturen nach der Prüfung', () => {
+  it('markiert das Verzeichnis als unvollständig, wenn Figma in einer späteren Runde bremst', async () => {
+    const runde1 = { nodes: { '1:1': { document: { id: '1:1', type: 'CANVAS', children: [{ id: '3:2', name: 'Knopf', type: 'COMPONENT' }, { id: '4:1', name: 'Mehr', type: 'FRAME' }] } } } }
+    let n = 0
+    const get: FigmaGet = async (path) => {
+      if (path.includes('/components')) return { ok: false, status: 403, error: 'x' }
+      return ++n === 1 ? { ok: true, json: runde1 } : { ok: false, status: 429, error: 'Figma bremst' }
+    }
+    const idx = await baueIndex(KEY, get, { kopf: kopf({ document: { children: [{ id: '1:1', name: 'Seite', type: 'CANVAS' }] } }) })
+    if (typeof idx === 'string') throw new Error(idx)
+    expect(idx.elemente.map((e) => e.id)).toEqual(['3:2'])
+    expect(idx.unvollstaendig).toBe(true)
+  })
+
+  it('baut ein unvollständiges Verzeichnis nach der Wartezeit neu, auch bei gleicher Version', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'baxos-figma-'))
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(join(dir, `${KEY}.json`), JSON.stringify({ key: KEY, datei: 'Kit', version: '1', quelle: 'seiten', elemente: [{ id: '1:1', name: 'alt' }], unvollstaendig: true, geprueft: 0 }))
+    const api = (async (u: string) => (u.includes('/components') ? json({ meta: { components: [{ node_id: '1:2', name: 'Neu' }] } }) : json({ name: 'Kit', version: '1', document: { children: [] } }))) as unknown as typeof fetch
+    const r = await ladeIndex(KEY, 'tok', { dir, apiFetch: api, now: () => 60 * 60_000 })
+    expect(typeof r !== 'string' && r.elemente.map((e) => e.name)).toEqual(['Neu'])
+    expect(typeof r !== 'string' && r.unvollstaendig).toBeUndefined()
+  })
+
+  it('findet deutsche Mehrzahl und Teiltreffer und sagt, wenn nicht alle Wörter passen', () => {
+    const idx: FigmaIndex = {
+      key: KEY, datei: 'iOS 27', version: '1', quelle: 'seiten', geprueft: 0,
+      elemente: [{ id: '1:1', name: 'iPhone 17 Pro', seite: 'Devices' }, { id: '3:1', name: 'Appearance=Dark', set: 'Notification' }]
+    }
+    expect(sucheElemente(idx, 'Mitteilungen').map((e) => e.id)).toEqual(['3:1'])
+    expect(sucheElemente(idx, 'iPhone-Rahmen').map((e) => e.id)).toEqual(['1:1'])
+    expect(elementeText(idx, 'iPhone-Rahmen')).toContain('Kein Bauteil passt zu allen Wörtern')
+    expect(elementeText(idx, 'iPhone 17 Pro')).toContain('Treffer für')
+  })
+
+  it('lehnt SVG mit Verweisen nach außen ab, auch verschlüsselt', () => {
+    expect(svgPruefen(Buffer.from('<svg><use href="#a"/><image href="data:image/png;base64,AAAA"/></svg>'))).toBeNull()
+    expect(svgPruefen(Buffer.from('<svg><a href="jav&#x61;script:x()">a</a></svg>'))).toContain('nach außen')
+    expect(svgPruefen(Buffer.from('<svg><image xlink:href="https://evil.example/x.png"/></svg>'))).toContain('nach außen')
+  })
+
+  it('überschreibt ein anderes Bauteil mit gleichem Namen nicht, außer der Name war gewollt', () => {
+    const ws = mkdtempSync(join(tmpdir(), 'baxos-figma-ws-'))
+    const anders = Buffer.concat([png, Buffer.from('x')])
+    expect(inProjektAblegen(ws, 'public/figma', 'knopf.png', png)).toBe('public/figma/knopf.png')
+    expect(inProjektAblegen(ws, 'public/figma', 'knopf.png', png)).toBe('public/figma/knopf.png')
+    expect(inProjektAblegen(ws, 'public/figma', 'knopf.png', anders)).toBe('public/figma/knopf-2.png')
+    expect(readFileSync(join(ws, 'public', 'figma', 'knopf.png'))).toEqual(png)
+    expect(inProjektAblegen(ws, 'public/figma', 'knopf.png', anders, { ersetzen: true })).toBe('public/figma/knopf.png')
+    expect(readFileSync(join(ws, 'public', 'figma', 'knopf.png'))).toEqual(anders)
+  })
+
+  it('sagt dem Agenten, wie er api.immoHandy in den Figma-Rahmen setzt', async () => {
+    const { FIGMA_EXECUTOR_RULE } = await import('../src/main/prompts')
+    expect(FIGMA_EXECUTOR_RULE).toContain('api.immoHandy')
+    expect(FIGMA_EXECUTOR_RULE).toContain('h.mitteilung')
+    const skill = readFileSync(join(__dirname, '..', 'resources', 'figma', 'SKILL.md'), 'utf8')
+    expect(skill).toContain(".querySelectorAll('.insel, .status, .heim')")
+    // Die Klassen gibt es im Handy-Baustein wirklich.
+    const kit = readFileSync(join(__dirname, '..', 'resources', 'video', 'immo-kit.js'), 'utf8')
+    for (const k of ['insel', 'status', 'heim']) expect(kit).toContain(`class=\\"${k}\\"`)
+    expect(kit).toMatch(/\.handy\{[^}]*box-shadow/)
+  })
+})

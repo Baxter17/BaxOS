@@ -133,6 +133,7 @@ export async function baueIndex(key: string, get: FigmaGet, o: { kopf?: Record<s
   }
 
   // 2. Bauteil-Liste der Datei (ohne Seite und Rahmen). Bauteile aus anderen Dateien (remote) zählen nicht.
+  //    Bei depth=1 ist die Liste oft leer (Figma füllt sie aus den gelesenen Ebenen); dann folgt Schritt 3.
   const sets = obj(kopf.componentSets)
   const ausListe: FigmaElement[] = []
   for (const [id, c] of Object.entries(obj(kopf.components))) {
@@ -188,7 +189,11 @@ export async function baueIndex(key: string, get: FigmaGet, o: { kopf?: Record<s
     anfragen++
     const r = await get(`/files/${key}/nodes?ids=${encodeURIComponent(runde.map((x) => x.id).join(','))}&depth=${TIEFE}`)
     if (!r.ok) {
-      if (elemente.length) break
+      // Schon etwas gefunden: das Verzeichnis gilt als unvollständig (die Runde bleibt offen) und wird später neu gebaut.
+      if (elemente.length) {
+        offen = [...runde, ...offen]
+        break
+      }
       return r.error
     }
     const nodes = obj(r.json.nodes)
@@ -226,8 +231,8 @@ function schreibIndex(dir: string, idx: FigmaIndex): void {
 }
 
 /**
- * Verzeichnis holen: aus dem Zwischenspeicher, solange es jünger als PRUEFEN_MS ist oder die Dateiversion gleich blieb,
- * sonst neu bauen. Ist Figma gerade nicht erreichbar, gilt das alte Verzeichnis weiter.
+ * Verzeichnis holen: aus dem Zwischenspeicher, solange es jünger als PRUEFEN_MS ist oder die Dateiversion gleich blieb
+ * (und es vollständig ist), sonst neu bauen. Ist Figma gerade nicht erreichbar, gilt das alte Verzeichnis weiter.
  */
 export async function ladeIndex(key: string, token: string, d: { dir: string; apiFetch?: typeof fetch; now?: () => number; neu?: boolean }): Promise<FigmaIndex | string> {
   if (!KEY.test(key)) return 'Das ist kein gültiger Figma-Dateischlüssel.'
@@ -237,7 +242,8 @@ export async function ladeIndex(key: string, token: string, d: { dir: string; ap
   const get = figmaApi(token, d.apiFetch)
   const kopf = await get(`/files/${key}?depth=1`)
   if (!kopf.ok) return alt ?? kopf.error
-  if (alt && !d.neu && text(kopf.json.version, 60) === alt.version) {
+  // Ein unvollständiges Verzeichnis (Figma bremste beim Bauen) wird bei der nächsten Prüfung neu gebaut, auch bei gleicher Version.
+  if (alt && !d.neu && !alt.unvollstaendig && text(kopf.json.version, 60) === alt.version) {
     const frisch = { ...alt, geprueft: now() }
     schreibIndex(d.dir, frisch)
     return frisch
@@ -275,38 +281,51 @@ const SYNONYME: Record<string, string> = {
   warnung: 'alert'
 }
 
-/** Suchwörter: Synonyme werden ersetzt, Satzzeichen trennen. */
-export function suchwoerter(suche: string): string[] {
-  const roh = norm(suche).split(/[^a-z0-9]+/).filter(Boolean)
-  return roh.flatMap((w) => (SYNONYME[w] ? SYNONYME[w].split(' ') : [w]))
+/** Deutsches Wort im Synonym-Verzeichnis, auch in der Mehrzahl („Mitteilungen“, „Schaltern“, „Menüs“). */
+function synonym(w: string): string | undefined {
+  if (SYNONYME[w]) return SYNONYME[w]
+  for (const endung of ['en', 'n', 'e', 's']) if (w.length > endung.length + 3 && w.endsWith(endung) && SYNONYME[w.slice(0, -endung.length)]) return SYNONYME[w.slice(0, -endung.length)]
+  return undefined
 }
 
-/** Bauteile zur Suche: jedes Wort muss in Name, Satz, Rahmen, Seite oder Beschreibung stehen. Name und Satz zählen mehr. */
-export function sucheElemente(idx: FigmaIndex, suche: string, max = 25): FigmaElement[] {
+/** Suchwörter: Synonyme werden ersetzt, Satzzeichen und Bindestriche trennen. */
+export function suchwoerter(suche: string): string[] {
+  const roh = norm(suche).split(/[^a-z0-9]+/).filter(Boolean)
+  return roh.flatMap((w) => synonym(w)?.split(' ') ?? [w])
+}
+
+/**
+ * Bauteile zur Suche: zuerst die, in denen jedes Wort in Name, Satz, Rahmen, Seite oder Beschreibung steht (Name und
+ * Satz zählen mehr). Passt keins ganz, die mit den meisten Wörtern („iPhone-Rahmen“ findet „iPhone 17 Pro“); dann ist
+ * teilweise gesetzt.
+ */
+export function sucheMitInfo(idx: FigmaIndex, suche: string, max = 25): { elemente: FigmaElement[]; teilweise: boolean } {
   const woerter = suchwoerter(suche)
-  if (!woerter.length) return []
-  const treffer: { e: FigmaElement; punkte: number }[] = []
+  if (!woerter.length) return { elemente: [], teilweise: false }
+  const treffer: { e: FigmaElement; punkte: number; woerter: number }[] = []
   for (const e of idx.elemente) {
     const name = norm(e.name)
     const set = norm(e.set ?? '')
     const rest = norm(`${e.rahmen ?? ''} ${e.seite ?? ''} ${e.beschreibung ?? ''}`)
     let punkte = 0
-    let alle = true
+    let gefunden = 0
     for (const w of woerter) {
       const p = (name.includes(w) ? 3 : 0) + (set.includes(w) ? 3 : 0) + (rest.includes(w) ? 1 : 0)
-      if (!p) {
-        alle = false
-        break
-      }
+      if (p) gefunden++
       punkte += p
     }
-    if (alle) treffer.push({ e, punkte })
+    if (gefunden) treffer.push({ e, punkte, woerter: gefunden })
   }
-  return treffer
+  const bester = Math.max(0, ...treffer.map((t) => t.woerter))
+  const elemente = treffer
+    .filter((t) => t.woerter === bester)
     .sort((a, b) => b.punkte - a.punkte || `${a.e.set ?? ''}${a.e.name}`.length - `${b.e.set ?? ''}${b.e.name}`.length)
     .slice(0, Math.max(1, Math.min(60, max)))
     .map((t) => t.e)
+  return { elemente, teilweise: elemente.length > 0 && bester < woerter.length }
 }
+
+export const sucheElemente = (idx: FigmaIndex, suche: string, max = 25): FigmaElement[] => sucheMitInfo(idx, suche, max).elemente
 
 const zeile = (e: FigmaElement): string =>
   [`${e.id} | ${e.set ? `${e.set} / ${e.name}` : e.name}`, [e.seite, e.rahmen].filter(Boolean).join(' › '), e.w && e.h ? `${e.w}×${e.h}` : '', e.beschreibung ?? ''].filter(Boolean).join(' | ')
@@ -323,9 +342,9 @@ export function elementeText(idx: FigmaIndex, suche: string, max = 25): string {
     const liste = [...gruppen.entries()].slice(0, 120).map(([g, n]) => `- ${g} (${n})`)
     return [kopf, 'Gruppen (Seite › Satz oder Rahmen, Anzahl):', ...liste, gruppen.size > 120 ? `… und ${gruppen.size - 120} weitere. Such gezielt.` : '', 'Such mit Begriffen wie im Kit (englisch), z. B. „iPhone 17 Pro“, „Lock Screen“, „Notification“, „Status Bar“.'].filter(Boolean).join('\n')
   }
-  const t = sucheElemente(idx, suche, max)
+  const { elemente: t, teilweise } = sucheMitInfo(idx, suche, max)
   if (!t.length) return `${kopf}\nNichts gefunden für „${suche}“. Versuch es mit weniger oder englischen Wörtern wie im Kit, oder ohne suche für den Überblick.`
-  return [kopf, `Treffer für „${suche}“ (ID | Satz / Variante | Seite › Rahmen | Größe in pt):`, ...t.map(zeile), 'Hol Bauteile mit figma_element_holen (ids). Varianten (hell/dunkel, Größen) sind eigene IDs: nimm die passende.'].join('\n')
+  return [kopf, `${teilweise ? 'Kein Bauteil passt zu allen Wörtern. Am nächsten' : 'Treffer'} für „${suche}“ (ID | Satz / Variante | Seite › Rahmen | Größe in pt):`, ...t.map(zeile), 'Hol Bauteile mit figma_element_holen (ids). Varianten (hell/dunkel, Größen) sind eigene IDs: nimm die passende.'].join('\n')
 }
 
 /** Prüft ein geladenes SVG: Text, beginnt mit <svg oder <?xml, ohne Skripte, Ereignis-Attribute oder eingebettete Seiten. */
@@ -333,6 +352,8 @@ export function svgPruefen(data: Buffer): string | null {
   const t = data.toString('utf8').replace(/^\uFEFF/, '').trimStart()
   if (!/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(t)) return 'Figma lieferte kein SVG.'
   if (/<script|<foreignObject|\son[a-z]+\s*=|javascript:/i.test(t)) return 'Das SVG enthält Skripte. BaxOS nimmt es nicht.'
+  // Verweise nur innerhalb des SVG (#id) oder auf eingebettete Bilder; alles andere (auch verschlüsselt) gilt als fremd.
+  for (const m of t.matchAll(/href\s*=\s*["']([^"']*)["']/gi)) if (!/^(#|data:image\/(png|jpe?g|webp|gif);base64,)/i.test(m[1].trim())) return 'Das SVG verweist nach außen. BaxOS nimmt es nicht.'
   return null
 }
 
@@ -393,7 +414,7 @@ export async function exportiereElemente(
  * clip_holen: nur im Arbeitsordner, nie in .git oder node_modules, keine Verknüpfungen nach außen.
  * Gibt den Pfad relativ zum Arbeitsordner zurück oder { fehler }.
  */
-export function inProjektAblegen(ws: string | undefined, ordner: unknown, datei: string, data: Buffer): string | { fehler: string } {
+export function inProjektAblegen(ws: string | undefined, ordner: unknown, datei: string, data: Buffer, o: { ersetzen?: boolean } = {}): string | { fehler: string } {
   const ORT = 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
   if (!ws || !existsSync(ws)) return { fehler: 'Ins Projekt ablegen geht nur in einer Aufgabe mit Projekt (Arbeitsordner). Lass ordner weg, dann landen die Bauteile in den Medien.' }
   if (!/^[a-z0-9-]{1,60}\.(png|svg)$/.test(datei)) return { fehler: 'Ungültiger Dateiname.' }
@@ -405,22 +426,33 @@ export function inProjektAblegen(ws: string | undefined, ordner: unknown, datei:
   }
   const ziel = musikZiel(root, ordner)
   if (typeof ziel !== 'string') return ziel
-  let basis = ziel
-  while (!existsSync(basis) && dirname(basis) !== basis) basis = dirname(basis)
-  if (!musikErlaubt(root, realpathSync(basis))) return { fehler: ORT }
-  mkdirSync(ziel, { recursive: true })
-  const echt = realpathSync(ziel)
-  if (!musikErlaubt(root, echt)) return { fehler: ORT }
-  const pfad = join(echt, datei)
-  let vorhanden = true
   try {
-    lstatSync(pfad)
-  } catch {
-    vorhanden = false
+    let basis = ziel
+    while (!existsSync(basis) && dirname(basis) !== basis) basis = dirname(basis)
+    if (!musikErlaubt(root, realpathSync(basis))) return { fehler: ORT }
+    mkdirSync(ziel, { recursive: true })
+    const echt = realpathSync(ziel)
+    if (!musikErlaubt(root, echt)) return { fehler: ORT }
+    const [stamm, endung] = [datei.replace(/\.(png|svg)$/, ''), datei.slice(datei.lastIndexOf('.'))]
+    // Eine vorhandene Datei mit anderem Inhalt (etwa ein anderes Bauteil mit gleichem Namen) bleibt, außer der Name war gewollt.
+    for (let n = 1; n <= 30; n++) {
+      const pfad = join(echt, n === 1 ? datei : `${stamm.slice(0, 56)}-${n}${endung}`)
+      let st: ReturnType<typeof lstatSync> | null = null
+      try {
+        st = lstatSync(pfad)
+      } catch {
+        st = null
+      }
+      if (st && !st.isFile()) return { fehler: `${relative(root, pfad)} ist keine normale Datei. Wähl einen anderen name.` }
+      if (st && !o.ersetzen && !readFileSync(pfad).equals(data)) continue
+      if (!st || !readFileSync(pfad).equals(data)) writeFileSync(pfad, data)
+      return relative(root, pfad).split('\\').join('/')
+    }
+    return { fehler: 'Im Ordner liegen zu viele Dateien mit diesem Namen. Gib name an.' }
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code
+    return { fehler: code === 'ENOSPC' ? 'Auf dem Datenträger ist kein Platz mehr.' : code === 'EACCES' || code === 'EPERM' ? 'BaxOS darf in diesen Ordner nicht schreiben.' : 'Die Datei ließ sich nicht ablegen.' }
   }
-  if (vorhanden && !lstatSync(pfad).isFile()) return { fehler: `${relative(root, pfad)} ist keine normale Datei. Wähl einen anderen name.` }
-  writeFileSync(pfad, data)
-  return relative(root, pfad).split('\\').join('/')
 }
 
 /** Aufruf in Remotion für eine Datei unter public/. */
