@@ -68,6 +68,10 @@ export interface UiApi {
   review(): Promise<boolean>
   setReview(on: boolean): Promise<boolean>
   figmaSet(): Promise<boolean>
+  /** Figma-Bibliotheken (Kit-Dateien) für figma_elemente; anzahl = Bauteile im Verzeichnis, null = noch nicht gelesen. */
+  figmaBibliotheken(): Promise<{ name: string; key: string; anzahl: number | null }[]>
+  figmaBibliothekAdd(link: string): Promise<{ ok: boolean; text: string }>
+  figmaBibliothekRemove(key: string): Promise<boolean>
   videoStatus(): Promise<VideoStatus>
   /** VERBESSERN: Video-Karte mit Wünschen zurück an Kritiker und Team. */
   videoVerbessern(cardId: string, wuensche: string): Promise<{ chatId: string; team: string } | { fehler: string }>

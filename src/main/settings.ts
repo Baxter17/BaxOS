@@ -41,6 +41,8 @@ export interface Settings {
   tokenSchwelle?: number
   /** PROJEKTWISSEN: Standard-Skills je Team (Kurznamen), gelten bei jeder Aufgabe ohne /name. */
   standardSkills?: Partial<Record<TeamId, string[]>>
+  /** Figma-Dateien mit Bauteilen (etwa das iOS-UI-Kit), aus denen Agenten Elemente 1:1 holen (figmaBibliothek.ts). */
+  figmaBibliotheken?: { name: string; key: string }[]
 }
 
 export type BudgetLevel = 'knapp' | 'normal' | 'gross'
@@ -121,6 +123,8 @@ export function loadSettings(file: string): Settings {
   // PROJEKTWISSEN: Standard-Skills je Team, nur bekannte Teams und gültige Kurznamen.
   const std = standardSkillsOf(stored.standardSkills)
   if (std) merged.standardSkills = std
+  const figma = figmaBibliothekenOf(stored.figmaBibliotheken)
+  if (figma.length) merged.figmaBibliotheken = figma
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
   for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.
@@ -177,6 +181,18 @@ export function connectorsFor(settings: Settings, team: TeamId, env: NodeJS.Proc
     if (c.autoAllow) patterns.push(`(?:${c.autoAllow})`)
   }
   out.autoAllow = patterns.join('|')
+  return out
+}
+
+/** Figma-Bibliotheken aus der Datei: gültiger Dateischlüssel, Name als eine Zeile, jeder Schlüssel einmal, höchstens 12. */
+export function figmaBibliothekenOf(v: unknown): { name: string; key: string }[] {
+  if (!Array.isArray(v)) return []
+  const out: { name: string; key: string }[] = []
+  for (const x of v) {
+    if (!isObject(x) || typeof x.key !== 'string' || !/^[A-Za-z0-9]{10,40}$/.test(x.key) || out.some((o) => o.key === x.key)) continue
+    out.push({ key: x.key, name: (typeof x.name === 'string' ? x.name : '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 60) || x.key })
+    if (out.length >= 12) break
+  }
   return out
 }
 

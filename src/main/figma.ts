@@ -15,6 +15,19 @@ export function parseFigmaUrl(raw: string): { key: string; node?: string } | nul
   return { key: m[1], ...(node && /^\d+:\d+$/.test(node) ? { node } : {}) }
 }
 
+/** Community-Seite einer Datei (figma.com/community/file/…): die REST-API kann sie nicht lesen, nur eine Kopie in Figma. */
+export function isFigmaCommunity(raw: string): boolean {
+  try {
+    const u = new URL(raw)
+    return /(^|\.)figma\.com$/i.test(u.hostname) && /^\/community\/file\/\d+/.test(u.pathname)
+  } catch {
+    return false
+  }
+}
+
+export const COMMUNITY_HINWEIS =
+  'Das ist die Community-Seite der Datei. Die kann BaxOS nicht lesen. Öffne sie in Figma („Open in Figma“), dann liegt eine Kopie in deinen Entwürfen. Kopiere den Link dieser Kopie (figma.com/design/…) und trag ihn ein.'
+
 export interface FigmaImage {
   name: string
   data: Buffer
@@ -23,6 +36,25 @@ export interface FigmaImage {
 
 const API = 'https://api.figma.com/v1'
 const MAX_FRAMES = 6
+
+export type FigmaGet = (path: string) => Promise<{ ok: true; json: Record<string, unknown> } | { ok: false; error: string; status?: number }>
+
+/** Abfrage an api.figma.com mit dem Token. Gibt JSON oder einen verständlichen Fehlersatz zurück, nie eine Ausnahme. */
+export function figmaApi(token: string, apiFetch?: typeof fetch): FigmaGet {
+  const api = apiFetch ?? fetch
+  return async (path) => {
+    try {
+      const res = await api(`${API}${path}`, { headers: { 'X-Figma-Token': token, Accept: 'application/json' } })
+      if (res.status === 403 || res.status === 401) return { ok: false, status: res.status, error: 'Figma hat den Zugriff abgelehnt. Prüf das Token und ob du die Datei sehen darfst.' }
+      if (res.status === 404) return { ok: false, status: 404, error: 'Figma kennt diese Datei oder diesen Frame nicht.' }
+      if (res.status === 429) return { ok: false, status: 429, error: 'Figma bremst gerade (zu viele Abfragen). Versuch es in einer Minute noch einmal.' }
+      if (!res.ok) return { ok: false, status: res.status, error: `Figma antwortet nicht wie erwartet (${res.status}).` }
+      return { ok: true, json: (await res.json()) as Record<string, unknown> }
+    } catch {
+      return { ok: false, error: 'Figma ließ sich nicht erreichen.' }
+    }
+  }
+}
 
 /**
  * Holt einen Frame (node-id im Link) oder die obersten Frames der ersten Seite als PNG.
@@ -34,19 +66,7 @@ export async function exportFigma(
   token: string,
   deps: { fetchFn?: FetchLike; apiFetch?: typeof fetch; resolve?: Resolver } = {}
 ): Promise<FigmaImage[] | string> {
-  const api = deps.apiFetch ?? fetch
-  const get = async (path: string): Promise<{ ok: true; json: Record<string, unknown> } | { ok: false; error: string }> => {
-    try {
-      const res = await api(`${API}${path}`, { headers: { 'X-Figma-Token': token, Accept: 'application/json' } })
-      if (res.status === 403 || res.status === 401) return { ok: false, error: 'Figma hat den Zugriff abgelehnt. Prüf das Token und ob du die Datei sehen darfst.' }
-      if (res.status === 404) return { ok: false, error: 'Figma kennt diese Datei oder diesen Frame nicht.' }
-      if (res.status === 429) return { ok: false, error: 'Figma bremst gerade (zu viele Abfragen). Versuch es in einer Minute noch einmal.' }
-      if (!res.ok) return { ok: false, error: `Figma antwortet nicht wie erwartet (${res.status}).` }
-      return { ok: true, json: (await res.json()) as Record<string, unknown> }
-    } catch {
-      return { ok: false, error: 'Figma ließ sich nicht erreichen.' }
-    }
-  }
+  const get = figmaApi(token, deps.apiFetch)
   let ids: { id: string; name: string }[]
   if (link.node) {
     const meta = await get(`/files/${link.key}/nodes?ids=${encodeURIComponent(link.node)}&depth=1`)
