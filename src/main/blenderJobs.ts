@@ -4,6 +4,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import type { BlenderScene, Card, TeamId } from '../shared/types'
 import { runFfmpeg } from './video'
 import { PH_ID, PH_QUELLE, type PhArt, type PhAsset, type PolyHaven } from './polyhaven'
+import { BK_ID, BK_QUELLE, MAX_FLAECHEN, type BkArt, type BkAsset, type Blendkit } from './blendkit'
 
 /*
  * 3D: Szenen des 3D-Teams in Blender (ohne Oberfläche). Das Team schreibt ein Blender-Skript, BaxOS prüft es
@@ -24,6 +25,8 @@ const MAX_BILDER = 12
 const MAX_MODELLE = 4
 /** Poly-Haven-Assets je Szene (Material, HDRI, Requisiten). */
 const MAX_POLYHAVEN = 12
+/** Blendkit-Bauteile je Szene (Häuser, Bäume, Möbel, Materialien). */
+const MAX_BLENDKIT = 8
 const MAX_PROBE = 8
 const ZEIT = { szene: 15 * 60_000, probe: 30 * 60_000, modell: 10 * 60_000, render: 180 * 60_000 }
 const SZENE_ID = /^s[a-z0-9]{6,24}$/
@@ -66,6 +69,9 @@ export interface BlenderDeps {
   polyhaven?: Pick<PolyHaven, 'holen' | 'suchen'>
   /** Ordner des Zwischenspeichers: Blender gibt nur Dateien darunter frei. */
   polyhavenDir?: string
+  /** Blendkit (Häuser, Bäume, Möbel, Materialien): lädt vor dem Blender-Lauf in den eigenen Zwischenspeicher. */
+  blendkit?: Pick<Blendkit, 'holen' | 'suchen' | 'vorschau' | 'nurFrei'>
+  blendkitDir?: string
   /** Für Tests: eigener Prozessstart und eigene Versionsabfrage. */
   spawnBlender?: typeof spawn
   versionText?: (path: string) => Promise<string>
@@ -105,10 +111,17 @@ interface Meta {
   chatId?: string
   /** Poly-Haven-Assets der letzten Fassung (Quellenangabe in den Karten). */
   polyhaven?: string[]
+  /** Blendkit-Bauteile der letzten Fassung: Quelle in den Karten, kein Export als eigene 3D-Datei. */
+  blendkit?: string[]
 }
 
-/** Quellenangabe für die Notiz einer Karte, wenn die Szene Poly Haven nutzt. */
-const quelleText = (ids?: string[]): string => (ids && ids.length ? ` Material, Licht und Modelle von ${PH_QUELLE}: ${ids.join(', ')}.` : '')
+/** Quellenangabe für die Notiz einer Karte, wenn die Szene Poly Haven oder Blendkit nutzt. */
+const quelleText = (m: { polyhaven?: string[]; blendkit?: string[] }): string =>
+  (m.polyhaven?.length ? ` Material, Licht und Modelle von ${PH_QUELLE}: ${m.polyhaven.join(', ')}.` : '') +
+  (m.blendkit?.length ? ` Bauteile von ${BK_QUELLE}: ${m.blendkit.join(', ')} (Lizenz: nur eingebaut in Bilder und Videos, nicht als eigene 3D-Datei weitergeben).` : '')
+
+/** Lizenz von Blendkit: das Bauteil selbst darf nicht weitergegeben werden, nur eingebaut in Bilder und Videos. */
+export const BK_KEIN_EXPORT = 'Diese Szene enthält Bauteile von Blendkit. Die Lizenz erlaubt sie nur eingebaut in Bilder und Videos, nicht als eigene 3D-Datei. Für ein .glb baue die Szene ohne blendkit (eigene Formen oder Poly Haven).'
 
 interface Ergebnis {
   ok: boolean
@@ -265,8 +278,9 @@ export class BlenderJobs {
     const token: Token = { lane: ctx.lane, cancelled: false }
     this.tokens.add(token)
     try {
-      // Suche bei Poly Haven braucht kein Blender.
+      // Suche bei Poly Haven und Blendkit braucht kein Blender.
       if (method === 'blender_polyhaven') return await this.polyhavenSuchen(p)
+      if (method === 'blender_blendkit') return await this.blendkitSuchen(p)
       const b = await this.blender()
       if ('error' in b) return b.error
       if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet.'
@@ -474,6 +488,27 @@ export class BlenderJobs {
       // Quelle sichtbar im Chat, auch wenn alles schon im Zwischenspeicher lag (Bedingung der API).
       ctx.progress?.(`Material, Licht und Modelle von ${PH_QUELLE}: ${phIds.join(', ')}`)
     }
+    // Blendkit: genauso vor dem Lauf laden, Dateien nur aus dem eigenen Zwischenspeicher.
+    const bkRoh: unknown[] = Array.isArray(p.blendkit) ? p.blendkit : []
+    const bkFalsch = bkRoh.filter((x) => typeof x !== 'string' || !BK_ID.test(x))
+    if (bkFalsch.length) return `Nicht gebaut: blendkit enthält ungültige IDs (${bkFalsch.slice(0, 3).map(String).join(', ')}). Nimm die IDs aus blender_blendkit.`
+    const bkIds = [...new Set(bkRoh as string[])]
+    if (bkIds.length > MAX_BLENDKIT) return `Nicht gebaut: höchstens ${MAX_BLENDKIT} Blendkit-Bauteile je Szene.`
+    const blendkit: Record<string, BkAsset> = {}
+    if (bkIds.length) {
+      if (!this.d.blendkit) return 'Nicht gebaut: Blendkit ist hier nicht verfügbar. Bau die Szene ohne blendkit.'
+      const fehler: string[] = []
+      for (const id of bkIds) {
+        if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet.'
+        try {
+          blendkit[id] = await this.d.blendkit.holen(id, ctx.progress, { abgebrochen: () => token.cancelled })
+        } catch (err) {
+          fehler.push(`${id}: ${err instanceof Error ? err.message : String(err)}`)
+        }
+      }
+      if (fehler.length) return `Nicht gebaut: Blendkit ließ sich nicht laden:\n- ${fehler.join('\n- ')}\nPrüf die IDs mit blender_blendkit oder bau ohne diese Bauteile.`
+      ctx.progress?.(`Bauteile von ${BK_QUELLE}: ${bkIds.map((id) => blendkit[id].name).join(', ')}`)
+    }
     const now = new Date().toISOString()
     if (!meta) meta = { id: `s${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, titel: str(p.titel, 120) || '3D-Szene', team: ctx.team, format, bilder: [], modelle: [], erstellt: now, geaendert: now }
     const dir = this.dir(meta.id)
@@ -487,7 +522,7 @@ export class BlenderJobs {
     const blend = join(ordner, 'szene.blend')
     const vorschau = typeof p.vorschau === 'number' && Number.isInteger(p.vorschau) ? p.vorschau : undefined
     const glb = join(ordner, 'szene.glb')
-    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), polyhaven, ...(this.d.polyhavenDir ? { polyhaven_dir: this.d.polyhavenDir } : {}), skala: 1, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
+    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), polyhaven, ...(this.d.polyhavenDir ? { polyhaven_dir: this.d.polyhavenDir } : {}), blendkit, ...(this.d.blendkitDir ? { blendkit_dir: this.d.blendkitDir } : {}), skala: 1, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
     if (!r.ergebnis?.ok || !existsSync(blend)) {
       // Eine neue Szene, die nie gebaut wurde, hinterlässt keinen Ordner.
       if (!vorhanden) rmSync(dir, { recursive: true, force: true })
@@ -502,7 +537,10 @@ export class BlenderJobs {
     meta = this.meta(meta.id) ?? meta
     const fassung = (meta.fassung ?? 0) + 1
     const phGenutzt = Array.isArray(r.ergebnis.info.polyhaven) ? (r.ergebnis.info.polyhaven as unknown[]).filter((x): x is string => typeof x === 'string' && PH_ID.test(x)) : []
-    Object.assign(meta, { titel: str(p.titel, 120) || meta.titel, format, bilder: Object.keys(bilder.map), modelle: Object.keys(modelle.map), geaendert: now, info: r.ergebnis.info, fassung, polyhaven: phGenutzt, ...(ctx.chatId ? { chatId: ctx.chatId } : {}) })
+    // Blendkit: was die Szene laut Blender nutzt, und sicherheitshalber alles, was geladen wurde (Lizenzschutz beim Export).
+    const bkGenutzt = Array.isArray(r.ergebnis.info.blendkit) ? (r.ergebnis.info.blendkit as unknown[]).filter((x): x is string => typeof x === 'string' && BK_ID.test(x)) : []
+    const bkInSzene = [...new Set([...bkGenutzt, ...bkIds])]
+    Object.assign(meta, { titel: str(p.titel, 120) || meta.titel, format, bilder: Object.keys(bilder.map), modelle: Object.keys(modelle.map), geaendert: now, info: r.ergebnis.info, fassung, polyhaven: phGenutzt, blendkit: bkInSzene, ...(ctx.chatId ? { chatId: ctx.chatId } : {}) })
     this.saveMeta(meta)
     const [bild] = this.zeigen(meta.id, job, r.ergebnis.bilder)
     if (bild) ctx.images?.({ art: 'vorschau', szene: meta.id, titel: meta.titel, text: `Vorschau · ${meta.titel} · Fassung ${fassung}`, bilder: [{ file: bild, label: `Bild ${r.ergebnis.info.vorschau_bild}` }] })
@@ -511,7 +549,7 @@ export class BlenderJobs {
     if (this.d.sceneCard && r.ergebnis.modell && existsSync(glb) && !token.cancelled) {
       try {
         const poster = r.ergebnis.bilder[0] ? (this.d.jpeg?.(r.ergebnis.bilder[0]) ?? undefined) : undefined
-        const karte = await this.d.sceneCard({ file: glb, id: meta.id, titel: meta.titel, fassung, team: ctx.team, ...(meta.karte ? { karte: meta.karte } : {}), ...(poster ? { poster } : {}), note: `3D-Szene aus Blender (Szene ${meta.id}, Fassung ${fassung}). „In Blender öffnen“ öffnet eine Kopie dieser Fassung.${quelleText(meta.polyhaven)}` })
+        const karte = await this.d.sceneCard({ file: glb, id: meta.id, titel: meta.titel, fassung, team: ctx.team, ...(meta.karte ? { karte: meta.karte } : {}), ...(poster ? { poster } : {}), note: `3D-Szene aus Blender (Szene ${meta.id}, Fassung ${fassung}). „In Blender öffnen“ öffnet eine Kopie dieser Fassung.${quelleText(meta)}` })
         if (karte) {
           const jetzt = this.meta(meta.id) ?? meta
           Object.assign(jetzt, { karte, karteFassung: fassung })
@@ -527,6 +565,7 @@ export class BlenderJobs {
       bild ? `Vorschau (Bild ${r.ergebnis.info.vorschau_bild}, 40 %): ${bild} — sieh sie mit Read an. Die Vorschau brauchte ${min(Number(r.ergebnis.info.vorschau_sekunden) || 0)} (mit Übersetzen der Shader).` : '',
       w.length ? `Hinweise:\n- ${w.join('\n- ')}` : '',
       phGenutzt.length ? `Quelle: ${PH_QUELLE} – ${phGenutzt.join(', ')}. Nenne Thomas die Quelle im Bericht.` : '',
+      bkInSzene.length ? `Bauteile von ${BK_QUELLE}: ${bkInSzene.map((id) => (blendkit[id] ? `${blendkit[id].name} (${id})` : id)).join(', ')}. Nenne sie Thomas im Bericht. Die Szene lässt sich deshalb nicht als .glb ausgeben (Lizenz).` : '',
       'Thomas sieht Vorschau und Probebilder direkt im Chat und die Szene im Board unter 3D. Nenne ihm keine Dateipfade.',
       'Weiter: blender_probe für mehrere Bilder der Bewegung, dann blender_render für den Clip.'
     ]
@@ -551,6 +590,52 @@ export class BlenderJobs {
       `${PH_QUELLE}, ${treffer.length} Treffer (${art}), meistgeladen zuerst. Im Skript mit ${fn}, die IDs bei blender_szene unter polyhaven angeben:`,
       ...treffer.map((t) => `- ${t.id}: ${t.name}${t.kategorien.length ? ` (${t.kategorien.slice(0, 3).join(', ')})` : ''}${t.tags.length ? ` – ${t.tags.slice(0, 6).join(', ')}` : ''}`)
     ].join('\n')
+  }
+
+  /** Suche bei Blendkit: Modelle (Häuser, Bäume, Autos, Möbel) oder Materialien, auf Wunsch mit Vorschaubildern. */
+  private async blendkitSuchen(p: Record<string, unknown>): Promise<string> {
+    if (!this.d.blendkit) return 'Blendkit ist hier nicht verfügbar.'
+    const art = (['modell', 'material'] as BkArt[]).find((a) => a === p.art)
+    if (!art) return 'art ist modell oder material.'
+    const suche = str(p.suche, 80)
+    if (!suche) return 'suche fehlt (Wörter auf Englisch, etwa „modern house“, „snow“, „pine tree“).'
+    let ergebnis
+    try {
+      ergebnis = await this.d.blendkit.suchen(art, suche)
+    } catch (err) {
+      return `Blendkit ist gerade nicht erreichbar (${err instanceof Error ? err.message : String(err)}). Nimm Poly Haven (blender_polyhaven) oder bau ohne.`
+    }
+    const { treffer, schwer } = ergebnis
+    const nurFrei = this.d.blendkit.nurFrei
+    if (!treffer.length) return `Bei Blendkit nichts gefunden für „${suche}“ (${art}${nurFrei ? ', nur kostenlose' : ''})${schwer ? `; ${schwer} zu schwere oder unpassende ausgelassen` : ''}. Andere Wörter auf Englisch versuchen.`
+    let bilder: Record<string, string> = {}
+    if (p.vorschau === true) {
+      try {
+        bilder = await this.d.blendkit.vorschau(treffer, join(this.d.probeDir, 'blendkit'))
+      } catch {
+        bilder = {}
+      }
+    }
+    const m = (x: number): string => (x >= 10 ? String(Math.round(x)) : String(Math.round(x * 10) / 10).replace('.', ','))
+    const zeile = (t: (typeof treffer)[number]): string => {
+      const teile = [t.kategorie]
+      if (t.masse) teile.push(`${m(t.masse[0])} × ${m(t.masse[1])} × ${m(t.masse[2])} m`)
+      if (t.flaechen !== undefined) teile.push(`${t.flaechen.toLocaleString('de-DE')} Flächen`)
+      if (t.art === 'material') teile.push(t.prozedural ? 'prozedural (in EEVEE oft schwarz, besser CYCLES)' : 'Bildtexturen')
+      if (t.kachel) teile.push(`Kachel ${m(t.kachel)} m`)
+      if (t.bewertung !== undefined) teile.push(`Qualität ${String(t.bewertung).replace('.', ',')}/10`)
+      if (!t.frei) teile.push('Full-Plan')
+      return `- ${t.id}: ${t.name} (${teile.filter(Boolean).join(', ')})${bilder[t.id] ? `\n  Vorschau: ${bilder[t.id]}` : ''}`
+    }
+    const fn = art === 'modell' ? 'baxos.blendkit_modell(id, ort, hoehe)' : 'baxos.blendkit_material(objekt, id, groesse)'
+    return [
+      `${BK_QUELLE}, ${treffer.length} Treffer (${art}${nurFrei ? ', nur kostenlose' : ''}), beste zuerst. Im Skript mit ${fn}, die IDs bei blender_szene unter blendkit angeben (höchstens ${MAX_BLENDKIT}):`,
+      ...treffer.map(zeile),
+      schwer ? `${schwer} weitere ausgelassen (über ${MAX_FLAECHEN.toLocaleString('de-DE')} Flächen oder ohne passende Datei).` : '',
+      Object.keys(bilder).length ? 'Sieh dir die Vorschaubilder mit Read an und nimm das Bauteil, das am besten zu Auftrag und Referenzen passt.' : p.vorschau === true ? 'Vorschaubilder ließen sich nicht laden.' : 'Mit vorschau: true bekommst du Vorschaubilder der ersten Treffer zum Ansehen.'
+    ]
+      .filter(Boolean)
+      .join('\n')
   }
 
   /** Ältere Auftragsordner einer Szene entfernen, die letzten AUFTRAEGE_BEHALTEN bleiben (Probebilder, Skripte). */
@@ -658,7 +743,7 @@ export class BlenderJobs {
     const poster = this.d.jpeg?.(posterPng) ?? undefined
     const sek = (anzahl / fps).toFixed(1).replace('.', ',')
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
-    const card = await this.d.addClip(datei, `${meta.id}.${endung}`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender${endung === 'webm' ? ' mit durchsichtigem Hintergrund' : ''} (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta.polyhaven)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster, szene: meta.id })
+    const card = await this.d.addClip(datei, `${meta.id}.${endung}`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender${endung === 'webm' ? ' mit durchsichtigem Hintergrund' : ''} (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster, szene: meta.id })
     if (typeof card === 'string') return `Der Clip ist gerendert, ließ sich aber nicht ins Board legen: ${card}`
     // Frisch lesen: eine neue Fassung während des Renders darf nicht überschrieben werden.
     const jetzt = this.meta(meta.id)
@@ -681,6 +766,7 @@ export class BlenderJobs {
   private async modell(blender: string, p: Record<string, unknown>, ctx: BlenderCtx, token: Token): Promise<string> {
     const meta = this.szeneOderFehler(p)
     if (typeof meta === 'string') return meta
+    if (meta.blendkit?.length) return BK_KEIN_EXPORT
     const job = this.nr()
     const ordner = join(this.dir(meta.id), 'auftraege', job)
     const [breite, hoehe] = BLENDER_FORMATE[meta.format]
@@ -688,7 +774,7 @@ export class BlenderJobs {
     if (!r.ergebnis?.ok || !r.ergebnis.modell || !existsSync(r.ergebnis.modell)) return this.fehlerText(r, 'Export')
     if (statSync(r.ergebnis.modell).size > 150 * 1024 * 1024) return 'Das Modell ist größer als 150 MB. Verkleinere Texturen oder Netze.'
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, das Modell kommt nicht ins Board.'
-    const card = await this.d.addModel(r.ergebnis.modell, `${meta.id}.glb`, { title: str(p.titel, 120) || meta.titel, note: `3D-Modell aus Blender (Szene ${meta.id}).${quelleText(meta.polyhaven)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}) })
+    const card = await this.d.addModel(r.ergebnis.modell, `${meta.id}.glb`, { title: str(p.titel, 120) || meta.titel, note: `3D-Modell aus Blender (Szene ${meta.id}).${quelleText(meta)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}) })
     if (typeof card === 'string') return `Export gelungen, aber nicht im Board: ${card}`
     const w = r.ergebnis.warnungen ?? []
     return [`Modell im Board: Karte ${card.id}. Thomas sieht es im Reiter 3D.`, w.length ? `Hinweise:\n- ${w.join('\n- ')}` : ''].filter(Boolean).join('\n')

@@ -68,6 +68,8 @@ export interface UiApi {
   review(): Promise<boolean>
   setReview(on: boolean): Promise<boolean>
   figmaSet(): Promise<boolean>
+  /** Ist ein Blendkit-Schlüssel (Full-Plan) hinterlegt? Ohne gibt es nur kostenlose Bauteile. */
+  blendkitSet(): Promise<boolean>
   /** Figma-Bibliotheken (Kit-Dateien) für figma_elemente; anzahl = Bauteile im Verzeichnis, null = noch nicht gelesen. */
   figmaBibliotheken(): Promise<{ name: string; key: string; anzahl: number | null }[]>
   figmaBibliothekAdd(link: string): Promise<{ ok: boolean; text: string }>

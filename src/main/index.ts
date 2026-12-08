@@ -18,6 +18,7 @@ import { blockBrief, blocksFor, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
+import { Blendkit } from './blendkit'
 import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
@@ -3039,6 +3040,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Poly Haven (CC0): eigener User-Agent mit Namen der Software (Bedingung der API), Dateien im Zwischenspeicher.
     polyhaven: new PolyHaven({ dir: join(ROOT, 'polyhaven'), fetch: (url, init) => net.fetch(url, init), userAgent: `BaxOS/${app.getVersion()} (+https://github.com/Baxter17/BaxOS)` }),
     polyhavenDir: join(ROOT, 'polyhaven'),
+    // Blendkit: Häuser, Bäume, Möbel, Materialien. Ohne Schlüssel nur kostenlose, mit Full-Plan-Schlüssel alle.
+    blendkit: new Blendkit({ dir: join(ROOT, 'blendkit'), fetch: (url, init) => net.fetch(url, init), userAgent: `BaxOS/${app.getVersion()} (+https://github.com/Baxter17/BaxOS)`, key: () => secretOr('BLENDKIT_API_KEY') }),
+    blendkitDir: join(ROOT, 'blendkit'),
     resDir: join(app.getAppPath(), 'resources', 'blender'),
     find: () => findBlender(),
     card: (id) => board.cards().find((c) => c.id === id),
@@ -3904,6 +3908,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return added(board.addText(typeof title === 'string' ? title : '', text, source === 'chat' ? 'chat' : 'paste', { team: isTeam(team) ? team : undefined }), true)
   })
   ipcMain.handle('settings:figmaSet', () => !!secretOr('FIGMA_TOKEN'))
+  ipcMain.handle('settings:blendkitSet', () => !!secretOr('BLENDKIT_API_KEY'))
   // Figma-Bibliotheken (Kit-Dateien), aus denen Agenten Bauteile 1:1 holen.
   ipcMain.handle('figma:bibliotheken', () => figmaLibs().map((l) => ({ ...l, anzahl: liesIndex(FIGMA_DIR, l.key)?.elemente.length ?? null })))
   ipcMain.handle('figma:bibliothekAdd', async (_e, link: unknown): Promise<{ ok: boolean; text: string }> => {

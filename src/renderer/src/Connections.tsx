@@ -293,6 +293,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
                 {list && <GitHub tokenSet={githubToken} projects={projects} onChange={() => (load(), loadProjects())} issues={ghIssues} />}
                 <GoogleCalendar />
                 <FigmaRow />
+                <BlendkitRow />
                 <VideoRow />
                 {img && <ImageSettings img={img} ready={imgReady} onChange={load} onJump={jump} />}
                 <Programs health={health} checking={checking} onRecheck={recheck} />
@@ -1483,6 +1484,23 @@ function VideoRow(): React.JSX.Element {
         </button>
       </form>
       {msg && <span className="muted" role="status">{msg}</span>}
+    </ConnRow>
+  )
+}
+
+/** Blendkit: Häuser, Bäume, Möbel und Materialien für das 3D-Team. Ohne Schlüssel die kostenlosen, mit Full-Plan alle. */
+function BlendkitRow(): React.JSX.Element {
+  const [set, setSet] = useState(false)
+  const load = useCallback(() => void window.bax.blendkitSet().then(setSet), [])
+  useEffect(load, [load])
+  return (
+    <ConnRow
+      id="blendkit"
+      title="Blendkit"
+      tip="Fertige 3D-Bauteile für das 3D-Team: Häuser, Bäume, Autos, Möbel und Materialien wie Schnee oder Dachziegel (blendkit.com, früher BlenderKit). Ohne Schlüssel nutzt BaxOS die kostenlosen Bauteile. Mit dem API-Schlüssel eines Full-Plans alle (Blendkit, Profil, API Key). Erlaubt sind Bilder und Videos, auch für Werbung. Die Bauteile selbst gibt BaxOS nicht als 3D-Datei weiter."
+      state={<span className="chip ok">{set ? 'Full-Plan' : 'kostenlose Bauteile'}</span>}
+    >
+      <Secret name="BLENDKIT_API_KEY" label="API-Schlüssel" tip="Nur für den Full-Plan nötig. Der Schlüssel bleibt in BaxOS und geht an keinen Agenten." set={set} onChange={load} />
     </ConnRow>
   )
 }

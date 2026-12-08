@@ -392,6 +392,11 @@ class Helfer:
         # Poly Haven: Dateien setzt BaxOS vor dem Lauf (polyhaven.ts); _quellen nennt, was die Szene davon nutzt.
         self._polyhaven = {k: v for k, v in (job.get('polyhaven') or {}).items() if isinstance(v, dict)}
         self._quellen = set()
+        # Blendkit: Dateien setzt BaxOS vor dem Lauf (blendkit.ts). _eingepackt: Zeiger der Bilder, die beim Laden
+        # eines Bauteils eingepackt mitkamen (glTF, .blend); nur diese Bilder ohne Pfad lässt die Nachprüfung zu.
+        self._blendkit = {k: v for k, v in (job.get('blendkit') or {}).items() if isinstance(v, dict)}
+        self._bk_quellen = set()
+        self._eingepackt = set()
 
     @property
     def breite(self):
@@ -1173,8 +1178,13 @@ class Helfer:
         neu = [o for o in bpy.data.objects if o not in vorher]
         if not neu:
             raise ValueError('Das Modell „%s“ ist leer.' % kennung)
+        return self._aufstellen(neu, 'Requisite ' + str(kennung), ort, hoehe, drehung)
+
+    def _aufstellen(self, neu, name, ort, hoehe, drehung):
+        """Neue Objekte unter ein Leerobjekt hängen: Unterseite auf ort (z), mittig, auf hoehe skaliert (None: Größe
+        bleibt), um drehung Grad um die Hochachse gedreht. Gibt das Leerobjekt zurück."""
         sc = bpy.context.scene
-        wurzel = bpy.data.objects.new('Requisite ' + str(kennung), None)
+        wurzel = bpy.data.objects.new(name, None)
         sc.collection.objects.link(wurzel)
         for o in neu:
             if o.parent is None or o.parent not in neu:
@@ -1197,6 +1207,129 @@ class Helfer:
         wurzel.location = ort
         wurzel.rotation_euler = (0.0, 0.0, math.radians(float(drehung)))
         return wurzel
+
+    # ── Blendkit: fertige Modelle und Materialien (Dateien setzt BaxOS) ──
+
+    def _bk(self, kennung, art):
+        """Geladenes Blendkit-Bauteil (Datei im Zwischenspeicher) oder ein klarer Fehler."""
+        a = self._blendkit.get(str(kennung))
+        if not a:
+            raise ValueError('„%s“ ist nicht geladen. Gib die ID bei blender_szene unter blendkit an (suchen mit blender_blendkit).' % kennung)
+        if a.get('art') != art:
+            namen = {'modell': 'Modell', 'material': 'Material'}
+            raise ValueError('„%s“ ist ein %s, kein %s.' % (kennung, namen.get(a.get('art'), a.get('art')), namen.get(art, art)))
+        ordner = ph_ordner(a, self._job.get('blendkit_dir'))
+        datei = a.get('datei')
+        if not ordner or not isinstance(datei, str) or os.path.islink(datei) or not os.path.isfile(datei) or not os.path.realpath(datei).startswith(ordner + os.sep):
+            raise ValueError('„%s“ liegt nicht im Zwischenspeicher von BaxOS.' % kennung)
+        if a.get('format') not in ('glb', 'blend') or not datei.endswith('.' + a.get('format')):
+            raise ValueError('„%s“ hat ein unbekanntes Format.' % kennung)
+        self._bk_quellen.add(str(kennung))
+        return a, datei
+
+    def _bk_bilder(self, vorher, kennung):
+        """Bilder, die ein Bauteil mitgebracht hat: eingepackte merken, Bilder mit Pfad nach außen sind ein Fehler."""
+        for im in bpy.data.images:
+            if im in vorher:
+                continue
+            if im.packed_file:
+                self._eingepackt.add(im.as_pointer())
+            elif im.source not in ('GENERATED', 'VIEWER'):
+                raise ValueError('Das Blendkit-Bauteil „%s“ bringt seine Texturen nicht mit. Nimm ein anderes.' % kennung)
+
+    def _bk_anhaengen(self, datei, art):
+        """Daten aus einer .blend von Blendkit anhängen (nicht verknüpfen). Die Verknüpfung zur Datei wird danach
+        entfernt, die Daten bleiben in der Szene. art material: alle Materialien; modell: die Sammlungen (sonst Objekte)."""
+        libs_vorher = set(bpy.data.libraries)
+        with bpy.data.libraries.load(datei, link=False) as (quelle, ziel):
+            if art == 'material':
+                ziel.materials = list(quelle.materials)
+            elif quelle.collections:
+                ziel.collections = list(quelle.collections)
+            else:
+                ziel.objects = list(quelle.objects)
+        for lib in list(bpy.data.libraries):
+            if lib not in libs_vorher:
+                bpy.data.libraries.remove(lib)
+        return ziel
+
+    def blendkit_modell(self, kennung, ort=(0.0, 0.0, 0.0), hoehe=None, drehung=0.0):
+        """Fertiges 3D-Modell von Blendkit (Haus, Baum, Auto, Möbel …), unverändert. Steht mit der Unterseite auf
+        ort (z), mittig. Ohne hoehe bleibt die echte Größe (1 Einheit = 1 m); hoehe in Einheiten skaliert es
+        gleichmäßig (im Handy-Maßstab, 1 Einheit ≈ 5 cm, ist ein 7-m-Haus 140 hoch). Gibt das Leerobjekt zum Bewegen zurück."""
+        a, datei = self._bk(kennung, 'modell')
+        vorher = set(bpy.data.objects)
+        bilder_vorher = set(bpy.data.images)
+        sc = bpy.context.scene
+        if a.get('format') == 'glb':
+            bpy.ops.import_scene.gltf(filepath=datei)
+        else:
+            ziel = self._bk_anhaengen(datei, 'modell')
+            sammlungen = [c for c in getattr(ziel, 'collections', []) or [] if c is not None]
+            kinder = {k for c in sammlungen for k in c.children}
+            for c in sammlungen:
+                if c not in kinder:
+                    sc.collection.children.link(c)
+            if not sammlungen:
+                for o in getattr(ziel, 'objects', []) or []:
+                    if o is not None and o.name not in sc.collection.objects:
+                        sc.collection.objects.link(o)
+        self._bk_bilder(bilder_vorher, kennung)
+        neu = [o for o in bpy.data.objects if o not in vorher]
+        # Kameras und Lichter der Upload-Szene gehören nicht zum Bauteil.
+        for o in [o for o in neu if o.type in ('CAMERA', 'LIGHT', 'LIGHT_PROBE', 'SPEAKER')]:
+            bpy.data.objects.remove(o, do_unlink=True)
+        neu = [o for o in bpy.data.objects if o not in vorher]
+        if not any(o.type == 'MESH' for o in neu):
+            raise ValueError('Das Blendkit-Modell „%s“ ist leer.' % kennung)
+        return self._aufstellen(neu, 'Blendkit ' + str(a.get('name') or kennung)[:50], ort, hoehe, drehung)
+
+    def blendkit_material(self, ziel, kennung, groesse=None):
+        """Fertiges Material von Blendkit (Schnee, Ziegel, Dachziegel, Putz, Gras …), unverändert. ziel: Objekt (bekommt
+        das Material) oder None. groesse: Kantenlänge einer Kachel in Einheiten; dann liegt das Material nach
+        Objekt-Koordinaten auf (gut für große Flächen wie Boden und Wände), ohne bleibt die Abbildung des Materials.
+        Gibt das Material zurück."""
+        a, datei = self._bk(kennung, 'material')
+        bilder_vorher = set(bpy.data.images)
+        ziel_daten = self._bk_anhaengen(datei, 'material')
+        self._bk_bilder(bilder_vorher, kennung)
+        neu = [m for m in getattr(ziel_daten, 'materials', []) or [] if m is not None]
+        if not neu:
+            raise ValueError('„%s“ enthält kein Material.' % kennung)
+        name = str(a.get('name') or '').lower()
+        m = next((x for x in neu if name and x.name.lower().startswith(name[:24])), neu[0])
+        if groesse and m.node_tree:
+            self._bk_kacheln(m, groesse)
+        if a.get('prozedural'):
+            self._hinweise.append('Das Blendkit-Material „%s“ ist prozedural: in EEVEE wird es oft schwarz. Prüf die Vorschau; sonst baxos.engine("CYCLES") oder ein Material mit Bildtexturen.' % (a.get('name') or kennung))
+        if isinstance(ziel, bpy.types.Object) and getattr(ziel, 'data', None) is not None and hasattr(ziel.data, 'materials'):
+            ziel.data.materials.clear()
+            ziel.data.materials.append(m)
+        return m
+
+    def _bk_kacheln(self, m, groesse):
+        """Bildtexturen nach Objekt-Koordinaten (Würfel-Projektion), eine Kachel = groesse Einheiten."""
+        nt = m.node_tree
+        s = 1.0 / max(0.01, float(groesse))
+        for l in list(nt.links):
+            if l.from_node.bl_idname == 'ShaderNodeTexCoord' and l.from_socket.identifier in ('UV', 'Generated'):
+                nt.links.new(l.from_node.outputs['Object'], l.to_socket)
+        for n in nt.nodes:
+            if n.bl_idname == 'ShaderNodeMapping':
+                n.inputs['Scale'].default_value = tuple(v * s for v in n.inputs['Scale'].default_value)
+        abb = None
+        for n in list(nt.nodes):
+            if n.bl_idname != 'ShaderNodeTexImage':
+                continue
+            if not n.inputs['Vector'].is_linked:
+                if abb is None:
+                    koord = nt.nodes.new('ShaderNodeTexCoord')
+                    abb = nt.nodes.new('ShaderNodeMapping')
+                    abb.inputs['Scale'].default_value = (s, s, s)
+                    nt.links.new(koord.outputs['Object'], abb.inputs['Vector'])
+                nt.links.new(abb.outputs['Vector'], n.inputs['Vector'])
+            n.projection = 'BOX'
+            n.projection_blend = 0.25
 
     # ── Requisiten aus eigener Herstellung (ohne Download) ──
 
@@ -1860,9 +1993,10 @@ def knotenbaeume():
     return baeume
 
 
-def nachpruefen(erlaubt, pfade=True):
+def nachpruefen(erlaubt, pfade=True, eingepackt=frozenset()):
     """Fehler, wenn die Szene etwas enthält, das Dateien liest oder Code ausführt. pfade=False: Bilder und
-    Schriften nicht gegen die Freigabe prüfen (in der gespeicherten Szene sind sie eingepackt)."""
+    Schriften nicht gegen die Freigabe prüfen (in der gespeicherten Szene sind sie eingepackt). eingepackt: Zeiger
+    von Bildern, die ein Bauteil eingepackt mitbrachte (Blendkit); solange sie eingepackt sind, gelten sie."""
     fehler = []
     for t in list(bpy.data.texts):
         bpy.data.texts.remove(t)
@@ -1870,6 +2004,8 @@ def nachpruefen(erlaubt, pfade=True):
         fehler.append('Die Szene verknüpft andere .blend-Dateien. Das ist nicht erlaubt.')
     for im in (bpy.data.images if pfade else []):
         if im.source in ('GENERATED', 'VIEWER') or im.type in ('RENDER_RESULT', 'COMPOSITING'):
+            continue
+        if im.packed_file and im.as_pointer() in eingepackt:
             continue
         if not im.filepath or norm(bpy.path.abspath(im.filepath)) not in erlaubt:
             fehler.append('Das Bild „%s“ kommt nicht aus dem Board. Bilder nur mit baxos.bild(karte).' % im.name)
@@ -2020,7 +2156,7 @@ def art_szene():
         return
     sc = bpy.context.scene
     erlaubt = {norm(p) for p in list(helfer._bilder.values()) + list(helfer._schriften.values()) + ph_dateien(helfer._polyhaven, auftrag.get('polyhaven_dir'))}
-    fehler = nachpruefen(erlaubt) + grenzen_pruefen(sc)
+    fehler = nachpruefen(erlaubt, eingepackt=frozenset(helfer._eingepackt)) + grenzen_pruefen(sc)
     if fehler:
         ergebnis['fehler'] = fehler
         return
@@ -2038,6 +2174,8 @@ def art_szene():
     ergebnis['warnungen'] = warnungen_fuer(sc) + list(helfer._hinweise)
     if helfer._quellen:
         ergebnis['info']['polyhaven'] = sorted(helfer._quellen)
+    if helfer._bk_quellen:
+        ergebnis['info']['blendkit'] = sorted(helfer._bk_quellen)
     bild = auftrag.get('vorschau')
     if not isinstance(bild, int) or bild < sc.frame_start or bild > sc.frame_end:
         bild = (sc.frame_start + sc.frame_end) // 2
