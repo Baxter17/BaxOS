@@ -35,6 +35,7 @@ from bildrand import display_abbildung, linear_zu_srgb, rahmen_finden  # noqa: E
 MIN_VERSION = (4, 2, 0)
 # Eigenschaft für Kulisse (Hohlkehle, Wand, Boden): nicht im .glb und nicht in der 3D-Ansicht im Board.
 KULISSE = 'baxos_kulisse'
+NUR_EINGEBETTET = 'Nur Modelle, die ihre Texturen eingebettet mitbringen (.glb).'
 # Screens fürs Handy-Display: Anteil der Display-Höhe im Video (etwa 70 % der Bildhöhe), den der Screen an Pixeln
 # mindestens liefern muss; darunter wird er sichtbar hochgerechnet (9:16: etwa 1140 Pixel).
 SCREEN_MIN_ANTEIL = 0.85
@@ -392,6 +393,9 @@ class Helfer:
         # Poly Haven: Dateien setzt BaxOS vor dem Lauf (polyhaven.ts); _quellen nennt, was die Szene davon nutzt.
         self._polyhaven = {k: v for k, v in (job.get('polyhaven') or {}).items() if isinstance(v, dict)}
         self._quellen = set()
+        # _eingepackt: Zeiger der Bilder, die beim Import eines Modells eingebettet mitkamen (eingepackt, ohne Pfad);
+        # nur diese Bilder ohne Pfad lässt die Nachprüfung zu.
+        self._eingepackt = set()
 
     @property
     def breite(self):
@@ -417,13 +421,35 @@ class Helfer:
         return bpy.data.images.load(pfad, check_existing=True)
 
     def modell(self, karte):
-        """3D-Modell-Karte (.glb) importieren. Gibt die neuen Objekte zurück."""
+        """3D-Modell-Karte (.glb) importieren. Gibt die neuen Objekte zurück. Texturen nur eingebettet."""
         pfad = self._modelle.get(str(karte))
         if not pfad:
             raise ValueError('Das Modell „%s“ ist nicht freigegeben. Gib die Karten-ID bei blender_szene unter modelle an.' % karte)
+        # Vor dem Import: Verweise auf Dateien (Bilder, Puffer) würde der Import von der Platte lesen. Fremde Puffer
+        # erkennt nur diese Prüfung, nach dem Import sehen ihre Bytes eingebettet aus.
+        verweise = schutz.gltf_verweise(pfad)
+        if verweise:
+            raise ValueError('Das Modell „%s“ ist abgelehnt: %s. %s' % (karte, '; '.join(verweise[:3]), NUR_EINGEBETTET))
         vorher = set(bpy.data.objects)
-        bpy.ops.import_scene.gltf(filepath=pfad)
+        bilder_vorher = set(bpy.data.images)
+        # Nicht einpacken: eingebettete Texturen sind ohnehin eingepackt, ein Verweis auf eine Datei bleibt so als
+        # Pfad sichtbar und wird abgelehnt (statt eine beliebige Datei der Platte einzupacken).
+        bpy.ops.import_scene.gltf(filepath=pfad, import_pack_images=False)
+        self._eingebettet([im for im in bpy.data.images if im not in bilder_vorher], karte)
         return [o for o in bpy.data.objects if o not in vorher]
+
+    def _eingebettet(self, bilder, karte):
+        """Neue Bilder eines Imports: nur eingebettete gelten (eingepackt, ein einzelnes Bild, ohne Pfad). Die Pfade
+        der eingepackten Kopie werden gelöscht, sonst liest Blender als Bildfolge oder Kachelbild doch von der Platte."""
+        for im in bilder:
+            if im.source in ('GENERATED', 'VIEWER'):
+                continue
+            if im.packed_file and im.source == 'FILE' and len(im.packed_files) == 1 and not im.filepath:
+                im.filepath_raw = ''
+                im.packed_files[0].filepath = ''
+                self._eingepackt.add(im.as_pointer())
+            else:
+                raise ValueError('Das Modell „%s“ ist abgelehnt: die Textur „%s“ liegt als Datei daneben. %s' % (karte, im.name, NUR_EINGEBETTET))
 
     def schrift(self, name='inter', gewicht=400):
         """Schrift für Text-Objekte: 'inter' (gewicht 400, 600, 800), 'serif' oder 'serif-kursiv' (Instrument Serif)."""
@@ -1860,9 +1886,10 @@ def knotenbaeume():
     return baeume
 
 
-def nachpruefen(erlaubt, pfade=True):
+def nachpruefen(erlaubt, pfade=True, eingepackt=frozenset()):
     """Fehler, wenn die Szene etwas enthält, das Dateien liest oder Code ausführt. pfade=False: Bilder und
-    Schriften nicht gegen die Freigabe prüfen (in der gespeicherten Szene sind sie eingepackt)."""
+    Schriften nicht gegen die Freigabe prüfen (in der gespeicherten Szene sind sie eingepackt). eingepackt: Zeiger
+    von Bildern, die ein Modell eingebettet mitbrachte (baxos.modell); solange sie eingepackt sind, gelten sie."""
     fehler = []
     for t in list(bpy.data.texts):
         bpy.data.texts.remove(t)
@@ -1870,6 +1897,9 @@ def nachpruefen(erlaubt, pfade=True):
         fehler.append('Die Szene verknüpft andere .blend-Dateien. Das ist nicht erlaubt.')
     for im in (bpy.data.images if pfade else []):
         if im.source in ('GENERATED', 'VIEWER') or im.type in ('RENDER_RESULT', 'COMPOSITING'):
+            continue
+        # Eingepackt von einem Bauteil: gilt nur als einzelnes Bild ohne Pfad (eine Bildfolge läse von der Platte).
+        if im.packed_file and im.as_pointer() in eingepackt and im.source == 'FILE' and not im.filepath and not any(pf.filepath for pf in im.packed_files):
             continue
         if not im.filepath or norm(bpy.path.abspath(im.filepath)) not in erlaubt:
             fehler.append('Das Bild „%s“ kommt nicht aus dem Board. Bilder nur mit baxos.bild(karte).' % im.name)
@@ -2020,7 +2050,7 @@ def art_szene():
         return
     sc = bpy.context.scene
     erlaubt = {norm(p) for p in list(helfer._bilder.values()) + list(helfer._schriften.values()) + ph_dateien(helfer._polyhaven, auftrag.get('polyhaven_dir'))}
-    fehler = nachpruefen(erlaubt) + grenzen_pruefen(sc)
+    fehler = nachpruefen(erlaubt, eingepackt=frozenset(helfer._eingepackt)) + grenzen_pruefen(sc)
     if fehler:
         ergebnis['fehler'] = fehler
         return
