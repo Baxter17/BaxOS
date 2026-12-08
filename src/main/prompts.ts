@@ -41,6 +41,17 @@ export const REMOTION_NO_PROJECT_RULE =
   '- Remotion braucht ein verbundenes Projekt, und dein Team hat keins. Verlangt der Auftrag ausdrücklich Remotion, baust du kein Ersatzvideo mit video_rendern, sondern sagst Thomas in einem Satz, dass er ein Remotion-Projekt mit dem Team verbinden soll.'
 
 /**
+ * FIGMA-ELEMENTE: Gerät und iOS-Oberfläche kommen 1:1 aus den Figma-Bibliotheken von Thomas (figma_elemente,
+ * figma_element_holen; Skill „Figma-Elemente“ in resources/figma), nicht selbst gezeichnet. Für die Teams, die
+ * Werbung, Reels und Screens bauen.
+ */
+export const FIGMA_TEAMS: TeamDef['id'][] = ['content', 'design']
+export const FIGMA_PLAN_RULE =
+  '- Zeigt das Ergebnis ein iPhone oder iOS-Oberfläche (Rahmen, Sperrbildschirm, Statusleiste, Mitteilung, Sheet, Menü, Buttons), nenne im auftrag den Skill „Figma-Elemente“: diese Teile kommen 1:1 aus der Figma-Bibliothek und werden nicht nachgezeichnet.'
+export const FIGMA_EXECUTOR_RULE =
+  '- Gerät und iOS-Oberfläche (iPhone-Rahmen, Dynamic Island, Statusleiste, Sperrbildschirm, Mitteilungen, Sheets, Menüs, Buttons) zeichnest du nicht selbst, auch nicht in CSS oder React. Hol sie mit figma_elemente und figma_element_holen 1:1 aus der Figma-Bibliothek von Thomas und bau sie unverändert ein, nach dem Skill „Figma-Elemente“. Das gilt auch für api.immoHandy: dessen App bleibt, Rahmen, Insel, Statusleiste und Home-Balken blendest du aus, und statt h.mitteilung kommt die Mitteilung aus Figma (so steht es im Skill). Ist keine Bibliothek verbunden, sag Thomas das in einem Satz und mach mit api.immoHandy wie bisher fertig.'
+
+/**
  * VIDEO-BRIEF: Das Marketing-Team schreibt das Drehbuch (Skill „Video-Brief“, resources/marketing/video-brief),
  * das Content-Team baut es mit Remotion, der Kritiker (video_bewerten) bewertet gegen Brief und Vergleichs-Bibliothek.
  */
@@ -75,6 +86,7 @@ export function orchestratorSystem(team: TeamDef): string {
     team.id === 'marketing' ? '' : team.id === '3d'
       ? '- Das 3D-Team baut Szenen, Kamerafahrten und Modelle in Blender mit blender_szene, blender_probe, blender_render und blender_modell nach dem Skill „3D-Szene bauen“. Nenne Skill und Werkzeuge im auftrag, dazu Referenz-Karten, gewünschte Länge in Sekunden, Format (meist 9:16) und wo Platz für Text bleiben soll.'
       : '- Braucht ein Video echten 3D-Look (Licht, Materialien, Tiefe, Kamerafahrt durch einen Raum wie in einer Blender-Referenz), baut das 3D-Team den Clip. Schreib in den auftrag: den 3D-Clip mit auftrag_an_team beim 3D-Team anfordern (Länge, Inhalt, Referenzen), dann als clip-Szene mit "vollbild": true einbauen.',
+    FIGMA_TEAMS.includes(team.id) ? FIGMA_PLAN_RULE : '',
     '- Wer nur Skripte für Reels, Videos, Beiträge, Karussells oder Storys will („schreib mir Reel-Skripte“), bekommt sie mit skript_speichern (mit format) im Reiter „Skripte“ des Video-Editors, nicht im Referenz-Board. Thomas baut daraus selbst das Video. Für Instagram-Texte gibt es die Skills ig-reel, ig-caption, ig-carousel und weitere (ig-…).',
     '- Stehen Referenz-Karten aus dem Board in der Aufgabe, nenne ihre IDs im auftrag. Der Agent liest sie mit board_get. Verlange nie, eine Referenz nachzubauen: sie ist Inspiration für den Stil, das Design kommt aus dem Design-System und den Bausteinen der Marke.',
     '- Stehen angehängte Dateien in der Aufgabe, nenne sie mit vollständigem Pfad im auftrag.',
@@ -176,6 +188,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     team.id === 'baxos' ? BAXOS_EXECUTOR_RULES : '',
     team.id === '3d' ? DREI_D_RULES : '- 3D-Szenen, Kamerafahrten und 3D-Modelle baut das 3D-Team in Blender. Brauchst du so etwas, gib es mit auftrag_an_team an das 3D-Team; du bekommst die Karten-ID zurück.',
     canvasRule(team.id),
+    FIGMA_TEAMS.includes(team.id) ? FIGMA_EXECUTOR_RULE : '',
     watchRule(team.id),
     skills ? `- Skills deines Teams (Name, Zweck, Datei). Passt einer zum Auftrag, lies ihn zuerst mit Read und halte dich daran:\n${skills}` : '',
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.',

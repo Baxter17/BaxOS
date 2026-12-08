@@ -21,7 +21,8 @@ import { PolyHaven } from './polyhaven'
 import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
-import { exportFigma, parseFigmaUrl } from './figma'
+import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
+import { dateiName, elementeText, exportiereElemente, inProjektAblegen, ladeIndex, liesIndex, remotionAufruf, waehleBibliothek, type FigmaElement } from './figmaBibliothek'
 import { ArtifactLinks, frameKeys, isArtifactFrameUrl, parseSnapshot, scopeOf, SNAPSHOT_JS, standalonePage } from './claudeArtifacts'
 import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs, GoogleCalendar, IcsCache, loopback, parseIcs, pkce, toInput } from './calendar'
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
@@ -48,8 +49,8 @@ import { Secrets } from './secrets'
 import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
 import { autoApplySkill, Skills, slugify } from './skills'
 import { ergebnisAktionen, extractJson, Pipeline, type StepRequest, type StepResult } from './pipeline'
-import { CATEGORIZER_SYSTEM, executorSystem, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
-import { accountInfos, accountsFor, addCustomConnector, allowedSecrets, removeCustomConnector, browserImageBlocker, connectorInfos, BUDGET_FACTOR, budgetLevel, connectorsFor, loadSettings, saveSettings, type Settings } from './settings'
+import { CATEGORIZER_SYSTEM, executorSystem, FIGMA_TEAMS, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
+import { accountInfos, accountsFor, addCustomConnector, allowedSecrets, removeCustomConnector, browserImageBlocker, connectorInfos, BUDGET_FACTOR, budgetLevel, connectorsFor, figmaBibliothekenOf, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
 import { fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
 import { compactDue, compactTeam, type CompactState } from './compact'
@@ -526,6 +527,18 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     }
     if (ev.method === 'figma_holen') {
       void figmaForAgent(lane, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht geholt: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
+    if (ev.method === 'figma_elemente') {
+      void figmaElementeForAgent(ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht gesucht: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
+    if (ev.method === 'figma_element_holen') {
+      void figmaElementHolenForAgent(lane, ev.params as Record<string, unknown>)
         .catch((e: unknown) => `Nicht geholt: ${e instanceof Error ? e.message : String(e)}`)
         .then(reply)
       return
@@ -1489,6 +1502,88 @@ async function figmaForAgent(lane: Lane, p: Record<string, unknown>): Promise<st
   }
   boardChanged()
   return ids.length ? `In den Medien abgelegt: ${ids.join(', ')}.` : 'Figma lieferte keine Bilder.'
+}
+
+/** Zwischenspeicher der Figma-Bibliotheken (Verzeichnis der Bauteile je Datei). */
+const FIGMA_DIR = join(ROOT, 'figma')
+const figmaLibs = (): { name: string; key: string }[] => loadSettings(SETTINGS_FILE).figmaBibliotheken ?? []
+
+/** Werkzeug figma_elemente: Bauteile einer Figma-Bibliothek suchen (oder Überblick ohne suche). Das Token bleibt im Hauptprozess. */
+async function figmaElementeForAgent(p: Record<string, unknown>): Promise<string> {
+  const token = secretOr('FIGMA_TOKEN')
+  if (!token) return 'Für Figma fehlt das Token. Sag Thomas: unter Verbindungen, Figma, das Token eintragen.'
+  const lib = waehleBibliothek(figmaLibs(), p.bibliothek)
+  if (typeof lib === 'string') return lib
+  const idx = await ladeIndex(lib.key, token, { dir: FIGMA_DIR, apiFetch: (u, init) => net.fetch(String(u), init as RequestInit) })
+  if (typeof idx === 'string') return idx
+  const max = typeof p.max === 'number' && Number.isFinite(p.max) ? p.max : 25
+  return elementeText(idx, typeof p.suche === 'string' ? p.suche : '', max)
+}
+
+/**
+ * Werkzeug figma_element_holen: Bauteile 1:1 als PNG (Medien) oder PNG/SVG in einen Ordner des Remotion-Projekts.
+ * Namen und Größen kommen aus dem Verzeichnis der Bibliothek, falls vorhanden.
+ */
+async function figmaElementHolenForAgent(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const token = secretOr('FIGMA_TOKEN')
+  if (!token) return 'Für Figma fehlt das Token. Sag Thomas: unter Verbindungen, Figma, das Token eintragen.'
+  const lib = waehleBibliothek(figmaLibs(), p.bibliothek)
+  if (typeof lib === 'string') return lib
+  const ids = Array.isArray(p.ids) ? p.ids.filter((x): x is string => typeof x === 'string').slice(0, 8) : []
+  if (!ids.length) return 'ids fehlt: die IDs der Bauteile aus figma_elemente (höchstens 8).'
+  const format = p.format === 'svg' ? 'svg' : 'png'
+  const ordner = typeof p.ordner === 'string' && p.ordner.trim() ? p.ordner.trim() : undefined
+  if (format === 'svg' && !ordner) return 'SVG geht nur in einen Ordner des Projekts (ordner). In die Medien kommen PNG.'
+  const name = typeof p.name === 'string' && /^[a-z0-9-]{1,50}$/i.test(p.name.trim()) ? p.name.trim().toLowerCase() : undefined
+  if (p.name !== undefined && !name) return 'name darf nur Buchstaben, Ziffern und Bindestriche enthalten (höchstens 50 Zeichen), ohne Endung.'
+  const groesse = typeof p.groesse === 'number' ? p.groesse : 3
+  const dateien = await exportiereElemente(lib.key, ids, token, { format, groesse }, { apiFetch: (u, init) => net.fetch(String(u), init as RequestInit), fetchFn: (u, init) => net.fetch(u, init) })
+  if (typeof dateien === 'string') return dateien
+  const idx = liesIndex(FIGMA_DIR, lib.key)
+  const info = (id: string): FigmaElement => idx?.elemente.find((e) => e.id === id) ?? { id, name: `figma-${id.replace(':', '-')}` }
+  const titel = (e: FigmaElement): string => (e.set ? `${e.set} / ${e.name}` : e.name)
+  const zeilen: string[] = []
+  const fehlt = ids.map((i) => i.trim().replace('-', ':')).filter((i) => !dateien.some((d) => d.id === i))
+  const team = laneTeam(lane)
+  const vergeben = new Set<string>()
+  // Gleiche Namen in einem Aufruf (etwa zwei Varianten ohne Unterschied im Namen) bekommen -2, -3 …
+  const eindeutig = (b: string): string => {
+    let n = b
+    for (let i = 2; vergeben.has(n); i++) n = `${b.slice(0, 56)}-${i}`
+    vergeben.add(n)
+    return n
+  }
+  for (const d of dateien) {
+    const e = info(d.id)
+    const groesseText = e.w && e.h ? `, ${e.w}×${e.h} pt` : ''
+    const link = `https://www.figma.com/design/${lib.key}?node-id=${d.id.replace(':', '-')}`
+    const basis = eindeutig(name && dateien.length === 1 ? name : dateiName(e))
+    if (ordner) {
+      const rel = inProjektAblegen(pipeline.task(lane)?.workspace?.path, ordner, `${basis}.${d.ext}`, d.data, { ersetzen: !!name })
+      if (typeof rel !== 'string') {
+        zeilen.push(`${d.id}: nicht abgelegt. ${rel.fehler}`)
+        continue
+      }
+      zeilen.push(`${d.id} (${titel(e)}${groesseText}): ${rel}. In Remotion: ${remotionAufruf(rel)}`)
+    } else {
+      const r = board.addFile(`${basis}.png`, d.data, 'agent', { title: titel(e), url: link, origin: 'figma', only: 'image', team, category: 'Content', tags: ['figma', 'figma-element'] })
+      if (typeof r === 'string') {
+        zeilen.push(`${d.id}: ${r}`)
+        continue
+      }
+      remember(lane, r.id)
+      zeilen.push(`${d.id} (${titel(e)}${groesseText}): Karte ${r.id}`)
+    }
+  }
+  if (!ordner) boardChanged()
+  return [
+    `Aus Figma „${lib.name}“ geholt, 1:1 ${format === 'svg' ? 'als SVG' : `als PNG in ${Math.min(4, Math.max(1, Math.round(groesse)))}-facher Größe`}:`,
+    ...zeilen,
+    fehlt.length ? `Ohne Bild: ${fehlt.join(', ')}.` : '',
+    'Unverändert verwenden: nicht nachzeichnen, nicht umfärben, nicht verzerren; nur gleichmäßig skalieren. Eigener Text (etwa in einer Mitteilung) kommt als Ebene darüber.'
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 /** Werkzeug image_import: Bild von einer https-Adresse laden und als Karte ablegen. */
@@ -3049,6 +3144,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Musik und Geräusche erzeugt mit klang_erzeugen auf dem Klang-Baustein der Marke.'),
     folder: skills.folder('marketing', 'video-brief')
   }, VIDEO_BRIEF_ALT)
+  // FIGMA-ELEMENTE: mitgelieferter Skill fürs Content- und Design-Team (resources/figma/SKILL.md), vorhandene bleiben unberührt.
+  for (const t of FIGMA_TEAMS)
+    seedBaxosSkills(
+      join(app.getAppPath(), 'resources', 'figma'),
+      (slug) => skills.list(t).some((x) => x.slug === slug),
+      (x) => void skills.create(t, x.name, x.description, x.body)
+    )
   // 3D: mitgelieferter Skill „3D-Szene bauen“ fürs 3D-Team (resources/blender/SKILL.md).
   seedBaxosSkills(
     join(app.getAppPath(), 'resources', 'blender'),
@@ -3802,6 +3904,34 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return added(board.addText(typeof title === 'string' ? title : '', text, source === 'chat' ? 'chat' : 'paste', { team: isTeam(team) ? team : undefined }), true)
   })
   ipcMain.handle('settings:figmaSet', () => !!secretOr('FIGMA_TOKEN'))
+  // Figma-Bibliotheken (Kit-Dateien), aus denen Agenten Bauteile 1:1 holen.
+  ipcMain.handle('figma:bibliotheken', () => figmaLibs().map((l) => ({ ...l, anzahl: liesIndex(FIGMA_DIR, l.key)?.elemente.length ?? null })))
+  ipcMain.handle('figma:bibliothekAdd', async (_e, link: unknown): Promise<{ ok: boolean; text: string }> => {
+    const url = typeof link === 'string' ? link.trim() : ''
+    if (isFigmaCommunity(url)) return { ok: false, text: COMMUNITY_HINWEIS }
+    const fig = parseFigmaUrl(url)
+    if (!fig) return { ok: false, text: 'Das ist kein Figma-Link auf eine Datei. Kopiere den Link aus Figma (figma.com/design/…).' }
+    const token = secretOr('FIGMA_TOKEN')
+    if (!token) return { ok: false, text: 'Trag zuerst oben das Figma-Token ein.' }
+    const vorher = figmaLibs()
+    if (vorher.some((l) => l.key === fig.key)) return { ok: false, text: 'Diese Datei ist schon verbunden.' }
+    if (vorher.length >= 12) return { ok: false, text: 'Höchstens 12 Bibliotheken. Entferne zuerst eine.' }
+    const idx = await ladeIndex(fig.key, token, { dir: FIGMA_DIR, apiFetch: (u, init) => net.fetch(String(u), init as RequestInit), neu: true })
+    if (typeof idx === 'string') return { ok: false, text: idx }
+    // Erst nach dem Lesen laden: in der Zwischenzeit gespeicherte Einstellungen bleiben erhalten.
+    const st = loadSettings(SETTINGS_FILE)
+    st.figmaBibliotheken = figmaBibliothekenOf([...(st.figmaBibliotheken ?? []), { key: fig.key, name: idx.datei }])
+    saveSettings(SETTINGS_FILE, st)
+    return { ok: true, text: `„${idx.datei}“: ${idx.elemente.length} Bauteile gefunden${idx.unvollstaendig ? ' (nicht alle Ebenen gelesen)' : ''}.` }
+  })
+  ipcMain.handle('figma:bibliothekRemove', (_e, key: unknown) => {
+    const st = loadSettings(SETTINGS_FILE)
+    const rest = (st.figmaBibliotheken ?? []).filter((l) => l.key !== key)
+    if (rest.length) st.figmaBibliotheken = rest
+    else delete st.figmaBibliotheken
+    saveSettings(SETTINGS_FILE, st)
+    return true
+  })
   ipcMain.handle('video:status', () => videos.status())
   // VERBESSERN: Video-Karte mit Wünschen zurück an Kritiker und Team.
   ipcMain.handle('video:verbessern', (_e, karte: unknown, wuensche: unknown) => videoVerbessern(karte, wuensche))

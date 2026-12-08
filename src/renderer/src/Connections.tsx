@@ -60,7 +60,7 @@ const DESC: Record<string, string> = {
   claude: 'Alle Teams arbeiten mit deiner Anmeldung bei Claude. Ohne sie startet keine Aufgabe.',
   github: 'Repos und Ordner, in denen das Coding-Team arbeitet, pusht und Pull Requests anlegt.',
   kalender: 'Zeigt deine Termine in BaxOS. Mit Google-Anmeldung kann die Assistenz sie auch pflegen.',
-  figma: 'Holt Frames aus Figma-Links als Bilder ins Board.',
+  figma: 'Holt Frames aus Figma-Links und Bauteile aus deinen Kit-Dateien.',
   video: 'Rendert Videos aus den Drehbüchern des Content-Teams, mit Erzähler von ElevenLabs.',
   bilder: 'Legt fest, womit Bilder entstehen und wie viele es am Tag höchstens werden.',
   programme: 'Prüft, ob Git und die übrigen Werkzeuge der Teams auf diesem Rechner bereitliegen.',
@@ -1487,11 +1487,41 @@ function VideoRow(): React.JSX.Element {
   )
 }
 
-/** Figma: Links ins Board einfügen, BaxOS holt die Frames als Bilder. */
+/** Figma: Links ins Board einfügen, BaxOS holt die Frames als Bilder. Kit-Dateien liefern Bauteile für die Teams. */
 function FigmaRow(): React.JSX.Element {
   const [set, setSet] = useState(false)
-  const load = useCallback(() => void window.bax.figmaSet().then(setSet), [])
+  const [libs, setLibs] = useState<{ name: string; key: string; anzahl: number | null }[]>([])
+  const [link, setLink] = useState('')
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [sure, setSure] = useState('')
+  const load = useCallback(() => {
+    void window.bax.figmaSet().then(setSet)
+    void window.bax.figmaBibliotheken().then(setLibs)
+  }, [])
   useEffect(load, [load])
+  const add = (e: React.FormEvent): void => {
+    e.preventDefault()
+    setBusy(true)
+    setMsg(null)
+    void window.bax
+      .figmaBibliothekAdd(link)
+      .then((r) => {
+        setMsg(r)
+        if (r.ok) {
+          setLink('')
+          load()
+        }
+      })
+      .finally(() => setBusy(false))
+  }
+  const remove = (key: string): void => {
+    if (sure !== key) return setSure(key)
+    void window.bax.figmaBibliothekRemove(key).then(() => {
+      setSure('')
+      load()
+    })
+  }
   return (
     <ConnRow
       id="figma"
@@ -1500,6 +1530,33 @@ function FigmaRow(): React.JSX.Element {
       state={<span className={set ? 'chip ok' : 'chip state-wartet'}>{set ? 'verbunden' : 'Token fehlt'}</span>}
     >
       <Secret name="FIGMA_TOKEN" label="Token" set={set} onChange={load} />
+      {libs.map((l) => (
+        <div className="secret" key={l.key}>
+          <span className="field-label">Kit-Datei</span>
+          <span className="grow ellipsis" title={l.name}>
+            {l.name}
+          </span>
+          <span className={l.anzahl ? 'chip ok' : 'chip'}>{l.anzahl === null ? 'noch nicht gelesen' : `${l.anzahl} Bauteile`}</span>
+          <button className="btn" type="button" onClick={() => remove(l.key)} onBlur={() => setSure('')}>
+            {sure === l.key ? 'Wirklich entfernen?' : 'Entfernen'}
+          </button>
+        </div>
+      ))}
+      <form className="secret" onSubmit={add} aria-label="Kit-Datei hinzufügen">
+        <span className="field-label with-tip">
+          <label htmlFor="figma-kit">{libs.length ? 'Weitere Kit-Datei' : 'Kit-Datei'}</label>
+          <InfoTip text="Eine Figma-Datei mit Bauteilen, etwa deine Kopie des iOS-UI-Kits (in der Community „Open in Figma“). Die Teams holen daraus iPhone-Rahmen, Statusleiste, Mitteilungen und mehr unverändert." label="Hinweis zur Kit-Datei" />
+        </span>
+        <input id="figma-kit" type="url" className="mono" autoComplete="off" spellCheck={false} placeholder="https://www.figma.com/design/…" value={link} onChange={(e) => setLink(e.target.value)} />
+        <button className="btn" type="submit" disabled={busy || !set || !link.trim()}>
+          {busy ? 'Liest Datei …' : 'Hinzufügen'}
+        </button>
+        {msg && (
+          <span className={msg.ok ? 'muted' : 'error-text full'} role={msg.ok ? 'status' : 'alert'}>
+            {msg.text}
+          </span>
+        )}
+      </form>
     </ConnRow>
   )
 }
