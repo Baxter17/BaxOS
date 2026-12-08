@@ -56,6 +56,20 @@ Will der Auftrag eine Welt (Schreibtisch, Raum, Alltag), baust du sie aus diesen
 - `baxos.requisite(id, ort, hoehe)`: echtes Modell (`potted_plant_02`, `classic_laptop`, `round_spectacles`, `pocket_watch`, `cardboard_box_01`, `mid_century_lounge_chair`); `hoehe` in Einheiten (Pflanze 8 bis 10).
 - Ohne Netz oder bei einem Fehler meldet `blender_szene`, was fehlt: dann ohne Poly Haven bauen (`holz`, `fensterlicht`, `studio`). Die Quelle (Poly Haven) nennst du Thomas im Bericht.
 
+**Blendkit (fertige Häuser, Bäume, Autos, Möbel, Materialien):** Was es fertig gibt, baust du nicht aus Würfeln nach. Ein Haus aus Quadern, ein Baum aus Kegeln oder Schnee aus weißem Kunststoff sieht billig aus; ein fertiges Modell nicht.
+- Suchen mit `blender_blendkit` (`art`: modell oder material; Wörter auf Englisch: „modern house“, „family house“, „apartment building“, „pine tree“, „car“, „fence“; Material „snow“, „roof tiles“, „brick“, „plaster“). Nimm `vorschau: true` und sieh dir die Vorschaubilder mit Read an, bevor du wählst: Stil (modern, Altbau, Einfamilienhaus), Farbe und Zustand müssen zum Auftrag passen.
+- Die IDs gibst du bei `blender_szene` unter `blendkit` an (höchstens 8), BaxOS lädt sie vorher.
+- `baxos.blendkit_modell(id, ort=(0, 0, 0), hoehe=None, drehung=0)`: Modell unverändert, Unterseite auf `ort`, mittig. Ohne `hoehe` bleibt die echte Größe (1 Einheit = 1 m, die Liste nennt die Maße). Im Handy-Maßstab (1 Einheit ≈ 5 cm) mit `hoehe` skalieren. Nur gleichmäßig skalieren, drehen und stellen; nichts umfärben oder zerschneiden.
+- `baxos.blendkit_material(objekt, id, groesse=None)`: Material unverändert. Mit `groesse` (Kantenlänge einer Kachel in Einheiten) liegt es nach Objekt-Koordinaten auf, das brauchst du für große Flächen wie Boden, Wiese oder Schneedecke. Prozedurale Materialien (steht in der Liste) werden in EEVEE oft schwarz: Vorschau prüfen, sonst `baxos.engine('CYCLES')` oder eines mit Bildtexturen nehmen.
+- Modelle über 1,5 Millionen Flächen lässt BaxOS weg. Mehrere Häuser: dasselbe Modell mehrfach aufstellen geht, aber gedreht und versetzt.
+- Lizenz: Blendkit-Bauteile nur in Bildern und Videos. Eine Szene mit Blendkit-Bauteilen kann `blender_modell` nicht als .glb ausgeben. In der 3D-Ansicht im Board fehlen sie (dort stehen nur deine eigenen Formen, Blendkit-Materialien als schlichte Farbe); in Vorschau, Probe und Render sind sie da. Nenne Thomas im Bericht, welche Bauteile von Blendkit kamen (Name und ID).
+
+**Außen und Winter (Häuser, Schnee, Himmel):**
+- Schnee nie aus weißem Material von `baxos.material`. Nimm echten Schnee: Poly Haven `snow_01` bis `snow_05`, `snow_field_aerial` (Schneefeld von oben), `snow_floor`, `asphalt_snow` (verschneite Straße) mit `baxos.pbr(boden, id, groesse=...)`, oder ein Schnee-Material von Blendkit.
+- Licht und Himmel für Winter: Poly-Haven-HDRIs `passendorf_snow`, `horn-koppe_snow`, `frozen_lake` mit `sichtbar=True`, wenn der Himmel ins Bild soll. Für andere Stimmungen mit `blender_polyhaven` (`art` hdri, „snow“, „winter“, „overcast“, „sunset“) suchen.
+- Bäume: Blendkit („pine tree“, „spruce“, „birch“) oder Poly Haven `fir_tree_01`, `fir_sapling`.
+- Häuser immer von Blendkit (siehe oben). Schnee auf dem Dach entsteht nicht von selbst: wähle ein verschneites Modell („snowy house“, „winter house“) oder leg Schnee nur auf Boden und Wege.
+
 Beispiel Set (getestet):
 ```python
 sc = bpy.context.scene
@@ -142,7 +156,7 @@ baxos.kamerafahrt(ziel=(0, 0, 1.7), art='orbit', hoehe=0.5, winkel=(-24, 18))
 2. **Screen:** Ist der App-Screen scharf, unverzerrt, hell genug und nicht von der Insel verdeckt? Keine Browserreste, keine Scrollleiste? Meldet das Ergebnis „Screen … ist nur … Pixel“, nicht weiterbauen: einen größeren Screen holen (`canvas_als_bild`) oder Thomas um einen Handy-Screenshot bitten. Ein kleiner Screen bleibt im Video unscharf, egal wie gut der Rest ist.
 3. **Licht:** Lösen sich die Kanten vom Hintergrund (Kantenlicht sichtbar)? Keine hellen Flecken oder Lichtkegel auf dem Boden, kein graues Einerlei?
 4. **Tiefe:** Schärfentiefe sichtbar, Hintergrund weich, Schein oder Verlauf hinter dem Motiv?
-5. **Set:** Wünscht der Auftrag eine Welt (Schreibtisch, Raum, Draufsicht), ist das Bild randvoll wie ein echtes Set: 6 bis 12 Requisiten mit echtem Material (Papier mit Struktur und Druck, Glas, Metall, Kunststoff), am Rand angeschnitten, ein Objekt unscharf im Vordergrund? Dafür gibt es `schreibtisch`, `raum`, `fensterlicht` und Poly Haven (oben). Nie ein Motiv allein im leeren Grund, außer der Auftrag will genau das (Produktlicht).
+5. **Set:** Wünscht der Auftrag eine Welt (Schreibtisch, Raum, Draufsicht), ist das Bild randvoll wie ein echtes Set: 6 bis 12 Requisiten mit echtem Material (Papier mit Struktur und Druck, Glas, Metall, Kunststoff), am Rand angeschnitten, ein Objekt unscharf im Vordergrund? Dafür gibt es `schreibtisch`, `raum`, `fensterlicht`, Poly Haven und Blendkit (oben). Außen: echte Häuser, Bäume und echter Schnee aus den Bibliotheken, keine Quader und Kegel. Nie ein Motiv allein im leeren Grund, außer der Auftrag will genau das (Produktlicht).
 6. **Bewegung:** Kamera und Motiv bewegen sich gleichmäßig, mit weichem Anfang und Ende, nichts ruckt, nichts steht ganz still?
 7. **Referenz:** Passen Stimmung, Farben und Kamerawinkel zur Referenz? Die größte Abweichung zuerst beheben.
 

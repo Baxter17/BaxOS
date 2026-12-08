@@ -986,7 +986,7 @@ export function bashVerdict(command: string, roots: Roots): Decision {
 // ── Umgebung der Agent-Prozesse ─────────────────────────────────────────────
 
 /** Diese Namen verlassen den Main-Prozess nie. */
-export const SECRET_ENV = ['FIGMA_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'META_ADS_TOKEN', 'LEXWARE_API_TOKEN', 'MOTION_MCP_TOKEN', 'MOTION_MCP_URL', 'GCAL_ICS_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN', /* REMOTE */ 'REMOTE_CLAUDE_TOKEN', 'REMOTE_SSH_TARGET', 'REMOTE_GITHUB_TOKEN']
+export const SECRET_ENV = ['FIGMA_TOKEN', 'BLENDKIT_API_KEY', 'GITHUB_TOKEN', 'GH_TOKEN', 'OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'META_ADS_TOKEN', 'LEXWARE_API_TOKEN', 'MOTION_MCP_TOKEN', 'MOTION_MCP_URL', 'GCAL_ICS_URL', 'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN', /* REMOTE */ 'REMOTE_CLAUDE_TOKEN', 'REMOTE_SSH_TARGET', 'REMOTE_GITHUB_TOKEN']
 // Cloud-Eingang (Vercel): Token für die Einrichtung und Schlüssel der Cloud-Seite
 SECRET_ENV.push('VERCEL_TOKEN', 'CLOUD_INBOX_TOKEN', 'ELEVENLABS_API_KEY')
 /** Anmeldung bei Claude selbst muss bleiben, sonst läuft kein Agent. */

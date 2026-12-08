@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, teamAus, WARTEN_GESAMT_MS, WARTEN_MAX_MS, zustandAus } from '../src/main/auftraege'
+import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, obersterAuftraggeber, wartetAufAuftrag, WARTEN_KETTE_MS, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, teamAus, WARTEN_GESAMT_MS, WARTEN_MAX_MS, zustandAus } from '../src/main/auftraege'
 import { TEAMS, type Task, type TeamAuftrag } from '../src/shared/types'
 import type { Delegation, PipelineDeps } from '../src/main/pipeline'
 import { aenderungPrompt } from '../src/shared/vorgaben'
 import { NOTE, PASS, PLAN, setup } from './pipelineSetup'
+import { AnfrageFreigaben } from '../src/main/anfrageFreigabe'
 
 const task = (patch: Partial<Task> = {}): Task => ({ id: 't1', team: 'content', text: 'Reel', status: 'ausfuehrung', attempts: 1, tokens: 0, budget: 1, createdAt: '2026-11-25T10:00:00Z', ...patch }) as Task
 const item = (patch: Partial<TeamAuftrag> = {}): TeamAuftrag => ({ nr: 'A1', team: '3d', chatId: 'c3', aufgabe: 'Clip', state: 'laeuft', seit: '2026-11-25T10:00:00Z', ...patch })
@@ -16,7 +17,7 @@ describe('Aufträge an Teams: Regeln', () => {
   })
   it('lehnt ab: ohne Aufgabe, aus einem Auftrag heraus, ans eigene Team, über der Grenze, ohne Text', () => {
     expect(auftragPruefen(null, { an: '3D', aufgabe: 'x' }, TEAMS)).toContain('läuft gerade nicht')
-    expect(auftragPruefen(task({ auftragVon: { taskId: 'p', nr: 'A1', team: 'content' } }), { an: '3D', aufgabe: 'x' }, TEAMS)).toContain('Weitergeben geht nicht')
+    expect(auftragPruefen(task({ team: '3d', auftragVon: { taskId: 'p', nr: 'A1', team: 'content' } }), { an: 'Design', aufgabe: 'x' }, TEAMS)).toContain('Weitergeben geht nicht')
     expect(auftragPruefen(task(), { an: 'Content', aufgabe: 'x' }, TEAMS)).toContain('eigenes Team')
     expect(auftragPruefen(task({ auftraege: [item(), item({ nr: 'A2' }), item({ nr: 'A3' })] }), { an: '3D', aufgabe: 'x' }, TEAMS)).toContain(`höchstens ${MAX_AUFTRAEGE}`)
     expect(auftragPruefen(task(), { an: '3D', aufgabe: '  ' }, TEAMS)).toContain('Aufgabe fehlt')
@@ -25,7 +26,7 @@ describe('Aufträge an Teams: Regeln', () => {
   it('nimmt gültige Aufträge an und säubert Karten', () => {
     const r = auftragPruefen(task(), { an: '3D', aufgabe: 'Kamerafahrt, 6 s', zusammenhang: 'Pastell', karten: ['k1', 'k1', '../x', 'k2'] }, TEAMS)
     expect(r).toMatchObject({ ziel: { id: '3d' }, aufgabe: 'Kamerafahrt, 6 s', zusammenhang: 'Pastell', karten: ['k1', 'k2'] })
-    expect(auftragText({ von: TEAMS.find((t) => t.id === 'content')!, vonChat: 'Mahnen-Reel', nr: 'A1', aufgabe: 'Clip', zusammenhang: '' })).toContain('Auftrag A1 vom Content-Team')
+    expect(auftragText({ von: TEAMS.find((t) => t.id === 'content')!, an: TEAMS.find((t) => t.id === '3d')!, vonChat: 'Mahnen-Reel', nr: 'A1', aufgabe: 'Clip', zusammenhang: '' })).toContain('Auftrag A1 vom Content-Team')
   })
   it('liest den Stand der Aufgabe im anderen Team', () => {
     expect(zustandAus(task({ status: 'freigegeben', result: 'Karte c1', outputs: [{ cardId: 'c1', title: 'Clip', kind: 'video' }] }))).toEqual({ state: 'fertig', ergebnis: 'Karte c1', ergebnisKarten: ['c1'] })
@@ -206,5 +207,82 @@ describe('Aufträge an Teams: Ablauf in der Pipeline', () => {
     const s = setup({ orchestrator: [PLAN], executor: ['Clip c9'], analyzer: [PASS], consolidator: [NOTE] })
     await s.p.start('3d', 'Auftrag A1', undefined, { auftragVon: { taskId: 'p1', nr: 'A1', team: 'content' } })
     expect(s.tasks[0].auftragVon).toEqual({ taskId: 'p1', nr: 'A1', team: 'content' })
+  })
+})
+
+describe('Aufträge an Teams: 3D-Clip aus der Content-Ablage und aus einem Auftrag heraus', () => {
+  const team = (id: string) => TEAMS.find((t) => t.id === id)!
+  // So legt BaxOS den Arbeitsort einer Content-Aufgabe in der Ablage an (index.ts, prepare): direkt im Ordner, auf main.
+  const ablageOrt = { projectId: 'ablage-content', project: 'Content-Ablage', branch: 'main', path: '/home/t/BaxOS/ablage/content' }
+  const istAblage = { ablage: (id: string) => id === 'ablage-content' }
+
+  it('Content in der Ablage darf beim 3D-Team bestellen', () => {
+    expect(auftragPruefen(task({ workspace: ablageOrt }), { an: '3D', aufgabe: 'Spin-Clip, 4 s' }, TEAMS, istAblage)).toMatchObject({ ziel: { id: '3d' } })
+  })
+  it('direkt im Projektordner eines Produkts bleibt es gesperrt; Arbeitskopie und Branch je Chat gehen', () => {
+    const produkt = { projectId: 'immo', project: 'ImmoMVP', branch: 'baxos/x', path: '/home/t/immo' }
+    expect(auftragPruefen(task({ workspace: produkt }), { an: '3D', aufgabe: 'x' }, TEAMS, istAblage)).toContain('direkt im Projektordner')
+    expect(auftragPruefen(task({ workspace: { ...produkt, worktree: true } }), { an: '3D', aufgabe: 'x' }, TEAMS, istAblage)).toMatchObject({ ziel: { id: '3d' } })
+    expect(auftragPruefen(task({ workspace: { ...produkt, chat: true } }), { an: '3D', aufgabe: 'x' }, TEAMS, istAblage)).toMatchObject({ ziel: { id: '3d' } })
+    expect(auftragPruefen(task(), { an: '3D', aufgabe: 'x' }, TEAMS)).toMatchObject({ ziel: { id: '3d' } })
+  })
+  it('Content arbeitet an einem Video-Brief vom Marketing und bestellt den 3D-Clip', () => {
+    const vomMarketing = task({ workspace: ablageOrt, auftragVon: { taskId: 'm1', nr: 'A1', team: 'marketing' } })
+    expect(auftragPruefen(vomMarketing, { an: '3D-Team', aufgabe: 'Spin-Clip, 4 s' }, TEAMS, istAblage)).toMatchObject({ ziel: { id: '3d' } })
+    // Aus einem Auftrag heraus nur der 3D-Clip, nichts sonst.
+    expect(auftragPruefen(vomMarketing, { an: 'Design', aufgabe: 'Buttons' }, TEAMS, istAblage)).toContain('nur an das 3D-Team')
+    expect(auftragPruefen(vomMarketing, { an: 'Mond', aufgabe: 'x' }, TEAMS, istAblage)).toContain('nur an das 3D-Team')
+    // Die übrigen Grenzen gelten weiter.
+    expect(auftragPruefen({ ...vomMarketing, auftraege: [item(), item({ nr: 'A2' }), item({ nr: 'A3' })] }, { an: '3D', aufgabe: 'x' }, TEAMS, istAblage)).toContain(`höchstens ${MAX_AUFTRAEGE}`)
+  })
+  it('keine Schleifen: das 3D-Team gibt nie weiter, und nichts geht an das Team zurück, das den Auftrag gab', () => {
+    const drei = task({ team: '3d', auftragVon: { taskId: 'c1', nr: 'A1', team: 'content' } })
+    for (const an of ['Content', 'Design', 'Marketing', '3D']) expect(auftragPruefen(drei, { an, aufgabe: 'x' }, TEAMS), an).toMatch(/Weitergeben geht nicht|eigenes Team/)
+    expect(auftragPruefen(task({ auftragVon: { taskId: 'd1', nr: 'A1', team: '3d' } }), { an: '3D', aufgabe: 'x' }, TEAMS)).toContain('Zurückgeben geht nicht')
+  })
+  it('der Auftragstext sagt, ob und wohin weitergegeben werden darf', () => {
+    const text = (von: string, an: string) => auftragText({ von: team(von), an: team(an), vonChat: 'Launch', nr: 'A1', aufgabe: 'Clip', zusammenhang: '' })
+    expect(text('marketing', 'content')).toContain('Weitergeben geht nur für einen 3D-Clip an das 3D-Team')
+    expect(text('content', '3d')).toContain('Weitergeben an ein anderes Team geht nicht')
+    expect(text('3d', 'content')).toContain('Weitergeben an ein anderes Team geht nicht')
+  })
+  it('eine freigegebene Anfrage gilt für die ganze Kette Marketing → Content → 3D', () => {
+    const alle: Record<string, Task> = {
+      m1: task({ id: 'm1', team: 'marketing' }),
+      c1: task({ id: 'c1', auftragVon: { taskId: 'm1', nr: 'A1', team: 'marketing' } }),
+      d1: task({ id: 'd1', team: '3d', auftragVon: { taskId: 'c1', nr: 'A1', team: 'content' } })
+    }
+    const byId = (id: string) => alle[id]
+    expect(obersterAuftraggeber('d1', byId)).toBe('m1')
+    expect(obersterAuftraggeber('c1', byId)).toBe('m1')
+    expect(obersterAuftraggeber('m1', byId)).toBeUndefined()
+    const freigaben = new AnfrageFreigaben((id) => obersterAuftraggeber(id, byId))
+    freigaben.erteilen('m1')
+    expect(['m1', 'c1', 'd1'].map((id) => freigaben.gilt(id))).toEqual([true, true, true])
+    // Kaputte Daten (Kreis) laufen nicht endlos.
+    const kreis: Record<string, Task> = { a: task({ id: 'a', auftragVon: { taskId: 'b', nr: 'A1', team: '3d' } }), b: task({ id: 'b', auftragVon: { taskId: 'a', nr: 'A1', team: 'content' } }) }
+    expect(obersterAuftraggeber('a', (id) => kreis[id])).toBeDefined()
+  })
+  it('wartet Content auf das 3D-Team, endet die Frist des Marketing-Auftrags nicht vor der von Content', () => {
+    const t0 = Date.parse('2026-11-25T10:00:00Z')
+    const content = task({ id: 'c1', status: 'wartet', auftragWarten: { seit: '2026-11-25T10:05:00Z' }, auftraege: [item({ seit: '2026-11-25T10:05:00Z' })] })
+    expect(wartetAufAuftrag(content)).toBe(true)
+    // Das 3D-Team hängt seit Stunden: Content hat dafür seine eigene Frist und macht danach ohne Clip weiter.
+    // Für Marketing zählt das Warten wie Arbeit (index.ts setzt die Aktivität dann auf jetzt): kein gleichzeitiges Ende.
+    for (const spaeter of [WARTEN_MAX_MS + 60_000, 3 * WARTEN_MAX_MS]) {
+      const jetzt = t0 + spaeter
+      expect(abgelaufen([item({ team: 'content' })], jetzt, () => 'wartet', () => (wartetAufAuftrag(content) ? jetzt : undefined), () => WARTEN_KETTE_MS)).toBeNull()
+    }
+    // Ist der 3D-Auftrag beendet oder wartet Content nicht mehr, zählt nur die eigene Arbeit von Content.
+    expect(wartetAufAuftrag({ ...content, auftraege: [item({ state: 'zeit' })] })).toBe(false)
+    expect(wartetAufAuftrag({ ...content, status: 'ausfuehrung', auftragWarten: undefined })).toBe(false)
+    expect(wartetAufAuftrag(task({ status: 'wartet', plan: { rueckfrage: 'Länge?' } as Task['plan'] }))).toBe(false)
+  })
+  it('in einer Kette gilt die längere Obergrenze (Content rendert nach dem 3D-Clip noch selbst)', () => {
+    const t0 = Date.parse('2026-11-25T10:00:00Z')
+    const nach7h = t0 + 7 * 60 * 60_000
+    expect(abgelaufen([item()], nach7h, () => 'ausfuehrung', () => nach7h)?.[0].ergebnis).toContain('6 Stunden')
+    expect(abgelaufen([item()], nach7h, () => 'ausfuehrung', () => nach7h, () => WARTEN_KETTE_MS)).toBeNull()
+    expect(abgelaufen([item()], t0 + WARTEN_KETTE_MS + 1000, () => 'ausfuehrung', () => t0 + WARTEN_KETTE_MS, () => WARTEN_KETTE_MS)?.[0].ergebnis).toContain('12 Stunden')
   })
 })

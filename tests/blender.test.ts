@@ -4,7 +4,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BlenderJobs, blenderEnv, parseFortschritt, parseVersion, PROBE_DATEI, probeAsset, type BlenderDeps } from '../src/main/blenderJobs'
+import { BK_KEIN_EXPORT, BlenderJobs, blenderEnv, parseFortschritt, parseVersion, PROBE_DATEI, probeAsset, type BlenderDeps } from '../src/main/blenderJobs'
+import type { BkArt, BkAsset, BkTreffer } from '../src/main/blendkit'
 import type { PhAsset } from '../src/main/polyhaven'
 
 describe('Blender: Hilfen', () => {
@@ -528,3 +529,148 @@ describe('Blender: Poly Haven', () => {
   })
 })
 
+
+describe('Blender: Blendkit', () => {
+  const HAUS = 'aaaaaaaa-1111-4111-8111-111111111111'
+  const SCHNEE = 'ffffffff-6666-4666-8666-666666666666'
+  const ctx = { team: '3d' as const, lane: '3d' }
+  const asset = (id: string): BkAsset => (id === HAUS ? { id, art: 'modell', name: 'Modern House', format: 'glb', datei: `/bk/${id}/asset.glb`, ordner: `/bk/${id}`, lizenz: 'royalty_free', frei: true, flaechen: 5000, masse: [10, 12, 7] } : { id, art: 'material', name: 'Snow', format: 'blend', datei: `/bk/${id}/asset.blend`, ordner: `/bk/${id}`, lizenz: 'royalty_free', frei: true, prozedural: false })
+  const treffer: BkTreffer[] = [
+    { id: HAUS, art: 'modell', name: 'Modern House', kategorie: 'architecture', lizenz: 'royalty_free', frei: true, flaechen: 50394, masse: [17.48, 20.57, 7.85], bewertung: 8.66, format: 'glb' },
+    { id: 'bbbbbbbb-2222-4222-8222-222222222222', art: 'modell', name: 'Villa', kategorie: 'architecture', lizenz: 'royalty_free', frei: false, format: 'glb' }
+  ]
+  const bk = (geladen: string[], fehler: Record<string, string> = {}, o: { nurFrei?: boolean; suchFehler?: boolean } = {}) => ({
+    holen: async (id: string, progress?: (t: string) => void) => {
+      if (fehler[id]) throw new Error(fehler[id])
+      progress?.(`Blendkit: lade „${id}“ …`)
+      geladen.push(id)
+      return asset(id)
+    },
+    suchen: async (art: BkArt, suche: string) => {
+      if (o.suchFehler) throw new Error('Blendkit antwortet mit 503')
+      return suche === 'nichts' ? { treffer: [], schwer: 3 } : { treffer: art === 'modell' ? treffer : [], schwer: 1 }
+    },
+    vorschau: async (t: BkTreffer[], ordner: string) => ({ [t[0].id]: join(ordner, `bk-${t[0].id}.png`) }),
+    nurFrei: o.nurFrei ?? true
+  })
+
+  it('lädt die Bauteile vor dem Lauf, gibt Blender nur die Pfade und nennt sie samt Lizenz', async () => {
+    const geladen: string[] = []
+    const zeilen: string[] = []
+    let auftragBk: unknown
+    let wurzel: unknown
+    const h = harness((a) => {
+      if (a.art === 'szene') {
+        auftragBk = a.blendkit
+        wurzel = a.blendkit_dir
+        return { ...SZENE_OK(a), info: { ...SZENE_OK(a).info, blendkit: [HAUS, '../boese'] } }
+      }
+      return { ok: true }
+    }, 'Blender 4.2.1', () => 'normal', { blendkit: bk(geladen), blendkitDir: '/bk' })
+    const r = await h.jobs.tool('blender_szene', { skript: 'x', blendkit: [HAUS, SCHNEE, HAUS] }, { ...ctx, progress: (t) => zeilen.push(t) })
+    expect(geladen).toEqual([HAUS, SCHNEE])
+    expect(auftragBk).toEqual({ [HAUS]: asset(HAUS), [SCHNEE]: asset(SCHNEE) })
+    expect(wurzel).toBe('/bk')
+    expect(zeilen).toContain('Bauteile von Blendkit (blendkit.com): Modern House, Snow')
+    expect(r).toContain(`Bauteile von Blendkit (blendkit.com): Modern House (${HAUS}), Snow (${SCHNEE}). Nenne sie Thomas im Bericht.`)
+    expect(r).toContain('nicht als .glb ausgeben (Lizenz)')
+    // Karte im Board: Quelle und Lizenz.
+    expect(h.notes.at(-1)).toContain(`Bauteile von Blendkit (blendkit.com): ${HAUS}, ${SCHNEE} (Lizenz: nur eingebaut in Bilder und Videos`)
+    // Export als eigene 3D-Datei ist gesperrt, Blender startet dafür gar nicht.
+    const id = /Szene (s[a-z0-9]+)/.exec(r)![1]
+    const vorher = h.calls.length
+    expect(await h.jobs.tool('blender_modell', { szene: id }, ctx)).toBe(BK_KEIN_EXPORT)
+    expect(h.calls.length).toBe(vorher)
+    expect(h.models).toEqual([])
+  })
+  it('sperrt den Export auch, wenn Blender die Bauteile nicht meldet; eine neue Fassung ohne Blendkit gibt ihn wieder frei', async () => {
+    const h = harness((a) => (a.art === 'szene' ? SZENE_OK(a) : { ok: true }), 'Blender 4.2.1', () => 'normal', { blendkit: bk([]), blendkitDir: '/bk' })
+    const id = /Szene (s[a-z0-9]+)/.exec(await h.jobs.tool('blender_szene', { skript: 'x', blendkit: [HAUS] }, ctx))![1]
+    expect(await h.jobs.tool('blender_modell', { szene: id }, ctx)).toBe(BK_KEIN_EXPORT)
+    // Neue Fassung ohne Blendkit: dann geht der Export wieder (die Szene enthält nichts mehr davon).
+    const h2 = harness((a) => {
+      if (a.art === 'szene') return SZENE_OK(a)
+      const m = join(String(a.ordner), 'modell.glb')
+      writeFileSync(m, 'GLB')
+      return { ok: true, modell: m }
+    }, 'Blender 4.2.1', () => 'normal', { blendkit: bk([]), blendkitDir: '/bk' })
+    const id2 = /Szene (s[a-z0-9]+)/.exec(await h2.jobs.tool('blender_szene', { skript: 'x', blendkit: [HAUS] }, ctx))![1]
+    expect(await h2.jobs.tool('blender_modell', { szene: id2 }, ctx)).toBe(BK_KEIN_EXPORT)
+    await h2.jobs.tool('blender_szene', { szene: id2, skript: 'y' }, ctx)
+    expect(await h2.jobs.tool('blender_modell', { szene: id2 }, ctx)).toContain('Karte m1')
+  })
+  it('baut nicht bei ungültigen IDs, Ladefehlern, zu vielen Bauteilen oder ohne Blendkit, und startet dann kein Blender', async () => {
+    const h = harness(SZENE_OK, 'Blender 4.2.1', () => 'normal', { blendkit: bk([], { [SCHNEE]: '„x“ gibt es nur mit dem Full-Plan von Blendkit.' }) })
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', blendkit: ['../x'] }, ctx)).toMatch(/blendkit enthält ungültige IDs \(\.\.\/x\)/)
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', blendkit: [42] }, ctx)).toMatch(/ungültige IDs \(42\)/)
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', blendkit: [SCHNEE] }, ctx)).toMatch(/Blendkit ließ sich nicht laden:\n- ffffffff-.*Full-Plan/)
+    const neun = Array.from({ length: 9 }, (_, i) => `aaaaaaaa-1111-4111-8111-${String(i).padStart(12, '0')}`)
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', blendkit: neun }, ctx)).toMatch(/höchstens 8 Blendkit-Bauteile/)
+    expect(h.calls.length).toBe(0)
+    const ohne = harness(SZENE_OK)
+    expect(await ohne.jobs.tool('blender_szene', { skript: 'x', blendkit: [HAUS] }, ctx)).toMatch(/Blendkit ist hier nicht verfügbar/)
+    expect(ohne.calls.length).toBe(0)
+  })
+  it('Suche: Maße, Flächen, Qualität, Full-Plan und Vorschaubilder, auch ohne Blender', async () => {
+    const h = harness(SZENE_OK, 'Blender 4.2.1', () => 'normal', { blendkit: bk([], {}, { nurFrei: false }), find: () => null })
+    const r = await h.jobs.tool('blender_blendkit', { art: 'modell', suche: 'modern house', vorschau: true }, ctx)
+    expect(r).toContain('Blendkit (blendkit.com), 2 Treffer (modell), beste zuerst.')
+    expect(r).toContain(`- ${HAUS}: Modern House (architecture, 17 × 21 × 7,9 m, 50.394 Flächen, Qualität 8,66/10)`)
+    expect(r).toContain('Villa (architecture, Full-Plan)')
+    expect(r).toContain(`Vorschau: ${join(h.base, 'probe', 'blendkit', `bk-${HAUS}.png`)}`)
+    expect(r).toContain('1 weitere ausgelassen')
+    expect(r).toContain('baxos.blendkit_modell(id, ort, hoehe)')
+    expect(r).toContain('Sieh dir die Vorschaubilder mit Read an')
+    const frei = harness(SZENE_OK, 'Blender 4.2.1', () => 'normal', { blendkit: bk([]) })
+    expect(await frei.jobs.tool('blender_blendkit', { art: 'modell', suche: 'house' }, ctx)).toContain('(modell, nur kostenlose)')
+    expect(await frei.jobs.tool('blender_blendkit', { art: 'modell', suche: 'house' }, ctx)).toContain('Mit vorschau: true')
+    expect(await frei.jobs.tool('blender_blendkit', { art: 'modell', suche: 'nichts' }, ctx)).toMatch(/nichts gefunden.*3 zu schwere oder unpassende ausgelassen/)
+    expect(await frei.jobs.tool('blender_blendkit', { art: 'auto', suche: 'house' }, ctx)).toBe('art ist modell oder material.')
+    expect(await frei.jobs.tool('blender_blendkit', { art: 'material' }, ctx)).toMatch(/suche fehlt/)
+    const kaputt = harness(SZENE_OK, 'Blender 4.2.1', () => 'normal', { blendkit: bk([], {}, { suchFehler: true }) })
+    expect(await kaputt.jobs.tool('blender_blendkit', { art: 'modell', suche: 'house' }, ctx)).toMatch(/nicht erreichbar \(Blendkit antwortet mit 503\)\. Nimm Poly Haven/)
+    expect(await harness(SZENE_OK).jobs.tool('blender_blendkit', { art: 'modell', suche: 'house' }, ctx)).toBe('Blendkit ist hier nicht verfügbar.')
+  })
+})
+
+/**
+ * Schutz der Blendkit-Hilfen in echtem Blender. Läuft, wenn BAXOS_BPY_PYTHON auf ein Python mit bpy zeigt
+ * (z. B. pip install bpy==4.2.0 in einer venv mit Python 3.11); sonst sichtbar übersprungen.
+ */
+const bpyPython = process.env.BAXOS_BPY_PYTHON && existsSync(process.env.BAXOS_BPY_PYTHON) ? process.env.BAXOS_BPY_PYTHON : null
+describe.skipIf(!bpyPython)('Blender: Blendkit-Schutz in echtem Blender', () => {
+  let r: Record<string, Record<string, unknown>> = {}
+  const lauf = (): void => {
+    const aus = execFileSync(bpyPython!, ['-I', join(process.cwd(), 'tests', 'fixtures', 'blender', 'blendkit_schutz.py'), join(process.cwd(), 'resources', 'blender')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 240_000, maxBuffer: 64 * 1024 * 1024 })
+    const zeile = aus.split('\n').find((z) => z.startsWith('ERGEBNIS '))
+    if (!zeile) throw new Error(`Kein Ergebnis von blendkit_schutz.py:\n${aus.slice(-2000)}`)
+    r = JSON.parse(zeile.slice('ERGEBNIS '.length)) as typeof r
+  }
+  it('eingebettete Texturen gelten, Verweise auf Dateien der Platte nicht (absolut und relativ)', () => {
+    lauf()
+    expect(r.glb_eingebettet).toEqual({ pruefen: [] })
+    expect(r.glb_fremd_abs.fehler).toMatch(/bringt seine Daten nicht mit: Bild/)
+    expect(r.glb_fremd_rel.fehler).toMatch(/bringt seine Daten nicht mit: Bild/)
+    // Ein Netz aus einer Datei daneben (Puffer mit uri) fällt schon vor dem Import auf.
+    expect(r.glb_fremder_puffer.fehler).toMatch(/bringt seine Daten nicht mit: Puffer .*geheim\.bin/)
+  }, 300_000)
+  it('ein eingepacktes Bild liest nie von der Platte, auch als Bildfolge oder Kachelbild, und gilt dann nicht mehr', () => {
+    for (const f of ['material_tiled', 'material_sequence']) {
+      expect(r[f].vorher, f).toEqual({ pfad: '', eingepackt_pfad: '', pruefen: [], marke: 'material' })
+      // Blau ist die eingepackte Fassung, gelb läge auf der Platte.
+      if (Array.isArray(r[f].pixel) && (r[f].pixel as number[]).length) expect(r[f].pixel, f).toEqual([0, 0, 1, 1])
+      expect((r[f].pruefen as string[]).join(' '), f).toMatch(/kommt nicht aus dem Board/)
+    }
+  })
+  it('Python-Treiber im Material und Caches aus fremden Ordnern', () => {
+    expect((r.treiber.pruefen as string[]).join(' ')).toMatch(/Treiber mit Python-Ausdruck/)
+    expect(r.modell_cache).toEqual({ extern: false, pruefen: [], marke: 'modell' })
+  })
+  it('in der .glb fürs Board: keine Bauteile und keine Texturen von Blendkit', () => {
+    expect(r.ansicht_gemischt.netze).toEqual(['Plane'])
+    expect(r.ansicht_gemischt.materialien).toEqual(['Ersatz Schnee'])
+    expect(r.ansicht_gemischt.bilder).toBe(0)
+    expect((r.ansicht_gemischt.hinweise as string[]).join(' ')).toMatch(/Bauteile von Blendkit fehlen/)
+    expect(r.ansicht_nur_blendkit.fehler).toMatch(/nur etwas von Blendkit/)
+  })
+})

@@ -18,8 +18,9 @@ import { blockBrief, blocksFor, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
+import { Blendkit, schluesselOk } from './blendkit'
 import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
-import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
+import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_GESAMT_MS, WARTEN_KETTE_MS, WARTEN_MAX_MS, wartetAufAuftrag } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
 import { dateiName, elementeText, exportiereElemente, inProjektAblegen, ladeIndex, liesIndex, remotionAufruf, waehleBibliothek, type FigmaElement } from './figmaBibliothek'
@@ -243,7 +244,8 @@ const taskRuns = (taskId: string): boolean => [...busy].some((l) => pipeline.tas
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
 const permissions = new Map<string, { team: Lane; permId: string; taskId?: string }>()
 /** Eine Freigabe pro Anfrage: gilt für alle weiteren Schritte der Aufgabe und ihrer Aufträge (anfrageFreigabe.ts). */
-const anfragen = new AnfrageFreigaben((id) => pipeline.byId(id)?.auftragVon?.taskId)
+// Eine freigegebene Anfrage gilt für die ganze Auftragskette (Marketing → Content → 3D).
+const anfragen = new AnfrageFreigaben((id) => obersterAuftraggeber(id, (x) => pipeline.byId(x)))
 /** AUTO-MODUS: Urteile je Aufgabe und Schritt, nur im Speicher. */
 const urteile = new UrteilSpeicher()
 let urteilQueue: Promise<unknown> = Promise.resolve()
@@ -307,6 +309,8 @@ let skripte: VideoScripts
 const klaenge = new Klaenge(join(ROOT, 'video', 'klang'))
 /** 3D: Blender-Szenen des 3D-Teams. */
 let blenderJobs: BlenderJobs | undefined
+/** Blendkit (auch für modell_import: Bauteile von Blendkit kommen nicht als eigene 3D-Datei ins Board). */
+let blendkit: Blendkit | undefined
 
 let chatsTimer: NodeJS.Timeout | null = null
 /** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
@@ -1422,6 +1426,8 @@ function importModel(lane: Lane, p: Record<string, unknown>): string {
     const file = resolve(raw)
     const allowed = [pipeline.task(lane)?.workspace?.path, tmpdir(), ROOT].filter((x): x is string => !!x).map((x) => resolve(x))
     if (!allowed.some((dir) => file === dir || file.startsWith(dir + sep))) return 'Nicht abgelegt: Die Datei liegt außerhalb des Arbeitsordners, des Temp-Ordners und des BaxOS-Ordners.'
+    // Lizenz von Blendkit: Bauteile nur eingebaut in Bilder und Videos, nicht als eigene 3D-Datei (auch nicht als Kopie).
+    if (blendkit?.kennt(file)) return 'Nicht abgelegt: Das ist ein Bauteil von Blendkit. Die Lizenz erlaubt es nur eingebaut in Bilder und Videos, nicht als eigene 3D-Datei.'
     if (!/\.glb$/i.test(file)) return 'Nicht abgelegt: Nur .glb-Dateien. Exportiere in Blender mit bpy.ops.export_scene.gltf(filepath=…, export_format="GLB").'
     if (statSync(file).size > 150 * 1024 * 1024) return 'Nicht abgelegt: Die Datei ist größer als 150 MB.'
     const title = (typeof p.titel === 'string' && p.titel.trim()) || basename(file, '.glb')
@@ -2579,22 +2585,23 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
 /** Werkzeug auftrag_an_team: Auftrag anlegen und im anderen Team sofort starten. */
 function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const parent = pipeline.task(lane)
-  const ok = auftragPruefen(parent, p, TEAMS)
+  // ABLAGE: Aufgaben in der Ablage ihres Teams dürfen warten (Projekt aus den Einstellungen, auch für ältere Aufgaben).
+  const ok = auftragPruefen(parent, p, TEAMS, { ablage: (id) => !!loadSettings(SETTINGS_FILE).projects.find((x) => x.id === id)?.ablage })
   if (typeof ok === 'string') return ok
   const task = parent!
-  // Direkt im Projektordner (ohne eigene Arbeitskopie) würde eine andere Aufgabe den Ordner ändern, während diese wartet.
-  // LIEFERN: Mit Branch je Chat bleibt der Ordner dem Chat, auch während er wartet: andere Chats nehmen eine Arbeitskopie.
-  if (task.workspace && !task.workspace.worktree && !task.workspace.chat) return 'Diese Aufgabe arbeitet direkt im Projektordner, ohne eigene Arbeitskopie. Dort kann sie nicht auf ein anderes Team warten. Mach es selbst oder nenne es in deinem Ergebnis unter „Offen“.'
   const karten = [...new Set(ok.karten.map((id) => board.cardOrArtifact(id)?.id).filter((id): id is string => !!id))]
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
-  const title = `Aufträge von „${vonChat}“`.slice(0, 80)
+  // Kette: Der Chat eines Auftrags heißt schon „Aufträge von …“; der neue trägt den Namen des ursprünglichen Chats und das
+  // Team dazwischen. So teilt er sich keinen Chat (und keine Warteschlange) mit Aufträgen direkt aus dem ursprünglichen Chat.
+  const ursprung = /^Aufträge von „(.*)“$/s.exec(vonChat)?.[1]
+  const title = (ursprung ? `Aufträge von „${ursprung}“ über ${teamDef(task.team).name}` : `Aufträge von „${vonChat}“`).slice(0, 80)
   const chat = chats.all().find((c) => c.team === ok.ziel.id && c.title === title && !c.archived) ?? chats.create(ok.ziel.id, { title })
   const nr = `A${(task.auftraege?.length ?? 0) + 1}`
   const item: TeamAuftrag = { nr, team: ok.ziel.id, chatId: chat.id, aufgabe: ok.aufgabe, ...(ok.zusammenhang ? { zusammenhang: ok.zusammenhang } : {}), ...(karten.length ? { karten } : {}), state: 'laeuft', seit: new Date().toISOString() }
   pipeline.setOrders(task.id, [...(task.auftraege ?? []), item])
   say(task.team, 'note', 'Master', `Auftrag ${nr} an das ${ok.ziel.name}-Team: ${ok.aufgabe}`, task.chatId)
   if (task.chatId) pipeline.useChat(task.id, chat.id)
-  const text = auftragText({ von: teamDef(task.team), vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: ok.zusammenhang })
+  const text = auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: ok.zusammenhang })
   void send(ok.ziel.id, text, undefined, { cards: karten, auftragVon: { taskId: task.id, nr, team: task.team, ...(task.chatId ? { chatId: task.chatId } : {}) } }, 'auftrag', chat.id)
   chatsChanged()
   return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.`
@@ -2612,7 +2619,8 @@ function syncAuftrag(child: Task): void {
     queueMicrotask(() => kindBeenden(parentId, { ...prev, taskId: child.id }, 'Auf diesen Auftrag wartet niemand mehr.'))
     return
   }
-  if (prev.state === 'laeuft' && kindArbeitet(child)) auftragAktiv.set(`${parent.id}:${prev.nr}`, Date.now())
+  // Wartet das Kind selbst auf das 3D-Team, zählt das wie Arbeit: es hat eigene Fristen und macht danach selbst weiter.
+  if (prev.state === 'laeuft' && (kindArbeitet(child) || wartetAufAuftrag(child))) auftragAktiv.set(`${parent.id}:${prev.nr}`, Date.now())
   let next = auftragMitKind(prev, child)
   // Hält das Kind an einer Entscheidung von Thomas (Fehler, Prüfung nicht bestanden): einmal im Chat des Auftraggebers sagen.
   const base = next ?? prev
@@ -2622,7 +2630,11 @@ function syncAuftrag(child: Task): void {
     next = halt ? { ...rest, hinweis: halt } : rest
     if (halt) {
       const was = { fehler: 'Fehler. Im Master: erneut versuchen oder verwerfen', eskaliert: 'Prüfung nicht bestanden. Im Master: nochmal, übernehmen oder verwerfen', freigabe: 'wartet auf deine Freigabe im Master', angehalten: 'angehalten. Dort fortsetzen oder verwerfen' }[halt]
-      say(parent.team, 'note', 'Master', `Auftrag ${prev.nr} hängt beim ${teamDef(prev.team).name}-Team (Chat „${chats.get(prev.chatId)?.title ?? 'Auftrag'}“): ${was}. Ohne Entscheidung macht diese Aufgabe nach ${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne das Ergebnis weiter.`, parent.chatId)
+      const dort = chats.get(prev.chatId)?.title ?? 'Auftrag'
+      say(parent.team, 'note', 'Master', `Auftrag ${prev.nr} hängt beim ${teamDef(prev.team).name}-Team (Chat „${dort}“): ${was}. Ohne Entscheidung macht diese Aufgabe nach ${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne das Ergebnis weiter.`, parent.chatId)
+      // Kette: Arbeitet der Auftraggeber selbst für ein anderes Team, sieht auch dessen Chat den Halt (sonst nur „Wartet“).
+      const oben = parent.auftragVon
+      if (oben?.chatId) say(oben.team, 'note', 'Master', `Auftrag ${oben.nr} hängt eine Stufe weiter: das ${teamDef(parent.team).name}-Team wartet auf das ${teamDef(prev.team).name}-Team (Chat „${dort}“), ${was}.`, oben.chatId)
     }
   }
   if (!next) return
@@ -2665,7 +2677,9 @@ function checkWaiting(): void {
     }
     const now = pipeline.byId(t.id)
     const before = now?.auftraege ?? []
-    const late = now ? abgelaufen(before, Date.now(), (id) => (id ? (pipeline.byId(id)?.status ?? 'unbekannt') : 'noch nicht gestartet'), (i) => auftragAktiv.get(`${t.id}:${i.nr}`)) : null
+    // Kette: Gab das Kind selbst einen Auftrag (3D-Clip), gilt die längere Obergrenze.
+    const grenze = (i: TeamAuftrag): number => (i.taskId && pipeline.byId(i.taskId)?.auftraege?.length ? WARTEN_KETTE_MS : WARTEN_GESAMT_MS)
+    const late = now ? abgelaufen(before, Date.now(), (id) => (id ? (pipeline.byId(id)?.status ?? 'unbekannt') : 'noch nicht gestartet'), (i) => auftragAktiv.get(`${t.id}:${i.nr}`), grenze) : null
     if (late) {
       pipeline.setOrders(t.id, late)
       say(t.team, 'note', 'Master', 'Ein Auftrag an ein anderes Team kam nicht rechtzeitig zurück. Die Aufgabe macht ohne ihn weiter.', t.chatId)
@@ -3039,6 +3053,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Poly Haven (CC0): eigener User-Agent mit Namen der Software (Bedingung der API), Dateien im Zwischenspeicher.
     polyhaven: new PolyHaven({ dir: join(ROOT, 'polyhaven'), fetch: (url, init) => net.fetch(url, init), userAgent: `BaxOS/${app.getVersion()} (+https://github.com/Baxter17/BaxOS)` }),
     polyhavenDir: join(ROOT, 'polyhaven'),
+    // Blendkit: Häuser, Bäume, Möbel, Materialien. Ohne Schlüssel nur kostenlose, mit Full-Plan-Schlüssel alle.
+    blendkit: (blendkit = new Blendkit({ dir: join(ROOT, 'blendkit'), fetch: (url, init) => net.fetch(url, init), userAgent: `BaxOS/${app.getVersion()} (+https://github.com/Baxter17/BaxOS)`, key: () => secretOr('BLENDKIT_API_KEY') })),
+    blendkitDir: join(ROOT, 'blendkit'),
     resDir: join(app.getAppPath(), 'resources', 'blender'),
     find: () => findBlender(),
     card: (id) => board.cards().find((c) => c.id === id),
@@ -3904,6 +3921,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return added(board.addText(typeof title === 'string' ? title : '', text, source === 'chat' ? 'chat' : 'paste', { team: isTeam(team) ? team : undefined }), true)
   })
   ipcMain.handle('settings:figmaSet', () => !!secretOr('FIGMA_TOKEN'))
+  ipcMain.handle('settings:blendkitSet', () => schluesselOk(secretOr('BLENDKIT_API_KEY')))
   // Figma-Bibliotheken (Kit-Dateien), aus denen Agenten Bauteile 1:1 holen.
   ipcMain.handle('figma:bibliotheken', () => figmaLibs().map((l) => ({ ...l, anzahl: liesIndex(FIGMA_DIR, l.key)?.elemente.length ?? null })))
   ipcMain.handle('figma:bibliothekAdd', async (_e, link: unknown): Promise<{ ok: boolean; text: string }> => {

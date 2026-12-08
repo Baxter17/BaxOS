@@ -24,6 +24,7 @@ export const uiApi: UiApi = {
   setAutoApprove: (on) => ipcRenderer.invoke('settings:setAutoApprove', on),
   userName: () => ipcRenderer.invoke('settings:name'),
   figmaSet: () => ipcRenderer.invoke('settings:figmaSet'),
+  blendkitSet: () => ipcRenderer.invoke('settings:blendkitSet'),
   figmaBibliotheken: () => ipcRenderer.invoke('figma:bibliotheken'),
   figmaBibliothekAdd: (link) => ipcRenderer.invoke('figma:bibliothekAdd', link),
   figmaBibliothekRemove: (key) => ipcRenderer.invoke('figma:bibliothekRemove', key),

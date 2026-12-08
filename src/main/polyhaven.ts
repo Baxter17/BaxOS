@@ -355,7 +355,7 @@ export function sichererPfad(rel: string): string | null {
 }
 
 /** Datei ist eine echte Datei (keine Verknüpfung) und liegt nach dem Auflösen unter wurzel. */
-function imOrdner(wurzel: string, pfad: string): boolean {
+export function imOrdner(wurzel: string, pfad: string): boolean {
   try {
     if (!lstatSync(pfad).isFile()) return false
     const echt = realpathSync(pfad)
@@ -366,7 +366,7 @@ function imOrdner(wurzel: string, pfad: string): boolean {
   }
 }
 
-function alleDateien(ordner: string): string[] {
+export function alleDateien(ordner: string): string[] {
   const out: string[] = []
   for (const e of readdirSync(ordner, { withFileTypes: true })) {
     const p = join(ordner, e.name)
@@ -377,7 +377,7 @@ function alleDateien(ordner: string): string[] {
 }
 
 /** rename mit kurzer Wiederholung (Windows: Virenscanner hält Dateien kurz fest). */
-function umbenennen(von: string, nach: string): void {
+export function umbenennen(von: string, nach: string): void {
   for (let i = 0; ; i++) {
     try {
       renameSync(von, nach)
