@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, enkelAktiv, fortsetzungPrompt, kindArbeitet, obersterAuftraggeber, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, teamAus, WARTEN_GESAMT_MS, WARTEN_MAX_MS, zustandAus } from '../src/main/auftraege'
+import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, obersterAuftraggeber, wartetAufAuftrag, WARTEN_KETTE_MS, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, teamAus, WARTEN_GESAMT_MS, WARTEN_MAX_MS, zustandAus } from '../src/main/auftraege'
 import { TEAMS, type Task, type TeamAuftrag } from '../src/shared/types'
 import type { Delegation, PipelineDeps } from '../src/main/pipeline'
 import { aenderungPrompt } from '../src/shared/vorgaben'
@@ -263,16 +263,26 @@ describe('Aufträge an Teams: 3D-Clip aus der Content-Ablage und aus einem Auftr
     const kreis: Record<string, Task> = { a: task({ id: 'a', auftragVon: { taskId: 'b', nr: 'A1', team: '3d' } }), b: task({ id: 'b', auftragVon: { taskId: 'a', nr: 'A1', team: 'content' } }) }
     expect(obersterAuftraggeber('a', (id) => kreis[id])).toBeDefined()
   })
-  it('wartet Content auf das 3D-Team, läuft die Frist des Marketing-Auftrags mit der Arbeit am 3D-Clip weiter', () => {
+  it('wartet Content auf das 3D-Team, endet die Frist des Marketing-Auftrags nicht vor der von Content', () => {
     const t0 = Date.parse('2026-11-25T10:00:00Z')
-    const render = t0 + WARTEN_MAX_MS + 30 * 60_000
     const content = task({ id: 'c1', status: 'wartet', auftragWarten: { seit: '2026-11-25T10:05:00Z' }, auftraege: [item({ seit: '2026-11-25T10:05:00Z' })] })
-    // Der 3D-Clip rendert noch (zuletzt aktiv): das zählt für den Auftrag an Content wie eigene Arbeit.
-    expect(enkelAktiv(content, () => render)).toBe(render)
-    expect(abgelaufen([item({ team: 'content' })], render + 60_000, () => 'wartet', () => enkelAktiv(content, () => render))).toBeNull()
-    // Ohne Aktivität zählt der Start des 3D-Auftrags; ist alles beim 3D-Team fertig oder wartet Content nicht, zählt nichts.
-    expect(enkelAktiv(content, () => undefined)).toBe(Date.parse('2026-11-25T10:05:00Z'))
-    expect(enkelAktiv({ ...content, auftraege: [item({ state: 'fertig' })] }, () => render)).toBe(0)
-    expect(enkelAktiv({ ...content, status: 'ausfuehrung', auftragWarten: undefined }, () => render)).toBe(0)
+    expect(wartetAufAuftrag(content)).toBe(true)
+    // Das 3D-Team hängt seit Stunden: Content hat dafür seine eigene Frist und macht danach ohne Clip weiter.
+    // Für Marketing zählt das Warten wie Arbeit (index.ts setzt die Aktivität dann auf jetzt): kein gleichzeitiges Ende.
+    for (const spaeter of [WARTEN_MAX_MS + 60_000, 3 * WARTEN_MAX_MS]) {
+      const jetzt = t0 + spaeter
+      expect(abgelaufen([item({ team: 'content' })], jetzt, () => 'wartet', () => (wartetAufAuftrag(content) ? jetzt : undefined), () => WARTEN_KETTE_MS)).toBeNull()
+    }
+    // Ist der 3D-Auftrag beendet oder wartet Content nicht mehr, zählt nur die eigene Arbeit von Content.
+    expect(wartetAufAuftrag({ ...content, auftraege: [item({ state: 'zeit' })] })).toBe(false)
+    expect(wartetAufAuftrag({ ...content, status: 'ausfuehrung', auftragWarten: undefined })).toBe(false)
+    expect(wartetAufAuftrag(task({ status: 'wartet', plan: { rueckfrage: 'Länge?' } as Task['plan'] }))).toBe(false)
+  })
+  it('in einer Kette gilt die längere Obergrenze (Content rendert nach dem 3D-Clip noch selbst)', () => {
+    const t0 = Date.parse('2026-11-25T10:00:00Z')
+    const nach7h = t0 + 7 * 60 * 60_000
+    expect(abgelaufen([item()], nach7h, () => 'ausfuehrung', () => nach7h)?.[0].ergebnis).toContain('6 Stunden')
+    expect(abgelaufen([item()], nach7h, () => 'ausfuehrung', () => nach7h, () => WARTEN_KETTE_MS)).toBeNull()
+    expect(abgelaufen([item()], t0 + WARTEN_KETTE_MS + 1000, () => 'ausfuehrung', () => t0 + WARTEN_KETTE_MS, () => WARTEN_KETTE_MS)?.[0].ergebnis).toContain('12 Stunden')
   })
 })

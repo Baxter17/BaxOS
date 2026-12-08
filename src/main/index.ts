@@ -20,7 +20,7 @@ import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
 import { Blendkit, schluesselOk } from './blendkit'
 import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
-import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, enkelAktiv, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_MAX_MS } from './auftraege'
+import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_GESAMT_MS, WARTEN_KETTE_MS, WARTEN_MAX_MS, wartetAufAuftrag } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
 import { dateiName, elementeText, exportiereElemente, inProjektAblegen, ladeIndex, liesIndex, remotionAufruf, waehleBibliothek, type FigmaElement } from './figmaBibliothek'
@@ -2591,7 +2591,8 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const task = parent!
   const karten = [...new Set(ok.karten.map((id) => board.cardOrArtifact(id)?.id).filter((id): id is string => !!id))]
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
-  const title = `Aufträge von „${vonChat}“`.slice(0, 80)
+  // Kette: Der Chat eines Auftrags heißt schon „Aufträge von …“; der neue trägt den Namen des ursprünglichen Chats.
+  const title = `Aufträge von „${vonChat.replace(/^Aufträge von „(.*)“$/s, '$1')}“`.slice(0, 80)
   const chat = chats.all().find((c) => c.team === ok.ziel.id && c.title === title && !c.archived) ?? chats.create(ok.ziel.id, { title })
   const nr = `A${(task.auftraege?.length ?? 0) + 1}`
   const item: TeamAuftrag = { nr, team: ok.ziel.id, chatId: chat.id, aufgabe: ok.aufgabe, ...(ok.zusammenhang ? { zusammenhang: ok.zusammenhang } : {}), ...(karten.length ? { karten } : {}), state: 'laeuft', seit: new Date().toISOString() }
@@ -2616,10 +2617,8 @@ function syncAuftrag(child: Task): void {
     queueMicrotask(() => kindBeenden(parentId, { ...prev, taskId: child.id }, 'Auf diesen Auftrag wartet niemand mehr.'))
     return
   }
-  if (prev.state === 'laeuft' && kindArbeitet(child)) auftragAktiv.set(`${parent.id}:${prev.nr}`, Date.now())
-  // Wartet das Kind selbst auf das 3D-Team, zählt dessen Arbeit (langer Render) auch hier gegen die Frist.
-  const enkel = prev.state === 'laeuft' ? enkelAktiv(child, (i) => auftragAktiv.get(`${child.id}:${i.nr}`)) : 0
-  if (enkel > (auftragAktiv.get(`${parent.id}:${prev.nr}`) ?? 0)) auftragAktiv.set(`${parent.id}:${prev.nr}`, enkel)
+  // Wartet das Kind selbst auf das 3D-Team, zählt das wie Arbeit: es hat eigene Fristen und macht danach selbst weiter.
+  if (prev.state === 'laeuft' && (kindArbeitet(child) || wartetAufAuftrag(child))) auftragAktiv.set(`${parent.id}:${prev.nr}`, Date.now())
   let next = auftragMitKind(prev, child)
   // Hält das Kind an einer Entscheidung von Thomas (Fehler, Prüfung nicht bestanden): einmal im Chat des Auftraggebers sagen.
   const base = next ?? prev
@@ -2629,7 +2628,11 @@ function syncAuftrag(child: Task): void {
     next = halt ? { ...rest, hinweis: halt } : rest
     if (halt) {
       const was = { fehler: 'Fehler. Im Master: erneut versuchen oder verwerfen', eskaliert: 'Prüfung nicht bestanden. Im Master: nochmal, übernehmen oder verwerfen', freigabe: 'wartet auf deine Freigabe im Master', angehalten: 'angehalten. Dort fortsetzen oder verwerfen' }[halt]
-      say(parent.team, 'note', 'Master', `Auftrag ${prev.nr} hängt beim ${teamDef(prev.team).name}-Team (Chat „${chats.get(prev.chatId)?.title ?? 'Auftrag'}“): ${was}. Ohne Entscheidung macht diese Aufgabe nach ${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne das Ergebnis weiter.`, parent.chatId)
+      const dort = chats.get(prev.chatId)?.title ?? 'Auftrag'
+      say(parent.team, 'note', 'Master', `Auftrag ${prev.nr} hängt beim ${teamDef(prev.team).name}-Team (Chat „${dort}“): ${was}. Ohne Entscheidung macht diese Aufgabe nach ${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne das Ergebnis weiter.`, parent.chatId)
+      // Kette: Arbeitet der Auftraggeber selbst für ein anderes Team, sieht auch dessen Chat den Halt (sonst nur „Wartet“).
+      const oben = parent.auftragVon
+      if (oben?.chatId) say(oben.team, 'note', 'Master', `Auftrag ${oben.nr} hängt eine Stufe weiter: das ${teamDef(parent.team).name}-Team wartet auf das ${teamDef(prev.team).name}-Team (Chat „${dort}“), ${was}.`, oben.chatId)
     }
   }
   if (!next) return
@@ -2672,7 +2675,9 @@ function checkWaiting(): void {
     }
     const now = pipeline.byId(t.id)
     const before = now?.auftraege ?? []
-    const late = now ? abgelaufen(before, Date.now(), (id) => (id ? (pipeline.byId(id)?.status ?? 'unbekannt') : 'noch nicht gestartet'), (i) => auftragAktiv.get(`${t.id}:${i.nr}`)) : null
+    // Kette: Gab das Kind selbst einen Auftrag (3D-Clip), gilt die längere Obergrenze.
+    const grenze = (i: TeamAuftrag): number => (i.taskId && pipeline.byId(i.taskId)?.auftraege?.length ? WARTEN_KETTE_MS : WARTEN_GESAMT_MS)
+    const late = now ? abgelaufen(before, Date.now(), (id) => (id ? (pipeline.byId(id)?.status ?? 'unbekannt') : 'noch nicht gestartet'), (i) => auftragAktiv.get(`${t.id}:${i.nr}`), grenze) : null
     if (late) {
       pipeline.setOrders(t.id, late)
       say(t.team, 'note', 'Master', 'Ein Auftrag an ein anderes Team kam nicht rechtzeitig zurück. Die Aufgabe macht ohne ihn weiter.', t.chatId)

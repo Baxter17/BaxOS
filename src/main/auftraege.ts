@@ -19,6 +19,8 @@ export const DREI_D: TeamId = '3d'
 export const WARTEN_MAX_MS = 90 * 60_000
 /** Obergrenze auch bei laufender Arbeit (Render bis 3 Stunden plus Warteschlange). */
 export const WARTEN_GESAMT_MS = 6 * 60 * 60_000
+/** Obergrenze, wenn das Kind selbst einen Auftrag gab (Content baut, wartet auf den 3D-Render und rendert dann selbst). */
+export const WARTEN_KETTE_MS = 2 * WARTEN_GESAMT_MS
 const ERGEBNIS_MAX = 1500
 
 const clean = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max) : '')
@@ -93,15 +95,16 @@ export function auftragMitKind(item: TeamAuftrag, child: Task, now = new Date().
  * Aufträge, die zu lange ohne Ergebnis sind, als „zeit“ abschließen. aktiv: letzter Zeitpunkt (ms), zu dem
  * das andere Team am Auftrag gearbeitet hat oder er eingereiht war; die Frist läuft ab dann.
  */
-export function abgelaufen(items: TeamAuftrag[], nowMs: number, stand: (taskId?: string) => string, aktiv: (i: TeamAuftrag) => number | undefined = () => undefined): TeamAuftrag[] | null {
+export function abgelaufen(items: TeamAuftrag[], nowMs: number, stand: (taskId?: string) => string, aktiv: (i: TeamAuftrag) => number | undefined = () => undefined, gesamt: (i: TeamAuftrag) => number = () => WARTEN_GESAMT_MS): TeamAuftrag[] | null {
   let changed = false
   const next = items.map((i) => {
     if (i.state !== 'laeuft') return i
     const seit = Date.parse(i.seit)
     const ruhe = nowMs - Math.max(seit, aktiv(i) ?? 0)
-    if (ruhe < WARTEN_MAX_MS && nowMs - seit < WARTEN_GESAMT_MS) return i
+    const grenze = gesamt(i)
+    if (ruhe < WARTEN_MAX_MS && nowMs - seit < grenze) return i
     changed = true
-    const grund = ruhe >= WARTEN_MAX_MS ? `${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne Fortschritt` : `${Math.round(WARTEN_GESAMT_MS / 3_600_000)} Stunden`
+    const grund = ruhe >= WARTEN_MAX_MS ? `${Math.round(WARTEN_MAX_MS / 60_000)} Minuten ohne Fortschritt` : `${Math.round(grenze / 3_600_000)} Stunden`
     return { ...i, state: 'zeit' as const, ende: new Date(nowMs).toISOString(), ergebnis: `Keine Antwort nach ${grund} (Stand dort: ${stand(i.taskId)}).` }
   })
   return changed ? next : null
@@ -125,12 +128,12 @@ export function obersterAuftraggeber(taskId: string, byId: (id: string) => Pick<
 }
 
 /**
- * Wartet das Kind selbst auf einen Auftrag (Content auf den 3D-Clip), zählt die Arbeit dort auch für den Auftraggeber:
- * letzter Zeitpunkt (ms), zu dem ein laufender Auftrag des Kindes gestartet wurde oder arbeitete. 0 = keiner.
+ * Wartet das Kind selbst auf einen laufenden Auftrag (Content auf den 3D-Clip)? Das zählt für den Auftraggeber wie
+ * Arbeit: Das Kind hat dafür eigene Fristen und macht danach selbst weiter, notfalls ohne den Clip. Liefe die Frist
+ * des Auftraggebers mit, endete sie zugleich mit der des Kindes und verwürfe dessen Arbeit.
  */
-export function enkelAktiv(child: Task, aktiv: (i: TeamAuftrag) => number | undefined): number {
-  if (child.status !== 'wartet' || !child.auftragWarten) return 0
-  return Math.max(0, ...(child.auftraege ?? []).filter((i) => i.state === 'laeuft').map((i) => Math.max(Date.parse(i.seit) || 0, aktiv(i) ?? 0)))
+export function wartetAufAuftrag(child: Task): boolean {
+  return child.status === 'wartet' && !!child.auftragWarten && !!child.auftraege?.some((i) => i.state === 'laeuft')
 }
 
 /** Ab dieser Dauer meldet eine offene Freigabe im anderen Team sich beim Auftraggeber (kurze Freigaben nicht). */
