@@ -2591,8 +2591,10 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const task = parent!
   const karten = [...new Set(ok.karten.map((id) => board.cardOrArtifact(id)?.id).filter((id): id is string => !!id))]
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
-  // Kette: Der Chat eines Auftrags heißt schon „Aufträge von …“; der neue trägt den Namen des ursprünglichen Chats.
-  const title = `Aufträge von „${vonChat.replace(/^Aufträge von „(.*)“$/s, '$1')}“`.slice(0, 80)
+  // Kette: Der Chat eines Auftrags heißt schon „Aufträge von …“; der neue trägt den Namen des ursprünglichen Chats und das
+  // Team dazwischen. So teilt er sich keinen Chat (und keine Warteschlange) mit Aufträgen direkt aus dem ursprünglichen Chat.
+  const ursprung = /^Aufträge von „(.*)“$/s.exec(vonChat)?.[1]
+  const title = (ursprung ? `Aufträge von „${ursprung}“ über ${teamDef(task.team).name}` : `Aufträge von „${vonChat}“`).slice(0, 80)
   const chat = chats.all().find((c) => c.team === ok.ziel.id && c.title === title && !c.archived) ?? chats.create(ok.ziel.id, { title })
   const nr = `A${(task.auftraege?.length ?? 0) + 1}`
   const item: TeamAuftrag = { nr, team: ok.ziel.id, chatId: chat.id, aufgabe: ok.aufgabe, ...(ok.zusammenhang ? { zusammenhang: ok.zusammenhang } : {}), ...(karten.length ? { karten } : {}), state: 'laeuft', seit: new Date().toISOString() }
