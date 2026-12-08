@@ -460,7 +460,7 @@ describe.skipIf(!pythonMitBpy)('Blender: Modelle aus dem Board in echtem Blender
       expect(r[f].bilder, f).toEqual([])
     }
   })
-  it('ohne Vorprüfung lehnt die Nachprüfung beim Import ein Bild als Datei daneben ab, nichts wird eingepackt', () => {
+  it('ohne Vorprüfung lehnt die Prüfung beim Import ein Bild als Datei daneben ab (fremde Puffer sieht nur die Vorprüfung)', () => {
     for (const f of ['ohne_vorpruefung_abs', 'ohne_vorpruefung_rel']) {
       expect(r[f]?.ok, f).toBe(false)
       expect((r[f].fehler ?? []).join(' '), f).toMatch(/Das Modell „m1“ ist abgelehnt: die Textur „1floor“ liegt als Datei daneben/)

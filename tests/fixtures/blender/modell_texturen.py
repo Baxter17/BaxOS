@@ -137,6 +137,7 @@ fall('umgestellt_tiled', lambda: szene('umgestellt_tiled', 'eingebettet', "bpy.d
 fall('umgestellt_sequence', lambda: szene('umgestellt_sequence', 'eingebettet', "bpy.data.images['1floor'].source = 'SEQUENCE'\n"))
 
 # Zweite Stufe allein (ohne Vorprüfung der .glb): ein Bild, das als Datei daneben liegt, gilt trotzdem nicht.
+# Fremde Puffer und data: ohne ;base64, sieht nur die Vorprüfung: deren Bytes sehen nach dem Import eingebettet aus.
 vorpruefung = runner.schutz.gltf_verweise
 runner.schutz.gltf_verweise = lambda pfad: []
 fall('ohne_vorpruefung_abs', lambda: szene('ohne_vorpruefung_abs', 'bild_abs'))

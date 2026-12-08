@@ -425,7 +425,8 @@ class Helfer:
         pfad = self._modelle.get(str(karte))
         if not pfad:
             raise ValueError('Das Modell „%s“ ist nicht freigegeben. Gib die Karten-ID bei blender_szene unter modelle an.' % karte)
-        # Vor dem Import: Verweise auf Dateien (Bilder, Puffer) würde der Import von der Platte lesen.
+        # Vor dem Import: Verweise auf Dateien (Bilder, Puffer) würde der Import von der Platte lesen. Fremde Puffer
+        # erkennt nur diese Prüfung, nach dem Import sehen ihre Bytes eingebettet aus.
         verweise = schutz.gltf_verweise(pfad)
         if verweise:
             raise ValueError('Das Modell „%s“ ist abgelehnt: %s. %s' % (karte, '; '.join(verweise[:3]), NUR_EINGEBETTET))
