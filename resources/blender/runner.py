@@ -1342,6 +1342,11 @@ class Helfer:
         stand = self._bk_stand()
         sc = bpy.context.scene
         if a.get('format') == 'glb':
+            # Vor dem Import wie bei baxos.modell: Verweise auf Dateien (Bilder, Puffer) läse der Import von der Platte.
+            # Fremde Puffer erkennt nur diese Prüfung, nach dem Import sehen ihre Bytes eingebettet aus.
+            verweise = schutz.gltf_verweise(datei)
+            if verweise:
+                raise ValueError('Das Blendkit-Modell „%s“ bringt seine Daten nicht mit: %s.' % (kennung, '; '.join(verweise[:3])))
             # Nicht einpacken: eingebettete Texturen sind ohnehin eingepackt, ein Verweis auf eine Datei bleibt so
             # als Pfad sichtbar und wird abgelehnt (statt eine beliebige Datei der Platte einzupacken).
             bpy.ops.import_scene.gltf(filepath=datei, import_pack_images=False)

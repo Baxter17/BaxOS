@@ -33,7 +33,7 @@ def png(rgb):
     return b'\x89PNG\r\n\x1a\n' + stueck(b'IHDR', struct.pack('>IIBBBBB', 4, 4, 8, 2, 0, 0, 0)) + stueck(b'IDAT', zlib.compress(roh)) + stueck(b'IEND', b'')
 
 
-def glb(pfad, uri=None, eingebettet=None):
+def glb(pfad, uri=None, eingebettet=None, puffer_uri=None):
     daten = struct.pack('<9f', 0, 0, 0, 1, 0, 0, 0, 1, 0) + struct.pack('<6f', 0, 0, 1, 0, 0, 1)
     sichten = [{'buffer': 0, 'byteOffset': 0, 'byteLength': 36}, {'buffer': 0, 'byteOffset': 36, 'byteLength': 24}]
     bilder = []
@@ -51,7 +51,7 @@ def glb(pfad, uri=None, eingebettet=None):
          'textures': [{'source': 0}], 'images': bilder[:1],
          'accessors': [{'bufferView': 0, 'componentType': 5126, 'count': 3, 'type': 'VEC3', 'min': [0, 0, 0], 'max': [1, 1, 0]},
                        {'bufferView': 1, 'componentType': 5126, 'count': 3, 'type': 'VEC2'}],
-         'bufferViews': sichten, 'buffers': [{'byteLength': len(daten)}]}
+         'bufferViews': sichten, 'buffers': [dict({'byteLength': len(daten)}, **({'uri': puffer_uri} if puffer_uri else {}))]}
     js = json.dumps(j).encode()
     while len(js) % 4:
         js += b' '
@@ -73,6 +73,10 @@ with open(geheim, 'wb') as f:
 glb(os.path.join(CACHE, 'eingebettet', 'asset.glb'), eingebettet=png((0, 0, 255)))
 glb(os.path.join(CACHE, 'fremd_abs', 'asset.glb'), uri=geheim)
 glb(os.path.join(CACHE, 'fremd_rel', 'asset.glb'), uri='../../geheim.png')
+# Netz aus einer Datei daneben: der Import läse sie als Puffer, danach sähen die Bytes eingebettet aus.
+with open(os.path.join(T, 'geheim.bin'), 'wb') as f:
+    f.write(struct.pack('<9f', 0, 0, 0, 1, 0, 0, 0, 1, 0) + struct.pack('<6f', 0, 0, 1, 0, 0, 1))
+glb(os.path.join(CACHE, 'fremder_puffer', 'asset.glb'), eingebettet=png((0, 0, 255)), puffer_uri='../../geheim.bin')
 
 # Material-.blend: eingepacktes Bild (blau), gespeicherte Pfade zeigen auf eine Datei, die jetzt gelb ist; Python-Treiber.
 runner.auftrag.update({'breite': 64, 'hoehe': 64, 'ordner': os.path.join(T, 'out')})
@@ -115,7 +119,7 @@ bpy.data.libraries.write(os.path.join(CACHE, 'modell', 'asset.blend'), {s}, fake
 
 JOB = {'blendkit_dir': CACHE, 'blendkit': {
     'eingebettet': eintrag('eingebettet', 'modell', 'glb'), 'fremd_abs': eintrag('fremd_abs', 'modell', 'glb'),
-    'fremd_rel': eintrag('fremd_rel', 'modell', 'glb'), 'material': eintrag('material', 'material', 'blend'),
+    'fremd_rel': eintrag('fremd_rel', 'modell', 'glb'), 'fremder_puffer': eintrag('fremder_puffer', 'modell', 'glb'), 'material': eintrag('material', 'material', 'blend'),
     'treiber': eintrag('treiber', 'material', 'blend'), 'modell': eintrag('modell', 'modell', 'blend')}}
 
 
@@ -140,6 +144,7 @@ def blau(bild):
 fall('glb_eingebettet', lambda h: (h.blendkit_modell('eingebettet'), {'pruefen': pruefen(h)})[1])
 fall('glb_fremd_abs', lambda h: (h.blendkit_modell('fremd_abs'), {'pruefen': pruefen(h)})[1])
 fall('glb_fremd_rel', lambda h: (h.blendkit_modell('fremd_rel'), {'pruefen': pruefen(h)})[1])
+fall('glb_fremder_puffer', lambda h: (h.blendkit_modell('fremder_puffer'), {'pruefen': pruefen(h)})[1])
 
 
 def material(h, quelle):

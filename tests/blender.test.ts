@@ -649,8 +649,10 @@ describe.skipIf(!bpyPython)('Blender: Blendkit-Schutz in echtem Blender', () => 
   it('eingebettete Texturen gelten, Verweise auf Dateien der Platte nicht (absolut und relativ)', () => {
     lauf()
     expect(r.glb_eingebettet).toEqual({ pruefen: [] })
-    expect(r.glb_fremd_abs.fehler).toMatch(/bringt seine Texturen nicht mit/)
-    expect(r.glb_fremd_rel.fehler).toMatch(/bringt seine Texturen nicht mit/)
+    expect(r.glb_fremd_abs.fehler).toMatch(/bringt seine Daten nicht mit: Bild/)
+    expect(r.glb_fremd_rel.fehler).toMatch(/bringt seine Daten nicht mit: Bild/)
+    // Ein Netz aus einer Datei daneben (Puffer mit uri) fällt schon vor dem Import auf.
+    expect(r.glb_fremder_puffer.fehler).toMatch(/bringt seine Daten nicht mit: Puffer .*geheim\.bin/)
   }, 300_000)
   it('ein eingepacktes Bild liest nie von der Platte, auch als Bildfolge oder Kachelbild, und gilt dann nicht mehr', () => {
     for (const f of ['material_tiled', 'material_sequence']) {
