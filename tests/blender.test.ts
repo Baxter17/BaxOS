@@ -383,6 +383,96 @@ print(json.dumps([rahmen_finden(fenster()), rahmen_finden(app), rahmen_finden(he
     const bad = ['import os', "__import__('os')", "open('x')", "getattr(bpy, 'utils')", 'x = (1).__class__', "'{0.__class__}'.format(1)", "bpy.data.images.load('C:/x.png')", "bpy.context.scene.render.filepath = 'x'", "bpy.ops.wm.save_as_mainfile(filepath='x')", "bpy.ops.export_scene.gltf()", "bpy.data.texts.new('x')", "o.driver_add('location')", "m.node_tree.nodes.new('ShaderNodeScript')", "bpy.context.window_manager.clipboard", 'class A:\n  pass', "g = (x for x in []); g.gi_frame.f_globals", 'import bpy_extras', 'bpy.app.handlers.frame_change_pre.append(f)', "bpy.ops.text.run_script()"]
     for (const [i, r] of pruefe(bad).entries()) expect(r.length, bad[i]).toBeGreaterThan(0)
   })
+  it('Modelle aus dem Board: nur eingebettete Daten, jeder Verweis auf eine Datei ist ein Befund (gltf_verweise)', () => {
+    const ordner = mkdtempSync(join(tmpdir(), 'baxos-gltf-'))
+    const datei = (name: string, inhalt: string | Buffer): string => {
+      const f = join(ordner, name)
+      writeFileSync(f, inhalt)
+      return f
+    }
+    const zahlen = (...n: number[]): Buffer => Buffer.from(new Uint32Array(n).buffer)
+    /** .glb wie in Blender: Kopf, JSON-Stück, BIN-Stück. */
+    const glb = (name: string, j: Record<string, unknown>, typ = 'JSON'): string => {
+      const text = JSON.stringify({ asset: { version: '2.0' }, ...j })
+      const js = Buffer.from(text.padEnd(Math.ceil(text.length / 4) * 4, ' '))
+      const bin = Buffer.alloc(16)
+      const inhalt = Buffer.concat([zahlen(js.length), Buffer.from(typ.padEnd(4, '\0')), js, zahlen(bin.length), Buffer.from('BIN\0'), bin])
+      return datei(name, Buffer.concat([Buffer.from('glTF'), zahlen(2, 12 + inhalt.length), inhalt]))
+    }
+    const gltf = (name: string, j: Record<string, unknown>): string => datei(name, JSON.stringify({ asset: { version: '2.0' }, ...j }))
+    const png64 = 'data:image/png;base64,iVBORw0KGgo='
+    const faelle: [string, boolean][] = [
+      [glb('eingebettet.glb', { buffers: [{ byteLength: 16 }], images: [{ bufferView: 0, mimeType: 'image/png' }] }), true],
+      [glb('ohne_bilder.glb', { buffers: [{ byteLength: 16 }] }), true],
+      [gltf('base64.gltf', { buffers: [{ uri: 'data:application/octet-stream;base64,AAAA', byteLength: 3 }], images: [{ uri: png64 }, { uri: null }] }), true],
+      [glb('bild_abs.glb', { images: [{ uri: '/etc/passwd', name: 'x' }] }), false],
+      [glb('bild_win.glb', { images: [{ uri: 'C:\\Users\\name\\.ssh\\id_rsa' }] }), false],
+      [glb('bild_rel.glb', { images: [{ uri: '../../geheim.png' }] }), false],
+      [glb('bild_datei.glb', { images: [{ uri: 'textur.png' }] }), false],
+      [glb('bild_url.glb', { images: [{ uri: 'file:///etc/passwd' }] }), false],
+      // Ohne ;base64, liest der Import ein data: als Pfad (normpath macht aus data:x/../.. einen Weg nach oben).
+      [glb('bild_data.glb', { images: [{ uri: 'data:x/../../../geheim.png' }] }), false],
+      [glb('bild_leer.glb', { images: [{ uri: '' }] }), false],
+      [glb('bild_zahl.glb', { images: [{ uri: 7 }] }), false],
+      [glb('puffer.glb', { buffers: [{ byteLength: 16 }, { uri: '../../geheim.png', byteLength: 60 }] }), false],
+      [gltf('puffer.gltf', { buffers: [{ uri: 'szene.bin', byteLength: 60 }] }), false],
+      [glb('puffer_data.glb', { buffers: [{ uri: 'data:../../../geheim.bin', byteLength: 60 }] }), false],
+      [glb('liste.glb', { images: { uri: 'x' } }), false],
+      [glb('eintrag.glb', { images: ['../x.png'] }), false],
+      [glb('kein_json.glb', { images: [] }, 'BIN'), false],
+      // Unlesbar gilt als Befund (lieber ablehnen als ungeprüft importieren).
+      [datei('kaputt.gltf', '{"asset": {"version": "2.0"}, "images": [{"uri": "/etc/passwd"}'), false],
+      [datei('kurz.glb', 'glTF'), false],
+      [join(ordner, 'fehlt.glb'), false]
+    ]
+    const script = `import json,sys\nsys.path.insert(0, ${JSON.stringify(join(process.cwd(), 'resources', 'blender'))})\nsys.dont_write_bytecode=True\nimport schutz\nprint(json.dumps([schutz.gltf_verweise(p) for p in json.loads(sys.stdin.read())]))`
+    const r = JSON.parse(execFileSync(py!, ['-I', '-c', script], { input: JSON.stringify(faelle.map((f) => f[0])), encoding: 'utf8' })) as string[][]
+    for (const [i, [f, ok]] of faelle.entries()) {
+      if (ok) expect(r[i], f).toEqual([])
+      else expect(r[i].length, f).toBeGreaterThan(0)
+    }
+    expect(r[3][0]).toBe('Bild „x“ verweist auf „/etc/passwd“')
+    expect(r[11][0]).toBe('Puffer „1“ verweist auf „../../geheim.png“')
+  })
+})
+
+/**
+ * baxos.modell in echtem Blender: ganze Szene mit texturierter .glb (art_szene) und .glb mit Verweisen auf Dateien.
+ * Läuft, wenn BAXOS_BPY_PYTHON auf ein Python mit bpy zeigt (z. B. pip install bpy==4.2.0 in einer venv mit
+ * Python 3.11); sonst sichtbar übersprungen.
+ */
+const pythonMitBpy = process.env.BAXOS_BPY_PYTHON && existsSync(process.env.BAXOS_BPY_PYTHON) ? process.env.BAXOS_BPY_PYTHON : null
+describe.skipIf(!pythonMitBpy)('Blender: Modelle aus dem Board in echtem Blender (baxos.modell)', () => {
+  type Fall = { ok?: boolean; fehler?: string[]; bilder?: { name: string; pfad: string; eingepackt: boolean; pfad_kopie: string[]; geheim: boolean }[]; glb_bilder?: number; ausnahme?: string }
+  let r: Record<string, Fall> = {}
+  it('eine Szene mit texturierter .glb baut, die Textur bleibt eingebettet und kommt in die .glb fürs Board', () => {
+    const aus = execFileSync(pythonMitBpy!, ['-I', join(process.cwd(), 'tests', 'fixtures', 'blender', 'modell_texturen.py'), join(process.cwd(), 'resources', 'blender')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 240_000, maxBuffer: 64 * 1024 * 1024 })
+    const zeile = aus.split('\n').find((z) => z.startsWith('ERGEBNIS '))
+    if (!zeile) throw new Error(`Kein Ergebnis von modell_texturen.py:\n${aus.slice(-2000)}`)
+    r = JSON.parse(zeile.slice('ERGEBNIS '.length)) as typeof r
+    expect(r.eingebettet).toEqual({ ok: true, fehler: [], bilder: [{ name: '1floor', pfad: '', eingepackt: true, pfad_kopie: [''], geheim: false }], glb_bilder: 1 })
+  }, 300_000)
+  it('lehnt .glb ab, deren Bild oder Puffer auf eine Datei der Platte verweist (absolut, ../, data: ohne base64)', () => {
+    for (const f of ['bild_abs', 'bild_rel', 'bild_data', 'puffer']) {
+      expect(r[f]?.ok, f).toBe(false)
+      expect((r[f].fehler ?? []).join(' '), f).toMatch(/Das Modell „m1“ ist abgelehnt: (Bild „1floor|Puffer „1)“ verweist auf „[^“]*geheim\.png“\. Nur Modelle, die ihre Texturen eingebettet mitbringen/)
+      // Nichts von der Platte in der Szene.
+      expect(r[f].bilder, f).toEqual([])
+    }
+  })
+  it('ohne Vorprüfung lehnt die Nachprüfung beim Import ein Bild als Datei daneben ab, nichts wird eingepackt', () => {
+    for (const f of ['ohne_vorpruefung_abs', 'ohne_vorpruefung_rel']) {
+      expect(r[f]?.ok, f).toBe(false)
+      expect((r[f].fehler ?? []).join(' '), f).toMatch(/Das Modell „m1“ ist abgelehnt: die Textur „1floor“ liegt als Datei daneben/)
+      expect(r[f].bilder?.every((b) => !b.eingepackt), f).toBe(true)
+    }
+  })
+  it('stellt ein Skript die eingebettete Textur auf Kachelbild oder Bildfolge um, gilt sie nicht mehr', () => {
+    for (const f of ['umgestellt_tiled', 'umgestellt_sequence']) {
+      expect(r[f]?.ok, f).toBe(false)
+      expect((r[f].fehler ?? []).join(' '), f).toMatch(/Das Bild „1floor“ kommt nicht aus dem Board/)
+    }
+  })
 })
 
 describe('Blender: Poly Haven', () => {
