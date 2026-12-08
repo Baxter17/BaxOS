@@ -5,14 +5,17 @@ import type { Task, TeamAuftrag, TeamDef, TeamId } from '../shared/types'
  * Der Auftrag startet sofort im anderen Team. Die auftraggebende Aufgabe beendet ihren Lauf mit einem
  * Zwischenstand, wartet ohne eine Spur zu belegen und wird mit dem Ergebnis in derselben Sitzung fortgesetzt.
  *
- * Grenzen gegen Schleifen und Kosten: nur eine Ebene tief (ein Auftrag gibt nicht weiter), höchstens
- * MAX_AUFTRAEGE je Aufgabe. Ohne Ergebnis geht es ohne weiter: nach WARTEN_MAX_MS, in denen das andere Team
+ * Grenzen gegen Schleifen und Kosten: Aus einem Auftrag heraus geht nur noch ein 3D-Clip beim 3D-Team (etwa Content
+ * baut ein Video nach dem Brief vom Marketing), nie zurück an das Team, das den Auftrag gab; das 3D-Team gibt aus einem
+ * Auftrag nie weiter. So ist eine Kette höchstens drei Teams lang. Höchstens MAX_AUFTRAEGE je Aufgabe. Ohne Ergebnis geht es ohne weiter: nach WARTEN_MAX_MS, in denen das andere Team
  * nicht gearbeitet hat (ein langer Render zählt als Arbeit), spätestens nach WARTEN_GESAMT_MS.
  *
  * Hier stehen nur reine Regeln ohne Zugriff auf Dateien oder Prozesse; die Verdrahtung macht index.ts.
  */
 
 export const MAX_AUFTRAEGE = 3
+/** Das einzige Team, an das ein Auftrag weitergegeben werden darf (3D-Clips für Videos). */
+export const DREI_D: TeamId = '3d'
 export const WARTEN_MAX_MS = 90 * 60_000
 /** Obergrenze auch bei laufender Arbeit (Render bis 3 Stunden plus Warteschlange). */
 export const WARTEN_GESAMT_MS = 6 * 60 * 60_000
@@ -33,10 +36,19 @@ export function teamAus(an: unknown, teams: TeamDef[]): TeamDef | null {
 }
 
 /** Prüft den Wunsch des Agenten. Fehlertext für den Agenten oder die gesäuberten Angaben. */
-export function auftragPruefen(parent: Task | null, p: Record<string, unknown>, teams: TeamDef[]): string | { ziel: TeamDef; aufgabe: string; zusammenhang: string; karten: string[] } {
+export function auftragPruefen(parent: Task | null, p: Record<string, unknown>, teams: TeamDef[], o: { ablage?: (projectId: string) => boolean } = {}): string | { ziel: TeamDef; aufgabe: string; zusammenhang: string; karten: string[] } {
   if (!parent) return 'Diese Aufgabe läuft gerade nicht.'
-  if (parent.auftragVon) return 'Du arbeitest selbst an einem Auftrag eines anderen Teams. Weitergeben geht nicht: mach es selbst oder nenne in deinem Ergebnis, was fehlt.'
+  // Direkt im Projektordner (ohne eigene Arbeitskopie) würde eine andere Aufgabe den Ordner ändern, während diese wartet.
+  // LIEFERN: Mit Branch je Chat bleibt der Ordner dem Chat, auch während er wartet: andere Chats nehmen eine Arbeitskopie.
+  // ABLAGE: Die Ablage teilen sich alle Chats des Teams ohnehin (direkt auf main, auch nebeneinander): Warten ändert dort nichts.
+  const ws = parent.workspace
+  if (ws && !ws.worktree && !ws.chat && !o.ablage?.(ws.projectId)) return 'Diese Aufgabe arbeitet direkt im Projektordner, ohne eigene Arbeitskopie. Dort kann sie nicht auf ein anderes Team warten. Mach es selbst oder nenne es in deinem Ergebnis unter „Offen“.'
   const ziel = teamAus(p.an, teams)
+  if (parent.auftragVon) {
+    if (parent.team === DREI_D) return 'Du arbeitest selbst an einem Auftrag eines anderen Teams. Weitergeben geht nicht: mach es selbst oder nenne in deinem Ergebnis, was fehlt.'
+    if (ziel?.id !== DREI_D) return 'Du arbeitest selbst an einem Auftrag eines anderen Teams. Weitergeben geht nur an das 3D-Team, für einen 3D-Clip. Alles andere mach selbst oder nenne in deinem Ergebnis, was fehlt.'
+    if (parent.auftragVon.team === DREI_D) return 'Diesen Auftrag hat dir das 3D-Team gegeben. Zurückgeben geht nicht: mach es selbst oder nenne in deinem Ergebnis, was fehlt.'
+  }
   if (!ziel) return `Unbekanntes Team „${clean(p.an, 80)}“. Teams: ${teams.map((t) => t.name).join(', ')}.`
   if (ziel.id === parent.team) return 'Das ist dein eigenes Team. Mach es selbst.'
   if ((parent.auftraege?.length ?? 0) >= MAX_AUFTRAEGE) return `Grenze erreicht: höchstens ${MAX_AUFTRAEGE} Aufträge an andere Teams je Aufgabe. Mach den Rest selbst oder nenne ihn unter „Offen“.`
@@ -47,12 +59,13 @@ export function auftragPruefen(parent: Task | null, p: Record<string, unknown>, 
 }
 
 /** Text der neuen Aufgabe im anderen Team. Was vom Auftraggeber kommt, ist als Material gekennzeichnet. */
-export function auftragText(o: { von: TeamDef; vonChat: string; nr: string; aufgabe: string; zusammenhang: string }): string {
+export function auftragText(o: { von: TeamDef; an: TeamDef; vonChat: string; nr: string; aufgabe: string; zusammenhang: string }): string {
+  const weiter = o.an.id !== DREI_D && o.von.id !== DREI_D
   return [
     `Auftrag ${o.nr} vom ${o.von.name}-Team (Chat „${o.vonChat}“). Dein Ergebnis geht automatisch dorthin zurück, das ${o.von.name}-Team arbeitet damit weiter.`,
     `Aufgabe: ${o.aufgabe}`,
     o.zusammenhang ? `Zusammenhang: ${o.zusammenhang}` : '',
-    'Liefere ein fertiges Ergebnis und nenne darin die Karten-IDs aus dem Board (zum Beispiel den Clip). Weitergeben an ein drittes Team geht nicht.'
+    `Liefere ein fertiges Ergebnis und nenne darin die Karten-IDs aus dem Board (zum Beispiel den Clip). ${weiter ? 'Weitergeben geht nur für einen 3D-Clip an das 3D-Team (auftrag_an_team), alles andere machst du selbst.' : 'Weitergeben an ein anderes Team geht nicht.'}`
   ]
     .filter(Boolean)
     .join('\n')
@@ -97,6 +110,27 @@ export function abgelaufen(items: TeamAuftrag[], nowMs: number, stand: (taskId?:
 /** Arbeitet die Aufgabe im anderen Team gerade (zählt gegen die Frist)? Pausiert für eine Freigabe zählt nicht. */
 export function kindArbeitet(child: Task): boolean {
   return !child.paused && ['planung', 'ausfuehrung', 'pruefung', 'nachbessern'].includes(child.status)
+}
+
+/** Oberste Aufgabe einer Auftragskette (Marketing → Content → 3D): ihre Freigabe gilt für alle. undefined ohne Auftraggeber. */
+export function obersterAuftraggeber(taskId: string, byId: (id: string) => Pick<Task, 'auftragVon'> | null | undefined): string | undefined {
+  let top: string | undefined
+  let t = byId(taskId)
+  // Die Kette ist höchstens drei Teams lang; die Grenze schützt nur vor kaputten Daten.
+  for (let n = 0; t?.auftragVon && n < 4; n++) {
+    top = t.auftragVon.taskId
+    t = byId(top)
+  }
+  return top
+}
+
+/**
+ * Wartet das Kind selbst auf einen Auftrag (Content auf den 3D-Clip), zählt die Arbeit dort auch für den Auftraggeber:
+ * letzter Zeitpunkt (ms), zu dem ein laufender Auftrag des Kindes gestartet wurde oder arbeitete. 0 = keiner.
+ */
+export function enkelAktiv(child: Task, aktiv: (i: TeamAuftrag) => number | undefined): number {
+  if (child.status !== 'wartet' || !child.auftragWarten) return 0
+  return Math.max(0, ...(child.auftraege ?? []).filter((i) => i.state === 'laeuft').map((i) => Math.max(Date.parse(i.seit) || 0, aktiv(i) ?? 0)))
 }
 
 /** Ab dieser Dauer meldet eine offene Freigabe im anderen Team sich beim Auftraggeber (kurze Freigaben nicht). */

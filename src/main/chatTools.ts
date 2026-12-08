@@ -29,7 +29,7 @@ export function chatTools(call: Call) {
     // AUFTRAG: startet sofort im anderen Team, das Ergebnis kommt in diese Sitzung zurück (auftraege.ts).
     tool(
       'auftrag_an_team',
-      'Gibt einem anderen Team einen Auftrag, dessen Ergebnis du für deinen eigenen Auftrag brauchst (zum Beispiel einen 3D-Clip vom 3D-Team). Der Auftrag startet sofort. Danach beendest du deinen Lauf mit einem kurzen Zwischenstand; BaxOS setzt dich mit dem Ergebnis (Text und Karten-IDs) fort. Höchstens 3 je Aufgabe, nicht aus einem Auftrag heraus.',
+      'Gibt einem anderen Team einen Auftrag, dessen Ergebnis du für deinen eigenen Auftrag brauchst (zum Beispiel einen 3D-Clip vom 3D-Team). Der Auftrag startet sofort. Danach beendest du deinen Lauf mit einem kurzen Zwischenstand; BaxOS setzt dich mit dem Ergebnis (Text und Karten-IDs) fort. Höchstens 3 je Aufgabe. Arbeitest du selbst an einem Auftrag, geht nur ein 3D-Clip beim 3D-Team.',
       { an: z.string().max(80).describe('Team, z. B. „3D“ oder „Design“'), aufgabe: z.string().max(1500).describe('Was das Team liefern soll, mit Länge, Format und Inhalt'), zusammenhang: z.string().max(2000).optional().describe('Was es dafür wissen muss: Ziel, Stil, wo Platz für Text bleibt'), karten: z.array(z.string()).max(8).optional().describe('IDs von Referenz-Karten aus dem Board') },
       call('auftrag_an_team')
     )

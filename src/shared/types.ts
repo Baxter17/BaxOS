@@ -171,7 +171,7 @@ export interface Task {
   auftraege?: TeamAuftrag[]
   /** Gesetzt, solange die Aufgabe auf Ergebnisse ihrer Aufträge wartet. Belegt dabei keine Spur. */
   auftragWarten?: { seit: string }
-  /** Diese Aufgabe ist ein Auftrag einer anderen Aufgabe (eine Ebene tief, gibt nicht weiter). */
+  /** Diese Aufgabe ist ein Auftrag einer anderen Aufgabe (gibt höchstens einen 3D-Clip beim 3D-Team weiter, auftraege.ts). */
   auftragVon?: { taskId: string; nr: string; team: TeamId; chatId?: string }
   /** VERBESSERN: Startpunkt der Arbeitskopie (Branch des Videos, das verbessert wird). */
   basis?: string

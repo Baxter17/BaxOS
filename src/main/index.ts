@@ -20,7 +20,7 @@ import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
 import { Blendkit, schluesselOk } from './blendkit'
 import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
-import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
+import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, enkelAktiv, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
 import { dateiName, elementeText, exportiereElemente, inProjektAblegen, ladeIndex, liesIndex, remotionAufruf, waehleBibliothek, type FigmaElement } from './figmaBibliothek'
@@ -244,7 +244,8 @@ const taskRuns = (taskId: string): boolean => [...busy].some((l) => pipeline.tas
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
 const permissions = new Map<string, { team: Lane; permId: string; taskId?: string }>()
 /** Eine Freigabe pro Anfrage: gilt für alle weiteren Schritte der Aufgabe und ihrer Aufträge (anfrageFreigabe.ts). */
-const anfragen = new AnfrageFreigaben((id) => pipeline.byId(id)?.auftragVon?.taskId)
+// Eine freigegebene Anfrage gilt für die ganze Auftragskette (Marketing → Content → 3D).
+const anfragen = new AnfrageFreigaben((id) => obersterAuftraggeber(id, (x) => pipeline.byId(x)))
 /** AUTO-MODUS: Urteile je Aufgabe und Schritt, nur im Speicher. */
 const urteile = new UrteilSpeicher()
 let urteilQueue: Promise<unknown> = Promise.resolve()
@@ -2584,12 +2585,10 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
 /** Werkzeug auftrag_an_team: Auftrag anlegen und im anderen Team sofort starten. */
 function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const parent = pipeline.task(lane)
-  const ok = auftragPruefen(parent, p, TEAMS)
+  // ABLAGE: Aufgaben in der Ablage ihres Teams dürfen warten (Projekt aus den Einstellungen, auch für ältere Aufgaben).
+  const ok = auftragPruefen(parent, p, TEAMS, { ablage: (id) => !!loadSettings(SETTINGS_FILE).projects.find((x) => x.id === id)?.ablage })
   if (typeof ok === 'string') return ok
   const task = parent!
-  // Direkt im Projektordner (ohne eigene Arbeitskopie) würde eine andere Aufgabe den Ordner ändern, während diese wartet.
-  // LIEFERN: Mit Branch je Chat bleibt der Ordner dem Chat, auch während er wartet: andere Chats nehmen eine Arbeitskopie.
-  if (task.workspace && !task.workspace.worktree && !task.workspace.chat) return 'Diese Aufgabe arbeitet direkt im Projektordner, ohne eigene Arbeitskopie. Dort kann sie nicht auf ein anderes Team warten. Mach es selbst oder nenne es in deinem Ergebnis unter „Offen“.'
   const karten = [...new Set(ok.karten.map((id) => board.cardOrArtifact(id)?.id).filter((id): id is string => !!id))]
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
   const title = `Aufträge von „${vonChat}“`.slice(0, 80)
@@ -2599,7 +2598,7 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   pipeline.setOrders(task.id, [...(task.auftraege ?? []), item])
   say(task.team, 'note', 'Master', `Auftrag ${nr} an das ${ok.ziel.name}-Team: ${ok.aufgabe}`, task.chatId)
   if (task.chatId) pipeline.useChat(task.id, chat.id)
-  const text = auftragText({ von: teamDef(task.team), vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: ok.zusammenhang })
+  const text = auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: ok.zusammenhang })
   void send(ok.ziel.id, text, undefined, { cards: karten, auftragVon: { taskId: task.id, nr, team: task.team, ...(task.chatId ? { chatId: task.chatId } : {}) } }, 'auftrag', chat.id)
   chatsChanged()
   return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.`
@@ -2618,6 +2617,9 @@ function syncAuftrag(child: Task): void {
     return
   }
   if (prev.state === 'laeuft' && kindArbeitet(child)) auftragAktiv.set(`${parent.id}:${prev.nr}`, Date.now())
+  // Wartet das Kind selbst auf das 3D-Team, zählt dessen Arbeit (langer Render) auch hier gegen die Frist.
+  const enkel = prev.state === 'laeuft' ? enkelAktiv(child, (i) => auftragAktiv.get(`${child.id}:${i.nr}`)) : 0
+  if (enkel > (auftragAktiv.get(`${parent.id}:${prev.nr}`) ?? 0)) auftragAktiv.set(`${parent.id}:${prev.nr}`, enkel)
   let next = auftragMitKind(prev, child)
   // Hält das Kind an einer Entscheidung von Thomas (Fehler, Prüfung nicht bestanden): einmal im Chat des Auftraggebers sagen.
   const base = next ?? prev
