@@ -18,7 +18,7 @@ import { blockBrief, blocksFor, noteBlocksUsed } from './blocks'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
-import { Blendkit } from './blendkit'
+import { Blendkit, schluesselOk } from './blendkit'
 import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, WARTEN_MAX_MS } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
@@ -308,6 +308,8 @@ let skripte: VideoScripts
 const klaenge = new Klaenge(join(ROOT, 'video', 'klang'))
 /** 3D: Blender-Szenen des 3D-Teams. */
 let blenderJobs: BlenderJobs | undefined
+/** Blendkit (auch für modell_import: Bauteile von Blendkit kommen nicht als eigene 3D-Datei ins Board). */
+let blendkit: Blendkit | undefined
 
 let chatsTimer: NodeJS.Timeout | null = null
 /** Seitenleiste und Kopfleiste neu laden lassen, gebündelt. */
@@ -1423,6 +1425,8 @@ function importModel(lane: Lane, p: Record<string, unknown>): string {
     const file = resolve(raw)
     const allowed = [pipeline.task(lane)?.workspace?.path, tmpdir(), ROOT].filter((x): x is string => !!x).map((x) => resolve(x))
     if (!allowed.some((dir) => file === dir || file.startsWith(dir + sep))) return 'Nicht abgelegt: Die Datei liegt außerhalb des Arbeitsordners, des Temp-Ordners und des BaxOS-Ordners.'
+    // Lizenz von Blendkit: Bauteile nur eingebaut in Bilder und Videos, nicht als eigene 3D-Datei (auch nicht als Kopie).
+    if (blendkit?.kennt(file)) return 'Nicht abgelegt: Das ist ein Bauteil von Blendkit. Die Lizenz erlaubt es nur eingebaut in Bilder und Videos, nicht als eigene 3D-Datei.'
     if (!/\.glb$/i.test(file)) return 'Nicht abgelegt: Nur .glb-Dateien. Exportiere in Blender mit bpy.ops.export_scene.gltf(filepath=…, export_format="GLB").'
     if (statSync(file).size > 150 * 1024 * 1024) return 'Nicht abgelegt: Die Datei ist größer als 150 MB.'
     const title = (typeof p.titel === 'string' && p.titel.trim()) || basename(file, '.glb')
@@ -3041,7 +3045,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     polyhaven: new PolyHaven({ dir: join(ROOT, 'polyhaven'), fetch: (url, init) => net.fetch(url, init), userAgent: `BaxOS/${app.getVersion()} (+https://github.com/Baxter17/BaxOS)` }),
     polyhavenDir: join(ROOT, 'polyhaven'),
     // Blendkit: Häuser, Bäume, Möbel, Materialien. Ohne Schlüssel nur kostenlose, mit Full-Plan-Schlüssel alle.
-    blendkit: new Blendkit({ dir: join(ROOT, 'blendkit'), fetch: (url, init) => net.fetch(url, init), userAgent: `BaxOS/${app.getVersion()} (+https://github.com/Baxter17/BaxOS)`, key: () => secretOr('BLENDKIT_API_KEY') }),
+    blendkit: (blendkit = new Blendkit({ dir: join(ROOT, 'blendkit'), fetch: (url, init) => net.fetch(url, init), userAgent: `BaxOS/${app.getVersion()} (+https://github.com/Baxter17/BaxOS)`, key: () => secretOr('BLENDKIT_API_KEY') })),
     blendkitDir: join(ROOT, 'blendkit'),
     resDir: join(app.getAppPath(), 'resources', 'blender'),
     find: () => findBlender(),
@@ -3908,7 +3912,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return added(board.addText(typeof title === 'string' ? title : '', text, source === 'chat' ? 'chat' : 'paste', { team: isTeam(team) ? team : undefined }), true)
   })
   ipcMain.handle('settings:figmaSet', () => !!secretOr('FIGMA_TOKEN'))
-  ipcMain.handle('settings:blendkitSet', () => !!secretOr('BLENDKIT_API_KEY'))
+  ipcMain.handle('settings:blendkitSet', () => schluesselOk(secretOr('BLENDKIT_API_KEY')))
   // Figma-Bibliotheken (Kit-Dateien), aus denen Agenten Bauteile 1:1 holen.
   ipcMain.handle('figma:bibliotheken', () => figmaLibs().map((l) => ({ ...l, anzahl: liesIndex(FIGMA_DIR, l.key)?.elemente.length ?? null })))
   ipcMain.handle('figma:bibliothekAdd', async (_e, link: unknown): Promise<{ ok: boolean; text: string }> => {

@@ -444,7 +444,7 @@ describe('Blender: Blendkit', () => {
   const HAUS = 'aaaaaaaa-1111-4111-8111-111111111111'
   const SCHNEE = 'ffffffff-6666-4666-8666-666666666666'
   const ctx = { team: '3d' as const, lane: '3d' }
-  const asset = (id: string): BkAsset => (id === HAUS ? { id, art: 'modell', name: 'Modern House', format: 'glb', datei: `/bk/${id}/asset.glb`, ordner: `/bk/${id}`, lizenz: 'royalty_free', flaechen: 5000, masse: [10, 12, 7] } : { id, art: 'material', name: 'Snow', format: 'blend', datei: `/bk/${id}/asset.blend`, ordner: `/bk/${id}`, lizenz: 'royalty_free', prozedural: false })
+  const asset = (id: string): BkAsset => (id === HAUS ? { id, art: 'modell', name: 'Modern House', format: 'glb', datei: `/bk/${id}/asset.glb`, ordner: `/bk/${id}`, lizenz: 'royalty_free', frei: true, flaechen: 5000, masse: [10, 12, 7] } : { id, art: 'material', name: 'Snow', format: 'blend', datei: `/bk/${id}/asset.blend`, ordner: `/bk/${id}`, lizenz: 'royalty_free', frei: true, prozedural: false })
   const treffer: BkTreffer[] = [
     { id: HAUS, art: 'modell', name: 'Modern House', kategorie: 'architecture', lizenz: 'royalty_free', frei: true, flaechen: 50394, masse: [17.48, 20.57, 7.85], bewertung: 8.66, format: 'glb' },
     { id: 'bbbbbbbb-2222-4222-8222-222222222222', art: 'modell', name: 'Villa', kategorie: 'architecture', lizenz: 'royalty_free', frei: false, format: 'glb' }
@@ -540,5 +540,45 @@ describe('Blender: Blendkit', () => {
     const kaputt = harness(SZENE_OK, 'Blender 4.2.1', () => 'normal', { blendkit: bk([], {}, { suchFehler: true }) })
     expect(await kaputt.jobs.tool('blender_blendkit', { art: 'modell', suche: 'house' }, ctx)).toMatch(/nicht erreichbar \(Blendkit antwortet mit 503\)\. Nimm Poly Haven/)
     expect(await harness(SZENE_OK).jobs.tool('blender_blendkit', { art: 'modell', suche: 'house' }, ctx)).toBe('Blendkit ist hier nicht verfügbar.')
+  })
+})
+
+/**
+ * Schutz der Blendkit-Hilfen in echtem Blender. Läuft, wenn BAXOS_BPY_PYTHON auf ein Python mit bpy zeigt
+ * (z. B. pip install bpy==4.2.0 in einer venv mit Python 3.11); sonst sichtbar übersprungen.
+ */
+const bpyPython = process.env.BAXOS_BPY_PYTHON && existsSync(process.env.BAXOS_BPY_PYTHON) ? process.env.BAXOS_BPY_PYTHON : null
+describe.skipIf(!bpyPython)('Blender: Blendkit-Schutz in echtem Blender', () => {
+  let r: Record<string, Record<string, unknown>> = {}
+  const lauf = (): void => {
+    const aus = execFileSync(bpyPython!, ['-I', join(process.cwd(), 'tests', 'fixtures', 'blender', 'blendkit_schutz.py'), join(process.cwd(), 'resources', 'blender')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 240_000, maxBuffer: 64 * 1024 * 1024 })
+    const zeile = aus.split('\n').find((z) => z.startsWith('ERGEBNIS '))
+    if (!zeile) throw new Error(`Kein Ergebnis von blendkit_schutz.py:\n${aus.slice(-2000)}`)
+    r = JSON.parse(zeile.slice('ERGEBNIS '.length)) as typeof r
+  }
+  it('eingebettete Texturen gelten, Verweise auf Dateien der Platte nicht (absolut und relativ)', () => {
+    lauf()
+    expect(r.glb_eingebettet).toEqual({ pruefen: [] })
+    expect(r.glb_fremd_abs.fehler).toMatch(/bringt seine Texturen nicht mit/)
+    expect(r.glb_fremd_rel.fehler).toMatch(/bringt seine Texturen nicht mit/)
+  }, 300_000)
+  it('ein eingepacktes Bild liest nie von der Platte, auch als Bildfolge oder Kachelbild, und gilt dann nicht mehr', () => {
+    for (const f of ['material_tiled', 'material_sequence']) {
+      expect(r[f].vorher, f).toEqual({ pfad: '', eingepackt_pfad: '', pruefen: [], marke: 'material' })
+      // Blau ist die eingepackte Fassung, gelb läge auf der Platte.
+      if (Array.isArray(r[f].pixel) && (r[f].pixel as number[]).length) expect(r[f].pixel, f).toEqual([0, 0, 1, 1])
+      expect((r[f].pruefen as string[]).join(' '), f).toMatch(/kommt nicht aus dem Board/)
+    }
+  })
+  it('Python-Treiber im Material und Caches aus fremden Ordnern', () => {
+    expect((r.treiber.pruefen as string[]).join(' ')).toMatch(/Treiber mit Python-Ausdruck/)
+    expect(r.modell_cache).toEqual({ extern: false, pruefen: [], marke: 'modell' })
+  })
+  it('in der .glb fürs Board: keine Bauteile und keine Texturen von Blendkit', () => {
+    expect(r.ansicht_gemischt.netze).toEqual(['Plane'])
+    expect(r.ansicht_gemischt.materialien).toEqual(['Ersatz Schnee'])
+    expect(r.ansicht_gemischt.bilder).toBe(0)
+    expect((r.ansicht_gemischt.hinweise as string[]).join(' ')).toMatch(/Bauteile von Blendkit fehlen/)
+    expect(r.ansicht_nur_blendkit.fehler).toMatch(/nur etwas von Blendkit/)
   })
 })

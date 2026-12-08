@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { bildArt, Blendkit, dateiArtStimmt, suchwoerter } from '../src/main/blendkit'
+import { bildArt, Blendkit, dateiArtStimmt, schluesselOk, suchwoerter } from '../src/main/blendkit'
 
 const API = 'https://www.blendkit.com/api/v1'
 const HAUS = 'aaaaaaaa-1111-4111-8111-111111111111'
@@ -13,6 +13,8 @@ const FREMD = 'eeeeeeee-5555-4555-8555-555555555555'
 const SCHNEE = 'ffffffff-6666-4666-8666-666666666666'
 const PROZ = '99999999-7777-4777-8777-777777777777'
 const UNBEKANNT = '12345678-8888-4888-8888-888888888888'
+const RENDER_SCHWER = '11111111-9999-4999-8999-999999999999'
+const NUR_BLEND = '22222222-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
 const KEY = 'geheimer-schluessel-123'
 
 const GLB = Buffer.concat([Buffer.from('glTF'), Buffer.from([2, 0, 0, 0]), Buffer.alloc(32, 7)])
@@ -44,6 +46,10 @@ const ASSETS: Roh[] = [
   asset(FREMD, { license: 'editorial' }),
   asset(SCHNEE, { assetType: 'material', name: 'Snow', dictParameters: { textureSizeMeters: 2, procedural: false }, files: [datei('resolution_1K', SCHNEE), datei('resolution_2K', SCHNEE), datei('blend', SCHNEE)] }),
   asset(PROZ, { assetType: 'material', name: 'Procedural Snow', dictParameters: { procedural: true }, files: [datei('blend', PROZ)] }),
+  // Grundnetz klein, mit Unterteilung beim Rendern riesig.
+  asset(RENDER_SCHWER, { dictParameters: { faceCount: 4000, faceCountRender: 2_000_000 } }),
+  // Material mit Texturen, aber nur als .blend (ohne Fassungen je Auflösung).
+  asset(NUR_BLEND, { assetType: 'material', name: 'Bricks', dictParameters: { procedural: false }, files: [datei('blend', NUR_BLEND)] }),
   { id: '../boese', assetType: 'model', isFree: true, license: 'royalty_free', files: [] }
 ]
 
@@ -57,6 +63,10 @@ interface Opt {
   apiStatus?: number
   /** API antwortet undurchsichtig (wie Chromium bei redirect: manual). */
   undurchsichtig?: string
+  /** Schlüssel eines kostenlosen Kontos: Full-Plan-Bauteile lehnt der Download mit 403 ab. */
+  freiesKonto?: boolean
+  /** Status der Einzelabfrage (/assets/<id>/). */
+  detailStatus?: number
 }
 
 /** Unechte Blendkit-API mit Datei- und Bild-Server. Merkt sich jede Anfrage mit ihren Headern. */
@@ -76,6 +86,7 @@ function api(o: Opt = {}) {
       }
       if (u.pathname === '/api/v1/search/') return json({ count: ASSETS.length, results: ASSETS })
       let m = /^\/api\/v1\/assets\/([^/]+)\/$/.exec(u.pathname)
+      if (m && o.detailStatus) return new Response('kaputt', { status: o.detailStatus })
       if (m) {
         const a = ASSETS.find((x) => x.id === m![1])
         if (!a) return new Response('nicht da', { status: 404 })
@@ -89,6 +100,7 @@ function api(o: Opt = {}) {
         if (!u.searchParams.get('scene_uuid')) return new Response('scene_uuid fehlt', { status: 400 })
         const a = ASSETS.find((x) => x.id === id)
         if (a && a.isFree !== true && !init?.headers?.Authorization) return json({ filePath: '' })
+        if (a && a.isFree !== true && o.freiesKonto) return new Response('{"detail":"plan"}', { status: 403 })
         return json({ filePath: o.dateiUrl ? o.dateiUrl(id) : `https://assets.blendkit.com/${id}/${typ}.bin?sig=abc` })
       }
       return new Response('nicht da', { status: 404 })
@@ -120,7 +132,8 @@ describe('Blendkit: Suche', () => {
     // Filter-Syntax aus der Suche wird entfernt, die eigenen Filter hängen hinten an.
     expect(q).toBe('modern house asset_type:model is_free:true')
     expect(r.treffer.map((t) => t.id)).toEqual([HAUS])
-    expect(r.schwer).toBe(2)
+    // Zu schwer (Grundnetz oder beim Rendern) oder ohne passende Datei.
+    expect(r.schwer).toBe(3)
     expect(r.treffer[0]).toMatchObject({ name: 'Modern House', art: 'modell', frei: true, lizenz: 'royalty_free', flaechen: 5000, masse: [10, 12, 7], format: 'glb', bewertung: 8.7, kategorie: 'architecture' })
     expect(a.aufrufe[0].auth).toBeUndefined()
     expect(a.aufrufe[0].agent).toBe('BaxOS/0.76.0 (+test)')
@@ -155,12 +168,13 @@ describe('Blendkit: Suche', () => {
     const r = await a.bk.suchen('material', 'snow')
     expect(r.treffer.map((t) => [t.id, t.format, t.prozedural])).toEqual([
       [SCHNEE, 'blend', false],
-      [PROZ, 'blend', true]
+      [PROZ, 'blend', true],
+      [NUR_BLEND, 'blend', false]
     ])
     expect(r.treffer[0].kachel).toBe(2)
   })
   it('meldet Schlüssel-Fehler und Bremse der API verständlich', async () => {
-    await expect(api({ apiStatus: 401 }).bk.suchen('modell', 'house')).rejects.toThrow(/lehnt den Schlüssel ab/)
+    await expect(api({ key: KEY, apiStatus: 401 }).bk.suchen('modell', 'house')).rejects.toThrow(/lehnt den Schlüssel ab/)
     await expect(api({ apiStatus: 429 }).bk.suchen('modell', 'house')).rejects.toThrow(/bremst/)
     await expect(api({ apiStatus: 500 }).bk.suchen('modell', 'house')).rejects.toThrow(/500/)
   })
@@ -341,5 +355,112 @@ describe('Blendkit: Hilfen', () => {
     expect(bildArt(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0]))).toBe('jpg')
     expect(bildArt(Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBPVP8 ')]))).toBe('webp')
     expect(bildArt(Buffer.from('<svg onload=x>'))).toBe(null)
+  })
+})
+
+describe('Blendkit: Korrekturen nach der Prüfung', () => {
+  it('ohne Schlüssel auch aus dem Zwischenspeicher nur kostenlose Bauteile', async () => {
+    const mit = api({ key: KEY })
+    await mit.bk.holen(PREMIUM)
+    // Derselbe Speicher, Schlüssel entfernt.
+    const ohne = new Blendkit({ dir: mit.dir, fetch: async () => new Response('kein Netz', { status: 599 }), userAgent: 'x' })
+    await expect(ohne.holen(PREMIUM)).rejects.toThrow(/nur mit dem Full-Plan/)
+    expect((await ohne.holen(HAUS).catch(() => null))?.frei ?? 'nicht im Speicher').toBe('nicht im Speicher')
+    const frei = await mit.bk.holen(HAUS)
+    expect(frei.frei).toBe(true)
+    expect((await ohne.holen(HAUS)).datei).toBe(frei.datei)
+  })
+  it('zählt die Flächen beim Rendern (mit Unterteilung), nicht nur das Grundnetz', async () => {
+    const a = api()
+    const { treffer, schwer } = await a.bk.suchen('modell', 'house')
+    expect(treffer.map((t) => t.id)).not.toContain(RENDER_SCHWER)
+    expect(schwer).toBe(3)
+    await expect(a.bk.holen(RENDER_SCHWER)).rejects.toThrow(/2\.000\.000 Flächen/)
+  })
+  it('ein Material mit Texturen bleibt eines, auch wenn es nur die .blend gibt', async () => {
+    const a = api()
+    const r = await a.bk.suchen('material', 'bricks')
+    expect(r.treffer.find((t) => t.id === NUR_BLEND)?.prozedural).toBe(false)
+    expect((await a.bk.holen(NUR_BLEND)).prozedural).toBe(false)
+  })
+  it('gleichzeitiges Laden: abgebrochen wird erst, wenn alle Wartenden abbrechen; jeder sieht den Fortschritt', async () => {
+    const a = api()
+    const zeilenA: string[] = []
+    const zeilenB: string[] = []
+    const [x, y] = await Promise.all([a.bk.holen(HAUS, (t) => zeilenA.push(t), { abgebrochen: () => true }), a.bk.holen(HAUS, (t) => zeilenB.push(t), { abgebrochen: () => false })])
+    expect(x.datei).toBe(y.datei)
+    expect(zeilenA.length).toBe(1)
+    expect(zeilenB).toEqual(zeilenA)
+    const b = api()
+    const beide = [b.bk.holen(HAUS, undefined, { abgebrochen: () => true }), b.bk.holen(HAUS, undefined, { abgebrochen: () => true })]
+    for (const p of beide) await expect(p).rejects.toThrow(/Abgebrochen/)
+  })
+  it('Suche ohne echte Wörter fragt nicht und findet nichts', async () => {
+    const a = api()
+    expect(await a.bk.suchen('modell', '?! :: ,,')).toEqual({ treffer: [], schwer: 0 })
+    expect(a.aufrufe).toEqual([])
+  })
+  it('verständliche Fehler: ohne Schlüssel kein „Schlüssel abgelehnt“, Ausfall ist nicht „unbekannt“, freies Konto ohne Full-Plan', async () => {
+    await expect(api({ apiStatus: 401 }).bk.suchen('modell', 'house')).rejects.toThrow(/verweigert den Zugriff \(401\)/)
+    await expect(api({ key: KEY, apiStatus: 401 }).bk.suchen('modell', 'house')).rejects.toThrow(/lehnt den Schlüssel ab/)
+    await expect(api({ detailStatus: 503 }).bk.holen(HAUS)).rejects.toThrow(/nicht erreichbar \(Blendkit antwortet mit 503\)/)
+    await expect(api().bk.holen(UNBEKANNT)).rejects.toThrow(/Blendkit kennt „12345678.*“ nicht\. Such mit blender_blendkit/)
+    const konto = api({ key: KEY, freiesKonto: true })
+    await expect(konto.bk.holen(PREMIUM)).rejects.toThrow(/nur mit dem Full-Plan, und der Schlüssel .* gehört offenbar zu keinem/)
+    expect((await konto.bk.holen(HAUS)).frei).toBe(true)
+  })
+  it('Vorschaubilder über 4 MB werden nicht gelesen, auch ohne Längenangabe', async () => {
+    const gross = new Uint8Array(5 * 1024 * 1024)
+    gross.set(PNG)
+    for (const mitLaenge of [true, false]) {
+      const a = api()
+      const { treffer } = await a.bk.suchen('modell', 'house')
+      const t = { ...treffer[0], vorschauUrl: 'https://public.blenderkit.com/gross.png' }
+      const bk = new Blendkit({
+        dir: a.dir,
+        fetch: async () => new Response(gross, { status: 200, headers: mitLaenge ? { 'content-length': String(gross.length) } : {} }),
+        userAgent: 'x'
+      })
+      expect(await bk.vorschau([t], join(a.dir, 'v'))).toEqual({})
+    }
+  })
+  it('räumt Reste abgebrochener Läufe weg, die älter als eine Stunde sind', async () => {
+    const a = api()
+    a.spaeter(Date.now() - 1_000_000)
+    const alt = join(a.dir, `${HAUS}.laden-1-abc`)
+    const frisch = join(a.dir, `${SCHNEE}.laden-2-def`)
+    mkdirSync(alt)
+    mkdirSync(frisch)
+    const vor2h = new Date(Date.now() - 2 * 60 * 60_000)
+    utimesSync(alt, vor2h, vor2h)
+    await a.bk.holen(PROZ)
+    expect(existsSync(alt)).toBe(false)
+    expect(existsSync(frisch)).toBe(true)
+  })
+  it('erkennt Dateien aus dem Zwischenspeicher und genaue Kopien davon (für modell_import)', async () => {
+    const a = api()
+    const r = await a.bk.holen(HAUS)
+    expect(a.bk.kennt(r.datei)).toBe(true)
+    const woanders = mkdtempSync(join(tmpdir(), 'baxos-bk-kopie-'))
+    const kopie = join(woanders, 'mein-haus.glb')
+    copyFileSync(r.datei, kopie)
+    expect(a.bk.kennt(kopie)).toBe(true)
+    // Gleich groß, anderer Inhalt: kein Bauteil.
+    const anders = Buffer.from(readFileSync(r.datei))
+    anders[anders.length - 1] ^= 0xff
+    writeFileSync(join(woanders, 'anders.glb'), anders)
+    expect(a.bk.kennt(join(woanders, 'anders.glb'))).toBe(false)
+    expect(a.bk.kennt(join(woanders, 'gibt-es-nicht.glb'))).toBe(false)
+    if (process.platform !== 'win32') {
+      symlinkSync(r.datei, join(woanders, 'link.glb'))
+      expect(a.bk.kennt(join(woanders, 'link.glb'))).toBe(true)
+    }
+  })
+  it('ein Schlüssel zählt nur in gültiger Form', () => {
+    expect(schluesselOk(KEY)).toBe(true)
+    expect(schluesselOk('  ' + KEY + ' ')).toBe(true)
+    expect(schluesselOk('kurz')).toBe(false)
+    expect(schluesselOk('mit leerzeichen drin')).toBe(false)
+    expect(schluesselOk(undefined)).toBe(false)
   })
 })

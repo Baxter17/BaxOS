@@ -1,6 +1,6 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { alleDateien, imOrdner, umbenennen } from './polyhaven'
 
 /*
@@ -30,7 +30,11 @@ const LIZENZEN = ['royalty_free', 'cc_zero']
 const MAX_DATEI = 250 * 1024 * 1024
 export const MAX_FLAECHEN = 1_500_000
 const LISTE_MS = 6 * 60 * 60_000
+/** Zeit für eine Anfrage an API oder Bild-Server; eine große Datei darf länger brauchen (250 MB bei etwa 300 kB/s). */
 const ZEIT_MS = 180_000
+const DATEI_ZEIT_MS = 15 * 60_000
+/** Reste abgebrochener Läufe (Ordner „<id>.laden-…“), die älter sind, räumt der nächste Lauf weg. */
+const RESTE_MS = 60 * 60_000
 const MAX_WEITERLEITUNGEN = 3
 const MAX_TREFFER = 20
 export const MAX_VORSCHAU = 8
@@ -77,10 +81,22 @@ export interface BkAsset {
   datei: string
   ordner: string
   lizenz: string
+  /** Kostenlos (ohne Full-Plan nutzbar). */
+  frei: boolean
   flaechen?: number
   masse?: [number, number, number]
   prozedural?: boolean
   kachel?: number
+}
+
+/** Fehler einer Anfrage an Blendkit mit dem HTTP-Status (0: keine Antwort). */
+class BkFehler extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message)
+  }
 }
 
 type FetchInit = { headers?: Record<string, string>; redirect?: 'manual' | 'follow'; signal?: AbortSignal }
@@ -136,6 +152,21 @@ function dateiWahl(art: BkArt, a: Roh): { typ: string; f: Roh } | null {
 
 const formatVon = (typ: string): 'glb' | 'blend' => (typ.startsWith('gltf') ? 'glb' : 'blend')
 
+/** Flächen beim Rendern (mit Modifikatoren wie Unterteilung); das Grundnetz allein kann viel kleiner sein. */
+function flaechenVon(k: Roh): number | undefined {
+  const a = zahl(k.faceCount)
+  const b = zahl(k.faceCountRender)
+  return a === undefined ? b : b === undefined ? a : Math.max(a, b)
+}
+
+/** Material ohne Bildtexturen: laut Kennwert, sonst daran, dass es nur die .blend ohne Texturen gibt. */
+const prozeduralVon = (k: Roh, typ: string): boolean => (typeof k.procedural === 'boolean' ? k.procedural : typ === 'blend')
+
+/** Form eines API-Schlüssels von Blendkit (sonst gilt er nicht und geht nirgends hin). */
+export function schluesselOk(k: string | undefined): boolean {
+  return !!k && /^[A-Za-z0-9._-]{10,200}$/.test(k.trim())
+}
+
 /** Suchwörter ohne Filter-Syntax der API (kein „:“), nur Buchstaben, Ziffern, Bindestrich. */
 export function suchwoerter(suche: string): string {
   return suche
@@ -149,9 +180,16 @@ export function suchwoerter(suche: string): string {
     .slice(0, 80)
 }
 
+interface Lauf {
+  p: Promise<BkAsset>
+  /** Alle, die auf diesen Lauf warten: abgebrochen wird erst, wenn alle abbrechen. */
+  wartende: BkAbbruch[]
+  fortschritt: ((text: string) => void)[]
+}
+
 export class Blendkit {
   private listen = new Map<string, { at: number; daten: BkTreffer[]; schwer: number }>()
-  private laeuft = new Map<string, Promise<BkAsset>>()
+  private laeuft = new Map<string, Lauf>()
 
   constructor(private d: BkDeps) {}
 
@@ -161,7 +199,7 @@ export class Blendkit {
 
   private schluessel(): string | undefined {
     const k = this.d.key?.()?.trim()
-    return k && /^[A-Za-z0-9._-]{10,200}$/.test(k) ? k : undefined
+    return schluesselOk(k) ? k : undefined
   }
 
   private hostErlaubt(art: 'api' | 'datei' | 'bild', u: URL): boolean {
@@ -189,7 +227,7 @@ export class Blendkit {
       const init = (redirect: 'manual' | 'follow'): FetchInit => ({
         headers: { 'User-Agent': this.d.userAgent, Accept: accept, ...(key ? { Authorization: `Bearer ${key}` } : {}) },
         redirect,
-        signal: AbortSignal.timeout(this.d.zeitMs ?? ZEIT_MS)
+        signal: AbortSignal.timeout(this.d.zeitMs ?? (art === 'datei' ? DATEI_ZEIT_MS : ZEIT_MS))
       })
       const r = await this.d.fetch(u.toString(), init('manual'))
       if (r.status >= 300 && r.status < 400) {
@@ -217,13 +255,18 @@ export class Blendkit {
   }
 
   private async json(url: string): Promise<Roh> {
-    const r = await this.anfrage(url, 'api', 'application/json')
-    if (r.status === 404) throw new Error('nicht gefunden')
-    if (r.status === 401 || r.status === 403) throw new Error('Blendkit lehnt den Schlüssel ab. Prüf ihn unter Verbindungen, Blendkit.')
-    if (r.status === 429) throw new Error('Blendkit bremst gerade (zu viele Abfragen). Versuch es in einer Minute noch einmal.')
-    if (!r.ok) throw new Error(`Blendkit antwortet mit ${r.status}`)
+    let r: Response
+    try {
+      r = await this.anfrage(url, 'api', 'application/json')
+    } catch (e) {
+      throw new BkFehler(e instanceof Error ? e.message : String(e), 0)
+    }
+    if (r.status === 404) throw new BkFehler('nicht gefunden', 404)
+    if (r.status === 401 || r.status === 403) throw new BkFehler(this.schluessel() ? 'Blendkit lehnt den Schlüssel ab. Prüf ihn unter Verbindungen, Blendkit.' : `Blendkit verweigert den Zugriff (${r.status}).`, r.status)
+    if (r.status === 429) throw new BkFehler('Blendkit bremst gerade (zu viele Abfragen). Versuch es in einer Minute noch einmal.', 429)
+    if (!r.ok) throw new BkFehler(`Blendkit antwortet mit ${r.status}`, r.status)
     const j = (await r.json()) as unknown
-    if (!j || typeof j !== 'object') throw new Error('Blendkit lieferte keine Daten.')
+    if (!j || typeof j !== 'object') throw new BkFehler('Blendkit lieferte keine Daten.', r.status)
     return j as Roh
   }
 
@@ -238,6 +281,8 @@ export class Blendkit {
    */
   async suchen(art: BkArt, suche: string): Promise<{ treffer: BkTreffer[]; schwer: number }> {
     const woerter = suchwoerter(suche)
+    // Ohne echte Wörter lieferte die API nur irgendwelche beliebten Bauteile.
+    if (!woerter) return { treffer: [], schwer: 0 }
     const filter = `asset_type:${TYP[art]}${this.nurFrei ? ' is_free:true' : ''}`
     const url = `${this.api}/search/?query=${encodeURIComponent(`${woerter} ${filter}`.trim())}&page_size=${MAX_TREFFER}`
     const jetzt = (this.d.now ?? Date.now)()
@@ -252,7 +297,7 @@ export class Blendkit {
       if (this.nurFrei && a.isFree !== true) continue
       if (!LIZENZEN.includes(String(a.license))) continue
       const k = kennwerte(a)
-      const flaechen = zahl(k.faceCount)
+      const flaechen = flaechenVon(k)
       const wahl = dateiWahl(art, a)
       if ((flaechen !== undefined && flaechen > MAX_FLAECHEN) || !wahl) {
         schwer++
@@ -269,7 +314,7 @@ export class Blendkit {
         frei: a.isFree === true,
         ...(flaechen !== undefined ? { flaechen } : {}),
         ...(x !== undefined && y !== undefined && z !== undefined ? { masse: [x, y, z] as [number, number, number] } : {}),
-        ...(art === 'material' ? { prozedural: k.procedural === true || wahl.typ === 'blend' } : {}),
+        ...(art === 'material' ? { prozedural: prozeduralVon(k, wahl.typ) } : {}),
         ...(zahl(k.textureSizeMeters) !== undefined ? { kachel: zahl(k.textureSizeMeters) } : {}),
         ...(q !== undefined ? { bewertung: Math.round(q * 10) / 10 } : {}),
         format: formatVon(wahl.typ),
@@ -297,9 +342,9 @@ export class Blendkit {
       }
       try {
         const r = await this.anfrage(t.vorschauUrl, 'bild', 'image/*')
-        if (!r.ok) continue
-        const daten = Buffer.from(await r.arrayBuffer())
-        if (daten.length > VORSCHAU_MAX) continue
+        if (!r.ok || !r.body || Number(r.headers.get('content-length') ?? 0) > VORSCHAU_MAX) continue
+        const daten = await begrenztLesen(r.body, VORSCHAU_MAX)
+        if (!daten) continue
         const endung = bildArt(daten)
         if (!endung) continue
         const f = join(ordner, `bk-${t.id}.${endung}`)
@@ -324,18 +369,86 @@ export class Blendkit {
     }
   }
 
-  /** Lädt ein Bauteil (oder nimmt es aus dem Zwischenspeicher). Gleichzeitige Aufrufe für dieselbe ID teilen sich den Lauf. */
+  /**
+   * Lädt ein Bauteil (oder nimmt es aus dem Zwischenspeicher). Gleichzeitige Aufrufe für dieselbe ID teilen sich den
+   * Lauf: jeder bekommt die Fortschrittszeilen, abgebrochen wird erst, wenn alle Wartenden abbrechen.
+   */
   holen(id: string, progress?: (text: string) => void, abbruch: BkAbbruch = {}): Promise<BkAsset> {
     if (!BK_ID.test(id)) return Promise.reject(new Error(`„${id}“ ist keine gültige Blendkit-ID.`))
-    const alt = this.laeuft.get(id)
-    if (alt) return alt
-    const p = this.laden(id, progress, abbruch).finally(() => this.laeuft.delete(id))
-    this.laeuft.set(id, p)
-    return p
+    let lauf = this.laeuft.get(id)
+    if (!lauf) {
+      const neu: Lauf = { p: Promise.resolve() as unknown as Promise<BkAsset>, wartende: [], fortschritt: [] }
+      neu.p = this.laden(
+        id,
+        (text) => neu.fortschritt.forEach((f) => f(text)),
+        { abgebrochen: () => neu.wartende.length > 0 && neu.wartende.every((w) => w.abgebrochen?.() === true) }
+      ).finally(() => this.laeuft.delete(id))
+      this.laeuft.set(id, neu)
+      lauf = neu
+    }
+    lauf.wartende.push(abbruch)
+    if (progress) lauf.fortschritt.push(progress)
+    return lauf.p
   }
 
   private ordner(id: string): string {
     return join(this.d.dir, id)
+  }
+
+  /** Reste abgebrochener Läufe (Absturz während des Ladens) wegräumen. */
+  private resteAufraeumen(): void {
+    try {
+      const grenze = (this.d.now ?? Date.now)() - RESTE_MS
+      for (const f of readdirSync(this.d.dir)) {
+        if (!/^[0-9a-f-]{36}\.laden-/.test(f)) continue
+        const p = join(this.d.dir, f)
+        if (statSync(p).mtimeMs < grenze) rmSync(p, { recursive: true, force: true })
+      }
+    } catch {
+      // nichts aufzuräumen
+    }
+  }
+
+  /**
+   * Ist die Datei ein Bauteil aus dem Zwischenspeicher oder eine genaue Kopie davon? Dann darf sie nicht als eigenes
+   * 3D-Modell ins Board (Lizenz). Gehasht wird nur, wenn die Größe genau passt.
+   */
+  kennt(datei: string): boolean {
+    let echt: string
+    try {
+      echt = realpathSync(datei)
+    } catch {
+      return false
+    }
+    let wurzel: string
+    try {
+      wurzel = realpathSync(this.d.dir)
+    } catch {
+      return false
+    }
+    if (echt === wurzel || echt.startsWith(wurzel + sep)) return true
+    let groesse: number
+    try {
+      groesse = statSync(echt).size
+    } catch {
+      return false
+    }
+    let eigen: string | undefined
+    const hash = (f: string): string => createHash('sha256').update(readFileSync(f)).digest('hex')
+    try {
+      for (const id of readdirSync(wurzel)) {
+        if (!BK_ID.test(id)) continue
+        for (const name of ['asset.glb', 'asset.blend']) {
+          const f = join(wurzel, id, name)
+          if (!existsSync(f) || statSync(f).size !== groesse) continue
+          eigen ??= hash(echt)
+          if (hash(f) === eigen) return true
+        }
+      }
+    } catch {
+      return false
+    }
+    return false
   }
 
   /** Gültiger Eintrag im Zwischenspeicher oder null: relativer Name, echte Datei (keine Verknüpfung) im Ordner. */
@@ -360,6 +473,8 @@ export class Blendkit {
         datei,
         ordner,
         lizenz: text(roh.lizenz, 20),
+        // Ohne Angabe gilt es als Full-Plan-Bauteil (sicher für den Fall ohne Schlüssel).
+        frei: roh.frei === true,
         ...(zahl(roh.flaechen) !== undefined ? { flaechen: zahl(roh.flaechen) } : {}),
         ...(masse ? { masse } : {}),
         ...(typeof roh.prozedural === 'boolean' ? { prozedural: roh.prozedural } : {}),
@@ -371,20 +486,27 @@ export class Blendkit {
   }
 
   private async laden(id: string, progress: ((text: string) => void) | undefined, abbruch: BkAbbruch): Promise<BkAsset> {
+    const nurFullPlan = `„${id}“ gibt es nur mit dem Full-Plan von Blendkit. Nimm ein kostenloses Bauteil (blender_blendkit zeigt nur solche).`
     const fertig = this.ausSpeicher(id)
-    if (fertig) return fertig
+    if (fertig) {
+      // Auch aus dem Zwischenspeicher: ohne Schlüssel nur kostenlose Bauteile.
+      if (this.nurFrei && !fertig.frei) throw new Error(nurFullPlan)
+      return fertig
+    }
+    this.resteAufraeumen()
     let a: Roh
     try {
       a = await this.json(`${this.api}/assets/${id}/`)
     } catch (e) {
-      throw new Error(`Blendkit kennt „${id}“ nicht (${e instanceof Error ? e.message : String(e)}). Such mit blender_blendkit.`)
+      if (e instanceof BkFehler && e.status === 404) throw new Error(`Blendkit kennt „${id}“ nicht. Such mit blender_blendkit.`)
+      throw new Error(`Blendkit ist gerade nicht erreichbar (${e instanceof Error ? e.message : String(e)}).`)
     }
     const art: BkArt | null = a.assetType === 'model' ? 'modell' : a.assetType === 'material' ? 'material' : null
     if (!art || a.id !== id) throw new Error(`„${id}“ ist kein Modell und kein Material von Blendkit.`)
     if (!LIZENZEN.includes(String(a.license))) throw new Error(`„${id}“ hat eine unbekannte Lizenz.`)
-    if (this.nurFrei && a.isFree !== true) throw new Error(`„${id}“ gibt es nur mit dem Full-Plan von Blendkit. Nimm ein kostenloses Bauteil (blender_blendkit zeigt nur solche).`)
+    if (this.nurFrei && a.isFree !== true) throw new Error(nurFullPlan)
     const k = kennwerte(a)
-    const flaechen = zahl(k.faceCount)
+    const flaechen = flaechenVon(k)
     if (flaechen !== undefined && flaechen > MAX_FLAECHEN) throw new Error(`„${id}“ hat ${flaechen.toLocaleString('de-DE')} Flächen, mehr als ${MAX_FLAECHEN.toLocaleString('de-DE')}. Nimm ein leichteres Modell.`)
     const wahl = dateiWahl(art, a)
     if (!wahl) throw new Error(`Zu „${id}“ gibt es keine passende Datei.`)
@@ -400,9 +522,16 @@ export class Blendkit {
     }
     if (!this.hostErlaubt('api', dlUrl)) throw new Error(`Download von ${dlUrl.host} ist nicht erlaubt (nur Blendkit).`)
     dlUrl.searchParams.set('scene_uuid', szeneUuid(this.d.dir))
-    const antwort = await this.json(dlUrl.toString())
+    const keinPlan = `Blendkit gibt „${name}“ nicht frei: Das Bauteil gibt es nur mit dem Full-Plan, und der Schlüssel unter Verbindungen, Blendkit gehört offenbar zu keinem. Nimm ein kostenloses Bauteil.`
+    let antwort: Roh
+    try {
+      antwort = await this.json(dlUrl.toString())
+    } catch (e) {
+      if (e instanceof BkFehler && (e.status === 401 || e.status === 403) && a.isFree !== true) throw new Error(keinPlan)
+      throw e
+    }
     const pfad = typeof antwort.filePath === 'string' ? antwort.filePath : ''
-    if (!pfad) throw new Error(`Blendkit gibt „${name}“ nicht frei${a.isFree === true ? '' : ' (nur mit Full-Plan)'}.`)
+    if (!pfad) throw new Error(a.isFree === true ? `Blendkit gibt „${name}“ gerade nicht frei.` : keinPlan)
     const groesse = zahl(wahl.f.fileUploadSize)
     progress?.(`Blendkit: lade „${name}“ (${format === 'glb' ? 'glTF' : '.blend'}${groesse ? `, ${Math.max(1, Math.round(groesse / 1024 / 1024))} MB` : ''}) …`)
     const ziel = this.ordner(id)
@@ -423,9 +552,10 @@ export class Blendkit {
             format,
             datei,
             lizenz: String(a.license),
+            frei: a.isFree === true,
             ...(flaechen !== undefined ? { flaechen } : {}),
             ...(masse.every((v) => v !== undefined) ? { masse } : {}),
-            ...(art === 'material' ? { prozedural: k.procedural === true || wahl.typ === 'blend' } : {}),
+            ...(art === 'material' ? { prozedural: prozeduralVon(k, wahl.typ) } : {}),
             ...(zahl(k.textureSizeMeters) !== undefined ? { kachel: zahl(k.textureSizeMeters) } : {})
           },
           null,
@@ -482,6 +612,24 @@ export class Blendkit {
     if (!dateiArtStimmt(kopf, format)) throw new Error(`Blendkit lieferte keine ${format === 'glb' ? 'glTF' : '.blend'}-Datei.`)
     return n
   }
+}
+
+/** Liest einen Datenstrom bis max Bytes; mehr ergibt null (und bricht den Strom ab). */
+async function begrenztLesen(body: ReadableStream<Uint8Array>, max: number): Promise<Buffer | null> {
+  const leser = body.getReader()
+  const teile: Buffer[] = []
+  let n = 0
+  for (;;) {
+    const { done, value } = await leser.read()
+    if (done) break
+    n += value.length
+    if (n > max) {
+      await leser.cancel()
+      return null
+    }
+    teile.push(Buffer.from(value))
+  }
+  return Buffer.concat(teile)
 }
 
 /** glTF beginnt mit „glTF“, eine .blend mit „BLENDER“ (oder ist mit zstd bzw. gzip gepackt). */

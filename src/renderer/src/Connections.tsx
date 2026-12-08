@@ -1497,8 +1497,8 @@ function BlendkitRow(): React.JSX.Element {
     <ConnRow
       id="blendkit"
       title="Blendkit"
-      tip="Fertige 3D-Bauteile für das 3D-Team: Häuser, Bäume, Autos, Möbel und Materialien wie Schnee oder Dachziegel (blendkit.com, früher BlenderKit). Ohne Schlüssel nutzt BaxOS die kostenlosen Bauteile. Mit dem API-Schlüssel eines Full-Plans alle (Blendkit, Profil, API Key). Erlaubt sind Bilder und Videos, auch für Werbung. Die Bauteile selbst gibt BaxOS nicht als 3D-Datei weiter."
-      state={<span className="chip ok">{set ? 'Full-Plan' : 'kostenlose Bauteile'}</span>}
+      tip="Fertige 3D-Bauteile für das 3D-Team: Häuser, Bäume, Autos, Möbel und Materialien wie Schnee oder Dachziegel (blendkit.com, früher BlenderKit). Ohne Schlüssel nutzt BaxOS die kostenlosen Bauteile. Mit dem API-Schlüssel eines Full-Plans alle (Blendkit, Profil, API Key); mit dem Schlüssel eines kostenlosen Kontos bleiben es die kostenlosen. Erlaubt sind Bilder und Videos, auch für Werbung. Die Bauteile selbst gibt BaxOS nicht als 3D-Datei weiter."
+      state={<span className="chip ok">{set ? 'mit Schlüssel' : 'kostenlose Bauteile'}</span>}
     >
       <Secret name="BLENDKIT_API_KEY" label="API-Schlüssel" tip="Nur für den Full-Plan nötig. Der Schlüssel bleibt in BaxOS und geht an keinen Agenten." set={set} onChange={load} />
     </ConnRow>
