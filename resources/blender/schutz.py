@@ -12,10 +12,14 @@ Das ist ein Schutzgeländer gegen Fehler und gegen Anweisungen aus fremdem Inhal
 Python lässt sich nicht beweisbar abschotten. Darum die Regel „lieber zu viel sperren“: Namen, die Dateien,
 Pfade, Skripte oder Einstellungen berühren, sind gesperrt, auch wenn sie an einer Stelle harmlos wären.
 
+Außerdem prüft gltf_verweise() ein 3D-Modell aus dem Board vor dem Import (baxos.modell in runner.py).
+
 Läuft mit jedem Python 3.8+ (für die Tests ohne Blender).
 """
 
 import ast
+import json
+import struct
 
 MAX_ZEICHEN = 120_000
 
@@ -207,3 +211,54 @@ def sichere_builtins():
     werte['False'] = False
     werte['None'] = None
     return werte
+
+
+def _gltf_json(pfad):
+    """JSON eines Modells, gelesen wie der glTF-Import von Blender: .glb (erstes Stück JSON) oder ganze .gltf."""
+    with open(pfad, 'rb') as f:
+        kopf = f.read(12)
+        if kopf[:4] != b'glTF':
+            return json.loads(str(kopf + f.read(), encoding='utf-8'))
+        stueck = f.read(8)
+        if len(kopf) < 12 or len(stueck) < 8:
+            raise ValueError('zu kurz')
+        laenge, art = struct.unpack('<I4s', stueck)
+        if art != b'JSON':
+            raise ValueError('erstes Stück ist kein JSON')
+        daten = f.read(laenge)
+        if len(daten) != laenge:
+            raise ValueError('JSON unvollständig')
+        return json.loads(str(daten, encoding='utf-8'))
+
+
+def gltf_verweise(pfad):
+    """
+    Verweise eines Modells (.glb/.gltf) auf Dateien: Bilder und Puffer mit uri. Der glTF-Import liest sie von der
+    Platte, auch mit absolutem Pfad oder ../, und packt den Inhalt ein. So könnte ein Modell aus dem Board eine
+    beliebige Datei als Textur oder Netz in die Szene holen. Erlaubt sind nur eingebettete Daten (Puffer der .glb
+    oder data:…;base64,). Ein data: ohne ;base64, liest der Import auch als Pfad, darum zählt es als Verweis.
+    Gibt die Befunde als kurze Texte zurück (leer: alles eingebettet). Lässt sich die Datei nicht lesen, ist das
+    ebenfalls ein Befund.
+    """
+    try:
+        gltf = _gltf_json(pfad)
+    except (OSError, ValueError, RecursionError) as e:
+        return ['die Datei lässt sich nicht als glTF lesen (%s)' % str(e)[:80]]
+    if not isinstance(gltf, dict):
+        return ['die Datei ist kein glTF']
+    befunde = []
+    for liste, was in (('buffers', 'Puffer'), ('images', 'Bild')):
+        eintraege = gltf.get(liste)
+        if eintraege is None:
+            continue
+        if not isinstance(eintraege, list):
+            befunde.append('%s: unbekanntes Format' % liste)
+            continue
+        for i, e in enumerate(eintraege):
+            uri = e.get('uri') if isinstance(e, dict) else None
+            if not isinstance(e, dict):
+                befunde.append('%s %d: unbekanntes Format' % (was, i))
+            elif uri is not None and not (isinstance(uri, str) and uri.startswith('data:') and ';base64,' in uri):
+                name = e.get('name') if isinstance(e.get('name'), str) else str(i)
+                befunde.append('%s „%s“ verweist auf „%s“' % (was, name[:60], str(uri)[:80]))
+    return befunde

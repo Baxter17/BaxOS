@@ -106,7 +106,7 @@ baxos.kurve(kamera, 'BEZIER', 'EASE_IN_OUT')
 | `baxos.material(name, '#FF5FA8', art='softplastik', rauheit=None, leuchtkraft=0)` | Fertiges Material. Arten: plastik, softplastik, glanz, matt, papier, metall, chrom, glas, milchglas, leuchten. |
 | `baxos.farbe('#3B1E6B')` | Hex in lineare Farbe (für eigene Knoten und Lichtfarben). |
 | `baxos.bild('karten-id')` | Bild-Karte als Blender-Bild für einen Bildtextur-Knoten (z. B. App-Screen auf einem Handy). Die ID muss bei `blender_szene` unter `bilder` stehen. |
-| `baxos.modell('karten-id')` | .glb-Karte importieren, gibt die neuen Objekte zurück (ID unter `modelle`). |
+| `baxos.modell('karten-id')` | .glb-Karte importieren, gibt die neuen Objekte zurück (ID unter `modelle`). Texturen müssen in der .glb eingebettet sein; ein Modell, das auf Dateien daneben verweist, lehnt BaxOS ab. |
 | `baxos.schrift('inter', 800)` | Schrift für Text-Objekte: inter mit 400, 600, 800, serif, serif-kursiv (Instrument Serif). |
 | `baxos.kurve(obj, 'BEZIER', 'EASE_IN_OUT')` | Alle Keyframes eines Objekts: Interpolation (BEZIER, LINEAR, SINE, CUBIC, QUINT, EXPO, BACK, ELASTIC …) und Easing. Funktioniert in Blender 4 und 5. |
 | `baxos.fcurves(obj)` | F-Kurven eines Objekts (in Blender 5 gibt es `action.fcurves` nicht mehr, nutze das hier). |
