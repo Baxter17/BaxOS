@@ -116,6 +116,26 @@ describe('Übergänge im Renderer (core.js)', () => {
     const dunkel = [0, 1, 2, 3, 4].map((k) => /brightness\(0\.6/.test(zustand(K, 5 - (k + 1) / 60, 2, 5, 'schnitt', 'abblende').filter))
     expect(dunkel).toEqual([true, true, true, false, false])
   })
+  it('eigene Länge je Übergang (uebergangDauer): kürzer und länger als fest, Schnitte bleiben fest', () => {
+    // whip-hoch fest 0,3 s: mit 0,12 s ist die Szene schon nach 0,06 s scharf, mit 0,8 s noch bei 0,3 s unscharf.
+    const kurz = knoten(), lang = knoten()
+    K.shot(kurz, 5.07, 5, 8, 'whip-hoch', 'schnitt', 1920, 0.12)
+    K.shot(lang, 5.3, 5, 8, 'whip-hoch', 'schnitt', 1920, 0.8)
+    expect(kurz.style.filter).toBe('none')
+    expect(lang.style.filter).toMatch(/url\(#ue-r/)
+    // Die alte Szene ist mit 0,12 s erst 0,06 s vor dem Schnitt in Bewegung, mit fester Länge schon 0,15 s davor.
+    expect(zustand(K, 4.9, 2, 5, 'schnitt', 'whip-hoch').filter).toMatch(/url\(#ue-r/)
+    const alt = knoten()
+    K.shot(alt, 4.9, 2, 5, 'schnitt', 'whip-hoch', 1920, undefined, 0.12)
+    expect(alt.style.filter).toBe('none')
+    // lichtleck mit 1,4 s: Licht schon 0,6 s vor dem Schnitt (fest 0,9 s: dort noch dunkel).
+    expect(K.licht('lichtleck', 4.4, 5)).toBe(0)
+    expect(K.licht('lichtleck', 4.4, 5, 1.4)).toBeGreaterThan(0)
+    expect(K.dauer('lichtleck', 1.4)).toBe(1.4)
+    // schnitt und abblende behalten ihre feste Länge.
+    expect(K.dauer('schnitt', 0.5)).toBe(0)
+    expect(K.dauer('abblende', 0.5)).toBe(0.1)
+  })
   it('alte Übergänge rechnen wie bisher (zoom genau am Schnitt halb da)', () => {
     const z = zustand(K, 5, 5, 8, 'zoom', 'schnitt')
     expect(z.scale).toBeCloseTo(1.06, 3)

@@ -20,6 +20,10 @@ import {
   stillstandAus,
   RUHIG_MARKE,
   bibliothekAbstand,
+  bibliothekStreuung,
+  bewegungsVerlauf,
+  schnittStreuung,
+  TEMPO,
   tonAus,
   raster,
   MAX_RUNDEN,
@@ -201,6 +205,63 @@ describe('Kritiker: Messwerte statt Eindruck', () => {
     expect(bibliothekAbstand([1.2, 0.8, 2.0, 1.0].map((m) => ({ schnitte: { anzahl: 5, mittlererAbstand: m } })))).toBe(1.1)
   })
 
+  it('Tempo: Streuung der Einstellungslängen (ohne Endcard), gleich lang = 0', () => {
+    // Alle 1 s ein Schnitt, Endcard 3 s: gleichförmig, die lange Endcard zählt nicht.
+    expect(schnittStreuung([1, 2, 3, 4, 5, 6], 9)).toEqual({ streuung: 0, einstellungen: 6, kuerzeste: 1, laengste: 1 })
+    // Wechsel aus schnellen und langen Einstellungen: deutlich über 0,5.
+    const w = schnittStreuung([0.4, 0.8, 1.2, 3.2, 3.6, 4, 6.5], 9)!
+    expect(w.streuung).toBeGreaterThan(0.5)
+    expect(w).toMatchObject({ einstellungen: 7, kuerzeste: 0.4, laengste: 2.5 })
+    expect(schnittStreuung([2, 4], 6)).toBeNull()
+  })
+
+  it('Tempo: Bewegung je Sekunde ohne die Sprünge an Schnitten; Kontrast 0 = überall gleich', () => {
+    const p = (f: (t: number) => number, schnitte: number[] = []) => Array.from({ length: 50 }, (_, i) => ({ t: Math.round(i * 0.2 * 10) / 10, diff: schnitte.includes(Math.round(i * 0.2 * 10) / 10) ? 0.5 : f(i * 0.2) }))
+    const gleich = bewegungsVerlauf(p(() => 0.03, [2, 4, 6, 8]), [2, 4, 6, 8], 0.2)!
+    expect(gleich.jeSekunde).toHaveLength(10)
+    expect(gleich.kontrast).toBe(0)
+    // Ruhig, Aufbau, Höhepunkt: viel Kontrast.
+    const auf = bewegungsVerlauf(p((t) => (t < 3 ? 0.004 : t < 7 ? 0.02 : 0.06)), [], 0.2)!
+    expect(auf.kontrast).toBeGreaterThan(0.8)
+    expect(bewegungsVerlauf(p(() => 0), [], 0.2)).toBeNull()
+    // Dichte Schnitte (alle 0,6 s) bei gleicher Bewegung: keine Sekunde gilt als still, der Kontrast bleibt 0.
+    const dicht = [0.6, 1.2, 1.8, 2.4, 3, 3.6, 4.2, 4.8, 5.4, 6]
+    const d = bewegungsVerlauf(p(() => 0.03, dicht), dicht, 0.2)!
+    expect(d.jeSekunde.every((x) => x === 0.03)).toBe(true)
+    expect(d.kontrast).toBe(0)
+    // Jede Probe ein Schnitt: diese Sekunden zeigen volle Bewegung, nicht Stillstand.
+    const alle = Array.from({ length: 10 }, (_, i) => Math.round((0.2 + i * 0.2) * 10) / 10)
+    const voll = bewegungsVerlauf(p((t) => (t < 4 ? 0.02 : 0.05), alle), alle, 0.2)!
+    expect(voll.jeSekunde[0]).toBe(0.05)
+  })
+
+  it('Tempo-Grenzen: gleichförmig geschnitten und überall gleich viel Bewegung heißen nachbessern', () => {
+    const gut = { schnitte: 12, abstand: 0.9, stillstand: 0, laengsterStillstand: 0, ton: -16 }
+    const gleich = { ...gut, einstellungen: 11, streuung: 0.12, laengen: { kuerzeste: 0.8, laengste: 1 } }
+    expect(messGrenzen(gleich, 1.0)[0]).toBe('Gleichförmig geschnitten: 11 Einstellungen, fast alle gleich lang (0,8 bis 1 s, Streuung 0,12). Wechsle das Tempo: dichte Stellen mit Schnitten auf jedem Schlag, danach ein Bild 2 bis 4 Schläge halten.')
+    expect(messGrenzen({ ...gleich, streuung: 0.6 }, 1.0)).toEqual([])
+    // Zu wenige Einstellungen, ruhiges Format oder eine Bibliothek, die selbst gleichmäßig schneidet: keine Grenze.
+    expect(messGrenzen({ ...gleich, einstellungen: TEMPO.minEinstellungen - 1 }, 1.0)).toEqual([])
+    expect(messGrenzen(gleich, 1.0, true)).toEqual([])
+    expect(messGrenzen(gleich, 1.0, false, 0.2)).toEqual([])
+    expect(messGrenzen(gleich, 1.0, false, 0.6)).toHaveLength(1)
+    const flach = { ...gut, bewegung: Array(12).fill(0.03), kontrast: 0.08 }
+    expect(messGrenzen(flach, 1.0)[0]).toContain('Jede Sekunde bewegt sich gleich viel (Kontrast 0,08)')
+    expect(messGrenzen({ ...flach, bewegung: Array(6).fill(0.03) }, 1.0)).toEqual([])
+    expect(messGrenzen({ ...flach, kontrast: 0.5 }, 1.0)).toEqual([])
+    expect(bibliothekStreuung([0.4, 0.7, 0.9].map((x) => ({ schnitte: { streuung: x } })))).toBe(0.7)
+    expect(bibliothekStreuung([{ schnitte: { streuung: 0.4 } }, {}])).toBeNull()
+  })
+
+  it('der Auftrag zeigt Streuung und Bewegung je Sekunde, das Raster fragt nach Tempowechsel', () => {
+    const p = bewertungPrompt({ blaetter: [], dauer: 12, hochformat: true, runde: 1, vergleich: [0.5, 0.7, 0.9].map((x, i) => ({ id: `b${i}`, titel: 'R', notiz: '', bilder: [], schnitte: { anzahl: 10, mittlererAbstand: 1, streuung: x } })), messwerte: { schnitte: 9, abstand: 1.2, stillstand: 0, laengsterStillstand: 0, einstellungen: 8, streuung: 0.14, laengen: { kuerzeste: 1, laengste: 1.3 }, bewegung: [0.01, 0.02, 0.04, 0.04], kontrast: 0.6 } })
+    expect(p).toContain('- Tempo der Schnitte: 8 Einstellungen (ohne Endcard), 1 bis 1,3 s lang, Streuung 0,14 (unter 0,25 = alle gleich lang')
+    expect(p).toContain('- Bewegung je Sekunde: ▃▅██ (Kontrast 0,6;')
+    expect(p).toContain('Streuung im Median 0,7')
+    expect(KRITERIEN.find((k) => k.name === 'Energie')!.frage).toContain('fühlt sich alles gleich schnell an')
+    expect(BEWERTUNG_SYSTEM).toContain('Gleichförmigkeit ist ein Mangel bei Energie')
+  })
+
   it('der Auftrag nennt die Messwerte und den Bewegungsstreifen; das Raster misst Energie an der Bibliothek', () => {
     const p = bewertungPrompt({ blaetter: [], dauer: 30, hochformat: true, runde: 1, vergleich: [1.2, 0.8, 1.0].map((m, i) => ({ id: `b${i}`, titel: `Reel ${i}`, notiz: '', bilder: [`/k/v${i}.jpg`, `/k/v${i}-bewegung.jpg`], schnitte: { anzahl: 10, mittlererAbstand: m } })), messwerte: { schnitte: 7, abstand: 3.75, stillstand: 4, laengsterStillstand: 1.5, ton: null } })
     expect(p).toContain('- Dieses Video: 7 Schnitte, im Schnitt alle 3,8 s.')
@@ -280,6 +341,15 @@ describe('Skill „Video-Brief“ fürs Marketing-Team', () => {
     for (const w of ['Story-Reel 15 s (Standard)', 'Keine Stücke aus dem Netz', 'unter FAKTEN']) expect(marke).toContain(w)
     // Der Brief enthält einen Abschnitt FAKTEN, den der Kritiker lesen kann.
     expect(faktenAusBrief('FAKTEN\nF1: Ab 2027 gilt X.\n\nPRÜFEN, BEVOR DU RENDERST\nF9: nicht mehr im Abschnitt')).toEqual([{ id: 'F1', aussage: 'Ab 2027 gilt X.' }])
+  })
+
+  it('0.77: Tempo-Kurve mit Atempause und Höhepunkt, Halten nach Treffern, Schnitte auf den gemessenen Schlägen', () => {
+    const [s] = readSeedSkills(join(dir, 'video-brief'), 'SKILL.md')
+    for (const w of ['**Tempo-Kurve (Pflicht):**', '| Atempause, am Anfang der Wende | niedrig |', 'nie drei Szenen hintereinander gleich lang', 'Halten nach dem Treffer', 'Kontrast unter 0,2', '<name>.takt.json', 'Drop bei 11 s', 'Ausnahme ist die geplante Atempause']) expect(s.body).toContain(w)
+    // Die alte Pflicht „mindestens alle zwei Schläge“ verbot jedes Halten.
+    expect(s.body).not.toContain('mindestens alle zwei Schläge')
+    const vorlage = readFileSync(join(dir, 'video-brief', 'vorlage.md'), 'utf8')
+    for (const w of ['- Tempo-Kurve: Hook', '- Schläge: klang_erzeugen legt <name>.takt.json neben die Musik', 'außer in der Atempause']) expect(vorlage).toContain(w)
   })
 
   it('wird beim Start ins Marketing-Team eingespielt, samt Daten neben der SKILL.md', () => {
@@ -427,7 +497,9 @@ describe.skipIf(!ffmpegDa)('Kritiker mit echtem ffmpeg', () => {
     const out = await r.bewerten({ karte: 'v1', vergleich: [], runde: 1 })
     expect(out.messwerte!.schnitte).toBeGreaterThanOrEqual(6)
     expect(out.messwerte!.abstand).toBeLessThan(1.4)
-    expect(out.grenzen).toEqual([])
+    // Nicht zu langsam und kein Stillstand. Aber jede Sekunde ein Schnitt, alle gleich lang: das ist gleichförmig.
+    expect(out.grenzen).toHaveLength(1)
+    expect(out.grenzen![0]).toMatch(/^Gleichförmig geschnitten: 7 Einstellungen, fast alle gleich lang \(1 bis 1 s, Streuung 0\)/)
     // Gegen eine Bibliothek, die alle 0,3 s schneidet, ist dasselbe Video zu langsam, auch wenn die Vergleichsvideos keine Bilder haben.
     const schnell = await r.bewerten({ karte: 'v1', vergleich: [0, 1, 2].map((i) => ({ id: `s${i}`, titel: 'schnell', notiz: '', bilder: [], schnitte: { anzahl: 50, mittlererAbstand: 0.3 } })), runde: 1 })
     expect(schnell.grenzen!.join(' ')).toContain('die Vergleichsvideos alle 0,3 s')

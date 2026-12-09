@@ -99,15 +99,33 @@ Wähle das Tempo so, dass ein Schlag eine ganze Zahl von Bildern ergibt:
 | 100 BPM | 18 | 72 Bilder = 2,4 s |
 | 90 BPM | 20 | 80 Bilder = 2,67 s |
 
-- **Auf jedem Schlag passiert etwas:** ein Wort, eine Form, ein Farbwechsel oder ein Schnitt.
-- **Harte Schnitte** liegen auf Taktstrichen oder Schlägen, so oft wie in der Bibliothek, mindestens alle zwei Schläge.
-- **Kein Bild steht länger als 1 s still.**
+- **Auf jedem Schlag passiert etwas:** ein Wort, eine Form, ein Farbwechsel oder ein Schnitt. Ausnahme ist die geplante Atempause.
+- **Harte Schnitte** liegen auf Taktstrichen oder Schlägen, im Mittel so oft wie in der Bibliothek.
+- **Kein Bild steht länger als 1 s still.** Halten heißt nicht Stillstand: Das Bild atmet weiter (langsamer Drift, Licht), es kommt nur nichts Neues dazu.
 - **Hook:** In Frame 0 bewegt sich schon etwas, nach spätestens 1 s steht das erste Wort.
 - Die Summe der Szenen ergibt genau die Länge.
 
+**Tempo-Kurve (Pflicht):** Ein Reel ist nie gleich schnell. Wenn alles gleich dicht ist, wirkt nichts schnell. Leg im Brief fest, wie dicht jeder Teil ist:
+
+| Teil (Story-Reel) | Dichte | Schnitte | Bewegung |
+|---|---|---|---|
+| Hook, 0 bis 2 s | hoch | auf jedem Schlag, Treffer auch auf Achteln | harte Schläge, Kamera-Ruck |
+| Problem, 2 bis 6 s | mittel | alle 1 bis 2 Schläge | steigt an |
+| Atempause, am Anfang der Wende | niedrig | ein Bild 2 bis 4 Schläge halten | langsam, ein Element |
+| Aufbau, Rest der Wende | steigend | Abstände werden kürzer: 4, 2, 1 Schlag | Riser, Speed-Ramp |
+| Höhepunkt, ab 11 s | am dichtesten | Schläge und Achtel | Impact, Blitz |
+| Endcard | ruhig | ein Bild | rastet ein, dann steht es |
+
+- **Szenenlängen wechseln:** nie drei Szenen hintereinander gleich lang. Mische kurze Szenen (1 Schlag, bei 120 BPM 0,5 s) mit langen (2 bis 4 Schläge). Der Kritiker misst die Streuung der Längen: unter 0,25 heißt gleichförmig, und das kostet Energie.
+- **Halten nach dem Treffer:** Nach einem großen Treffer steht das Motiv 0,4 bis 0,8 s, das Wort rastet ein, die Kamera hält. Erst das macht den Treffer spürbar.
+- **Kontrast in der Bewegung:** Ruhige Sekunden machen die schnellen wirksam. Der Kritiker misst die Bewegung je Sekunde. Bewegt sich jede Sekunde gleich viel (Kontrast unter 0,2), heißt es nachbessern.
+- **Kurven mit Charakter:** Anlauf mit kurzem Ausholen, Treffer mit Überschwingen und Einrasten, Bremsen genau auf den Punkt. Nicht jede Bewegung mit derselben Kurve und derselben Länge.
+- **Übergänge unterschiedlich lang:** im Hook und am Höhepunkt harte Schnitte oder sehr kurze Übergänge (3 bis 6 Frames), in der Atempause länger (18 bis 30 Frames).
+- **Schnitte auf den echten Schlägen:** Die erzeugte Musik trifft das Tempo nie ganz genau. `klang_erzeugen` mit ordner misst deshalb die Schläge und legt `<name>.takt.json` neben die Musik (Schläge und Taktanfänge in Sekunden). Content legt Schnitte und Akzente auf diese Zeiten statt auf das Raster aus dem Brief, große Wechsel (Wende, Höhepunkt) auf Taktanfänge. Die Frames im Brief sind deshalb ein Plan, die Schläge der Musik entscheiden.
+
 ## 5. Ton (Pflicht)
 
-- Beschreib die Musik in Worten: Stimmung, Instrumente, Tempo in BPM passend zum Takt, was vermeiden, ohne Gesang. Etwa „treibender Elektro-Beat, 120 BPM, klar und modern, keine Vocals“.
+- Beschreib die Musik in Worten: Stimmung, Instrumente, Tempo in BPM passend zum Takt, den Verlauf passend zur Tempo-Kurve, was vermeiden, ohne Gesang. Etwa „treibender Elektro-Beat, 120 BPM, Break bei 6 s, Aufbau mit Riser, Drop bei 11 s, klar und modern, keine Vocals“.
 - Die Musik entsteht mit `klang_erzeugen` (ElevenLabs). BaxOS legt den Klang-Baustein der Marke darunter, so klingt jedes Reel nach der Marke. Beschreib nur, was dieses Reel anders macht. **Keine Stücke aus dem Netz**, auch keine Geräusche anderer Dienste.
 - Nenne Akzente auf den Schnitten, etwa ein Whoosh oder ein Hit, mit einer kurzen Beschreibung je Akzent.
 - Content erzeugt Musik und Akzente mit `klang_erzeugen` direkt ins Projekt. Ohne Ton gilt ein Reel als nicht fertig.
@@ -154,6 +172,7 @@ So genau, dass ein Motion Designer ohne Rückfrage bauen kann.
 
 - **Geschichte:** Gibt es einen Bogen mit Wende? Trägt das Video genau eine Botschaft je 15 Sekunden?
 - **Stil:** Ist das Tempo mindestens so hoch wie der Median der Bibliothek? Passiert auf jedem Schlag etwas, steht keine Idee länger als 2 s und kein Bild länger als 1 s?
+- **Tempo-Kurve:** Gibt es dichte Stellen, eine Atempause und einen Höhepunkt? Sind die Szenen unterschiedlich lang, mit Halten nach großen Treffern?
 - **Hook:** Sofort Bewegung und ein starkes Wort, kein Logo-Intro.
 - **Bildideen:** Jede Szene hat eine. Keine Folien, Karten oder Platzhalter, die App höchstens als kurzer Moment.
 - **Bildaufbau:** Die ganze Fläche ist genutzt, keine leere Hälfte, große Wörter (Schlagwörter mindestens 140 px).

@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSyn
 import { delimiter, join } from 'node:path'
 import { GERAEUSCH_MAX_SEK, KLANG_REF, alignmentMatches, buildZeitplan, cardsOf, narration, stageSize, type Alignment, type Drehbuch, type VoSeg, type Zeitplan } from '../shared/video'
 import { videoDauer } from '../shared/artDirector'
+import { bpmAusText, musikVersatz, nominellesRaster, RASTER_ENDE, RASTER_TOLERANZ, taktAus, TAKT_MAX_SEK, TAKT_RATE, TAKT_SICHER, type Takt } from '../shared/takt'
 
 /*
  * VIDEO: Render eines Drehbuchs. Ablauf: Erzähler (ElevenLabs, Zeitstempel je Zeichen) → Zeitplan →
@@ -66,6 +67,9 @@ export async function elevenTts(text: string, voice: string, key: string, fetch:
   if (!j.audio_base64 || !j.alignment?.characters?.length) throw new Error('ElevenLabs lieferte keinen Ton.')
   return { audio: Buffer.from(j.audio_base64, 'base64'), alignment: j.alignment }
 }
+
+/** Tempo der eingebauten ruhigen Musik: eine Zupfnote alle 0,5 s ab 0, ein Akkord alle 2 s. */
+export const RUHIG_BPM = 120
 
 /**
  * Ruhige Musik, nach dem Ton der Brag-Reels von Thomas: weiche Pad-Akkorde (je Takt 2 s), leise Zupfnoten,
@@ -151,6 +155,42 @@ export function ffmpegInfo(ffmpeg: string, datei: string, timeoutMs = 20_000): P
   })
 }
 
+/**
+ * Takt einer Musikdatei messen: ffmpeg liefert Mono-Samples (TAKT_RATE, höchstens TAKT_MAX_SEK), takt.ts findet Tempo
+ * und Schläge. hint: erwartete BPM (aus der Beschreibung). null, wenn ffmpeg die Datei nicht lesen kann oder nichts pulsiert.
+ */
+export function taktMessen(ffmpeg: string, datei: string, hint: number | null = null, timeoutMs = 60_000): Promise<Takt | null> {
+  return new Promise((resolve) => {
+    const max = TAKT_RATE * TAKT_MAX_SEK * 4
+    const p = spawn(ffmpeg, ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', datei, '-t', String(TAKT_MAX_SEK), '-vn', '-ac', '1', '-ar', String(TAKT_RATE), '-f', 'f32le', '-'], { windowsHide: true, env: ffmpegEnv(), stdio: ['ignore', 'pipe', 'ignore'] })
+    const teile: Buffer[] = []
+    let laenge = 0
+    const timer = setTimeout(() => p.kill(), timeoutMs)
+    p.stdout!.on('data', (d: Buffer) => {
+      if (laenge >= max) return
+      teile.push(d)
+      laenge += d.length
+    })
+    p.on('error', () => {
+      clearTimeout(timer)
+      resolve(null)
+    })
+    p.on('close', (code) => {
+      clearTimeout(timer)
+      if (code !== 0 || laenge < 4) return resolve(null)
+      const buf = Buffer.concat(teile).subarray(0, Math.min(laenge, max) - (Math.min(laenge, max) % 4))
+      // Eigene Kopie: Float32Array braucht eine durch 4 teilbare Startadresse.
+      const s = new Float32Array(buf.length / 4)
+      for (let i = 0; i < s.length; i++) s[i] = buf.readFloatLE(i * 4)
+      try {
+        resolve(taktAus(s, TAKT_RATE, hint))
+      } catch {
+        resolve(null)
+      }
+    })
+  })
+}
+
 /** ffmpeg ohne Shell und ohne stdin ausführen, mit Zeitlimit. Fehlertext kommt gekürzt zurück. */
 export function runFfmpeg(ffmpeg: string, args: string[], timeoutMs = 10 * 60_000): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -180,7 +220,7 @@ export function runFfmpeg(ffmpeg: string, args: string[], timeoutMs = 10 * 60_00
  * feste Lautheit bringen (ohne Angabe wie musicLoop, so wie früher bei Openverse).
  * sfx.len: so lange läuft das Geräusch höchstens (Sekunden, Standard 3).
  */
-export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicLoop?: boolean; musicNorm?: boolean; sfx?: { file: string; at: number; len?: number }[]; dauer: number; voOffset: number; out: string }): string[] {
+export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicLoop?: boolean; musicNorm?: boolean; musicStart?: number; sfx?: { file: string; at: number; len?: number }[]; dauer: number; voOffset: number; out: string }): string[] {
   const d = o.dauer.toFixed(3)
   if (!o.vo && !o.music && !o.sfx?.length) return ['-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-t', d, '-c:a', 'pcm_s16le', o.out]
   const ins: string[] = []
@@ -200,7 +240,9 @@ export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicL
   }
   if (o.music) {
     // Fremde und erzeugte Stücke laufen in Schleife, falls kürzer, und werden am Ende ausgeblendet.
-    ins.push(...(o.musicLoop ? ['-stream_loop', '-1'] : []), '-i', o.music)
+    // musicStart: so weit vorgespult, dass die Schläge der Musik auf den Schnitten liegen (Beat-Sync).
+    const start = o.musicStart && o.musicStart > 0 ? ['-ss', o.musicStart.toFixed(3)] : []
+    ins.push(...(o.musicLoop ? ['-stream_loop', '-1'] : []), ...start, '-i', o.music)
     const fade = Math.max(0, o.dauer - 1.2).toFixed(3)
     // Fremde Stücke sind oft sehr laut gemastert: erst auf feste Lautheit bringen, mit Erzähler deutlich darunter
     // (etwa 10 dB unter der Stimme), dann ausblenden. Die eingebaute Musik ist schon leise genug.
@@ -226,9 +268,9 @@ export function mixArgs(o: { vo?: string; segs?: VoSeg[]; music?: string; musicL
 }
 
 /** Läuft ein Stück kürzer als das Video? Länge unbekannt (Datei unlesbar): lieber in Schleife. */
-export async function brauchtSchleife(ffmpeg: string, datei: string, dauer: number): Promise<boolean> {
+export async function brauchtSchleife(ffmpeg: string, datei: string, dauer: number, start = 0): Promise<boolean> {
   const len = videoDauer(await ffmpegInfo(ffmpeg, datei))
-  return len === null || len < dauer
+  return len === null || len - start < dauer
 }
 
 /** Endkodierung wie im Brag-Master: H.264 High, CRF 16, BT.709, AAC 256 kbit/s, Faststart. Bilder kommen roh (BGRA) über stdin. */
@@ -265,6 +307,21 @@ export interface RenderPlan {
   assets: (SceneAsset | null)[]
   /** Stil aus dem Video-Editor (Ringe, Leuchten, Körnung, Motion, Darstellung). */
   stil?: Drehbuch['stil']
+  /**
+   * Takt für freie Szenen (api.takt): Schläge in Videozeit. gemessen = aus der Musik dieses Renders, sonst ein Raster
+   * aus dem Tempo der Musikbeschreibung (Probebilder ohne Ton).
+   */
+  takt?: {
+    schlaege: number[]
+    bpm: number
+    periode: number
+    gemessen: boolean
+    /** Beat-Sync im Render: Schnitte genau auf einem Schlag, Schnitte gesamt, Musik vorgespult (s), verschobene Schnitte. */
+    aufSchlag?: number
+    schnitte?: number
+    versatz?: number
+    verschoben?: number
+  }
 }
 
 export interface KlangDeps {
@@ -337,7 +394,7 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
       alignment = null
     }
   } else if (text && db.erzaehler !== false) warnings.push('Ohne Erzähler gerendert: Für ElevenLabs fehlt der Schlüssel. Szenenlängen sind geschätzt.')
-  const zeit = buildZeitplan(db, alignment)
+  let zeit = buildZeitplan(db, alignment)
   let music: string | undefined
   const credits: string[] = []
   const loadAudio = async (ref: string): Promise<string> => {
@@ -347,9 +404,12 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
     return r.file
   }
   const fehler = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+  // eingebaut: die ruhige Musik aus synthMusic (auch als Rückfall), mit festem Raster für den Beat-Sync.
+  let eingebaut = false
   const ruhig = (): string => {
     const f = join(d.dir, 'music.wav')
     writeFileSync(f, synthMusic(zeit.dauer + 0.5))
+    eingebaut = true
     return f
   }
   // fremd: Openverse, gewählter oder erzeugter Klang. Diese Stücke werden auf feste Lautheit gebracht.
@@ -386,6 +446,42 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
       }
     }
   }
+  // BEAT-SYNC: Schläge der Musik messen und die Schnitte darauf legen. Erzeugte und gewählte Stücke werden dazu höchstens
+  // 1 s vorgespult, damit möglichst viele Schnitte schon auf einem Schlag liegen. Die eingebaute Musik hat ein festes
+  // Raster (Zupfnote alle 0,5 s ab 0) und entsteht danach in der neuen Länge neu.
+  let musicStart = 0
+  let takt: RenderPlan['takt']
+  if (music && !d.ohneTon) {
+    let t: { schlaege: number[]; bpm: number; periode: number; laenge: number } | null = null
+    if (eingebaut) t = { schlaege: nominellesRaster(RUHIG_BPM, zeit.dauer + 2), bpm: RUHIG_BPM, periode: 60 / RUHIG_BPM, laenge: Infinity }
+    else {
+      d.progress?.('Takt der Musik wird gemessen')
+      const m = await taktMessen(d.ffmpeg, music, bpmAusText(db.musikBeschreibung))
+      if (m && m.sicherheit >= TAKT_SICHER) t = m
+      // Nur wenn wirklich Musik gemessen wurde (lang genug), sonst ist das kein Befund.
+      else if (m) warnings.push('Takt: In der Musik ließ sich kein klarer Beat messen, die Schnitte bleiben, wo sie waren.')
+    }
+    if (t) {
+      const vorher = zeit.szenen.map((x) => x.a)
+      if (db.szenen.length > 1) {
+        // Vorspulen nur so weit, dass die Musik danach noch bis zum (vielleicht auf den Schlag verlängerten) Ende reicht.
+        const spielraum = t.laenge - zeit.dauer - RASTER_ENDE - RASTER_TOLERANZ.schlag
+        musicStart = eingebaut ? 0 : musikVersatz(vorher.slice(1), t.schlaege, spielraum)
+        zeit = buildZeitplan(db, alignment, t.schlaege.map((b) => Math.round((b - musicStart) * 1000) / 1000).filter((b) => b >= 0))
+        if (eingebaut) music = ruhig()
+      }
+      const schlaege = t.schlaege.map((b) => Math.round((b - musicStart) * 1000) / 1000).filter((b) => b >= 0 && b <= zeit.dauer + 1e-6)
+      const set = new Set(schlaege.map((b) => Math.round(b * 1000)))
+      const aufSchlag = zeit.szenen.slice(1).filter((x) => set.has(Math.round(x.a * 1000))).length
+      takt = { schlaege, bpm: Math.round(t.bpm * 10) / 10, periode: Math.round(t.periode * 10000) / 10000, gemessen: true, aufSchlag, schnitte: db.szenen.length - 1, versatz: musicStart, verschoben: zeit.szenen.filter((x, i) => Math.abs(x.a - vorher[i]) > 1e-6).length }
+    }
+  }
+  // Ohne Ton (Probebilder) oder ohne Musik: Raster aus dem Tempo der Beschreibung, wenn es eines nennt. Mit Musik, deren
+  // Takt sich nicht messen ließ, kein Raster: es läge neben den echten Schlägen.
+  if (!takt && !(music && !d.ohneTon)) {
+    const bpm = bpmAusText(db.musikBeschreibung)
+    if (bpm) takt = { schlaege: nominellesRaster(bpm, zeit.dauer), bpm, periode: Math.round((60 / bpm) * 10000) / 10000, gemessen: false }
+  }
   const sfx: { file: string; at: number; len?: number }[] = []
   let ohneSchluessel = false
   let erzeugtMeldung = false
@@ -416,11 +512,11 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
   let musicLoop = false
   if (music && fremd) {
     if (db.musik.startsWith('openverse:')) musicLoop = true
-    else musicLoop = await brauchtSchleife(d.ffmpeg, music, zeit.dauer)
+    else musicLoop = await brauchtSchleife(d.ffmpeg, music, zeit.dauer, musicStart)
   }
   const audio = join(d.dir, 'mix.wav')
   if (!d.ohneTon) d.progress?.('Ton wird gemischt')
-  if (!d.ohneTon) await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, musicLoop, musicNorm: fremd, sfx, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
+  if (!d.ohneTon) await runFfmpeg(d.ffmpeg, mixArgs({ vo, segs: alignment ? zeit.voSegs : undefined, music, musicLoop, musicNorm: fremd, musicStart, sfx, dauer: zeit.dauer, voOffset: zeit.voOffset, out: audio }))
   const assets: (SceneAsset | null)[] = []
   for (let i = 0; i < db.szenen.length; i++) {
     const s = db.szenen[i]
@@ -458,7 +554,7 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
     else assets.push({ src: d.toUrl(f) })
   }
   const { w, h } = stageSize(db.format)
-  const plan: RenderPlan = { w, h, dauer: zeit.dauer, szenen: db.szenen, zeit, assets, ...(db.stil ? { stil: db.stil } : {}) }
+  const plan: RenderPlan = { w, h, dauer: zeit.dauer, szenen: db.szenen, zeit, assets, ...(db.stil ? { stil: db.stil } : {}), ...(takt ? { takt } : {}) }
   writeFileSync(join(d.dir, 'plan.json'), JSON.stringify(plan, null, 2))
   return { plan, audio, warnings, credits }
 }
