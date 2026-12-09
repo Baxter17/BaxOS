@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { join } from 'node:path'
 import { parseDrehbuch, cardsOf, buildZeitplan, drehbuchKompakt, FREI_MAX } from '../src/shared/video'
 import { MOTIVE } from '../src/shared/videoMotive.gen'
+import { nominellesRaster } from '../src/shared/takt'
 
 const db = (szenen: unknown[]) => parseDrehbuch({ titel: 'T', erzaehler: false, szenen })
 const fehler = (szenen: unknown[]): string => { const r = db(szenen); return r.ok ? '' : r.fehler.join('\n') }
@@ -45,6 +46,19 @@ describe('Motiv-Bibliothek', () => {
     expect(fehler([{ typ: 'motiv', motiv: 'app-mieten', mieter: [] }])).toMatch(/1 bis 3 Einträgen/)
     expect(fehler([{ typ: 'motiv', motiv: 'app-mieten', start: 'hell' }])).toMatch(/start ist einer von flut, dunkel/)
     expect(fehler([{ typ: 'motiv', motiv: 'app-nebenkosten', kosten: 'viel' }])).toMatch(/kosten ist eine Zahl/)
+    // uebergangDauer ohne eigenen uebergang: die Meldung nennt den Grund statt „gilt nicht für schnitt“.
+    expect(fehler([{ typ: 'motiv', motiv: 'wortfall' }, { typ: 'motiv', motiv: 'app-mieten', uebergangDauer: 0.3 }])).toMatch(/braucht beim Motiv einen eigenen uebergang/)
+    expect(db([{ typ: 'motiv', motiv: 'wortfall' }, { typ: 'motiv', motiv: 'app-mieten', uebergang: 'blitz', uebergangDauer: 0.3 }]).ok).toBe(true)
+  })
+
+  it('Beat-Sync: ein Motiv wird beim Einrasten nie kürzer als seine Animation', () => {
+    const r = db([{ typ: 'motiv', motiv: 'montage', dauer: 3.95 }, { typ: 'motiv', motiv: 'wortfall' }])
+    if (!r.ok) throw new Error(r.fehler.join())
+    // 100 BPM: eine freie Szene rückte auf das Achtel bei 3,9 zurück, das Motiv bleibt 3,95 s lang.
+    const raster = nominellesRaster(100, 20)
+    expect(buildZeitplan(r.drehbuch, null, raster).szenen[1].a).toBe(3.95)
+    const frei = { ...r.drehbuch, szenen: r.drehbuch.szenen.map((x) => ({ ...x, motiv: undefined })) }
+    expect(buildZeitplan(frei, null, raster).szenen[1].a).toBe(3.9)
   })
   it('Texte landen maskiert im HTML, Werte unverändert in p', () => {
     const r = db([{ typ: 'motiv', motiv: 'durchzoom', wort: '<b>O"', zeile: 'a & b' }])

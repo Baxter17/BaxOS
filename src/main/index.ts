@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { APP_ID, fensterIcon, logoPfad, taskleiste } from './logo'
 import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { homedir } from 'node:os'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
@@ -19,7 +19,7 @@ import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
 import { Blendkit, schluesselOk } from './blendkit'
-import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, type Bewertung } from '../shared/videoBewertung'
+import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, schnittStreuung, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_GESAMT_MS, WARTEN_KETTE_MS, WARTEN_MAX_MS, wartetAufAuftrag } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
@@ -99,6 +99,7 @@ import { VideoScripts } from './videoScripts'
 import { FolderHolder, freeLane, LaneBook, LaneJobs, pickLane } from './lanes'
 import { Serial } from './serial'
 import { parseDrehbuch } from '../shared/video'
+import { taktJson, taktSatz } from '../shared/takt'
 import { STANDARD_STIL } from '../shared/videoEditor'
 import { SKRIPT_FORMAT_NAME, type VideoVorlage } from '../shared/uiTypes'
 import { GLB_SCHEME, openFrameSource } from './videoWindow'
@@ -133,15 +134,15 @@ const KRITIK_MS = 10 * 60_000
 /** 3D: Fassungen des mitgelieferten Skills „3D-Szene bauen“, die beim Start auf den neuen Stand gehoben werden. */
 const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a', 'f97f1b87cf52e4f876e000c446186275add7598b06742d4a3ec7a45eb3d56c06', 'eb88fd66306600f7bfda546fc86de0348aa736c19d9f1e1fabaf63c2055cf745', 'b412fa89af8147f67900be9d12c4be91f60774410290e84c4e41eb109351145f']
 
-/** VIDEO-BRIEF: unveränderte Fassungen aus 0.47.0 und 0.48 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
+/** VIDEO-BRIEF: unveränderte Fassungen ab 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
-  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304'],
+  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37'],
   dateien: {
-    'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b'],
+    'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b', '0868f8148727d342893211a47b81ca51aef7b64ee9f9bb250b8a8a9627bfdc64'],
     'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5']
   }
 }
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367']
+const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367', 'eb8a1641d1a11c7eb323d35953afd7737628e18f4903c2ca0d5c17155441dcc7']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -2237,6 +2238,12 @@ function auftraegeBeenden(parentId: string, grund: string): void {
   for (const i of offen) kindBeenden(parent.id, i, grund)
 }
 
+/** Streuung der Einstellungslängen eines Vergleichsvideos (nur mit allen Schnittzeiten), für den Kritiker. */
+function streuungVon(c: { anzahl: number; zeiten: number[] } | undefined, dauer: number): { streuung?: number } {
+  const st = c && c.zeiten.length === c.anzahl ? schnittStreuung(c.zeiten, dauer) : null
+  return st ? { streuung: st.streuung } : {}
+}
+
 /**
  * Werkzeug klang_erzeugen: Musik oder ein Geräusch bei ElevenLabs auf dem Klang-Baustein der Marke. Ohne ordner
  * liegt das Stück in der Klang-Ablage und kommt als klang:<id> ins Drehbuch. Mit ordner (Remotion-Projekt) kommt
@@ -2265,9 +2272,13 @@ async function klangErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown
   const m = await videos.klangNeu(team, art, beschreibung, dauer)
   if (typeof m === 'string') return `Nicht erzeugt: ${m}`
   const wort = art === 'musik' ? 'Musik' : 'Geräusch'
+  // BEAT-SYNC: Schläge der Musik messen, damit Schnitte auf dem Beat liegen (Remotion: Datei daneben).
+  const quelleTakt = art === 'musik' ? klaenge.file(m.id) : null
+  const takt = quelleTakt ? await videos.taktVon(quelleTakt, beschreibung) : null
   if (!ziel) {
     return [
       `${wort} erzeugt: klang:${m.id} (${m.dauer} s).`,
+      ...(takt ? [taktSatz(takt), 'Beim Render legt BaxOS die Szenenwechsel selbst auf diese Schläge.'] : []),
       art === 'musik'
         ? `Im Drehbuch: "musik": "klang:${m.id}". Du kannst auch nur "musikBeschreibung" schreiben, dann erzeugt BaxOS die Musik beim Render.`
         : `Im Drehbuch je Szene: "geraeusch": "klang:${m.id}". Du kannst auch eine kurze Beschreibung in geraeusch schreiben, dann erzeugt BaxOS es beim Render in Szenenlänge.`
@@ -2282,7 +2293,20 @@ async function klangErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown
   // Eine vorhandene Datei muss eine echte Datei sein, keine Verknüpfung auf etwas außerhalb.
   if (existsSync(datei) && !lstatSync(datei).isFile()) return `${relative(root, datei)} ist keine normale Datei. Wähl einen anderen name.`
   copyFileSync(quelle, datei)
-  return [`${wort} abgelegt: ${relative(root, datei)} (${m.dauer} s, klang:${m.id}).`, `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`].join('\n')
+  const zeilen = [`${wort} abgelegt: ${relative(root, datei)} (${m.dauer} s, klang:${m.id}).`, `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`]
+  const tj = join(echt, `${name}.takt.json`)
+  if (art === 'musik' && !takt && existsSync(tj) && lstatSync(tj).isFile()) {
+    // Die Schläge eines früheren Stücks unter diesem Namen gelten für die neue Musik nicht.
+    rmSync(tj)
+    zeilen.push(`In dieser Musik ließ sich kein Takt messen. Die alte ${relative(root, tj)} ist gelöscht; leg die Schnitte nach dem Brief.`)
+  }
+  if (takt) {
+    if (!existsSync(tj) || lstatSync(tj).isFile()) {
+      writeFileSync(tj, taktJson(takt))
+      zeilen.push(taktSatz(takt), `Alle Schläge und Taktanfänge: ${relative(root, tj)} (Sekunden; Frame = Math.round(Sekunde * fps)). Leg harte Schnitte und Akzente genau auf diese Frames, große Wechsel auf taktanfaenge, und wechsle das Tempo: dichte Stellen schneiden auf jeden Schlag, ruhige halten 2 bis 4 Schläge.`)
+    }
+  }
+  return zeilen.join('\n')
 }
 
 /**
@@ -2520,7 +2544,7 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   const belege = fakten.length ? quellen.get(briefId).eintraege : []
   const quellenTeil = fakten.length ? { text: quellenPrompt(fakten, belege, material), grenzen: quellenGrenzen(fakten, belege) } : undefined
   const { videos: ids, links } = benchmarkAuswahl(board.cards())
-  const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; streifen?: string; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number } }[] = []
+  const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; streifen?: string; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number; streuung?: number } }[] = []
   let wartet = 0
   for (const id of ids) {
     const c = board.card(id)
@@ -2540,7 +2564,7 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
       // Ein Bewegungsstreifen aus der Mitte zeigt Tempo und Bewegung des Reels.
       ...(f.strips.length ? { streifen: join(watcher.dir(id), f.strips[Math.floor(f.strips.length / 2)].file) } : {}),
       ...(f.duration ? { dauer: f.duration } : {}),
-      ...(w?.schnitte ? { schnitte: { anzahl: w.schnitte.anzahl, mittlererAbstand: w.schnitte.mittlererAbstand } } : {})
+      ...(w?.schnitte ? { schnitte: { anzahl: w.schnitte.anzahl, mittlererAbstand: w.schnitte.mittlererAbstand, ...streuungVon(f.schnitte, f.duration) } } : {})
     })
   }
   const hinweise = [
@@ -3155,10 +3179,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     create: (x) => void skills.create('marketing', x.name, x.description, x.body),
     folder: (slug) => skills.folder('marketing', slug)
   })
-  // Unveränderte Fassung aus 0.47.0 auf Motion-Design-Reels heben. Vom Team oder Thomas Geändertes bleibt.
+  // Unveränderte frühere Fassung (ab 0.47.0) auf den neuen Stand heben. Vom Team oder Thomas Geändertes bleibt.
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'video-brief'), {
     body: () => skills.body('marketing', 'video-brief'),
-    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Musik und Geräusche erzeugt mit klang_erzeugen auf dem Klang-Baustein der Marke.'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Tempo-Kurve mit Atempause und Höhepunkt, Schnitte auf den gemessenen Schlägen der Musik.'),
     folder: skills.folder('marketing', 'video-brief')
   }, VIDEO_BRIEF_ALT)
   // FIGMA-ELEMENTE: mitgelieferter Skill fürs Content- und Design-Team (resources/figma/SKILL.md), vorhandene bleiben unberührt.

@@ -97,6 +97,18 @@
   // GSAP-Plugins (resources/video/gsap): einmal anmelden. SplitText meldet sich beim ersten Teilen selbst an.
   const G = window.gsap;
   if (G) G.registerPlugin(...[window.SplitText, window.DrawSVGPlugin, window.MorphSVGPlugin, window.MotionPathPlugin, window.CustomEase, window.EasePack && window.EasePack.SlowMo].filter(Boolean));
+  // TEMPO-KURVEN: benannte Kurven gegen das „alles gleich schnell“. In GSAP als ease: 'rampe', sonst api.kurve('rampe')(k).
+  // rampe: langsam los, in der Mitte sehr schnell, weich landen (Speed-Ramp). anlauf: erst ein Stück zurück, dann los
+  // (Antizipation). akzent: schießt etwa 10 % über und setzt sich. einrasten: über, kurz zurück, fest (straffe Feder).
+  // stopp: explodiert los und steht hart, ohne Überschwingen.
+  const KURVEN = {
+    rampe: '.8,0,.2,1',
+    anlauf: 'M0,0 C0.15,0 0.25,-0.1 0.35,-0.1 0.5,-0.1 0.55,1 1,1',
+    akzent: 'M0,0 C0.12,0.6 0.2,1.12 0.42,1.1 0.6,1.08 0.7,1 1,1',
+    einrasten: 'M0,0 C0.1,0.7 0.18,1.15 0.32,1.12 0.45,1.09 0.5,0.97 0.62,0.98 0.75,0.99 0.85,1 1,1',
+    stopp: '.05,.9,.1,1'
+  };
+  if (G && window.CustomEase) for (const [n, k] of Object.entries(KURVEN)) window.CustomEase.create(n, k);
   // Text in Zeilen, Wörter, Buchstaben teilen (SplitText). Ohne autoSplit, damit nichts nachträglich neu teilt.
   const teilen = (n, o = {}) => {
     if (!window.SplitText) throw new Error('SplitText fehlt (resources/video/gsap).');
@@ -420,6 +432,17 @@
     };
     const federn = (x, k = 0.5) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 - Math.exp(-6 * x) * Math.cos((10 + 8 * k) * x));
 
+    // Takt für eine Szene: Schläge (und Achtel) relativ zum Szenenbeginn, nur innerhalb der Szene.
+    const taktFuer = (sc) => {
+      const T = P.takt;
+      const leer = { schlaege: [], achtel: [], periode: 0, bpm: 0, gemessen: false, naechster: (l) => l };
+      if (!T || !Array.isArray(T.schlaege) || !T.schlaege.length) return leer;
+      const rel = (x) => Math.round((x - sc.a) * 1000) / 1000;
+      const d = sc.b - sc.a;
+      const schlaege = T.schlaege.map(rel).filter((x) => x >= -1e-6 && x < d);
+      const achtel = T.schlaege.slice(0, -1).map((x, k) => rel((x + T.schlaege[k + 1]) / 2)).filter((x) => x >= 0 && x < d);
+      return Object.freeze({ schlaege, achtel, periode: T.periode, bpm: T.bpm, gemessen: !!T.gemessen, naechster: (l) => schlaege.reduce((a, b) => (Math.abs(b - l) < Math.abs(a - l) ? b : a), l) });
+    };
     const scenes = P.szenen.map((s, i) => {
       const node = el('div', 'shot');
       root.appendChild(node);
@@ -747,7 +770,12 @@
           jedesBild: (f) => { if (typeof f !== 'function') throw new Error('api.jedesBild: eine Funktion (l) => {} angeben.'); if (!nachBild.includes(f)) nachBild.push(f); return f; },
           immoLogo: (opt) => immoLogo(opt || {}),
           // Werte eines Motivs (typ "motiv"), sonst {}.
-          p: s.p || {}
+          p: s.p || {},
+          // Kurve als Funktion k (0 … 1) → Wert, für Bewegungen ohne Zeitleiste: api.kurve('akzent')(prog(l, 0.2, 0.5)).
+          kurve: (name) => { const f = window.gsap && window.gsap.parseEase(name); if (typeof f !== 'function') throw new Error(`api.kurve: unbekannte Kurve „${name}“.`); return f; },
+          // TAKT der Musik (Beat-Sync): Schläge in Szenenzeit. gemessen = aus der Musik dieses Renders (beim fertigen
+          // Video), sonst aus dem Tempo der Musikbeschreibung (Probebilder). Ohne Tempo: leer.
+          takt: taktFuer(sc)
         };
         // Vorlagen (resources/video/vorlagen.js): fertige Bausteine nach dem Motion-Leitfaden von HyperFrames.
         api.vorlage = window.BAX_VORLAGEN ? window.BAX_VORLAGEN(host, api) : {};
@@ -848,9 +876,20 @@
     // Übergang in Szene i: aus dem Drehbuch, sonst abwechselnd zoom, schieben, kreis (die erste Szene ohne).
     const AUTO = ['zoom', 'schieben', 'zoom', 'kreis'];
     const enterOf = (i) => (i === 0 ? 'schnitt' : P.szenen[i].uebergang || AUTO[(i - 1) % AUTO.length]);
+    // Länge des Übergangs in Szene i: eigene (uebergangDauer) oder die der Art, höchstens 90 % der kürzeren der beiden
+    // Szenen. Sonst liefe eine 0,4-s-Szene ganz im Übergang, und drei Szenen stünden zugleich im Bild.
+    const dauerIn = (i) => {
+      if (!(i > 0 && i < scenes.length)) return undefined;
+      const art = enterOf(i);
+      if (art === 'schnitt' || art === 'abblende') return undefined;
+      const eigen = P.szenen[i].uebergangDauer;
+      const soll = eigen > 0 ? eigen : K.dauer(art);
+      const max = 0.9 * Math.min(scenes[i].b - scenes[i].a, scenes[i - 1].b - scenes[i - 1].a);
+      return eigen > 0 || soll > max ? Math.min(soll, max) : undefined;
+    };
     const outroAt = scenes[scenes.length - 1].s.typ === 'outro' ? scenes[scenes.length - 1].a : Infinity;
     // Licht über dem Schnitt: weißer Blitz (blitz) bzw. Lichteinfall, der über das Bild wandert (lichtleck).
-    const lichtSchnitte = scenes.map((sc, i) => ({ art: i ? enterOf(i) : 'schnitt', c: sc.a })).filter((x) => x.art === 'blitz' || x.art === 'lichtleck');
+    const lichtSchnitte = scenes.map((sc, i) => ({ art: i ? enterOf(i) : 'schnitt', c: sc.a, d: dauerIn(i) })).filter((x) => x.art === 'blitz' || x.art === 'lichtleck');
     const blitzEl = $('#ue-blitz'), leckEl = $('#ue-leck');
     const kuehl = !!(ST.finish && ST.finish.look === 'kuehl');
     const [leck1, leck2] = leckEl ? [...leckEl.children] : [];
@@ -861,9 +900,9 @@
     const lichtMalen = (t) => {
       let fb = 0, fl = 0, pl = 0;
       for (const x of lichtSchnitte) {
-        const k = K.licht(x.art, t, x.c);
+        const k = K.licht(x.art, t, x.c, x.d);
         if (x.art === 'blitz') fb = Math.max(fb, k);
-        else if (k > fl) { fl = k; const d = K.dauer(x.art); pl = clamp((t - (x.c - d / 2)) / d); }
+        else if (k > fl) { fl = k; const d = K.dauer(x.art, x.d); pl = clamp((t - (x.c - d / 2)) / d); }
       }
       if (blitzEl) { blitzEl.style.display = fb > 0.001 ? 'block' : 'none'; blitzEl.style.opacity = fb.toFixed(3); }
       if (leckEl) {
@@ -886,7 +925,8 @@
       if (lichtSchnitte.length) lichtMalen(t);
       if (grain) { const f = Math.round(t * 60); grain.style.transform = `translate(${-((f * 37) % 60)}px, ${-((f * 61) % 60)}px)`; }
       scenes.forEach((sc, i) => {
-        if (shot(sc.node, t, sc.a, sc.b, enterOf(i), i === scenes.length - 1 ? 'schnitt' : enterOf(i + 1), H)) sc.draw(t, Math.max(0, t - sc.a), sc.b - sc.a);
+        const letzte = i === scenes.length - 1;
+        if (shot(sc.node, t, sc.a, sc.b, enterOf(i), letzte ? 'schnitt' : enterOf(i + 1), H, dauerIn(i), letzte ? undefined : dauerIn(i + 1))) sc.draw(t, Math.max(0, t - sc.a), sc.b - sc.a);
       });
       // Untertitel (nur mit Erzähler): Stück wechselt hart, kurzer Einblend-Pop, im Outro aus.
       let cur = null;

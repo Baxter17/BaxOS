@@ -6,9 +6,10 @@ import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
 import { spawn } from 'node:child_process'
-import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, type FrameSource, type KlangDeps, type RenderPlan } from './video'
+import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, taktMessen, type FrameSource, type KlangDeps, type RenderPlan } from './video'
+import { bpmAusText, type Takt } from '../shared/takt'
 import { GERAEUSCH_SEK, klangPrompt, MUSIK_MS, type KlangArt, type KlangFetch, type KlangMeta, type Klaenge } from './klang'
-import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, bibliothekAbstand, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, tonAus, videoInfo, wunschUrteil, type Bewertung, type Messwerte, type VergleichsVideo, type Wuensche } from '../shared/videoBewertung'
+import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, bibliothekAbstand, bibliothekStreuung, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, tonAus, videoInfo, wunschUrteil, type Bewertung, type Messwerte, type VergleichsVideo, type Wuensche } from '../shared/videoBewertung'
 import { colorDiff, cutStep } from '../shared/watch'
 import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
 import { aenderung, balken, bewegungJeSzene, bildwechsel, helligkeit, kachel, mittig, palette, stillstaende, verkleinern, verkleinernBild, videoGroesse, wechselAnteil, type Klein, type Probe } from '../shared/videoPruefung'
@@ -490,7 +491,7 @@ export class VideoRenderer {
       // Wünsche von Thomas: vorher immer nachbessern, nachher nur fertig, wenn keiner offen ist.
       const b = wunschUrteil(roh, e.wuensche)
       // Harte Grenzen aus den Messwerten und fehlende Quellen gehen vor das Urteil des Kritikers.
-      const grenzen = [...(messwerte ? messGrenzen(messwerte, bibliothekAbstand(vergleich), istRuhig(e.brief?.text)) : []), ...(e.quellen?.grenzen ?? [])]
+      const grenzen = [...(messwerte ? messGrenzen(messwerte, bibliothekAbstand(vergleich), istRuhig(e.brief?.text), bibliothekStreuung(vergleich)) : []), ...(e.quellen?.grenzen ?? [])]
       if (grenzen.length) b.urteil = 'nachbessern'
       const hinweise = [...grenzen.map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...(e.hinweise ?? [])]
       return { text: bewertungText(b, e.runde, hinweise, e.wuensche ? { wuensche: e.wuensche.modus } : {}), bewertung: b, dauer: info.dauer, ...(messwerte ? { messwerte } : {}), grenzen }
@@ -678,6 +679,12 @@ export class VideoRenderer {
     }
   }
 
+  /** Takt einer Musikdatei (Beat-Sync für Remotion und klang_erzeugen). null ohne ffmpeg oder ohne lesbaren Ton. */
+  async taktVon(datei: string, beschreibung: string): Promise<Takt | null> {
+    const ff = this.ffmpeg()
+    return ff ? taktMessen(ff, datei, bpmAusText(beschreibung)) : null
+  }
+
   /** Video-Editor: zwei Musik-Varianten zugleich. Liefert beide (oder die eine, die klappte) oder einen Fehlersatz. */
   async klangVarianten(beschreibung: string, dauer: number): Promise<{ id: string; dauer: number }[] | string> {
     const r = await Promise.all([0, 1].map(() => this.klangNeu('content', 'musik', beschreibung, dauer)))
@@ -721,7 +728,8 @@ export class VideoRenderer {
       await encodeVideo({ ffmpeg: ff, plan, audio, out, source: src, progress: (k) => say(`Rendern ${Math.round(k * 100)} %`) })
       src.close()
       src = null
-      const note = [`Gerendert aus einem Drehbuch (${db.format}, ${plan.dauer.toFixed(1)} s). Drehbuch zum Überarbeiten: video_drehbuch mit dieser Karte.`, ...warnings, ...(credits.length ? [`Ton (Namensnennung beim Veröffentlichen angeben): ${credits.join('; ')}`] : [])].join('\n')
+      const taktZeile = taktSatzRender(plan.takt)
+      const note = [`Gerendert aus einem Drehbuch (${db.format}, ${plan.dauer.toFixed(1)} s). Drehbuch zum Überarbeiten: video_drehbuch mit dieser Karte.`, ...(taktZeile ? [taktZeile] : []), ...warnings, ...(credits.length ? [`Ton (Namensnennung beim Veröffentlichen angeben): ${credits.join('; ')}`] : [])].join('\n')
       const card = await this.d.addVideo(out, `${slug(db.titel)}.mp4`, { title: db.titel, note, team, poster })
       if (typeof card === 'string') return `Render fertig, aber nicht abgelegt: ${card}`
       try {
@@ -731,7 +739,7 @@ export class VideoRenderer {
       } catch {
         /* Das Video ist abgelegt, nur das Drehbuch fehlt dann. */
       }
-      return [`Video im Board abgelegt. Karte: ${card.id}. Länge ${plan.dauer.toFixed(1)} s, Format ${db.format}.`, ...warnings, ...(credits.length ? [`Namensnennung für den Ton: ${credits.join('; ')}`] : [])].join(' ')
+      return [`Video im Board abgelegt. Karte: ${card.id}. Länge ${plan.dauer.toFixed(1)} s, Format ${db.format}.`, ...(taktZeile ? [taktZeile] : []), ...warnings, ...(credits.length ? [`Namensnennung für den Ton: ${credits.join('; ')}`] : [])].join(' ')
     } finally {
       src?.close()
       // Zwischendateien immer weg (Clip-Bilder sind groß). Die Erzählerspur liegt im Zwischenspeicher.
@@ -804,4 +812,11 @@ function ffmpegRaw(ffmpeg: string, args: string[], timeoutMs = 3 * 60_000): Prom
       resolve({ code: tot ? -1 : (code ?? -1), data: Buffer.concat(teile) })
     })
   })
+}
+
+/** Zeile zum Beat-Sync für Karte und Ergebnis: Tempo, Schnitte auf dem Schlag, Vorspulen. Leer ohne gemessenen Takt. */
+export function taktSatzRender(t: RenderPlan['takt']): string {
+  if (!t?.gemessen || !t.schnitte) return ''
+  const de = (x: number): string => x.toLocaleString('de-DE', { maximumFractionDigits: 2 })
+  return `Takt: ${de(t.bpm)} BPM, ${t.aufSchlag ?? 0} von ${t.schnitte} Schnitten liegen genau auf einem Schlag${t.verschoben ? ` (${t.verschoben} dafür um höchstens 0,18 s verschoben)` : ''}${t.versatz ? `, Musik ${de(t.versatz)} s vorgespult` : ''}.`
 }

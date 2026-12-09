@@ -1,4 +1,5 @@
 import { MOTIVE } from './videoMotive.gen'
+import { aufRaster, endeAufSchlag } from './takt'
 /*
  * VIDEO: festes Schema für Videos des Content-Teams. Die KI schreibt nur ein Drehbuch (Szenen mit Typ, Text,
  * Board-Karte und Erzählersatz). Wie eine Szene aussieht, legen die Vorlagen in resources/video fest.
@@ -21,7 +22,17 @@ export interface Punkt {
  * Optional in jeder Szene: Geräusch zum Szenenbeginn. Eine kurze Beschreibung („leiser Whoosh“), die BaxOS beim
  * Render in Szenenlänge erzeugt (ElevenLabs), ein gewählter Klang („klang:<id>“) oder ein altes „openverse:<id>“.
  */
-export type Szene = SzeneBasis & { geraeusch?: string; uebergang?: Uebergang; /** Mindestdauer in Sekunden (0,8 bis 15). */ dauer?: number }
+export type Szene = SzeneBasis & {
+  geraeusch?: string
+  uebergang?: Uebergang
+  /** Länge des Übergangs in diese Szene in Sekunden (UEBERGANG_DAUER); ohne Angabe die feste Länge der Art. */
+  uebergangDauer?: number
+  /** Mindestdauer in Sekunden (SZENE_DAUER: 0,4 bis 15). */
+  dauer?: number
+}
+/** Grenzen für dauer je Szene (kurze Stakkato-Szenen bis lange Ruhe) und für die Länge eines Übergangs. */
+export const SZENE_DAUER = { min: 0.4, max: 15 } as const
+export const UEBERGANG_DAUER = { min: 0.1, max: 1.5 } as const
 /** Übergang in diese Szene. Ohne Angabe wechseln zoom, schieben und kreis ab. */
 export type Uebergang = 'zoom' | 'schieben' | 'kreis' | 'wisch' | 'schnitt' | 'durchflug' | 'blitz' | 'lichtleck' | 'fokus' | 'abblende' | 'whip-hoch' | 'whip-runter' | 'whip-rechts'
 export const UEBERGAENGE = ['zoom', 'schieben', 'kreis', 'wisch', 'schnitt', 'durchflug', 'blitz', 'lichtleck', 'fokus', 'abblende', 'whip-hoch', 'whip-runter', 'whip-rechts'] as const
@@ -231,7 +242,7 @@ export function motivSzene(s: Record<string, unknown>, n: string, f: string[], i
     }
   }
   if (def.params.logo && p.logo === 'karte' && !karte) f.push(`${n}: logo "karte" braucht karte (ID einer Bildkarte mit dem Logo).`)
-  for (const k of Object.keys(s)) if (!['typ', 'motiv', 'dauer', 'sprecher', 'uebergang', 'geraeusch'].includes(k) && !def.params[k]) f.push(`${n}: ${k} gibt es beim Motiv ${name} nicht (erlaubt: ${Object.keys(def.params).join(', ')}).`)
+  for (const k of Object.keys(s)) if (!['typ', 'motiv', 'dauer', 'sprecher', 'uebergang', 'uebergangDauer', 'geraeusch'].includes(k) && !def.params[k]) f.push(`${n}: ${k} gibt es beim Motiv ${name} nicht (erlaubt: ${Object.keys(def.params).join(', ')}).`)
   const dauer = Math.round((typeof def.dauer === 'number' ? def.dauer : Object.entries(def.dauer.je).reduce((t, [k, je]) => t + je * (Array.isArray(p[k]) ? (p[k] as unknown[]).length : 0), def.dauer.basis)) * 100) / 100
   // Kürzer als der Ablauf des Motivs schneidet es ab (Schlusswort, Abgang); länger ist erlaubt.
   if (typeof s.dauer === 'number' && s.dauer < dauer - 1e-6) f.push(`${n}: dauer beim Motiv ${name} mindestens ${String(dauer).replace('.', ',')} s (so lange dauert sein Ablauf mit diesen Werten).`)
@@ -241,12 +252,13 @@ export function motivSzene(s: Record<string, unknown>, n: string, f: string[], i
   const html = def.html.replace(/\{\{([a-z0-9]+)\}\}/g, (_, k: string) => (k === 'id' ? `s${index}` : typeof p[k] === 'string' ? escH(p[k] as string) : ''))
   const quelle: Record<string, unknown> = { typ: 'motiv', motiv: name, ...p }
   if (!p.karte) delete quelle.karte
-  for (const k of ['dauer', 'uebergang', 'sprecher', 'geraeusch']) if (s[k] !== undefined) quelle[k] = s[k]
+  for (const k of ['dauer', 'uebergang', 'uebergangDauer', 'sprecher', 'geraeusch']) if (s[k] !== undefined) quelle[k] = s[k]
   return {
     typ: 'frei', motiv: name, p, quelle, html, css: def.css, js: def.js, kamera: 'aus',
     ...(karte ? { karten: [karte] } : {}),
     dauer: s.dauer ?? dauer,
     uebergang: s.uebergang ?? 'schnitt',
+    ...(s.uebergangDauer !== undefined ? { uebergangDauer: s.uebergangDauer } : {}),
     ...(s.sprecher !== undefined ? { sprecher: s.sprecher } : {}),
     ...(s.geraeusch !== undefined ? { geraeusch: s.geraeusch } : {})
   }
@@ -442,8 +454,18 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
     }
     if (s.dauer !== undefined && szenen.length) {
       const d = Number(s.dauer)
-      if (!Number.isFinite(d) || d < 0.8 || d > 15) f.push(`${n}: dauer in Sekunden, 0,8 bis 15.`)
+      if (!Number.isFinite(d) || d < SZENE_DAUER.min || d > SZENE_DAUER.max) f.push(`${n}: dauer in Sekunden, 0,4 bis 15.`)
       else szenen[szenen.length - 1].dauer = Math.round(d * 100) / 100
+    }
+    if (s.uebergangDauer !== undefined && szenen.length) {
+      const d = Number(s.uebergangDauer)
+      if (typeof s.uebergangDauer !== 'number' || !Number.isFinite(d) || d < UEBERGANG_DAUER.min || d > UEBERGANG_DAUER.max) f.push(`${n}: uebergangDauer in Sekunden, 0,1 bis 1,5.`)
+      else if (s.uebergang === 'schnitt' || s.uebergang === 'abblende') {
+        // Ein Motiv ohne eigenen uebergang wechselt mit schnitt: das soll die Meldung sagen, nicht „für schnitt“.
+        const motivOhne = ausMotiv && (x as Record<string, unknown>).uebergang === undefined
+        f.push(motivOhne ? `${n}: uebergangDauer braucht beim Motiv einen eigenen uebergang (ohne Angabe wechselt ein Motiv mit schnitt, der hat keine Länge).` : `${n}: uebergangDauer gilt nicht für ${s.uebergang} (fester Schnitt).`)
+      }
+      else szenen[szenen.length - 1].uebergangDauer = Math.round(d * 100) / 100
     }
     const g = str(s.geraeusch)
     if (g && szenen.length) {
@@ -606,8 +628,10 @@ export function alignmentMatches(al: Alignment | null | undefined, text: string)
  * MIN_SZENE. Ist ein Satz kürzer, rückt alles Folgende (Bild, Ton, Untertitel) um die Differenz nach:
  * Die Erzählerspur wird dazu an den Szenengrenzen geteilt (voSegs). Das Outro läuft OUTRO_NACHLAUF nach.
  * Ohne Ausrichtung: Wörter im festen Tempo geschätzt.
+ * schlaege (Videozeit, Beat-Sync): Schnitte rasten auf den nächsten Schlag oder das Achtel dazwischen ein, das Ende auf
+ * den nächsten Schlag (takt.ts). Der Erzähler bleibt, wo er ist; nur die Bildgrenzen wandern um höchstens 0,18 s.
  */
-export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
+export function buildZeitplan(d: Drehbuch, al?: Alignment | null, schlaege?: number[]): Zeitplan {
   const { text, ranges } = narration(d)
   const n = d.szenen.length
   // Wörter in Spurzeit (ohne Vorlauf).
@@ -666,7 +690,16 @@ export function buildZeitplan(d: Drehbuch, al?: Alignment | null): Zeitplan {
     starts.push(a)
     last = a
   }
-  const dauer = Math.max(starts[n - 1] + Math.max(OUTRO_NACHLAUF, d.szenen[n - 1]?.dauer ?? 0), prevSpeechEnd + OUTRO_NACHLAUF)
+  let dauer = Math.max(starts[n - 1] + Math.max(OUTRO_NACHLAUF, d.szenen[n - 1]?.dauer ?? 0), prevSpeechEnd + OUTRO_NACHLAUF)
+  if (schlaege?.length) {
+    // Nur selbst gebaute freie Szenen bekommen ihre echte Länge (d) und dürfen beim Einrasten kürzer werden. Motive
+    // (intern auch frei) und feste Szenen haben eine feste Animation: sie werden höchstens länger.
+    const r = aufRaster(starts, schlaege, d.szenen.map((x) => x.typ !== 'frei' || !!x.motiv))
+    // Die letzte Szene steht nach dem Einrasten mindestens so lange wie vorher.
+    const rest = dauer - starts[n - 1]
+    starts.splice(0, n, ...r.starts)
+    dauer = endeAufSchlag(Math.max(dauer, starts[n - 1] + rest), schlaege)
+  }
   const szenen = starts.map((a, i) => ({ i, a: round(a), b: round(i + 1 < n ? starts[i + 1] : dauer) }))
   const voSegs: VoSeg[] = []
   spoken.forEach((i, k) => {

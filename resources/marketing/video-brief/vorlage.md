@@ -30,7 +30,8 @@ IDEE
 
 STIL AUS DER BIBLIOTHEK
 - Grundlage: <Karten-IDs der Referenz und der angesehenen Vergleichsvideos>
-- Schnitt: Median alle <X> s. Dieses Video schneidet alle <Y> s, harte Schnitte auf <Schlägen | Taktstrichen>.
+- Schnitt: Median alle <X> s. Dieses Video schneidet im Mittel alle <Y> s, harte Schnitte auf <Schlägen | Taktstrichen>.
+- Tempo-Kurve: Hook <dicht, Schnitt auf jedem Schlag> · Problem <alle 1 bis 2 Schläge> · Atempause <Frame von–bis, ein Bild hält 2 bis 4 Schläge> · Aufbau <Abstände 4, 2, 1 Schlag> · Höhepunkt <Frame von–bis, Schläge und Achtel> · Endcard ruhig.
 - Hook-Muster: <was in der ersten Sekunde passiert>
 - Techniken, die wir übernehmen: <etwa Typo-Schläge, Formverwandlungen, Partikel, Laufschrift, Masken, Farbflächen im Wechsel, Kamera, Bewegungsunschärfe>
 - Farbwelt: <etwa dunkel mit Vollflächen in Blau, Weiß und einer kräftigen Zweitfarbe>
@@ -42,14 +43,15 @@ FIGUREN
 
 TECHNIK (FEST)
 - 1080 × 1920 px, 30 fps, <N> Frames = <S> s.
-- Takt: <120> BPM. 1 Schlag = <15> Frames, 1 Takt = <60> Frames. Auf jedem Schlag passiert etwas.
+- Takt: <120> BPM. 1 Schlag = <15> Frames, 1 Takt = <60> Frames. Auf jedem Schlag passiert etwas, außer in der Atempause. Szenen unterschiedlich lang, nie drei gleich lange hintereinander.
 - Alles aus useCurrentFrame() mit interpolate() und spring(). Keine CSS-Animationen. Zufall nur mit random('name').
 - Schrift: Inter über @remotion/google-fonts/Inter, Gewichte 400 bis 900. Schlagwörter 140 bis 220 px, Nebentexte mindestens 32 px. Zahlen mit tabular-nums.
 - Bewegungsunschärfe mit @remotion/motion-blur nur an schnellen Bewegungen, 4 bis 6 samples.
 - Kein Bild steht länger als 1 s still, keine Bildidee länger als 2 s. Die ganze Fläche ist genutzt.
 
 TON
-- Musik: <Stimmung, Instrumente>, etwa <BPM> BPM, <was vermeiden>, ohne Gesang. Mit klang_erzeugen (art musik, dauer <S>, ordner <ordner>/public) erzeugen und mit <Audio> einbinden, Schnitte auf den Schlägen. Der Klang-Baustein der Marke kommt von selbst dazu.
+- Musik: <Stimmung, Instrumente>, etwa <BPM> BPM, <Verlauf passend zur Tempo-Kurve, etwa Break bei 6 s, Drop bei 11 s>, <was vermeiden>, ohne Gesang. Mit klang_erzeugen (art musik, dauer <S>, ordner <ordner>/public) erzeugen und mit <Audio> einbinden. Der Klang-Baustein der Marke kommt von selbst dazu.
+- Schläge: klang_erzeugen legt <name>.takt.json neben die Musik. Szenengrenzen, Schnitte und Akzente auf diese Schläge schieben (Frame = Math.round(Sekunde × 30)), Wende und Höhepunkt auf taktanfaenge. Die Frames unter SZENEN sind der Plan, die gemessenen Schläge gehen vor.
 - Akzente: <Whoosh oder Hit auf Schnitt X, Y>, je eine kurze Beschreibung, mit klang_erzeugen (art geraeusch).
 - Keine Stücke aus dem Netz.
 
@@ -78,7 +80,8 @@ PRÜFEN, BEVOR DU RENDERST
 2. Prüfen:
    - Jedes Bild ist randvoll, nichts ist abgeschnitten.
    - Kein Text ist kleiner als 20 px, Schlagwörter sind groß.
-   - Auf jedem Schlag passiert etwas.
+   - Auf jedem Schlag passiert etwas, außer in der Atempause.
+   - Die Schnitte liegen auf den Schlägen aus <name>.takt.json, die Szenen sind unterschiedlich lang.
    - Der Faden ist sichtbar.
    - Das Logo ist unverändert.
 3. Beheben und noch einmal prüfen.

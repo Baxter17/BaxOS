@@ -1,5 +1,6 @@
 // Gemeinsame Bausteine, übernommen aus lib/core.js des Brag-Kits von Thomas: Easing, Whip-Pan, Caption-Pops.
-// Jeder Frame ist eine reine Funktion der Zeit. Kein Überschwingen (Brandbook §8).
+// Jeder Frame ist eine reine Funktion der Zeit. Die Übergänge selbst schießen nicht über; Überschwingen für Akzente
+// gibt es in freien Szenen über die Kurven akzent und einrasten (scenes.js).
 window.K = (() => {
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -45,8 +46,10 @@ window.K = (() => {
     richtung.set(el, f);
     return f;
   };
-  function shot(el, t, a, b, enter, exit, H) {
-    const ti = T[enter] || 0, to = T[exit] || 0;
+  // Länge eines Übergangs: eigene Länge der Szene (uebergangDauer), außer bei festen Schnitten (schnitt, abblende).
+  const laenge = (art, eigen) => (art === 'schnitt' || art === 'abblende' || !(eigen > 0) ? T[art] || 0 : eigen);
+  function shot(el, t, a, b, enter, exit, H, dIn, dOut) {
+    const ti = laenge(enter, dIn), to = laenge(exit, dOut);
     const hi = HART.has(enter), ho = HART.has(exit);
     // Harte Übergänge: die neue Szene erscheint erst am Schnitt, die alte endet genau dort.
     const inS = hi ? a : a - ti / 2, outE = ho ? b : b + to / 2;
@@ -98,8 +101,8 @@ window.K = (() => {
     return true;
   }
   // Licht über dem Schnitt (blitz, lichtleck): Stärke 0 … 1 zur Zeit t für einen Schnitt bei c.
-  const licht = (art, t, c) => {
-    const d = T[art] || 0;
+  const licht = (art, t, c, eigen) => {
+    const d = laenge(art, eigen);
     if (!d || t < c - d / 2 || t > c + d / 2) return 0;
     if (t <= c) { const k = prog(t, c - d / 2, c); return art === 'blitz' ? Math.pow(prog(k, 0.2, 1), 2) : k * k; }
     const k = prog(t, c, c + d / 2);
@@ -130,5 +133,5 @@ window.K = (() => {
     return k;
   };
   const de = (n, d = 0) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
-  return { $, $$, clamp, lerp, prog, eOut, eIn, eInOut, shot, licht, dauer: (art) => T[art] || 0, cap, rise, slam, de, tempo };
+  return { $, $$, clamp, lerp, prog, eOut, eIn, eInOut, shot, licht, dauer: (art, eigen) => laenge(art, eigen), cap, rise, slam, de, tempo };
 })();

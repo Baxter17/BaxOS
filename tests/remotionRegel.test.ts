@@ -52,6 +52,9 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(s).toContain('Reels brauchen Ton: Erzeug die Musik mit klang_erzeugen und ordner')
     expect(s).toContain('direkt in den public-Ordner des Remotion-Projekts')
     expect(s).toContain('Bausteine der Marke, die der Brief nicht nennt, gelten für einen Brief nicht')
+    // Schnitte auf den gemessenen Schlägen der erzeugten Musik, mit Tempowechsel.
+    expect(s).toContain('klang_erzeugen misst die Schläge der Musik und legt <name>.takt.json daneben')
+    expect(s).toContain('nie drei Szenen hintereinander gleich lang')
   })
 })
 
