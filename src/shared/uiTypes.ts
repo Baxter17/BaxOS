@@ -67,6 +67,9 @@ export interface UiApi {
   /** Prüfung und Kritik nach jeder Aufgabe (Standard aus). */
   review(): Promise<boolean>
   setReview(on: boolean): Promise<boolean>
+  /** TERMINAL-KONTEXT: Standard-Skills für Coding und was davon installiert gefunden wurde. */
+  codingSkills(): Promise<CodingSkillsStand>
+  setCodingSkills(list: string[] | string): Promise<CodingSkillsStand>
   figmaSet(): Promise<boolean>
   /** Ist ein Blendkit-Schlüssel (Full-Plan) hinterlegt? Ohne gibt es nur kostenlose Bauteile. */
   blendkitSet(): Promise<boolean>
@@ -154,4 +157,10 @@ export interface VideoStatus {
   voice: string
   configuredFfmpeg: string
   busy: string | null
+}
+
+/** TERMINAL-KONTEXT: Standard-Skills für Coding (Einstellungen). */
+export interface CodingSkillsStand {
+  list: string[]
+  gefunden: { name: string; aufruf: string; quelle: string }[]
 }

@@ -1,9 +1,10 @@
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync, realpathSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type { Project, TeamId } from '../shared/types'
 import { pushGeschuetzt } from './policy'
 import { Serial } from './serial'
+import { kontextInArbeitskopie } from './terminalKontext'
 
 /*
  * Projekte: GitHub-Repos, in denen das Coding-Team arbeitet. Git läuft immer über execFile ohne
@@ -324,8 +325,34 @@ export class Projects {
     const exists = (await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], projectPath)).code === 0
     const start = base && (await this.git(['rev-parse', '--verify', '--quiet', `${base}^{commit}`], projectPath)).code === 0 ? base : 'HEAD'
     await this.must(exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '-b', branch, path, start], projectPath)
+    await this.kontextKopieren(projectPath, path)
     const note = st.clean ? '' : st.dirty === 1 ? 'Deine nicht committete Änderung im Projektordner ist in der Arbeitskopie nicht enthalten.' : `Deine ${st.dirty} nicht committeten Änderungen im Projektordner sind in der Arbeitskopie nicht enthalten.`
     return { path, branch, created: true, note }
+  }
+
+  /**
+   * TERMINAL-KONTEXT: Die Arbeitskopie bekommt dieselbe CLAUDE.md, dieselben Settings und Skills wie der Haupt-Checkout,
+   * auch wenn sie dort nicht eingecheckt sind (CLAUDE.local.md, .claude/settings.local.json …). Was git dort nicht schon
+   * ignoriert, kommt in info/exclude, damit kein Commit der Aufgabe die Kopien mitnimmt. Fehler halten nichts auf.
+   */
+  private async kontextKopieren(main: string, kopie: string): Promise<void> {
+    try {
+      const kopiert = kontextInArbeitskopie(main, kopie)
+      if (!kopiert.length) return
+      const frei: string[] = []
+      for (const f of kopiert) if ((await this.git(['check-ignore', '-q', '--', f], kopie)).code !== 0) frei.push(f)
+      if (!frei.length) return
+      const r = await this.git(['rev-parse', '--git-path', 'info/exclude'], kopie)
+      if (r.code !== 0) return
+      const file = resolve(kopie, r.stdout.trim())
+      const alt = existsSync(file) ? readFileSync(file, 'utf8') : ''
+      const neu = frei.map((f) => `/${f}`).filter((l) => !alt.split(/\r?\n/).includes(l))
+      if (!neu.length) return
+      mkdirSync(join(file, '..'), { recursive: true })
+      appendFileSync(file, `${alt && !alt.endsWith('\n') ? '\n' : ''}# BaxOS: Projektkontext in Arbeitskopien\n${neu.join('\n')}\n`)
+    } catch {
+      // Ohne Kopie läuft die Aufgabe mit dem eingecheckten Kontext weiter.
+    }
   }
 
   async listWorktrees(projectPath: string): Promise<{ path: string; branch: string; head: string }[]> {
@@ -619,6 +646,7 @@ export class Projects {
       mkdirSync(join(root, name), { recursive: true })
       const exists = (await this.git(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], projectPath)).code === 0
       await this.must(exists ? ['worktree', 'add', path, branch] : ['worktree', 'add', '--no-track', '-b', branch, path, base ?? 'HEAD'], projectPath)
+      await this.kontextKopieren(projectPath, path)
       return { path, created: true }
     }).then((w) => {
       this.mainOf.set(folder(w.path), folder(projectPath))

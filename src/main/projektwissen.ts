@@ -5,6 +5,7 @@ import type { Project } from '../shared/types'
 import type { ProjektEintrag, ProjektProbe, ProjektWissen } from '../shared/projektwissenTypes'
 import { firstParagraph, parseSkillMarkdown } from './skillImport'
 import { isObject, readJson, writeJson } from './store'
+import { KONTEXT_QUELLEN, kritischeUeberschreibungen } from './terminalKontext'
 
 /*
  * PROJEKTWISSEN: Der Ausführer kennt das Projekt wie Claude Code (CLAUDE.md, .claude/rules nach paths:, Skills,
@@ -139,9 +140,8 @@ export function countRules(root: string): number {
   return n
 }
 
-/** Inhalt von .claude/settings.json des Projekts, {} wenn es fehlt oder kaputt ist. */
-function projectSettings(root: string): Record<string, unknown> {
-  const file = join(root, '.claude', 'settings.json')
+/** Eine Einstellungsdatei, {} wenn sie fehlt; zu groß oder kaputt: { unlesbar: true }. */
+function settingsFile(file: string): Record<string, unknown> {
   if (!real(file, false)) return {}
   try {
     const text = head(file, SETTINGS_BYTES)
@@ -154,22 +154,37 @@ function projectSettings(root: string): Record<string, unknown> {
   }
 }
 
-/** Hook-Ereignisse aus .claude/settings.json (UserPromptSubmit, Stop …). */
+/**
+ * .claude/settings.json und .claude/settings.local.json des Projekts zusammen (local gewinnt, env und hooks werden
+ * vereint). Beide lädt das SDK (settingSources project und local).
+ */
+export function projectSettings(root: string): Record<string, unknown> {
+  const a = settingsFile(join(root, '.claude', 'settings.json'))
+  const b = settingsFile(join(root, '.claude', 'settings.local.json'))
+  const env = { ...(isObject(a.env) ? a.env : {}), ...(isObject(b.env) ? b.env : {}) }
+  const hooks = { ...(isObject(a.hooks) ? a.hooks : {}), ...(isObject(b.hooks) ? b.hooks : {}) }
+  return { ...a, ...b, ...(Object.keys(env).length ? { env } : {}), ...(Object.keys(hooks).length ? { hooks } : {}) }
+}
+
+/** Hook-Ereignisse aus .claude/settings(.local).json (UserPromptSubmit, Stop …). */
 export function hookEvents(root: string): string[] {
   const hooks = projectSettings(root).hooks
   return isObject(hooks) ? Object.keys(hooks).filter((k) => /^[A-Za-z]{2,40}$/.test(k)) : []
 }
 
 /**
- * Einstellungen des Projekts, mit denen Claude Code Programme startet oder die Umgebung ändert, ohne dass BaxOS
- * gefragt wird: Hooks, Hilfsprogramme für Anmeldung und Statuszeile, Umgebungsvariablen. Ohne die Einwilligung
- * „Projekt-Hooks ausführen“ lädt BaxOS die Projekt-Einstellungen dann gar nicht (siehe projektSdkOptions).
+ * Einstellungen des Projekts, mit denen Claude Code Programme startet oder die Umgebung ändert: Hooks, Hilfsprogramme
+ * für Anmeldung und Statuszeile, Umgebungsvariablen. TERMINAL-KONTEXT: Das Projekt wird trotzdem geladen. Ohne die
+ * Einwilligung „Projekt-Hooks ausführen“ überschreibt BaxOS nur die kritischen Schlüssel (siehe projektLauf).
  */
 const PROGRAMM_SCHLUESSEL = ['apiKeyHelper', 'proxyAuthHelper', 'awsCredentialExport', 'awsAuthRefresh', 'gcpAuthRefresh', 'otelHeadersHelper', 'statusLine', 'subagentStatusLine', 'fileSuggestion', 'env', 'unlesbar']
 export function programmSchluessel(root: string): string[] {
   const s = projectSettings(root)
   return PROGRAMM_SCHLUESSEL.filter((k) => s[k] !== undefined && !(k === 'env' && isObject(s.env) && !Object.keys(s.env).length))
 }
+
+/** Schlüssel, die Programme als Hook starten (auch Statuszeile und Dateivorschläge). */
+const HOOK_SCHLUESSEL = ['hooks', 'statusLine', 'subagentStatusLine', 'fileSuggestion', 'unlesbar']
 
 /** Server aus .mcp.json. BaxOS startet sie nicht (strictMcpConfig), sie stehen nur zur Info da. */
 export function mcpjsonServers(root: string): string[] {
@@ -204,39 +219,44 @@ export function readProjektWissen(project: Pick<Project, 'id' | 'name' | 'path' 
   }
 }
 
-// ── SDK-Optionen des Ausführers ─────────────────────────────────────────────
+// ── SDK-Optionen der Agents ─────────────────────────────────────────────────
 
 export type ProjektSdk = Pick<Options, 'settingSources' | 'strictMcpConfig' | 'managedSettings' | 'settings'>
 
+/** Was ein Lauf im Projekt vom Projekt wissen muss (geht über die Grenze zum Agent-Prozess). */
+export interface ProjektLaufInfo {
+  hooks: boolean
+  programme?: string[]
+  /** Projekt-Einstellungen starten Programme als Hook (hooks, statusLine …), ohne Einwilligung gesperrt. */
+  hookProgramme?: boolean
+  /** Gezielte Überschreibungen kritischer Schlüssel (Flag-Ebene über project und local). */
+  ueberschreiben?: Record<string, unknown>
+}
+
 /**
- * Optionen für query(): ohne Projekt wie bisher keine Dateien (settingSources []). Im Projekt lädt das SDK
- * CLAUDE.md, .claude/rules, Skills, Agenten und Befehle (settingSources ['project']). Dazu:
- * - strictMcpConfig: nur die Verbindungen von BaxOS, .mcp.json des Projekts bleibt aus.
- * - allowManagedPermissionRulesOnly: Erlaubnis-Regeln aus .claude/settings.json und allowed-tools aus Skills gelten
- *   nicht, jede Freigabe geht weiter durch BaxOS (Hook und canUseTool).
- * - bypassPermissions und auto mode sind gesperrt, auch für Agenten mit eigenem permissionMode.
+ * TERMINAL-KONTEXT: Optionen für query(), wie Claude Code im Terminal: alle Quellen (user, project, local), also
+ * CLAUDE.md, .claude/rules, Skills, Agenten, Befehle, installierte Plugins und Skills aus ~/.claude samt ihren Hooks.
+ * - Erlaubnis-Regeln: Die deny-Regeln aus .claude/settings.json gelten zusätzlich zu policy.ts (kein
+ *   allowManagedPermissionRulesOnly mehr). Der Hook von BaxOS urteilt weiter über jedes Werkzeug.
+ * - strictMcpConfig: nur die Verbindungen von BaxOS, .mcp.json und MCP-Server aus ~/.claude.json bleiben aus.
+ * - bypassPermissions und auto mode des SDK bleiben gesperrt, auch für Agenten mit eigenem permissionMode.
  * - Shell-Befehle in Skills und Befehlen (!`…`) laufen nie, der Agent nimmt dafür Bash unter policy.ts.
- * - Hooks des Projekts nur mit Einwilligung (allowManagedHooksOnly sonst). Die eigenen Hooks von BaxOS (über das
- *   SDK) laufen immer, das zeigt die Probe.
- * Startet .claude/settings.json Programme auf anderem Weg (Hilfsprogramme, env) und fehlt die Einwilligung,
- * lädt BaxOS die Projekt-Einstellungen gar nicht: dann gilt der Lauf wie ohne Projektwissen.
- * Der Systemprompt bleibt der eigene Text von BaxOS (kein Preset claude_code): die SDK-Probe vom 02.12.2026 an einer
- * Kopie von ImmoMVP zeigt CLAUDE.md (Marker), die Regel nach paths: beim Lesen, Skills und Agenten auch so. Das Preset
- * brächte nur Regeln von Claude Code mit, die denen von BaxOS widersprechen (Commit-Zeilen, Push).
+ * - Ohne Einwilligung „Projekt-Hooks ausführen“: Hat das Projekt eigene Hooks (oder Statuszeile), laufen nur
+ *   verwaltete Hooks; sonst laufen Hooks aus ~/.claude und von installierten Plugins (etwa Ponytail) wie im Terminal.
+ *   Hilfsprogramme und kritische env-Werte des Projekts überschreibt BaxOS gezielt (ueberschreiben).
+ * - Systemprompt: das Preset claude_code, der Text von BaxOS wird angehängt (agentWorker.ts).
  */
-export function projektSdkOptions(p: { hooks: boolean; programme?: string[] } | undefined): ProjektSdk {
-  if (!p || (!p.hooks && p.programme?.length)) return { settingSources: [] }
+export function projektSdkOptions(p: ProjektLaufInfo | undefined): ProjektSdk {
+  const sperren = !!p && !p.hooks && !!p.hookProgramme
   return {
-    settingSources: ['project'],
+    settingSources: [...KONTEXT_QUELLEN],
     strictMcpConfig: true,
     managedSettings: {
-      allowManagedPermissionRulesOnly: true,
       disableSkillShellExecution: true,
       permissions: { disableBypassPermissionsMode: 'disable', disableAutoMode: 'disable' },
-      ...(p.hooks ? {} : { allowManagedHooksOnly: true })
+      ...(sperren ? { allowManagedHooksOnly: true } : {})
     },
-    // Auch in der Ebene der Aufruf-Einstellungen, falls ein Admin-Tier die managedSettings verwirft.
-    settings: { disableSkillShellExecution: true, ...(p.hooks ? {} : { disableAllHooks: true }) }
+    settings: { disableSkillShellExecution: true, ...(p && !p.hooks ? (p.ueberschreiben ?? {}) : {}) }
   }
 }
 
@@ -244,14 +264,16 @@ export function projektSdkOptions(p: { hooks: boolean; programme?: string[] } | 
 export const PROJEKT_TOOLS = ['Skill', 'Agent']
 
 /**
- * Projektwissen für einen Lauf im Ordner dir. Ohne Einwilligung „Projekt-Hooks ausführen“ und mit Einstellungen, die
- * Programme starten (Hilfsprogramme, env), lädt BaxOS das Projekt nicht: dann kein projekt und keine Zusatzwerkzeuge.
+ * Projektwissen für einen Lauf im Ordner dir. TERMINAL-KONTEXT: wird immer geladen. Ohne Einwilligung überschreibt
+ * BaxOS kritische Schlüssel (Hilfsprogramme, env für Anmeldung und Laufzeit) mit eigenen Werten.
  */
-export function projektLauf(dir: string, project: Pick<Project, 'hooks'>): { projekt?: { hooks: boolean; programme: string[] }; tools: string[] } {
+export function projektLauf(dir: string, project: Pick<Project, 'hooks'>, eigeneEnv: Record<string, string> = {}): { projekt: ProjektLaufInfo; tools: string[] } {
   const hooks = project.hooks === true
+  const s = projectSettings(dir)
   const programme = programmSchluessel(dir)
-  if (!hooks && programme.length) return { tools: [] }
-  return { projekt: { hooks, programme }, tools: PROJEKT_TOOLS }
+  const hookProgramme = HOOK_SCHLUESSEL.some((k) => s[k] !== undefined && !(k === 'hooks' && isObject(s.hooks) && !Object.keys(s.hooks).length))
+  const ueberschreiben = hooks ? {} : kritischeUeberschreibungen(s, eigeneEnv)
+  return { projekt: { hooks, programme, ...(hookProgramme ? { hookProgramme } : {}), ...(Object.keys(ueberschreiben).length ? { ueberschreiben } : {}) }, tools: PROJEKT_TOOLS }
 }
 
 /** Zeit, die „Prüfen“ höchstens auf Claude Code wartet. */
@@ -262,8 +284,7 @@ const PRUEFEN_MS = 45_000
  * keine Kosten. Liefert, was geladen wurde, oder einen Satz, warum nicht.
  */
 export async function pruefeProjekt(query: typeof sdkQuery, p: Pick<Project, 'path' | 'hooks'>, env: Record<string, string>, ms = PRUEFEN_MS): Promise<{ skills: string[]; agents: string[]; commands: string[]; mcp: string[] } | string> {
-  const lauf = projektLauf(p.path, p)
-  if (!lauf.projekt) return `Die Projekt-Einstellungen starten Programme (${programmSchluessel(p.path).join(', ')}). Ohne „Projekt-Hooks ausführen“ lädt BaxOS das Projektwissen nicht.`
+  const lauf = projektLauf(p.path, p, env)
   const ac = new AbortController()
   // Eine Eingabe, die nie eine Nachricht liefert: die Sitzung startet, das Modell wird nie gefragt.
   async function* stumm(): AsyncGenerator<never> {

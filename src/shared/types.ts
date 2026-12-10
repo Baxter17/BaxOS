@@ -978,8 +978,12 @@ export interface RunRequest {
   blender?: boolean
   /** ANHALTEN: Fehlt die Sitzung sessionId in cwd, läuft der Lauf ohne Fortsetzen mit diesem Prompt. */
   fallbackPrompt?: string
-  /** PROJEKTWISSEN: Ausführer im Projekt. Lädt CLAUDE.md, Regeln, Skills, Agenten und Befehle; Hooks nur mit Einwilligung. */
-  projekt?: { hooks: boolean; programme?: string[] }
+  /** PROJEKTWISSEN: Ausführer im Projekt. Lädt CLAUDE.md, Regeln, Skills, Agenten und Befehle; Projekt-Hooks nur mit Einwilligung. */
+  projekt?: { hooks: boolean; programme?: string[]; hookProgramme?: boolean; ueberschreiben?: Record<string, unknown> }
+  /** TERMINAL-KONTEXT: Einstellungen wie im Terminal (user, project, local) mit Plugins und Skills aus ~/.claude. Fehlt: keine Dateien. */
+  kontext?: boolean
+  /** TERMINAL-KONTEXT: false = eigener Systemprompt ohne Preset claude_code (reine Hilfsläufe). Fehlt: Preset mit angehängtem Text. */
+  preset?: boolean
 }
 
 export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permission-reply'; permId: string; allow: boolean } | { type: 'rpc-reply'; rpcId: string; result: string }

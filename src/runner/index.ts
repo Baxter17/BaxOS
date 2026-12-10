@@ -3,6 +3,7 @@ import { appendFileSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, 
 import { homedir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { agentEnv } from '../main/policy'
+import { projektLauf, projektSdkOptions } from '../main/projektwissen'
 import { REMOTE_ID, type RemoteDoctor, type RemoteJob, type RemoteJobResult, type RemoteJobStatus, type RemotePartial } from '../shared/remoteTypes'
 import { scrub } from '../main/projects'
 import { pushBlock, pushEnv, pushRefspec, remoteVerdict, REMOTE_TOOLS, sandboxArgs, sandboxEnv, SCRUB_PREFIX, validPushUrl, type Sandbox } from './policy'
@@ -415,12 +416,15 @@ async function sdkAgent(job: RemoteJob, repo: string, abort: AbortController, sa
   const seen = new Map<string, ModelUsage>()
   const options: import('@anthropic-ai/claude-agent-sdk').Options = {
     model: job.model,
-    systemPrompt: job.systemPrompt,
+    // TERMINAL-KONTEXT: Preset claude_code, der Text von BaxOS wird angehängt; Einstellungen wie im Terminal
+    // (CLAUDE.md, .claude/rules, Skills und Plugins des Servers). Werkzeuge und Rechte bleiben die des Runners.
+    systemPrompt: { type: 'preset', preset: 'claude_code', append: job.systemPrompt },
     cwd: repo,
     tools: [...REMOTE_TOOLS],
     allowedTools: [],
     permissionMode: 'default',
-    settingSources: [],
+    // Projekt-Hooks laufen auf dem Server nicht (keine Einwilligung dort), kritische Schlüssel überschreibt BaxOS.
+    ...projektSdkOptions(projektLauf(repo, { hooks: false }, agentEnv(process.env)).projekt),
     maxTurns: job.maxTurns,
     maxBudgetUsd: job.maxBudgetUsd,
     abortController: abort,
