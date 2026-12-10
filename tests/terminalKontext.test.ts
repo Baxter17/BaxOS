@@ -183,8 +183,9 @@ describe('Terminal-Kontext: Arbeitskopien', () => {
     for (const f of ['CLAUDE.md', 'CLAUDE.local.md', '.claude/settings.json', '.claude/settings.local.json', '.claude/skills/tokens/SKILL.md']) expect(existsSync(join(w.path, f)), f).toBe(true)
     expect(projektKontextText(w.path)).toContain('Farben nur aus DesignTokens.dart.')
     expect(projektKontextText(w.path)).toContain('Nur bei mir.')
-    // Die Kopien tauchen in der Arbeitskopie nicht als neue Dateien auf.
-    expect(git(w.path, 'status', '--porcelain')).toBe('')
+    // Die Kopien tauchen in der Arbeitskopie nicht als neue Dateien auf. Nur ?? zählt: unter Windows checkt git die
+    // Arbeitskopie mit dem System-core.autocrlf aus, der Test-git ohne; das zeigt sonst Zeilenenden als „M“.
+    expect(git(w.path, 'status', '--porcelain', '--untracked-files=all').split('\n').filter((l) => l.startsWith('??'))).toEqual([])
     const c = await projects.chatWorktree(repo, 'baxos/chat-abc', join(base, 'worktrees'))
     expect(existsSync(join(c.path, '.claude', 'skills', 'tokens', 'SKILL.md'))).toBe(true)
   })
