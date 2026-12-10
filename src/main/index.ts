@@ -78,7 +78,7 @@ import { registerSkillImport } from './skillImportIpc'
 // PROJEKTWISSEN: CLAUDE.md, Regeln, Skills, Agenten und Befehle des Projekts; Standard-Skills je Team.
 import { registerProjektwissen, type ProjektwissenHub } from './projektwissenIpc'
 import { projektLauf, ProbeStore } from './projektwissen'
-import { claudeDir, findeSkill, pfadMitNode, projektKontextText } from './terminalKontext'
+import { agentKontext, claudeDir, pfadMitNode } from './terminalKontext'
 import { CODE_TEAMS } from './ablage'
 import { freigeben, ordnerWechselPruefen, wechselHinweis } from './ordnerWechsel'
 import { ABLAGE_TEAMS, ablageEinrichten, chatModusFuer, darfAusliefern } from './ablage'
@@ -699,22 +699,11 @@ const workPath = (task: Task | null, p: { path: string } | null): string | null 
 /** TERMINAL-KONTEXT: Rollen eines Teams, die wie Claude Code im Terminal laden (Einstellungen, Plugins, Preset). */
 const TERMINAL_ROLLEN = new Set<StepRequest['role']>(['executor', 'orchestrator', 'analyzer', 'critic'])
 
-/** Höchstlänge der Anleitung von ponytail-review im Kritiker. */
-const REVIEW_SKILL_MAX = 12_000
-
-/**
- * TERMINAL-KONTEXT: Was Planer, Prüfer und Kritiker ohne Werkzeuge vom Projekt sehen: CLAUDE.md, AGENTS.md, Regeln.
- * Der Kritiker eines Coding-Teams prüft dazu nach ponytail-review, wenn der Skill installiert ist.
- */
+/** TERMINAL-KONTEXT: Projektkontext für Planer, Prüfer und Kritiker (terminalKontext.ts). */
 function kontextFuer(task: Task, role: 'orchestrator' | 'analyzer' | 'critic'): string {
   const p = activeProject(task.team)
   const dir = task.workspace?.path && existsSync(task.workspace.path) ? task.workspace.path : p?.path
-  const teile = [dir ? projektKontextText(dir) : '']
-  if (role === 'critic' && CODE_TEAMS.includes(task.team)) {
-    const r = findeSkill(claudeDir(), 'ponytail-review')
-    if (r?.body) teile.push(`Code-Review nach dem Skill ${r.aufruf} (installiert). Wende seine Prüfpunkte auf die Änderungen an. Das Antwortformat bleibt das oben verlangte.\n<skill name="${r.aufruf}">\n${r.body.slice(0, REVIEW_SKILL_MAX)}\n</skill>`)
-  }
-  return teile.filter(Boolean).join('\n\n')
+  return agentKontext({ dir, role, codeTeam: CODE_TEAMS.includes(task.team), claudeDir: claudeDir() })
 }
 
 /** Führt einen Schritt der Aufgabe im Agent-Prozess des Teams aus. */

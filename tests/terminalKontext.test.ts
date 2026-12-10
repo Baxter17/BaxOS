@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { CRITIC_SYSTEM } from '../src/main/critic'
 import { gitRunner, Projects } from '../src/main/projects'
 import { codingSkills, codingSkillsOf, CODING_SKILLS_STANDARD, loadSettings, saveSettings } from '../src/main/settings'
-import { findeSkill, installiertePlugins, kontextInArbeitskopie, kritischeUeberschreibungen, pfadMitNode, projektKontextText } from '../src/main/terminalKontext'
+import { agentKontext, findeSkill, installiertePlugins, kontextInArbeitskopie, kritischeUeberschreibungen, pfadMitNode, projektKontextText } from '../src/main/terminalKontext'
 import { critique, NOTE, PASS, PLAN_M, setup } from './pipelineSetup'
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'baxos-terminal-'))
@@ -68,6 +68,20 @@ describe('Terminal-Kontext: Plugins und Skills aus ~/.claude', () => {
     expect(findeSkill(dir, 'eigener')).toMatchObject({ aufruf: 'eigener', quelle: 'user' })
     expect(findeSkill(dir, 'gibtsnicht')).toBeNull()
     expect(findeSkill(dir, '../x')).toBeNull()
+  })
+})
+
+describe('Terminal-Kontext: Zusatz für Planer, Prüfer und Kritiker', () => {
+  it('Kritiker eines Coding-Teams prüft nach ponytail-review, andere Rollen und Teams nicht', () => {
+    const dir = claudeHome()
+    const root = tmp()
+    put(root, 'CLAUDE.md', 'Farben nur aus DesignTokens.dart.')
+    const k = agentKontext({ dir: root, role: 'critic', codeTeam: true, claudeDir: dir })
+    expect(k).toContain('Farben nur aus DesignTokens.dart.')
+    expect(k).toContain('<skill name="ponytail:ponytail-review">')
+    expect(agentKontext({ dir: root, role: 'orchestrator', codeTeam: true, claudeDir: dir })).not.toContain('ponytail-review')
+    expect(agentKontext({ dir: root, role: 'critic', codeTeam: false, claudeDir: dir })).not.toContain('ponytail-review')
+    expect(agentKontext({ role: 'analyzer', codeTeam: true, claudeDir: dir })).toBe('')
   })
 })
 

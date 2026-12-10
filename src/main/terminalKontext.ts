@@ -163,6 +163,24 @@ export function findeSkill(dir: string, name: string): GefundenerSkill | null {
   return null
 }
 
+// ── Zusatz für Planer, Prüfer und Kritiker ──────────────────────────────────
+
+/** Höchstlänge der Anleitung von ponytail-review im Kritiker. */
+const REVIEW_SKILL_MAX = 12_000
+
+/**
+ * Was Planer, Prüfer und Kritiker ohne Werkzeuge vom Projekt sehen: CLAUDE.md, AGENTS.md, Regeln. Der Kritiker eines
+ * Coding-Teams prüft dazu nach ponytail-review, wenn der Skill installiert ist.
+ */
+export function agentKontext(o: { dir?: string; role: 'orchestrator' | 'analyzer' | 'critic'; codeTeam: boolean; claudeDir: string }): string {
+  const teile = [o.dir ? projektKontextText(o.dir) : '']
+  if (o.role === 'critic' && o.codeTeam) {
+    const r = findeSkill(o.claudeDir, 'ponytail-review')
+    if (r?.body) teile.push(`Code-Review nach dem Skill ${r.aufruf} (installiert). Wende seine Prüfpunkte auf die Änderungen an. Das Antwortformat bleibt das oben verlangte.\n<skill name="${r.aufruf}">\n${r.body.slice(0, REVIEW_SKILL_MAX)}\n</skill>`)
+  }
+  return teile.filter(Boolean).join('\n\n')
+}
+
 // ── Kritische Schlüssel aus Projekt-Einstellungen ───────────────────────────
 
 /** Hilfsprogramme für Anmeldung und Telemetrie: aus Projekt-Einstellungen ohne Einwilligung wirkungslos. */
