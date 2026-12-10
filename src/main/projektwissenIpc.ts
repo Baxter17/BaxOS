@@ -3,7 +3,9 @@ import type { Project, Task, TeamId, WorkerEvent } from '../shared/types'
 import type { ProjektWissen, TeamProjektSkills } from '../shared/projektwissenTypes'
 import { agentEnv } from './policy'
 import { ProbeStore, projektLauf, pruefeProjekt, readProjektWissen, standardAbschnitt, zaehlen, type StandardSkill } from './projektwissen'
-import type { Settings } from './settings'
+import { codingSkills, codingSkillsOf, type Settings } from './settings'
+import { CODE_TEAMS } from './ablage'
+import { claudeDir, findeSkill } from './terminalKontext'
 import type { Skills } from './skills'
 import type { TaskSkillExtras } from './prompts'
 
@@ -34,6 +36,8 @@ export function registerProjektwissen(d: {
   activeProject: (team: TeamId) => Project | null
   /** Bibliothek und Verbindungen neu laden (Skills-Seite, Chat, Verbindungen). */
   changed: () => void
+  /** Nur für Tests: Suche nach installierten Skills (Standard: findeSkill in ~/.claude). */
+  plugins?: typeof findeSkill
 }): ProjektwissenHub {
   const probes = new ProbeStore(d.probeFile)
   const runs = new Map<string, string>()
@@ -87,6 +91,24 @@ export function registerProjektwissen(d: {
     d.save(st)
     d.changed()
   })
+  // TERMINAL-KONTEXT: Standard-Skills für Coding, mit dem, was davon installiert gefunden wurde.
+  const codingStand = (): { list: string[]; gefunden: { name: string; aufruf: string; quelle: string }[] } => {
+    const list = codingSkills(d.load())
+    const gefunden = list.flatMap((name) => {
+      const g = (d.plugins ?? findeSkill)(claudeDir(), name)
+      if (g) return [{ name, aufruf: g.aufruf, quelle: g.quelle === 'plugin' ? 'Plugin' : 'Skill in ~/.claude' }]
+      return CODE_TEAMS.some((t) => d.skills.list(t).some((s) => s.slug === name)) ? [{ name, aufruf: name, quelle: 'BaxOS-Skill' }] : []
+    })
+    return { list, gefunden }
+  }
+  ipcMain.handle('settings:codingSkills', () => codingStand())
+  ipcMain.handle('settings:setCodingSkills', (_e, v: unknown) => {
+    const st = d.load()
+    st.codingSkills = codingSkillsOf(typeof v === 'string' ? v.split(/[\s,]+/) : v)
+    d.save(st)
+    d.changed()
+    return codingStand()
+  })
   ipcMain.handle('projektwissen:pruefen', async (_e, id: unknown): Promise<string> => {
     const p = d.load().projects.find((x) => x.id === id)
     if (!p) return 'Das Projekt gibt es nicht mehr.'
@@ -126,7 +148,20 @@ export function registerProjektwissen(d: {
     },
     standardFuer: (task) => {
       const list: StandardSkill[] = []
-      for (const slug of standardOf(task.team)) {
+      const teamSlugs = new Set(standardOf(task.team))
+      // TERMINAL-KONTEXT: Standard-Skills für Coding gelten in jedem Coding-Team. Installierte Plugins und Skills aus
+      // ~/.claude gehen vor (wie im Terminal), sonst ein BaxOS-Skill gleichen Namens.
+      if (CODE_TEAMS.includes(task.team)) {
+        for (const name of codingSkills(d.load())) {
+          const g = (d.plugins ?? findeSkill)(claudeDir(), name)
+          if (g) {
+            list.push({ name: g.aufruf, slug: g.aufruf, quelle: 'team', body: g.body })
+            // Derselbe Skill als BaxOS-Skill (früher importiert) stünde sonst doppelt da.
+            teamSlugs.delete(g.name)
+          } else teamSlugs.add(name)
+        }
+      }
+      for (const slug of teamSlugs) {
         const s = d.skills.list(task.team).find((x) => x.slug === slug)
         if (s) list.push({ name: s.name, slug, quelle: 'team', body: d.skills.body(task.team, slug) })
       }

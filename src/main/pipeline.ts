@@ -138,6 +138,11 @@ export interface PipelineDeps {
   executorContext?(task: Task): string
   /** Regeln und Entscheidungen des Chats für den Konsolidierer. */
   consolidatorContext?(task: Task): string
+  /**
+   * TERMINAL-KONTEXT: Text, der an den Systemprompt von Planer, Prüfer und Kritiker angehängt wird. Sie haben keine
+   * Werkzeuge, darum stehen CLAUDE.md, AGENTS.md und die Regeln des Projekts (und beim Kritiker ponytail-review) direkt da.
+   */
+  kontextFuer?(task: Task, role: 'orchestrator' | 'analyzer' | 'critic'): string
   /** VORGABEN: „So arbeiten wir“, „Entscheidungen“ und „Notizen von dir“ aus der Stand-Datei, für Prüfung und Kritik. */
   chatRegeln?(task: Task): string
   /** Nach dem Plan: Übergaben verteilen, Todos auf „in Arbeit“. */
@@ -370,8 +375,11 @@ export class Pipeline {
     const role = this.begin(task, req)
     const t0 = Date.now()
     let r: StepResult
+    // TERMINAL-KONTEXT: Agents ohne Werkzeuge bekommen den Projektkontext direkt in den Systemprompt.
+    const rolle = req.role === 'orchestrator' || req.role === 'analyzer' || req.role === 'critic' ? req.role : null
+    const kontext = rolle ? this.safe(() => this.d.kontextFuer?.(task, rolle)) : ''
     try {
-      r = await this.d.run(laneOf(task), req)
+      r = await this.d.run(laneOf(task), kontext ? { ...req, system: `${req.system}\n\n${kontext}` } : req)
     } catch (err) {
       // Beim Anhalten ist der abgebrochene Agent nicht gescheitert: er kommt beim Fortsetzen wieder.
       const halting = this.halting.has(task.id) && !this.aborted.has(task.id)

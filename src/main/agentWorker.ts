@@ -191,15 +191,17 @@ async function run(req: RunRequest): Promise<void> {
     }
     const options: Options = {
       model: req.model,
-      systemPrompt: req.systemPrompt,
+      // TERMINAL-KONTEXT: das Preset von Claude Code bleibt, der Text von BaxOS wird nur angehängt.
+      systemPrompt: req.preset === false ? req.systemPrompt : { type: 'preset', preset: 'claude_code', append: req.systemPrompt },
       cwd: req.cwd,
       additionalDirectories: [req.vaultDir, ...(req.extraDirs ?? [])],
       tools: req.tools,
       // Eingebaute Werkzeuge stehen bewusst nicht hier: jeder Aufruf geht durch policy.ts.
       allowedTools: req.boardTools ? ['mcp__baxos'] : [],
       permissionMode: 'default',
-      // PROJEKTWISSEN: im Projekt CLAUDE.md, Regeln, Skills, Agenten und Befehle; Projekt-Hooks nur mit Einwilligung.
-      ...projektSdkOptions(req.projekt),
+      // TERMINAL-KONTEXT: wie im Terminal CLAUDE.md, Regeln, Skills, Agenten, Befehle, Plugins aus ~/.claude;
+      // Projekt-Hooks nur mit Einwilligung. Hilfsläufe ohne kontext bleiben ohne Dateien.
+      ...(req.kontext || req.projekt ? projektSdkOptions(req.projekt) : { settingSources: [] }),
       maxTurns: req.maxTurns,
       // Kostengrenze je Lauf: das SDK bricht mit error_max_budget_usd ab, bevor das Budget der Aufgabe überläuft.
       ...(req.maxBudgetUsd && req.maxBudgetUsd > 0 ? { maxBudgetUsd: req.maxBudgetUsd } : {}),

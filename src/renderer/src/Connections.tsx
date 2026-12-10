@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { type LucideIcon } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
-import type { HealthReport, RoleModels, VoiceRoute, VoiceStatus, VideoStatus } from '../../shared/uiTypes'
+import type { CodingSkillsStand, HealthReport, RoleModels, VoiceRoute, VoiceStatus, VideoStatus } from '../../shared/uiTypes'
 import type { UpdateInfo } from '../../shared/updateTypes'
 import { checkNow } from './UpdateButton'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
@@ -272,6 +272,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
               <AutoApproveRow />
               <TokenRow />
               <ReviewRow />
+              <CodingSkillsRow />
               <Dictation voice={voice} openaiKey={!!img?.openaiKey} onChange={load} />
               <UpdatesRow />
             </div>
@@ -386,6 +387,24 @@ function ReviewRow(): React.JSX.Element {
       title="Ergebnisse prüfen lassen"
       tip="Aus (empfohlen): Jede Aufgabe läuft einmal, das Ergebnis kommt direkt zu dir. An: Ein zweites Modell prüft das Ergebnis gegen Kriterien, Kritiker bewerten es, bei Mängeln wird bis zu zweimal nachgebessert. Das kostet deutlich mehr. Tests in Projekten laufen in beiden Fällen."
       action={<Switch checked={on} label="Ergebnisse prüfen lassen" onChange={(v) => void window.bax.setReview(v).then(setOn)} />}
+    />
+  )
+}
+
+/** TERMINAL-KONTEXT: Standard-Skills, die jedes Coding-Team bei jeder Aufgabe nutzt. Vorbelegt mit Ponytail. */
+function CodingSkillsRow(): React.JSX.Element {
+  const [stand, setStand] = useState<CodingSkillsStand | null>(null)
+  const [text, setText] = useState('')
+  useEffect(() => void window.bax.codingSkills().then((s) => (setStand(s), setText(s.list.join(', ')))), [])
+  const save = (): void => void window.bax.setCodingSkills(text).then((s) => (setStand(s), setText(s.list.join(', '))))
+  const fehlt = stand ? stand.list.filter((n) => !stand.gefunden.some((g) => g.name === n)) : []
+  return (
+    <ConnRow
+      id="coding-skills"
+      title="Standard-Skills für Coding"
+      tip="Jedes Coding-Team nutzt diese Skills bei jeder Aufgabe automatisch, ohne /name. Installierte Claude-Code-Plugins und Skills (~/.claude) gehen vor, sonst ein BaxOS-Skill gleichen Namens. Mehrere Namen mit Komma trennen."
+      status={stand ? <span className="muted">{stand.gefunden.map((g) => `${g.aufruf} (${g.quelle})`).join(', ') || 'Noch keiner installiert.'}{fehlt.length ? ` Nicht gefunden: ${fehlt.join(', ')}.` : ''}</span> : undefined}
+      action={<input id="coding-skills-input" className="mono" aria-label="Standard-Skills für Coding" autoComplete="off" spellCheck={false} placeholder="ponytail" value={text} onChange={(e) => setText(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && save()} />}
     />
   )
 }

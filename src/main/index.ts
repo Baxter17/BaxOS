@@ -78,6 +78,8 @@ import { registerSkillImport } from './skillImportIpc'
 // PROJEKTWISSEN: CLAUDE.md, Regeln, Skills, Agenten und Befehle des Projekts; Standard-Skills je Team.
 import { registerProjektwissen, type ProjektwissenHub } from './projektwissenIpc'
 import { projektLauf, ProbeStore } from './projektwissen'
+import { agentKontext, claudeDir, pfadMitNode } from './terminalKontext'
+import { CODE_TEAMS } from './ablage'
 import { freigeben, ordnerWechselPruefen, wechselHinweis } from './ordnerWechsel'
 import { ABLAGE_TEAMS, ablageEinrichten, chatModusFuer, darfAusliefern } from './ablage'
 import { nurEntwurf } from './draftGate'
@@ -354,7 +356,9 @@ function worker(team: WorkerKey): UtilityProcess {
   let w = workers.get(team)
   if (w) return w
   // Der Agent-Prozess bekommt keine Zugangsdaten: die Umgebung ist bereinigt (policy.ts).
-  w = utilityProcess.fork(join(import.meta.dirname, 'agentWorker.js'), [], { serviceName: `baxos-${team}`, env: { ...agentEnv(process.env), ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? 'true' } })
+  // TERMINAL-KONTEXT: node muss im Suchpfad liegen, Plugin-Hooks (etwa Ponytail) starten mit „node …“.
+  const pfad = pfadMitNode({ path: process.env.PATH ?? process.env.Path ?? '', home: homedir(), platform: process.platform, shimDir: join(ROOT, 'node-shim'), execPath: process.execPath })
+  w = utilityProcess.fork(join(import.meta.dirname, 'agentWorker.js'), [], { serviceName: `baxos-${team}`, env: { ...agentEnv(process.env), [process.platform === 'win32' && process.env.Path !== undefined && process.env.PATH === undefined ? 'Path' : 'PATH']: pfad, ENABLE_TOOL_SEARCH: process.env.ENABLE_TOOL_SEARCH ?? 'true' } })
   w.on('message', (ev: WorkerEvent) => onWorkerEvent(team, ev))
   const own = w
   w.on('exit', () => {
@@ -692,6 +696,16 @@ function activeProject(team: TeamId, st: Settings = loadSettings(SETTINGS_FILE))
 /** Ordner, in dem eine Projekt-Aufgabe arbeitet: die Arbeitskopie oder der Projektordner. */
 const workPath = (task: Task | null, p: { path: string } | null): string | null => (p ? (task?.workspace?.path ?? p.path) : null)
 
+/** TERMINAL-KONTEXT: Rollen eines Teams, die wie Claude Code im Terminal laden (Einstellungen, Plugins, Preset). */
+const TERMINAL_ROLLEN = new Set<StepRequest['role']>(['executor', 'orchestrator', 'analyzer', 'critic'])
+
+/** TERMINAL-KONTEXT: Projektkontext für Planer, Prüfer und Kritiker (terminalKontext.ts). */
+function kontextFuer(task: Task, role: 'orchestrator' | 'analyzer' | 'critic'): string {
+  const p = activeProject(task.team)
+  const dir = task.workspace?.path && existsSync(task.workspace.path) ? task.workspace.path : p?.path
+  return agentKontext({ dir, role, codeTeam: CODE_TEAMS.includes(task.team), claudeDir: claudeDir() })
+}
+
 /** Führt einen Schritt der Aufgabe im Agent-Prozess des Teams aus. */
 function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise<StepResult> {
   return new Promise((resolve, reject) => {
@@ -699,6 +713,10 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
     const work = join(WORK_DIR, team.replace('~', '-'))
     mkdirSync(work, { recursive: true })
     const req: RunRequest = { type: 'run', runId, model: step.model, systemPrompt: step.system, prompt: step.prompt, tools: [], cwd: work, vaultDir: VAULT_DIR, sessionId: step.resume, maxTurns: 1, stream: step.stream, maxBudgetUsd: step.maxBudgetUsd, ...(step.fallbackPrompt ? { fallbackPrompt: step.fallbackPrompt } : {}) }
+    // TERMINAL-KONTEXT: Ausführer, Planer, Prüfer und Kritiker eines Teams laden Einstellungen, Plugins und Skills
+    // wie Claude Code im Terminal und behalten das Preset claude_code. Hilfsläufe (Kategorien, Urteile) bleiben schlank.
+    if (isTeamKey(team) && TERMINAL_ROLLEN.has(step.role)) req.kontext = true
+    else req.preset = false
     // ZUSCHAUEN und ART DIRECTOR: nur Read, nur Leserecht auf den Bildordner.
     if ((team === 'watch' || team === 'artdirektor') && watchDir) Object.assign(req, watchRunOptions(watchDir))
     if (step.tools && isTeamKey(team)) {
@@ -727,13 +745,11 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         extraDirs: [board.assets, work]
       })
       // PROJEKTWISSEN: im Projekt lädt das SDK CLAUDE.md, Regeln, Skills, Agenten und Befehle; dazu Skill und Agent.
-      // Nur beim Schreiben im Projekt: Projekt-Hooks laufen sonst nicht im Ordner von Thomas.
+      // TERMINAL-KONTEXT: immer, kritische Schlüssel der Projekt-Einstellungen überschreibt BaxOS ohne Einwilligung.
       if (dir && project && schreiben) {
-        const lauf = projektLauf(dir, project)
-        if (lauf.projekt) {
-          Object.assign(req, { projekt: lauf.projekt, tools: [...req.tools, ...lauf.tools] })
-          projektwissen?.merke(runId, project.id)
-        }
+        const lauf = projektLauf(dir, project, agentEnv(process.env))
+        Object.assign(req, { projekt: lauf.projekt, tools: [...req.tools, ...lauf.tools] })
+        projektwissen?.merke(runId, project.id)
       }
     }
     runs.set(team, { runId, role: step.role, stream: step.stream, resume: step.resume, resolve, reject })
@@ -3544,6 +3560,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     chatContext: (task) => handover?.planContext(task) ?? '',
     // PROJEKTWISSEN: Standard-Skills des Teams und des Projekts stehen in jedem neuen Ausführer-Lauf.
     executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? ''].filter(Boolean).join('\n\n'),
+    kontextFuer,
     consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
     chatRegeln: (task) => handover?.chatRegeln(task) ?? '',
     // VORGABEN: nach dem kurzen Anhalten für eine Änderung sofort weiter, in der Spur der Aufgabe.

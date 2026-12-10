@@ -41,6 +41,11 @@ export interface Settings {
   tokenSchwelle?: number
   /** PROJEKTWISSEN: Standard-Skills je Team (Kurznamen), gelten bei jeder Aufgabe ohne /name. */
   standardSkills?: Partial<Record<TeamId, string[]>>
+  /**
+   * TERMINAL-KONTEXT: Standard-Skills für Coding. Jedes Coding-Team nutzt sie bei jeder Aufgabe automatisch.
+   * Namen von installierten Plugins oder Skills (~/.claude) oder BaxOS-Skills. Fehlt: CODING_SKILLS_STANDARD.
+   */
+  codingSkills?: string[]
   /** Figma-Dateien mit Bauteilen (etwa das iOS-UI-Kit), aus denen Agenten Elemente 1:1 holen (figmaBibliothek.ts). */
   figmaBibliotheken?: { name: string; key: string }[]
 }
@@ -123,6 +128,7 @@ export function loadSettings(file: string): Settings {
   // PROJEKTWISSEN: Standard-Skills je Team, nur bekannte Teams und gültige Kurznamen.
   const std = standardSkillsOf(stored.standardSkills)
   if (std) merged.standardSkills = std
+  if (Array.isArray(stored.codingSkills)) merged.codingSkills = codingSkillsOf(stored.codingSkills)
   const figma = figmaBibliothekenOf(stored.figmaBibliotheken)
   if (figma.length) merged.figmaBibliotheken = figma
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
@@ -195,6 +201,18 @@ export function figmaBibliothekenOf(v: unknown): { name: string; key: string }[]
   }
   return out
 }
+
+/** TERMINAL-KONTEXT: vorbelegte Standard-Skills für Coding. */
+export const CODING_SKILLS_STANDARD = ['ponytail']
+
+/** Standard-Skills für Coding prüfen: Namen wie ponytail oder ponytail:ponytail-review, ohne Doppelte, höchstens 20. */
+export function codingSkillsOf(v: unknown): string[] {
+  if (!Array.isArray(v)) return []
+  return [...new Set(v.filter((x): x is string => typeof x === 'string').map((x) => x.trim().replace(/^\//, '').toLowerCase()).filter((x) => /^[a-z0-9][a-z0-9_-]{0,63}(:[a-z0-9][a-z0-9_-]{0,63})?$/.test(x)))].slice(0, 20)
+}
+
+/** Die Liste, die gilt: gespeichert oder vorbelegt. */
+export const codingSkills = (st: Pick<Settings, 'codingSkills'>): string[] => st.codingSkills ?? CODING_SKILLS_STANDARD
 
 /** PROJEKTWISSEN: Standard-Skills aus der Datei prüfen. */
 function standardSkillsOf(v: unknown): Settings['standardSkills'] {
