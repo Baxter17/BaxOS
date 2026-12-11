@@ -141,6 +141,26 @@ export const bullets = (list: string[]): string => list.map((x) => `- ${x}`).joi
 
 const norm = (s: string): string => fold(s).replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, '$2').replace(/[^a-z0-9]+/g, ' ').trim()
 
+/**
+ * STAND AKTUELL: Punkte, die eine neuere Entscheidung überholt hat, fallen weg (sie wandern in den Verlauf).
+ * Ein Punkt zählt als gemeint, wenn er gleich ist oder den genannten Text enthält (Datum davor egal).
+ */
+export function ohneUeberholte(list: string[], ueberholt: string[]): { bleibt: string[]; weg: string[] } {
+  const ziele = ueberholt.map((u) => norm(u.replace(/^\s*\d{4}-\d{2}-\d{2}:\s*/, ''))).filter((u) => u.length >= 8)
+  if (!ziele.length) return { bleibt: list, weg: [] }
+  const bleibt: string[] = []
+  const weg: string[] = []
+  for (const x of list) {
+    const k = norm(x.replace(/^\s*\d{4}-\d{2}-\d{2}:\s*/, ''))
+    if (ziele.some((z) => k === z || (z.length >= 12 && k.includes(z)))) weg.push(x)
+    else bleibt.push(x)
+  }
+  return { bleibt, weg }
+}
+
+/** Wechselt Thomas eine frühere Entscheidung (andere Stimme, doch nicht, stattdessen …), lohnt der Gedächtnis-Pfleger. */
+export const WENDE = /\b(doch|stattdessen|statt|lieber|nicht mehr|umstellen|umgestellt|zurückstellen|wechsel\w*|ersetz\w*|ander(e|en|er|es)|neue (stimme|version|fassung))\b/i
+
 /** Vereinigung ohne Doppelte (Groß- und Kleinschreibung, Satzzeichen egal), Reihenfolge des ersten Auftretens. */
 export function mergeItems(a: string[], b: string[]): string[] {
   const seen = new Set<string>()
@@ -230,6 +250,8 @@ export interface StandUpdate {
   /** Vom Konsolidierer, wenn er ohnehin lief. */
   arbeitsweise?: string[]
   entscheidungen?: string[]
+  /** Vom Konsolidierer: Punkte aus „So arbeiten wir“ und „Entscheidungen“, die diese Aufgabe überholt hat. */
+  ueberholt?: string[]
   /** Vom Konsolidierer verdichtete, vollständige Fassungen. Die alten wandern in den Verlauf. */
   condensed?: { arbeitsweise?: string[]; entscheidungen?: string[] }
 }
@@ -271,6 +293,11 @@ export function applyTask(doc0: StandDoc, u: StandUpdate, edited: Set<StandKey>)
     move('arbeitsweise', weise)
     weise = u.condensed.arbeitsweise
   }
+  if (u.ueberholt?.length && !edited.has('arbeitsweise')) {
+    const r = ohneUeberholte(weise, u.ueberholt)
+    move('arbeitsweise', r.weg)
+    weise = r.bleibt
+  }
   weise = mergeItems(weise, u.arbeitsweise ?? [])
   if (u.skills.length) {
     const i = weise.findIndex((x) => SKILL_LINE.test(x))
@@ -286,11 +313,16 @@ export function applyTask(doc0: StandDoc, u: StandUpdate, edited: Set<StandKey>)
   const fresh = [head, ...u.done, ...u.outputs.map((o) => `Entstanden: ${o}`)]
   doc = setSection(doc, 'stand', bullets(edited.has('stand') ? mergeItems(fresh, items(section(doc, 'stand'))) : mergeItems(fresh, [])))
 
-  // Entscheidungen: kommen dazu, nichts wird ersetzt (außer verdichtet, dann liegt das Alte im Verlauf).
+  // Entscheidungen: kommen dazu. Weg fällt nur, was verdichtet oder ausdrücklich überholt ist; das Alte liegt dann im Verlauf.
   let dec = items(section(doc, 'entscheidungen'))
   if (u.condensed?.entscheidungen?.length && !edited.has('entscheidungen')) {
     move('entscheidungen', dec)
     dec = u.condensed.entscheidungen
+  }
+  if (u.ueberholt?.length && !edited.has('entscheidungen')) {
+    const r = ohneUeberholte(dec, u.ueberholt)
+    move('entscheidungen', r.weg)
+    dec = r.bleibt
   }
   dec = mergeItems(dec, (u.entscheidungen ?? []).map((d) => `${u.date}: ${d}`))
   doc = setSection(doc, 'entscheidungen', bullets(dec))

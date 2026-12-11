@@ -473,6 +473,7 @@ export class Handover {
       'Stand-Datei des Chats (für das Feld chat):',
       `So arbeiten wir:\n${weise.length ? weise.map((x) => `- ${x}`).join('\n') : '(leer)'}`,
       `Entscheidungen:\n${dec.length ? dec.map((x) => `- ${x}`).join('\n') : '(leer)'}`,
+      'Steht hier etwas, das diese Aufgabe geändert hat (andere Stimme, neue Fassung, „doch nicht“), gehört der alte Punkt wörtlich nach chat.ueberholt und die neue Fassung nach chat.entscheidungen.',
       condense ? 'Die Datei ist lang: gib in chat.verdichtet die vollständigen, zusammengefassten Listen zurück.' : 'Verdichten ist nicht nötig: chat.verdichtet bleibt null.'
     ].join('\n')
   }
@@ -559,6 +560,7 @@ export class Handover {
         handoffs: this.handoffLines(chat.id),
         arbeitsweise: list(c?.arbeitsweise, 5),
         entscheidungen: list(c?.entscheidungen, 5),
+        ueberholt: list(c?.ueberholt, 8),
         ...(cond ? { condensed: { arbeitsweise: list(cond.arbeitsweise, 15), entscheidungen: list(cond.entscheidungen, 15) } } : {})
       },
       edited

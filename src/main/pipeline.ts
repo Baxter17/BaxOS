@@ -8,6 +8,7 @@ import { uiCriterion, uiPlanField } from './draftGate'
 import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critAngle, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritiques } from './critic'
 import { parseHandoffs } from './handoverPrompts'
 import { MERK_WUNSCH } from './merksaetze'
+import { WENDE } from '../shared/chatStand'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
 import { aenderungPrompt, mitAenderung, textMitAenderungen, vorgabenBlock } from '../shared/vorgaben'
 
@@ -977,7 +978,7 @@ export class Pipeline {
 
   private consolidateNeeded(task: Task): boolean {
     // MERKSÄTZE: Änderungen von Thomas während der Arbeit oder ein „merk dir“ lohnen den Gedächtnis-Pfleger auch bei kleinen Aufgaben.
-    return task.attempts > 1 || (task.plan?.komplexitaet ?? 'M') !== 'S' || !!task.workspace || (task.critiques ?? []).some((c) => c.punkte.length > 0) || !!task.aenderungen?.length || MERK_WUNSCH.test(task.text)
+    return task.attempts > 1 || (task.plan?.komplexitaet ?? 'M') !== 'S' || !!task.workspace || (task.critiques ?? []).some((c) => c.punkte.length > 0) || !!task.aenderungen?.length || MERK_WUNSCH.test(task.text) || (!!task.chatId && WENDE.test(task.text))
   }
 
   private async approve(task: Task, manual: boolean): Promise<void> {

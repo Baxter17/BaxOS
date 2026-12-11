@@ -108,8 +108,9 @@ import { GLB_SCHEME, openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
 import { credit, fetchTrack, musikErlaubt, musikZiel } from './openverse'
-import { STIMME_ID, StimmenVerlauf, stimmenLaden, stimmenText } from './stimmen'
-import { IMMER, MERK_WUNSCH, Merksaetze, merksaetzeBlock, merksaetzeLesen, merksaetzeListe, regelnAusChats } from './merksaetze' // MERKSÄTZE // STIMMEN: Erzählerstimmen ohne Schlüssel im Agent
+import { auftragFreiFuerErzaehler, ERZAEHLER, pruefungText, voraussetzungenPruefen, type Pruefung } from './voraussetzungen'
+import { STIMME_ID, StimmenVerlauf, stimmenLaden, stimmenMixMangel, stimmenText, ZeilenStimmen } from './stimmen'
+import { IMMER, MERK_WUNSCH, Merksaetze, merksaetzeBlock, merksaetzeLesen, merksaetzeListe, regelnAusChats, RUECKSCHAU_MERKSAETZE, RUECKSCHAU_QUELLE } from './merksaetze' // MERKSÄTZE // STIMMEN: Erzählerstimmen ohne Schlüssel im Agent
 import { Klaenge, klangAssetFile, markenklang } from './klang' // KLANG: Musik und Geräusche von ElevenLabs
 
 const ROOT = join(homedir(), 'BaxOS')
@@ -140,13 +141,13 @@ const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4
 
 /** VIDEO-BRIEF: unveränderte Fassungen ab 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
-  skill: ['839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37'],
+  skill: ['ee6869b3350ec9298fa4c0b650d84c3cd24c0d843f6599effc7b6cb897cbe2ea', '34b4ae256c5076a2ad0f69796d7f5a55953525bf9c87016f75016ade82f9c80a', '839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37'],
   dateien: {
     'vorlage.md': ['98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b', '0868f8148727d342893211a47b81ca51aef7b64ee9f9bb250b8a8a9627bfdc64'],
     'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5']
   }
 }
-const VIDEO_SKILL_OLD = ['bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367', 'eb8a1641d1a11c7eb323d35953afd7737628e18f4903c2ca0d5c17155441dcc7']
+const VIDEO_SKILL_OLD = ['c8a24c7e2be92b60332f9260fc67283812ea2d664ec24ba0971c0eba9d50dd27', '0a808a6ff4bcf727f919bf444cc7b5052e7a86ad153b51509a1e8e53a8113af2', 'bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367', 'eb8a1641d1a11c7eb323d35953afd7737628e18f4903c2ca0d5c17155441dcc7']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -314,6 +315,11 @@ let skripte: VideoScripts
 const klaenge = new Klaenge(join(ROOT, 'video', 'klang'))
 /** STIMMEN: welche Erzählerstimme zuletzt benutzt wurde, damit Reels abwechseln (stimmen.ts). */
 const stimmenVerlauf = new StimmenVerlauf(join(ROOT, 'video', 'stimmen-verlauf.json'))
+/** ZEILEN: Stimme je Sprechdatei, und in welche Ordner eine Aufgabe Sprache gelegt hat (für die Mix-Prüfung). */
+const zeilenStimmen = new ZeilenStimmen(join(ROOT, 'video', 'zeilen-stimmen.json'))
+const spracheOrdner = new Map<string, { ordner: string; root: string }[]>()
+/** VORAUSSETZUNGEN: letzte Prüfung je Aufgabe, für Aufträge an Content mit Erzähler. */
+const pruefungen = new Map<string, Pruefung>()
 /** MERKSÄTZE: „Stichwort → Regel“ je Team aus Wünschen und Korrekturen von Thomas (merksaetze.ts). */
 const merksaetze = new Merksaetze(join(ROOT, 'merksaetze.json'))
 /** 3D: Blender-Szenen des 3D-Teams. */
@@ -511,6 +517,12 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     // MERKSÄTZE: Ein Team legt selbst einen Merksatz oder eine Lern-Notiz ab (Vault und Gedächtnis-Ordner sind für Agents gesperrt).
     if (ev.method === 'merksatz_speichern') return reply(merksatzVomTeam(lane, team, ev.params as Record<string, unknown>))
     if (ev.method === 'lernnotiz_speichern') return reply(lernnotizVomTeam(lane, team, ev.params as Record<string, unknown>))
+    if (ev.method === 'voraussetzungen_pruefen') {
+      void voraussetzungenVomTeam(lane, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht geprüft: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
     if (ev.method === 'stimmen_liste') {
       void stimmenListe()
         .catch((e: unknown) => `Nicht geladen: ${e instanceof Error ? e.message : String(e)}`)
@@ -2418,6 +2430,28 @@ function merksaetzeAusChats(): void {
   if (n) libraryChanged()
 }
 
+/** RÜCKSCHAU: Marketings „Besser beim nächsten Mal“ einmal als Merksätze anlegen (Marker ROOT/merksaetze-rueckschau.json). */
+function merksaetzeAusRueckschau(): void {
+  const merker = join(ROOT, 'merksaetze-rueckschau.json')
+  if (existsSync(merker)) return
+  let n = 0
+  for (const r of RUECKSCHAU_MERKSAETZE) for (const t of r.teams) if (merksaetze.merken(t, { stichwort: r.stichwort, regel: r.regel }, RUECKSCHAU_QUELLE)) n++
+  writeFileSync(merker, JSON.stringify({ at: new Date().toISOString(), angelegt: n }))
+  if (n) libraryChanged()
+}
+
+/** Werkzeug voraussetzungen_pruefen: Weg für ein Video mit Erzähler prüfen, bevor der Brief rausgeht. */
+async function voraussetzungenVomTeam(lane: Lane, p: Record<string, unknown>): Promise<string> {
+  const stimme = typeof p.stimme === 'string' && p.stimme.trim() ? p.stimme.trim() : undefined
+  const r = await voraussetzungenPruefen(
+    { ...(stimme ? { stimme } : {}), ...(typeof p.sprechtext === 'string' ? { sprechtext: p.sprechtext.slice(0, 5000) } : {}), ...(typeof p.dauer === 'number' && p.dauer > 0 ? { dauer: Math.min(p.dauer, 600) } : {}), weg: p.weg === 'remotion' ? 'remotion' : 'video_rendern' },
+    { key: secretOr('ELEVENLABS_API_KEY') || null, standardStimme: videos.status().voice, ffmpeg: !!videos.ffmpeg(), fetch: (u, init) => net.fetch(u, init) }
+  )
+  const taskId = pipeline.task(lane)?.id
+  if (taskId) pruefungen.set(taskId, r)
+  return `${pruefungText(r)}\n\nSchreib diesen Block oben in den Brief. ${r.ok ? 'Leg trotzdem einen Plan B fest (etwa eine zweite Stimme).' : 'Es fehlt etwas: Klär es mit Thomas oder gib Content einen Plan B und schreib „Plan B:“ in den Auftrag.'}`
+}
+
 /** Werkzeug stimmen_liste: Stimmen des ElevenLabs-Kontos mit Standard und Verlauf. */
 async function stimmenListe(): Promise<string> {
   const key = secretOr('ELEVENLABS_API_KEY')
@@ -2448,7 +2482,10 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
     if (!musikErlaubt(root, realpathSync(basis))) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
     ziel = z
   }
-  const r = await videos.sprache(text, stimme)
+  // ZEILEN: Ohne stimme spricht eine neue Zeile wie die anderen im Ordner, nicht mit der Standardstimme (kein Mix).
+  const ordnerJetzt = ziel && existsSync(ziel) ? realpathSync(ziel) : null
+  const imOrdner = ordnerJetzt ? zeilenStimmen.stimmeIn(ordnerJetzt) : undefined
+  const r = await videos.sprache(text, stimme ?? imOrdner)
   if (typeof r === 'string') return `Nicht erzeugt: ${r}`
   if (!ziel) {
     const titel = typeof p.titel === 'string' && p.titel.trim() ? p.titel.trim().slice(0, 80) : `Stimmprobe ${r.voice}`
@@ -2462,7 +2499,16 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
   if (existsSync(datei) && !lstatSync(datei).isFile()) return `${relative(root, datei)} ist keine normale Datei. Wähl einen anderen name.`
   writeFileSync(datei, r.audio)
   stimmenVerlauf.merken(r.voice, pipeline.task(lane)?.text?.slice(0, 80) ?? '')
-  return [`Sprache abgelegt: ${relative(root, datei)} (Stimme ${r.voice}).`, `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`].join('\n')
+  zeilenStimmen.merken(datei, r.voice)
+  const andere = zeilenStimmen.gruppen(echt).filter((g) => g.voice !== r.voice)
+  const taskId = pipeline.task(lane)?.id
+  if (taskId && !(spracheOrdner.get(taskId) ?? []).some((o) => o.ordner === echt)) spracheOrdner.set(taskId, [...(spracheOrdner.get(taskId) ?? []), { ordner: echt, root }])
+  return [
+    `Sprache abgelegt: ${relative(root, datei)} (Stimme ${r.voice}${!stimme && imOrdner ? ', wie die anderen Zeilen im Ordner' : ''}).`,
+    `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`,
+    ...(andere.length ? [`Achtung Stimmenmix: Im Ordner sprechen ${andere.flatMap((g) => g.dateien).map((d) => relative(root, d)).join(', ')} mit ${andere.map((g) => g.voice).join(', ')}. Sprich alle Zeilen mit derselben Stimme, sonst nimmt BaxOS das Video nicht als fertig an.`] : []),
+    'Die Stimme ist je Datei belegt, gehört hat sie noch niemand: Melde Ton als „gemessen, nicht gehört“, bis Thomas ihn angehört hat.'
+  ].join('\n')
 }
 
 /**
@@ -2770,6 +2816,13 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   if (typeof ok === 'string') return ok
   const task = parent!
   const karten = [...new Set(ok.karten.map((id) => board.cardOrArtifact(id)?.id).filter((id): id is string => !!id))]
+  // VORAUSSETZUNGEN: Ein Auftrag an Content mit Erzähler geht erst nach der Prüfung raus, ihr Ergebnis reist mit.
+  const kartenText = karten.map((id) => { const c = board.cardOrArtifact(id); return c ? `${c.title}\n${c.note}\n${c.text ?? ''}` : '' }).join('\n')
+  const auftragsText = `${ok.aufgabe}\n${ok.zusammenhang ?? ''}\n${kartenText}`
+  const pruefung = pruefungen.get(task.id)
+  const halt = auftragFreiFuerErzaehler({ ziel: ok.ziel.id, text: auftragsText, ...(pruefung ? { pruefung } : {}) })
+  if (halt) return halt
+  const zusammenhang = ok.ziel.id === 'content' && pruefung && ERZAEHLER.test(auftragsText) ? [ok.zusammenhang, pruefungText(pruefung)].filter(Boolean).join('\n\n') : ok.zusammenhang
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
   // Kette: Der Chat eines Auftrags heißt schon „Aufträge von …“; der neue trägt den Namen des ursprünglichen Chats und das
   // Team dazwischen. So teilt er sich keinen Chat (und keine Warteschlange) mit Aufträgen direkt aus dem ursprünglichen Chat.
@@ -2777,11 +2830,11 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const title = (ursprung ? `Aufträge von „${ursprung}“ über ${teamDef(task.team).name}` : `Aufträge von „${vonChat}“`).slice(0, 80)
   const chat = chats.all().find((c) => c.team === ok.ziel.id && c.title === title && !c.archived) ?? chats.create(ok.ziel.id, { title })
   const nr = `A${(task.auftraege?.length ?? 0) + 1}`
-  const item: TeamAuftrag = { nr, team: ok.ziel.id, chatId: chat.id, aufgabe: ok.aufgabe, ...(ok.zusammenhang ? { zusammenhang: ok.zusammenhang } : {}), ...(karten.length ? { karten } : {}), state: 'laeuft', seit: new Date().toISOString() }
+  const item: TeamAuftrag = { nr, team: ok.ziel.id, chatId: chat.id, aufgabe: ok.aufgabe, ...(zusammenhang ? { zusammenhang } : {}), ...(karten.length ? { karten } : {}), state: 'laeuft', seit: new Date().toISOString() }
   pipeline.setOrders(task.id, [...(task.auftraege ?? []), item])
   say(task.team, 'note', 'Master', `Auftrag ${nr} an das ${ok.ziel.name}-Team: ${ok.aufgabe}`, task.chatId)
   if (task.chatId) pipeline.useChat(task.id, chat.id)
-  const text = auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: ok.zusammenhang })
+  const text = auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang })
   void send(ok.ziel.id, text, undefined, { cards: karten, auftragVon: { taskId: task.id, nr, team: task.team, ...(task.chatId ? { chatId: task.chatId } : {}) } }, 'auftrag', chat.id)
   chatsChanged()
   return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.`
@@ -3339,7 +3392,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   // Unveränderte frühere Fassung (ab 0.47.0) auf den neuen Stand heben. Vom Team oder Thomas Geändertes bleibt.
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'video-brief'), {
     body: () => skills.body('marketing', 'video-brief'),
-    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Tempo-Kurve mit Atempause und Höhepunkt, Schnitte auf den gemessenen Schlägen der Musik.'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Stimme je Video, Voraussetzungen vor dem Brief prüfen (voraussetzungen_pruefen) mit Plan B.'),
     folder: skills.folder('marketing', 'video-brief')
   }, VIDEO_BRIEF_ALT)
   // FIGMA-ELEMENTE: mitgelieferter Skill fürs Content- und Design-Team (resources/figma/SKILL.md), vorhandene bleiben unberührt.
@@ -3507,6 +3560,11 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   } catch {
     /* Ohne Übernahme geht es weiter; die Regeln bleiben in ihren Chats. */
   }
+  try {
+    merksaetzeAusRueckschau()
+  } catch {
+    /* Ohne die Lehren der Rückschau geht es weiter. */
+  }
 
   pipeline = new Pipeline({
     run: runStep,
@@ -3613,7 +3671,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     uiBrief: (task) => canvasHub.uiBrief(task),
     say,
     // SAFE-ZONE: Fand der Kritiker Text außerhalb der Safe-Zone, geht das Video nicht als fertig durch.
-    gate: async (task) => [...(await implementer.gate(task)), ...safeZoneGrenze(bewertungen.get(task.id)?.letzte)],
+    gate: async (task) => [...(await implementer.gate(task)), ...safeZoneGrenze(bewertungen.get(task.id)?.letzte), ...stimmenMixMangel((spracheOrdner.get(task.id) ?? []).map((o) => ({ gruppen: zeilenStimmen.gruppen(o.ordner), name: (d: string) => relative(o.root, d) })), task.original ?? task.text)],
     handOff: (task) => implementer.handOff(task),
     hasChanges: async (task) => {
       const p = projectOf(task)
