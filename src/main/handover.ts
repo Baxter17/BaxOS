@@ -455,6 +455,13 @@ export class Handover {
       .join('\n')
   }
 
+  /** MERKSÄTZE: „So arbeiten wir“ und „Notizen von dir“ eines Chats als Liste (für die Übernahme ins Team). */
+  chatRegelnListe(chatId: string): string[] {
+    const s = this.stand(chatId)
+    if (!s) return []
+    return [...items(section(s.doc, 'arbeitsweise')), ...items(section(s.doc, 'notizen'))]
+  }
+
   /** Für den Konsolidierer: vorhandene Regeln und Entscheidungen, und ob er verdichten soll. */
   consolidatorContext(task: Task): string {
     const s = task.chatId ? this.stand(task.chatId) : null
