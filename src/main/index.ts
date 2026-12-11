@@ -31,7 +31,7 @@ import { fetchImage, fetchVideo } from './imports'
 import { internerBefehl, internesWerkzeug } from './interneFreigaben'
 import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants } from './policy'
 import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, type TokenStand } from './anfrageFreigabe'
-import { autoSchritt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher } from './autoFreigabe'
+import { autoSchritt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher, urteilSchluessel } from './autoFreigabe'
 import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
@@ -108,6 +108,7 @@ import { GLB_SCHEME, openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
 import { credit, fetchTrack, musikErlaubt, musikZiel } from './openverse'
+import { STIMME_ID, StimmenVerlauf, stimmenLaden, stimmenText } from './stimmen' // STIMMEN: Erzählerstimmen ohne Schlüssel im Agent
 import { Klaenge, klangAssetFile, markenklang } from './klang' // KLANG: Musik und Geräusche von ElevenLabs
 
 const ROOT = join(homedir(), 'BaxOS')
@@ -310,6 +311,8 @@ let videos: VideoRenderer
 let skripte: VideoScripts
 /** KLANG: erzeugte Musik und Geräusche (ElevenLabs) unter ROOT/video/klang. */
 const klaenge = new Klaenge(join(ROOT, 'video', 'klang'))
+/** STIMMEN: welche Erzählerstimme zuletzt benutzt wurde, damit Reels abwechseln (stimmen.ts). */
+const stimmenVerlauf = new StimmenVerlauf(join(ROOT, 'video', 'stimmen-verlauf.json'))
 /** 3D: Blender-Szenen des 3D-Teams. */
 let blenderJobs: BlenderJobs | undefined
 /** Blendkit (auch für modell_import: Bauteile von Blendkit kommen nicht als eigene 3D-Datei ins Board). */
@@ -501,6 +504,19 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       return reply(s ? `${s.titel} (${SKRIPT_FORMAT_NAME[s.format ?? 'reel']})\n\n${s.text}${s.notiz ? `\n\nNotiz: ${s.notiz}` : ''}` : `Das Skript ${id} gibt es nicht.`)
     }
     // KLANG: Musik oder Geräusch bei ElevenLabs erzeugen, für das Drehbuch oder in den Arbeitsordner (Remotion).
+    // STIMMEN: Stimmen des ElevenLabs-Kontos und Sprache (Proben, Erzähler für Remotion). Der Schlüssel bleibt hier.
+    if (ev.method === 'stimmen_liste') {
+      void stimmenListe()
+        .catch((e: unknown) => `Nicht geladen: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
+    if (ev.method === 'sprache_erzeugen') {
+      void spracheErzeugen(lane, team, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht erzeugt: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
     if (ev.method === 'klang_erzeugen') {
       void klangErzeugen(lane, team, ev.params as Record<string, unknown>)
         .catch((e: unknown) => `Nicht erzeugt: ${e instanceof Error ? e.message : String(e)}`)
@@ -635,12 +651,14 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
         return reply(true)
       }
       if (schritt === 'pruefen') {
-        const gemerkt = urteile.get(taskId, ev.key)
+        // Chrome: das Urteil gilt nur für genau diese Aktion (autoFreigabe.ts urteilSchluessel).
+        const urteilKey = urteilSchluessel(ev)
+        const gemerkt = urteile.get(taskId, urteilKey)
         if (gemerkt === true) return reply(true)
         if (gemerkt === false) return karte('schon einmal als heikel eingestuft.')
         const laufId = runs.get(key)?.runId
         void urteilen({ aufgabe: pipeline.task(lane)?.text ?? '', team: name, art, schritt: was, hinweis: sonder ? SONDER_LABEL[sonder] : undefined, ordner: roots?.cwd }).then((u) => {
-          urteile.set(taskId, ev.key, u.frei)
+          urteile.set(taskId, urteilKey, u.frei)
           // Lauf inzwischen vorbei: keine Karte mehr für einen Schritt, auf den niemand wartet.
           if (!laufId || runs.get(key)?.runId !== laufId) return
           if (u.frei) {
@@ -2325,6 +2343,53 @@ async function klangErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown
   return zeilen.join('\n')
 }
 
+/** Werkzeug stimmen_liste: Stimmen des ElevenLabs-Kontos mit Standard und Verlauf. */
+async function stimmenListe(): Promise<string> {
+  const key = secretOr('ELEVENLABS_API_KEY')
+  if (!key) return 'Für die Stimmen fehlt der ElevenLabs-Schlüssel. Thomas trägt ihn unter Verbindungen, Video ein.'
+  const stimmen = await stimmenLaden(key, (u, init) => net.fetch(u, init))
+  return stimmenText(stimmen, { standard: videos.status().voice, zuletzt: stimmenVerlauf.zuletzt(), verlauf: stimmenVerlauf.alle() })
+}
+
+/**
+ * Werkzeug sprache_erzeugen: Sprache bei ElevenLabs. Ohne ordner eine Stimmprobe als Karte in den Medien, mit ordner
+ * (Remotion-Projekt) die MP3 im Arbeitsordner der Aufgabe, nur dort, nie in .git oder node_modules.
+ */
+async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown>): Promise<string> {
+  const text = typeof p.text === 'string' ? p.text : ''
+  const stimme = typeof p.stimme === 'string' && p.stimme.trim() ? p.stimme.trim() : undefined
+  if (stimme && !STIMME_ID.test(stimme)) return 'stimme ist eine Stimmen-ID aus stimmen_liste.'
+  const name = typeof p.name === 'string' && /^[a-z0-9-]{1,40}$/i.test(p.name.trim()) ? p.name.trim() : 'erzaehler'
+  let ziel: string | null = null
+  let root = ''
+  if (typeof p.ordner === 'string' && p.ordner.trim()) {
+    const ws = pipeline.task(lane)?.workspace?.path
+    if (!ws || !existsSync(ws)) return 'Mit ordner geht sprache_erzeugen nur in einer Aufgabe mit Projekt (Arbeitsordner). Ohne ordner kommt eine Probe in die Medien.'
+    root = realpathSync(ws)
+    const z = musikZiel(root, p.ordner)
+    if (typeof z !== 'string') return z.fehler
+    let basis = z
+    while (!existsSync(basis) && dirname(basis) !== basis) basis = dirname(basis)
+    if (!musikErlaubt(root, realpathSync(basis))) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
+    ziel = z
+  }
+  const r = await videos.sprache(text, stimme)
+  if (typeof r === 'string') return `Nicht erzeugt: ${r}`
+  if (!ziel) {
+    const titel = typeof p.titel === 'string' && p.titel.trim() ? p.titel.trim().slice(0, 80) : `Stimmprobe ${r.voice}`
+    const k = await videos.probeKarte(team, r.audio, titel)
+    return `Stimmprobe mit ${r.voice} erzeugt. ${k}. Thomas hört sie in den Medien an. Im Drehbuch: "stimme": "${r.voice}".`
+  }
+  mkdirSync(ziel, { recursive: true })
+  const echt = realpathSync(ziel)
+  if (!musikErlaubt(root, echt)) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
+  const datei = join(echt, `${name}.mp3`)
+  if (existsSync(datei) && !lstatSync(datei).isFile()) return `${relative(root, datei)} ist keine normale Datei. Wähl einen anderen name.`
+  writeFileSync(datei, r.audio)
+  stimmenVerlauf.merken(r.voice, pipeline.task(lane)?.text?.slice(0, 80) ?? '')
+  return [`Sprache abgelegt: ${relative(root, datei)} (Stimme ${r.voice}).`, `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`].join('\n')
+}
+
 /**
  * Werkzeug remotion_rendern: rendert eine Komposition im Remotion-Projekt des Arbeitsordners ohne die 10-Minuten-Grenze
  * eines Bash-Befehls. Intern, ohne Freigabe (interneFreigaben.ts), danach eine Video-Karte im Board.
@@ -3058,6 +3123,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     // KLANG: Musik und Geräusche von ElevenLabs auf dem Klang-Baustein der Marke (Standard zuerst).
     klang: { store: klaenge, marke: (team) => markenklang(blocksFor(board.blocks(), team).find((b) => b.kind === 'klang')), fetch: (u, init) => net.fetch(u, init) },
+    stimmen: stimmenVerlauf,
     probeDir: join(board.assets, 'probe'),
     jpeg: (bgra, w, h) => nativeImage.createFromBitmap(Buffer.from(bgra.buffer, bgra.byteOffset, bgra.byteLength), { width: w, height: h }).toJPEG(82),
     // ART DIRECTOR: frischer Blick im eigenen Worker (Opus), nur Read auf den Bildordner, mit Zeitgrenze.
@@ -4326,7 +4392,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         if (isTeam(from)) skills.copyTo(from, slug, x.toTeam)
       } else if (x.kind === 'skill-neu' && x.payload) {
         const own = x.fromTeam === x.toTeam
-        const s = skills.create(x.toTeam, x.payload.name || x.title.replace(/^Neuer Skill aus „|“$/g, ''), x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
+        const s = skills.create(x.toTeam, x.payload.name || x.title.replace(/^Neuer Skill aus (dem Video )?„|“$/g, ''), x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
         if (s && own) askAfterSkillChange(cross(), s)
       } else if (x.kind === 'skill-update' && x.payload?.slug) {
         const own = x.fromTeam === x.toTeam

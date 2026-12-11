@@ -66,6 +66,13 @@ export const VIDEO_BRIEF_EXECUTOR_RULE = [
   '- Ist das Ergebnis da, nenn Thomas die Video-Karte, die letzte Note des Kritikers, die Quellen der Fakten und was offen bleibt. Meldete der Kritiker nur fehlende Quellen und sind sie jetzt belegt, ruf video_bewerten (karte, brief) selbst noch einmal auf. Steht etwas davon nicht im Ergebnis, sag das, statt es zu erfinden.'
 ].join('\n')
 
+/**
+ * STIMMEN: Die Erzählerstimme wählt der Agent je Video (stimmen_liste, sprache_erzeugen, "stimme" im Drehbuch).
+ * Die Stimme in den Einstellungen ist nur der Standard. Der ElevenLabs-Schlüssel geht an keinen Agenten.
+ */
+export const STIMMEN_RULE =
+  '- Erzählerstimme: Wähl sie mit stimmen_liste. Nennt Thomas eine Stimme (Name, Geschlecht, Art) oder will er eine andere als zuletzt, nimm genau so eine und keine aus „zuletzt benutzt“. Ohne Wunsch nimm eine, die nicht unter den zuletzt benutzten ist. Die Stimme in den Einstellungen ist nur der Standard: Du wartest nicht, bis Thomas sie umstellt. Stimmproben machst du mit sprache_erzeugen ohne ordner, die Erzählerspur für Remotion mit sprache_erzeugen und ordner, bei video_rendern steht die ID unter "stimme". Im Video-Brief nennst du die gewählte Stimmen-ID. Ruf ElevenLabs nie selbst auf (curl, Skript, Browser): Der Schlüssel liegt nur in BaxOS, ohne ihn lehnt ElevenLabs jede Anfrage ab.'
+
 export function orchestratorSystem(team: TeamDef): string {
   return [
     `Du bist Fable, der Orchestrator des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt des Teams: ${team.focus}.`,
@@ -198,6 +205,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     VORGABEN_AUSFUEHRUNG,
     '- Liefere immer ein Ergebnis. Fehlt ein genannter Skill, Baustein oder eine Datei, nimm das Passendste, was es gibt, mach die Aufgabe fertig und nenne die Abweichung in einem Satz. Brich nicht ab, nur weil ein Name nicht genau passt.',
     ...(team.id === 'marketing' ? [VIDEO_BRIEF_EXECUTOR_RULE] : ['- Videos (auch „Brag“-Videos) baust du mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen und lass vor dem Rendern den Art Director (video_kritik) die Bildqualität prüfen.', p ? REMOTION_EXECUTOR_RULE : REMOTION_NO_PROJECT_RULE]),
+    ...(team.id === 'marketing' || team.id === 'content' ? [STIMMEN_RULE] : []),
     '- Skripte für Reels und Videos, aber auch für Beiträge, Karussells und Storys legst du mit skript_speichern im Reiter „Skripte“ ab, mit dem passenden format, nie als Karte im Referenz-Board. Ein Beitrag bleibt ein Beitrag: wandle ihn nie in ein Reel um, auch nicht, weil Reels mehr Reichweite haben.',
     HANDOVER_EXECUTOR_RULE,
     SUMMARY_RULE

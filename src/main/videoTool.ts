@@ -6,6 +6,7 @@ import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
 import { spawn } from 'node:child_process'
+import { SPRACHE_MAX_ZEICHEN, STIMME_ID, type StimmenVerlauf } from './stimmen'
 import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, taktMessen, type FrameSource, type KlangDeps, type RenderPlan } from './video'
 import { bpmAusText, type Takt } from '../shared/takt'
 import { GERAEUSCH_SEK, klangPrompt, MUSIK_MS, type KlangArt, type KlangFetch, type KlangMeta, type Klaenge } from './klang'
@@ -60,6 +61,8 @@ export interface VideoDeps {
   jpeg?: (bgra: Uint8Array, w: number, h: number) => Buffer
   /** Art Director (video_kritik): eigener Lauf mit frischem Blick, nur Read auf dir. Liefert seine Antwort. */
   kritik?: (dir: string, system: string, prompt: string) => Promise<string>
+  /** STIMMEN: Verlauf der benutzten Erzählerstimmen, damit Reels abwechseln. */
+  stimmen?: StimmenVerlauf
 }
 
 /** Höchstens so viele Probebilder je Aufruf; Breite der Probebilder in Pixeln. */
@@ -692,6 +695,50 @@ export class VideoRenderer {
     return ok.length ? ok.map((m) => ({ id: m.id, dauer: m.dauer })) : (r[0] as string)
   }
 
+  /**
+   * STIMMEN: Sprache bei ElevenLabs erzeugen (Werkzeug sprache_erzeugen). Der Schlüssel bleibt hier im Hauptprozess.
+   * Ohne stimme gilt die Stimme aus den Einstellungen. Liefert die MP3 oder einen Fehlersatz.
+   */
+  async sprache(text: string, stimme?: string): Promise<{ audio: Buffer; voice: string } | string> {
+    const key = this.d.key()
+    if (!key) return 'Für die Stimme fehlt der ElevenLabs-Schlüssel. Thomas trägt ihn unter Verbindungen, Video ein.'
+    const t = text.trim()
+    if (!t) return 'text fehlt.'
+    if (t.length > SPRACHE_MAX_ZEICHEN) return `text hat höchstens ${SPRACHE_MAX_ZEICHEN} Zeichen.`
+    const voice = stimme?.trim() || loadVideoConfig(this.d.configFile).voice
+    if (!STIMME_ID.test(voice)) return 'stimme ist eine Stimmen-ID aus stimmen_liste.'
+    try {
+      const r = await elevenTts(t, voice, key, this.d.fetch)
+      return { audio: r.audio, voice }
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  /** STIMMEN: eine Stimmprobe als Video-Karte (schwarzes Bild mit Ton), damit Thomas sie in den Medien anhören kann. */
+  async probeKarte(team: TeamId, audio: Buffer, titel: string): Promise<string> {
+    const ff = this.ffmpeg()
+    if (!ff) return 'ffmpeg fehlt, darum keine Karte in den Medien.'
+    const dir = join(this.d.root, 'video', `probe-${Date.now().toString(36)}`)
+    mkdirSync(dir, { recursive: true })
+    try {
+      const mp3 = join(dir, 'probe.mp3')
+      writeFileSync(mp3, audio)
+      const out = join(dir, 'probe.mp4')
+      const poster = join(dir, 'poster.jpg')
+      await runFfmpeg(ff, ['-f', 'lavfi', '-i', 'color=c=black:s=540x960:r=10', '-i', mp3, '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '160k', out])
+      await runFfmpeg(ff, ['-f', 'lavfi', '-i', 'color=c=black:s=540x960', '-frames:v', '1', poster])
+      const card = await this.d.addVideo(out, `${slug(titel)}.mp4`, { title: titel, note: 'Stimmprobe (nur Ton).', team, poster: readFileSync(poster) })
+      return typeof card === 'string' ? `Probe erzeugt, aber nicht abgelegt: ${card}` : `Karte ${card.id}`
+    } finally {
+      try {
+        rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        /* Unter Windows kann eine Datei kurz gesperrt sein. */
+      }
+    }
+  }
+
   /** Werkzeug video_drehbuch: das Drehbuch einer gerenderten Video-Karte, zum Überarbeiten. */
   drehbuch(p: Record<string, unknown>): string {
     const id = typeof p.karte === 'string' ? p.karte.trim() : ''
@@ -705,7 +752,8 @@ export class VideoRenderer {
     const dir = join(this.d.root, 'video', id)
     mkdirSync(dir, { recursive: true })
     const key = this.d.key()
-    const voice = loadVideoConfig(this.d.configFile).voice
+    // STIMMEN: Die Stimme im Drehbuch geht vor, sonst die aus den Einstellungen.
+    const voice = db.stimme ?? loadVideoConfig(this.d.configFile).voice
     const say = (t: string): void => this.d.progress?.(team, t)
     let src: Awaited<ReturnType<VideoDeps['open']>> | null = null
     try {
@@ -732,6 +780,7 @@ export class VideoRenderer {
       const note = [`Gerendert aus einem Drehbuch (${db.format}, ${plan.dauer.toFixed(1)} s). Drehbuch zum Überarbeiten: video_drehbuch mit dieser Karte.`, ...(taktZeile ? [taktZeile] : []), ...warnings, ...(credits.length ? [`Ton (Namensnennung beim Veröffentlichen angeben): ${credits.join('; ')}`] : [])].join('\n')
       const card = await this.d.addVideo(out, `${slug(db.titel)}.mp4`, { title: db.titel, note, team, poster })
       if (typeof card === 'string') return `Render fertig, aber nicht abgelegt: ${card}`
+      if (key && db.erzaehler !== false) this.d.stimmen?.merken(voice, db.titel)
       try {
         const store = join(this.d.root, 'video', 'drehbuecher')
         mkdirSync(store, { recursive: true })
