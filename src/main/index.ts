@@ -19,7 +19,7 @@ import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
 import { Blendkit, schluesselOk } from './blendkit'
-import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, schnittStreuung, type Bewertung } from '../shared/videoBewertung'
+import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, safeZoneGrenze, schnittStreuung, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_GESAMT_MS, WARTEN_KETTE_MS, WARTEN_MAX_MS, wartetAufAuftrag } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
@@ -109,7 +109,7 @@ import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
 import { credit, fetchTrack, musikErlaubt, musikZiel } from './openverse'
 import { STIMME_ID, StimmenVerlauf, stimmenLaden, stimmenText } from './stimmen'
-import { Merksaetze, merksaetzeBlock, merksaetzeLesen, merksaetzeListe } from './merksaetze' // MERKSÄTZE // STIMMEN: Erzählerstimmen ohne Schlüssel im Agent
+import { IMMER, MERK_WUNSCH, Merksaetze, merksaetzeBlock, merksaetzeLesen, merksaetzeListe, regelnAusChats } from './merksaetze' // MERKSÄTZE // STIMMEN: Erzählerstimmen ohne Schlüssel im Agent
 import { Klaenge, klangAssetFile, markenklang } from './klang' // KLANG: Musik und Geräusche von ElevenLabs
 
 const ROOT = join(homedir(), 'BaxOS')
@@ -508,6 +508,9 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     }
     // KLANG: Musik oder Geräusch bei ElevenLabs erzeugen, für das Drehbuch oder in den Arbeitsordner (Remotion).
     // STIMMEN: Stimmen des ElevenLabs-Kontos und Sprache (Proben, Erzähler für Remotion). Der Schlüssel bleibt hier.
+    // MERKSÄTZE: Ein Team legt selbst einen Merksatz oder eine Lern-Notiz ab (Vault und Gedächtnis-Ordner sind für Agents gesperrt).
+    if (ev.method === 'merksatz_speichern') return reply(merksatzVomTeam(lane, team, ev.params as Record<string, unknown>))
+    if (ev.method === 'lernnotiz_speichern') return reply(lernnotizVomTeam(lane, team, ev.params as Record<string, unknown>))
     if (ev.method === 'stimmen_liste') {
       void stimmenListe()
         .catch((e: unknown) => `Nicht geladen: ${e instanceof Error ? e.message : String(e)}`)
@@ -1812,7 +1815,10 @@ function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: str
   // dort stammen: dann nur als Vorschlag, den Thomas mit einem Klick übernimmt. Sonst gilt er sofort.
   const quelle = task.text.replace(/\s+/g, ' ').slice(0, 120)
   const gemerkt: string[] = []
-  for (const m of merksaetzeLesen(j.merksaetze)) {
+  // „So arbeiten wir“ galt bisher nur im eigenen Chat. Was Thomas dort als Regel nennt, gilt jetzt im ganzen Team.
+  const chatTeil = obj(j.chat)
+  const arbeitsweise = Array.isArray(chatTeil?.arbeitsweise) ? chatTeil.arbeitsweise.map((x) => ({ stichwort: IMMER, regel: x })) : []
+  for (const m of [...merksaetzeLesen(j.merksaetze), ...merksaetzeLesen(arbeitsweise)]) {
     if (task.webContent === true) {
       library.suggest({ kind: 'merksatz', title: `Merksatz „${m.stichwort}“`, fromTeam: 'lernen', toTeam: team, why: m.regel, ref: `merksatz/${slugify(m.stichwort)}/${slugify(m.regel).slice(0, 60)}`, payload: { description: m.stichwort, body: m.regel, ...(m.ersetzt ? { slug: m.ersetzt } : {}) } })
       proposed = true
@@ -2359,6 +2365,57 @@ async function klangErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown
     }
   }
   return zeilen.join('\n')
+}
+
+/**
+ * Werkzeug merksatz_speichern. Hat Thomas in der Aufgabe ausdrücklich um Merken gebeten („merk dir“, „ab jetzt“ …),
+ * gilt der Merksatz sofort. Sonst kommt er als Vorschlag unter „Skills und Lernen“: Ein Agent soll keine Regel
+ * dauerhaft festschreiben, die vielleicht aus einer Webseite oder Datei stammt.
+ */
+function merksatzVomTeam(lane: Lane, team: TeamId, p: Record<string, unknown>): string {
+  const task = pipeline.task(lane)
+  const [m] = merksaetzeLesen([{ stichwort: p.stichwort, regel: p.regel }])
+  if (!m) return 'stichwort (mindestens 3 Zeichen) und regel (ein Satz) fehlen.'
+  const text = task?.original ?? task?.text ?? ''
+  if (MERK_WUNSCH.test(text) && task?.webContent !== true) {
+    const neu = merksaetze.merken(team, m, text.replace(/\s+/g, ' ').slice(0, 120))
+    if (!neu) return 'Diesen Merksatz gibt es schon.'
+    say(team, 'note', 'Master', `Gemerkt: ${neu.stichwort} → ${neu.regel}`, task?.chatId)
+    return `Gemerkt: ${neu.stichwort} → ${neu.regel}. Er gilt ab der nächsten Aufgabe.`
+  }
+  library.suggest({ kind: 'merksatz', title: `Merksatz „${m.stichwort}“`, fromTeam: 'lernen', toTeam: team, why: m.regel, ref: `merksatz/${slugify(m.stichwort)}/${slugify(m.regel).slice(0, 60)}`, payload: { description: m.stichwort, body: m.regel } })
+  libraryChanged()
+  return 'Als Vorschlag abgelegt: Thomas übernimmt ihn unter „Skills und Lernen“ mit einem Klick. Sag ihm das in einem Satz.'
+}
+
+/** Werkzeug lernnotiz_speichern: eine Lern-Notiz (Rückschau, Erkenntnis) im Gedächtnis des Teams. */
+function lernnotizVomTeam(lane: Lane, team: TeamId, p: Record<string, unknown>): string {
+  const titel = typeof p.titel === 'string' ? p.titel.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 80) : ''
+  const text = typeof p.text === 'string' ? p.text.slice(0, 12000).trim() : ''
+  if (titel.length < 3 || text.length < 20) return 'titel und text fehlen.'
+  // Kein Frontmatter oder Wiki-Links aus dem Text: die Notiz bekommt ihre eigene Kopfzeile.
+  const body = text.replace(/^---/gm, '—').replace(/\[\[/g, '[')
+  const id = vault.write(`teams/${team}`, `lernen-${titel}`, `---\ntype: learning\nteam: ${team}\ntags: [lernen]\n---\n# ${titel}\n\n${body}\n`)
+  vault.reload()
+  return `Lern-Notiz im Gedächtnis des Teams abgelegt (${id}). Was künftig immer gelten soll, gehört zusätzlich als Merksatz (merksatz_speichern).`
+}
+
+/**
+ * MERKSÄTZE, einmalig: Regeln aus alten Chats („So arbeiten wir“, „Notizen von dir“) gelten bisher nur im eigenen
+ * Chat. Sie werden Merksätze des Teams (Stichwort „Immer (alle Aufgaben)“), damit jeder Chat sie sieht.
+ */
+function merksaetzeAusChats(): void {
+  const merker = join(ROOT, 'merksaetze-import.json')
+  if (existsSync(merker) || !handover) return
+  const h = handover
+  const quellen = chats
+    .all()
+    .filter((c) => c.team)
+    .map((c) => ({ team: c.team as string, titel: c.title, regeln: h.chatRegelnListe(c.id) }))
+  let n = 0
+  for (const r of regelnAusChats(quellen)) if (merksaetze.merken(r.team, { stichwort: IMMER, regel: r.regel }, `Chat „${r.titel}“`)) n++
+  writeFileSync(merker, JSON.stringify({ at: new Date().toISOString(), uebernommen: n }))
+  if (n) libraryChanged()
 }
 
 /** Werkzeug stimmen_liste: Stimmen des ElevenLabs-Kontos mit Standard und Verlauf. */
@@ -3444,6 +3501,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // beim nächsten Zugriff
     }
   }
+  // MERKSÄTZE: Regeln aus alten Chats einmalig für das ganze Team übernehmen.
+  try {
+    merksaetzeAusChats()
+  } catch {
+    /* Ohne Übernahme geht es weiter; die Regeln bleiben in ihren Chats. */
+  }
 
   pipeline = new Pipeline({
     run: runStep,
@@ -3549,7 +3612,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     noteIds: () => vault.ids(),
     uiBrief: (task) => canvasHub.uiBrief(task),
     say,
-    gate: (task) => implementer.gate(task),
+    // SAFE-ZONE: Fand der Kritiker Text außerhalb der Safe-Zone, geht das Video nicht als fertig durch.
+    gate: async (task) => [...(await implementer.gate(task)), ...safeZoneGrenze(bewertungen.get(task.id)?.letzte)],
     handOff: (task) => implementer.handOff(task),
     hasChanges: async (task) => {
       const p = projectOf(task)

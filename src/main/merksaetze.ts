@@ -13,6 +13,9 @@ import { randomBytes } from 'crypto'
 
 export type MerkTeam = string
 
+/** Stichwort für Regeln, die für jede Aufgabe des Teams gelten. */
+export const IMMER = 'Immer (alle Aufgaben)'
+
 export interface Merksatz {
   id: string
   team: MerkTeam
@@ -147,4 +150,22 @@ export function merksaetzeBlock(list: Merksatz[], planer = false): string {
     used += z.length + 1
   }
   return [kopf, ...zeilen].join('\n')
+}
+
+/**
+ * Regeln aus alten Chats für die einmalige Übernahme: je Team jede Regel nur einmal, ohne leere und ohne zu kurze.
+ */
+export function regelnAusChats(chats: { team: string; titel: string; regeln: string[] }[]): { team: string; titel: string; regel: string }[] {
+  const out: { team: string; titel: string; regel: string }[] = []
+  const gesehen = new Set<string>()
+  for (const c of chats) {
+    for (const r of c.regeln) {
+      const regel = zeile(r, MERK_REGEL_MAX)
+      const k = `${c.team}\n${norm(regel)}`
+      if (regel.length < 5 || gesehen.has(k)) continue
+      gesehen.add(k)
+      out.push({ team: c.team, titel: c.titel, regel })
+    }
+  }
+  return out
 }

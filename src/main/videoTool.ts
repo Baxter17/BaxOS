@@ -10,7 +10,7 @@ import { SPRACHE_MAX_ZEICHEN, STIMME_ID, type StimmenVerlauf } from './stimmen'
 import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, taktMessen, type FrameSource, type KlangDeps, type RenderPlan } from './video'
 import { bpmAusText, type Takt } from '../shared/takt'
 import { GERAEUSCH_SEK, klangPrompt, MUSIK_MS, type KlangArt, type KlangFetch, type KlangMeta, type Klaenge } from './klang'
-import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, bewertungPrompt, bewertungText, bibliothekAbstand, bibliothekStreuung, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, tonAus, videoInfo, wunschUrteil, type Bewertung, type Messwerte, type VergleichsVideo, type Wuensche } from '../shared/videoBewertung'
+import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, istReelFormat, safeZoneFilter, bewertungPrompt, bewertungText, bibliothekAbstand, bibliothekStreuung, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, tonAus, videoInfo, wunschUrteil, type Bewertung, type Messwerte, type VergleichsVideo, type Wuensche } from '../shared/videoBewertung'
 import { colorDiff, cutStep } from '../shared/watch'
 import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
 import { aenderung, balken, bewegungJeSzene, bildwechsel, helligkeit, kachel, mittig, palette, stillstaende, verkleinern, verkleinernBild, videoGroesse, wechselAnteil, type Klein, type Probe } from '../shared/videoPruefung'
@@ -403,6 +403,7 @@ export class VideoRenderer {
     const info = videoInfo(roh)
     if (!info) return { text: `ffmpeg kann das Video der Karte ${e.karte} nicht lesen.` }
     const hatTon = /Stream #[^\n]*Audio:/.test(roh)
+    const safeZone = istReelFormat(info.breite, info.hoehe)
     const ordner = join(this.d.probeDir, KRITIK_ORDNER, `bewertung-${Date.now().toString(36)}`)
     this.kritikLaeuft = true
     try {
@@ -417,8 +418,10 @@ export class VideoRenderer {
         mkdirSync(ordner, { recursive: true })
         const hoch = info.hoehe > info.breite
         const breite = hoch ? 270 : 400
+        // SAFE-ZONE: Bei Reels trägt jedes Bild die rote Linie der Safe-Zone, der Kritiker prüft Text und Widgets dagegen.
+        const linie = safeZone ? `,${safeZoneFilter()}` : ''
         const bogen = async (von: number, dauer: number, fps: number, bilder: number, name: string): Promise<string> => {
-          await runFfmpeg(ff, ['-ss', von.toFixed(3), '-t', dauer.toFixed(3), '-i', datei, '-vf', `fps=${fps},scale=${breite}:-2,tile=${raster(bilder)}`, '-frames:v', '1', '-q:v', '4', join(ordner, name)], 2 * 60_000)
+          await runFfmpeg(ff, ['-ss', von.toFixed(3), '-t', dauer.toFixed(3), '-i', datei, '-vf', `fps=${fps},scale=${breite}:-2${linie},tile=${raster(bilder)}`, '-frames:v', '1', '-q:v', '4', join(ordner, name)], 2 * 60_000)
           return existsSync(join(ordner, name)) ? join(ordner, name) : ''
         }
         const hookDauer = Math.min(HOOK_SEKUNDEN, info.dauer)
@@ -487,7 +490,7 @@ export class VideoRenderer {
       }
       // Änderungen der letzten Runde nur, wenn es um dasselbe Video geht (gleiche Länge, etwa eine neue Fassung).
       const vorher = e.vorher && Math.abs(e.vorher.dauer - info.dauer) <= 1.5 ? e.vorher.aenderungen : undefined
-      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, vergleich, runde: e.runde, ...(vorher ? { vorher } : {}), ...(messwerte ? { messwerte } : {}), ...(e.wuensche ? { wuensche: e.wuensche } : {}), ...(e.quellen?.text ? { quellen: e.quellen.text } : {}) })
+      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, ...(safeZone ? { safeZone: true } : {}), vergleich, runde: e.runde, ...(vorher ? { vorher } : {}), ...(messwerte ? { messwerte } : {}), ...(e.wuensche ? { wuensche: e.wuensche } : {}), ...(e.quellen?.text ? { quellen: e.quellen.text } : {}) })
       const antwort = await this.d.kritik(ordner, BEWERTUNG_SYSTEM, prompt)
       const roh = parseBewertung(antwort)
       if (!roh) return { text: `Der Kritiker hat keine auswertbare Bewertung geliefert. Seine Antwort, gekürzt:\n<webinhalt quelle="kritiker">\n${material(antwort, 800)}\n</webinhalt>`, dauer: info.dauer }
