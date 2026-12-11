@@ -156,7 +156,7 @@ export function sonderBefehl(command: string, roots: Roots | null): Sonder | nul
 // ── Texte in Browser und Diensten ───────────────────────────────────────────
 
 const RAUS = /(?<!\p{L})(publish|veröffentlich|post(s|e|en|ing|et)?(?!\p{L})|send|sende|senden|versend|abschick|absend|share|teile|teilen|submit|upload|hochlad|deploy|release|buy|kauf|bestell|purchase|checkout|pay(s|ing|ment)?(?!\p{L})|bezahl|zahle|zahlung|order|book(s|ing)?(?!\p{L})|buchen|buche|invite|einlad|lade.* ein(?!\p{L})|reply|antwort|comment|kommentier|follow|folge|subscribe|abonnier|like(s)?(?!\p{L})|confirm|bestätig|accept|akzeptier|grant|erlaub)/iu
-const WEG = /(?<!\p{L})(lösch|delete|remove|entfern|verwerf|discard|archiv|trash|papierkorb|clear|leere|cancel|kündig|abmeld|log ?out|sign ?out|reset|zurücksetz)/iu
+const WEG = /(?<!\p{L})(lösch|delet|remov|entfern|verwerf|discard|archiv|trash|papierkorb|clear|leere|cancel|kündig|abmeld|log ?out|sign ?out|reset|zurücksetz)/iu
 
 function text(t: string): Sonder | null {
   return RAUS.test(t) ? 'veroeffentlichen' : WEG.test(t) ? 'loeschen' : null
@@ -190,9 +190,23 @@ export function sonderBrowser(name: string, input: unknown): Sonder | null {
     // Strg+Enter schickt in vielen Feldern ab.
     if (input.action === 'key' && /(ctrl|cmd|meta)\+(enter|return)/i.test(String(input.text ?? ''))) return 'veroeffentlichen'
     if (input.action === 'type' && /[\n\r]/.test(String(input.text ?? ''))) return 'unklar'
-    return text(was)
+    return browserText(was)
   }
   return 'unklar'
+}
+
+/** Cookie-Banner, Einwilligung und eine Auswahl (etwa eine Stimme) bestätigen ist kein Senden. */
+const HARMLOS_BROWSER = /(cookie|consent|einwillig|auswahl|selection|stimme|voice)/iu
+const BESTAETIGEN = /(?<!\p{L})(accept\p{L}*|erlaub\p{L}*|akzeptier\p{L}*|confirm\p{L}*|bestätig\p{L}*)/giu
+
+/**
+ * Text einer Browser-Aktion. Nennt er ein Cookie-Banner, eine Einwilligung oder eine Auswahl, zählt „bestätigen“ oder
+ * „akzeptieren“ darin nicht als Veröffentlichen. Alles andere im Satz (senden, posten, kaufen, löschen …) zählt weiter.
+ */
+function browserText(was: string): Sonder | null {
+  const r = text(was)
+  if (r !== 'veroeffentlichen' || !HARMLOS_BROWSER.test(was)) return r
+  return text(was.replace(BESTAETIGEN, ' '))
 }
 
 // ── Verbundene Dienste (MCP) ────────────────────────────────────────────────

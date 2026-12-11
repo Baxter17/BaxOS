@@ -106,6 +106,15 @@ export function urteilLesen(raw: string): { frei: boolean; grund: string } {
   }
 }
 
+/**
+ * Schlüssel, unter dem ein Urteil gemerkt wird. Chrome-Aktionen teilen sich einen Freigabe-Schlüssel (chrome:<server>),
+ * das Urteil gilt aber nur für genau diese Aktion: Sonst machte ein „heikel“ jeden weiteren Klick der Aufgabe zur Karte
+ * und ein „frei“ gäbe alle weiteren unklaren Klicks frei.
+ */
+export function urteilSchluessel(ev: { kind: string; key: string; input: string }): string {
+  return ev.kind === 'chrome' ? `${ev.key}\n${ev.input}` : ev.key
+}
+
 /** Merkt Urteile je Aufgabe und Schritt, damit derselbe Befehl nicht zweimal geprüft wird. */
 export class UrteilSpeicher {
   private readonly map = new Map<string, boolean>()

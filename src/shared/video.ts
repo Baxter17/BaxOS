@@ -125,6 +125,8 @@ export interface Drehbuch {
   musikBeschreibung?: string
   /** false = ohne Erzählerstimme; die sprecher-Sätze stehen dann nur als Untertitel im Bild. */
   erzaehler: boolean
+  /** Stimmen-ID bei ElevenLabs für dieses Video (aus stimmen_liste). Ohne Angabe gilt die Stimme aus den Einstellungen. */
+  stimme?: string
   szenen: Szene[]
 }
 
@@ -308,6 +310,8 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   else if (mw === 'beschreibung' || ((mw === undefined || mw === null || mw === '' || mw === 'ruhig') && mb)) musik = 'beschreibung'
   else if (mw !== undefined && mw !== null && mw !== '' && mw !== 'ruhig') f.push('musik ist "ruhig", "keine", "beschreibung" (mit musikBeschreibung: Stimmung, Instrumente, Tempo) oder "klang:<id>" (ID aus klang_erzeugen).')
   if (musik === 'beschreibung' && !mb) f.push('musik "beschreibung" braucht musikBeschreibung (Stimmung, Instrumente, Tempo).')
+  const stimme = typeof o.stimme === 'string' ? o.stimme.trim() : ''
+  if (o.stimme !== undefined && o.stimme !== null && o.stimme !== '' && !/^[A-Za-z0-9]{10,40}$/.test(stimme)) f.push('stimme ist eine Stimmen-ID aus stimmen_liste (10 bis 40 Buchstaben und Ziffern).')
   const roh = Array.isArray(o.szenen) ? o.szenen : []
   if (roh.length < 1) f.push('Mindestens eine Szene.')
   if (roh.length > MAX_SZENEN) f.push(`Höchstens ${MAX_SZENEN} Szenen.`)
@@ -489,7 +493,7 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (gesamt > MAX_SPRECHER_GESAMT) f.push(`Der Erzählertext ist zusammen länger als ${MAX_SPRECHER_GESAMT} Zeichen (etwa 60 s). Kürze ihn.`)
   if (f.length) return { ok: false, fehler: f }
   const stil = parseStil(o.stil)
-  return { ok: true, drehbuch: { titel, format, musik, ...(mb && musik !== 'keine' ? { musikBeschreibung: mb } : {}), erzaehler: o.erzaehler !== false, szenen, ...(stil ? { stil } : {}) } }
+  return { ok: true, drehbuch: { titel, format, musik, ...(mb && musik !== 'keine' ? { musikBeschreibung: mb } : {}), erzaehler: o.erzaehler !== false, ...(stimme ? { stimme } : {}), szenen, ...(stil ? { stil } : {}) } }
 }
 
 /** Stil nur mit gültigen Werten übernehmen, Unbekanntes fällt still weg. */

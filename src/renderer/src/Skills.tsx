@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { TEAMS, type SkillInfo, type Suggestion, type TeamId, type Workflow } from '../../shared/types'
+import { TEAMS, type MerksatzInfo, type SkillInfo, type Suggestion, type TeamId, type Workflow } from '../../shared/types'
 import type { ProjektEintrag, ProjektWissen } from '../../shared/projektwissenTypes'
 import { lineDiff, outcomeText } from '../../shared/diff'
 import { placeholderLabel } from '../../shared/placeholders'
@@ -56,6 +56,7 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
           <a href="#sk-teams">Skills je Team</a>
           <a href="#sk-import">Importieren</a>
           <a href="#sk-flows">Workflows</a>
+          <a href="#sk-merk">Merksätze</a>
           <a href="#sk-learn">Lernen</a>
         </nav>
 
@@ -134,6 +135,8 @@ export function SkillsScreen({ onOpenTeam }: { onOpenTeam: (team: TeamId) => voi
           )}
         </section>
 
+        <Merksaetze />
+
         <Learn />
       </div>
     </>
@@ -196,7 +199,7 @@ function SuggestionRow({ s, onDone }: { s: Suggestion; onDone: () => void }): Re
           {TEAMS.some((t) => t.id === s.toTeam) && <TeamTile team={s.toTeam} size="s" />}
           {own ? `Für ${teamName(s.toTeam)}` : `${teamName(s.fromTeam)} an ${teamName(s.toTeam)}`}
         </span>
-        <span className="sk-sug-kind">{s.kind === 'skill-update' ? 'Änderung' : s.kind === 'notiz' ? 'Notiz' : 'Neuer Skill'}</span>
+        <span className="sk-sug-kind">{s.kind === 'skill-update' ? 'Änderung' : s.kind === 'notiz' ? 'Notiz' : s.kind === 'merksatz' ? 'Merksatz' : 'Neuer Skill'}</span>
       </div>
       <h3 className="sk-sug-title">{s.title}</h3>
       {s.why && <p className="sk-sug-why">{s.why}</p>}
@@ -520,6 +523,80 @@ function FlowRow({ flow, onOpenTeam }: { flow: Workflow; onOpenTeam: (team: Team
         </div>
       )}
     </div>
+  )
+}
+
+/** MERKSÄTZE: „Stichwort → Regel“ je Team. Entstehen aus Wünschen von Thomas, hier ändern oder löschen. */
+function Merksaetze(): React.JSX.Element {
+  const [list, setList] = useState<MerksatzInfo[] | null>(null)
+  const [edit, setEdit] = useState<{ id: string; stichwort: string; regel: string } | null>(null)
+  const load = useCallback(() => void window.bax.merksaetze().then(setList), [])
+  useEffect(() => {
+    load()
+    return window.bax.onLibraryChanged(load)
+  }, [load])
+  const save = (): void => {
+    if (!edit) return
+    void window.bax.merksatzAendern(edit.id, { stichwort: edit.stichwort, regel: edit.regel }).then((r) => {
+      if (r) setEdit(null)
+      load()
+    })
+  }
+  return (
+    <section id="sk-merk" className="sk-sec" aria-labelledby="sk-merk-h">
+      <h2 id="sk-merk-h" className="sk-h with-tip">
+        Merksätze
+        {list && list.length > 0 && <span className="count">{list.length}</span>}
+        <InfoTip label="Hinweis zu Merksätzen" text="Was du einem Team einmal sagst („beim Adventskalender-Reel steht Türchen X im Outro“), merkt es sich als Stichwort und Regel. Bei jeder passenden Aufgabe gilt die Regel wieder, bis du sie hier änderst oder löschst." />
+      </h2>
+      {!list && <p className="muted" role="status">Lädt</p>}
+      {list && list.length === 0 && <p className="sk-empty">Noch keine Merksätze. Sie entstehen, wenn du einem Team sagst, wie etwas künftig sein soll.</p>}
+      {list && list.length > 0 && (
+        <ul className="sk-sugs">
+          {list.map((m) => (
+            <li key={m.id}>
+              <article className="sk-sug" aria-label={`Merksatz: ${m.stichwort}`}>
+                <div className="sk-sug-head">
+                  <span className="sk-sug-team">
+                    {TEAMS.some((t) => t.id === m.team) && <TeamTile team={m.team as TeamId} size="s" />}
+                    {m.team === 'alle' ? 'Alle Teams' : teamName(m.team)}
+                  </span>
+                  <span className="sk-sug-kind">{niceDate(m.at)}</span>
+                </div>
+                {edit?.id === m.id ? (
+                  <>
+                    <input aria-label="Stichwort" value={edit.stichwort} maxLength={60} onChange={(e) => setEdit({ ...edit, stichwort: e.target.value })} />
+                    <AutoTextarea aria-label="Regel" rows={2} maxLength={300} value={edit.regel} onChange={(e) => setEdit({ ...edit, regel: e.target.value })} />
+                    <div className="card-actions">
+                      <button className="btn primary" disabled={edit.stichwort.trim().length < 3 || edit.regel.trim().length < 5} onClick={save}>
+                        Speichern
+                      </button>
+                      <button className="btn ghost" onClick={() => setEdit(null)}>
+                        Abbrechen
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <h3 className="sk-sug-title">{m.stichwort}</h3>
+                    <p className="sk-sug-why">{m.regel}</p>
+                    {m.quelle && <p className="muted">Aus: {m.quelle}</p>}
+                    <div className="card-actions">
+                      <button className="btn" onClick={() => setEdit({ id: m.id, stichwort: m.stichwort, regel: m.regel })}>
+                        Ändern
+                      </button>
+                      <button className="btn ghost" onClick={() => void window.bax.merksatzLoeschen(m.id).then(load)}>
+                        Löschen
+                      </button>
+                    </div>
+                  </>
+                )}
+              </article>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 

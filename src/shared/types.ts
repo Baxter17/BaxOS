@@ -447,13 +447,24 @@ export interface Workflow {
   platzhalter?: string[]
 }
 
+/** MERKSÄTZE: „Stichwort → Regel“ eines Teams (src/main/merksaetze.ts). */
+export interface MerksatzInfo {
+  id: string
+  team: string
+  stichwort: string
+  regel: string
+  at: string
+  quelle: string
+}
+
 export interface Suggestion {
   id: string
   /**
    * skill = Skill eines anderen Teams übernehmen, skill-neu = neuer Skill (aus Lernmaterial oder einer Aufgabe des eigenen Teams),
-   * skill-update = Änderung an einem vorhandenen Skill des Teams, notiz = Gedächtnis-Notiz verknüpfen.
+   * skill-update = Änderung an einem vorhandenen Skill des Teams, notiz = Gedächtnis-Notiz verknüpfen,
+   * merksatz = Merksatz aus einer Aufgabe mit Webinhalt (payload.description = Stichwort, body = Regel, slug = ersetzte ID).
    */
-  kind: 'skill' | 'skill-neu' | 'skill-update' | 'notiz'
+  kind: 'skill' | 'skill-neu' | 'skill-update' | 'notiz' | 'merksatz'
   title: string
   fromTeam: TeamId | 'lernen'
   toTeam: TeamId
@@ -903,6 +914,10 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   /** Aus der rechten Leiste: Karte im Board öffnen oder zu „Skills und Lernen“ springen. */
   openInApp(target: { kind: 'card'; id: string } | { kind: 'skills' } | { kind: 'scene'; id: string }): Promise<void>
   learnText(team: TeamId | 'shared', title: string, text: string): Promise<string>
+  /** MERKSÄTZE: alle Merksätze der Teams, ändern und löschen. */
+  merksaetze(): Promise<MerksatzInfo[]>
+  merksatzAendern(id: string, patch: { stichwort?: string; regel?: string }): Promise<MerksatzInfo | null>
+  merksatzLoeschen(id: string): Promise<boolean>
   learnFile(team: TeamId | 'shared'): Promise<string>
   onLearnStatus(cb: (status: string) => void): () => void
   motion(): Promise<MotionBoard[]>

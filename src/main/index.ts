@@ -31,7 +31,7 @@ import { fetchImage, fetchVideo } from './imports'
 import { internerBefehl, internesWerkzeug } from './interneFreigaben'
 import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants } from './policy'
 import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, type TokenStand } from './anfrageFreigabe'
-import { autoSchritt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher } from './autoFreigabe'
+import { autoSchritt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher, urteilSchluessel } from './autoFreigabe'
 import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
@@ -108,6 +108,8 @@ import { GLB_SCHEME, openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
 import { credit, fetchTrack, musikErlaubt, musikZiel } from './openverse'
+import { STIMME_ID, StimmenVerlauf, stimmenLaden, stimmenText } from './stimmen'
+import { Merksaetze, merksaetzeBlock, merksaetzeLesen, merksaetzeListe } from './merksaetze' // MERKSÄTZE // STIMMEN: Erzählerstimmen ohne Schlüssel im Agent
 import { Klaenge, klangAssetFile, markenklang } from './klang' // KLANG: Musik und Geräusche von ElevenLabs
 
 const ROOT = join(homedir(), 'BaxOS')
@@ -310,6 +312,10 @@ let videos: VideoRenderer
 let skripte: VideoScripts
 /** KLANG: erzeugte Musik und Geräusche (ElevenLabs) unter ROOT/video/klang. */
 const klaenge = new Klaenge(join(ROOT, 'video', 'klang'))
+/** STIMMEN: welche Erzählerstimme zuletzt benutzt wurde, damit Reels abwechseln (stimmen.ts). */
+const stimmenVerlauf = new StimmenVerlauf(join(ROOT, 'video', 'stimmen-verlauf.json'))
+/** MERKSÄTZE: „Stichwort → Regel“ je Team aus Wünschen und Korrekturen von Thomas (merksaetze.ts). */
+const merksaetze = new Merksaetze(join(ROOT, 'merksaetze.json'))
 /** 3D: Blender-Szenen des 3D-Teams. */
 let blenderJobs: BlenderJobs | undefined
 /** Blendkit (auch für modell_import: Bauteile von Blendkit kommen nicht als eigene 3D-Datei ins Board). */
@@ -501,6 +507,19 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       return reply(s ? `${s.titel} (${SKRIPT_FORMAT_NAME[s.format ?? 'reel']})\n\n${s.text}${s.notiz ? `\n\nNotiz: ${s.notiz}` : ''}` : `Das Skript ${id} gibt es nicht.`)
     }
     // KLANG: Musik oder Geräusch bei ElevenLabs erzeugen, für das Drehbuch oder in den Arbeitsordner (Remotion).
+    // STIMMEN: Stimmen des ElevenLabs-Kontos und Sprache (Proben, Erzähler für Remotion). Der Schlüssel bleibt hier.
+    if (ev.method === 'stimmen_liste') {
+      void stimmenListe()
+        .catch((e: unknown) => `Nicht geladen: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
+    if (ev.method === 'sprache_erzeugen') {
+      void spracheErzeugen(lane, team, ev.params as Record<string, unknown>)
+        .catch((e: unknown) => `Nicht erzeugt: ${e instanceof Error ? e.message : String(e)}`)
+        .then(reply)
+      return
+    }
     if (ev.method === 'klang_erzeugen') {
       void klangErzeugen(lane, team, ev.params as Record<string, unknown>)
         .catch((e: unknown) => `Nicht erzeugt: ${e instanceof Error ? e.message : String(e)}`)
@@ -635,12 +654,14 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
         return reply(true)
       }
       if (schritt === 'pruefen') {
-        const gemerkt = urteile.get(taskId, ev.key)
+        // Chrome: das Urteil gilt nur für genau diese Aktion (autoFreigabe.ts urteilSchluessel).
+        const urteilKey = urteilSchluessel(ev)
+        const gemerkt = urteile.get(taskId, urteilKey)
         if (gemerkt === true) return reply(true)
         if (gemerkt === false) return karte('schon einmal als heikel eingestuft.')
         const laufId = runs.get(key)?.runId
         void urteilen({ aufgabe: pipeline.task(lane)?.text ?? '', team: name, art, schritt: was, hinweis: sonder ? SONDER_LABEL[sonder] : undefined, ordner: roots?.cwd }).then((u) => {
-          urteile.set(taskId, ev.key, u.frei)
+          urteile.set(taskId, urteilKey, u.frei)
           // Lauf inzwischen vorbei: keine Karte mehr für einen Schritt, auf den niemand wartet.
           if (!laufId || runs.get(key)?.runId !== laufId) return
           if (u.frei) {
@@ -1787,6 +1808,21 @@ function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: str
     }
   }
   if (proposed) say(team, 'note', 'Master', 'Vorschlag für die Skills des Teams liegt unter „Skills und Lernen“. Er gilt erst, wenn du ihn übernimmst.', task.chatId)
+  // MERKSÄTZE: aus den Wünschen von Thomas. Hat die Aufgabe Webinhalte gelesen (auch Videos), könnte ein Merksatz von
+  // dort stammen: dann nur als Vorschlag, den Thomas mit einem Klick übernimmt. Sonst gilt er sofort.
+  const quelle = task.text.replace(/\s+/g, ' ').slice(0, 120)
+  const gemerkt: string[] = []
+  for (const m of merksaetzeLesen(j.merksaetze)) {
+    if (task.webContent === true) {
+      library.suggest({ kind: 'merksatz', title: `Merksatz „${m.stichwort}“`, fromTeam: 'lernen', toTeam: team, why: m.regel, ref: `merksatz/${slugify(m.stichwort)}/${slugify(m.regel).slice(0, 60)}`, payload: { description: m.stichwort, body: m.regel, ...(m.ersetzt ? { slug: m.ersetzt } : {}) } })
+      proposed = true
+    } else {
+      const neu = merksaetze.merken(team, m, quelle)
+      if (neu) gemerkt.push(`${neu.stichwort} → ${neu.regel}`)
+    }
+  }
+  if (gemerkt.length) say(team, 'note', 'Master', `Gemerkt für das nächste Mal: ${gemerkt.join(' · ')} (änderbar unter „Skills und Lernen“, Merksätze).`, task.chatId)
+  if (proposed) libraryChanged()
   for (const t of Array.isArray(j.fuerTeams) ? j.fuerTeams : []) {
     const o = obj(t)
     if (!o || !isTeam(o.team) || o.team === team) continue
@@ -2323,6 +2359,53 @@ async function klangErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown
     }
   }
   return zeilen.join('\n')
+}
+
+/** Werkzeug stimmen_liste: Stimmen des ElevenLabs-Kontos mit Standard und Verlauf. */
+async function stimmenListe(): Promise<string> {
+  const key = secretOr('ELEVENLABS_API_KEY')
+  if (!key) return 'Für die Stimmen fehlt der ElevenLabs-Schlüssel. Thomas trägt ihn unter Verbindungen, Video ein.'
+  const stimmen = await stimmenLaden(key, (u, init) => net.fetch(u, init))
+  return stimmenText(stimmen, { standard: videos.status().voice, zuletzt: stimmenVerlauf.zuletzt(), verlauf: stimmenVerlauf.alle() })
+}
+
+/**
+ * Werkzeug sprache_erzeugen: Sprache bei ElevenLabs. Ohne ordner eine Stimmprobe als Karte in den Medien, mit ordner
+ * (Remotion-Projekt) die MP3 im Arbeitsordner der Aufgabe, nur dort, nie in .git oder node_modules.
+ */
+async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown>): Promise<string> {
+  const text = typeof p.text === 'string' ? p.text : ''
+  const stimme = typeof p.stimme === 'string' && p.stimme.trim() ? p.stimme.trim() : undefined
+  if (stimme && !STIMME_ID.test(stimme)) return 'stimme ist eine Stimmen-ID aus stimmen_liste.'
+  const name = typeof p.name === 'string' && /^[a-z0-9-]{1,40}$/i.test(p.name.trim()) ? p.name.trim() : 'erzaehler'
+  let ziel: string | null = null
+  let root = ''
+  if (typeof p.ordner === 'string' && p.ordner.trim()) {
+    const ws = pipeline.task(lane)?.workspace?.path
+    if (!ws || !existsSync(ws)) return 'Mit ordner geht sprache_erzeugen nur in einer Aufgabe mit Projekt (Arbeitsordner). Ohne ordner kommt eine Probe in die Medien.'
+    root = realpathSync(ws)
+    const z = musikZiel(root, p.ordner)
+    if (typeof z !== 'string') return z.fehler
+    let basis = z
+    while (!existsSync(basis) && dirname(basis) !== basis) basis = dirname(basis)
+    if (!musikErlaubt(root, realpathSync(basis))) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
+    ziel = z
+  }
+  const r = await videos.sprache(text, stimme)
+  if (typeof r === 'string') return `Nicht erzeugt: ${r}`
+  if (!ziel) {
+    const titel = typeof p.titel === 'string' && p.titel.trim() ? p.titel.trim().slice(0, 80) : `Stimmprobe ${r.voice}`
+    const k = await videos.probeKarte(team, r.audio, titel)
+    return `Stimmprobe mit ${r.voice} erzeugt. ${k}. Thomas hört sie in den Medien an. Im Drehbuch: "stimme": "${r.voice}".`
+  }
+  mkdirSync(ziel, { recursive: true })
+  const echt = realpathSync(ziel)
+  if (!musikErlaubt(root, echt)) return 'ordner muss im Arbeitsordner liegen, nicht in .git oder node_modules.'
+  const datei = join(echt, `${name}.mp3`)
+  if (existsSync(datei) && !lstatSync(datei).isFile()) return `${relative(root, datei)} ist keine normale Datei. Wähl einen anderen name.`
+  writeFileSync(datei, r.audio)
+  stimmenVerlauf.merken(r.voice, pipeline.task(lane)?.text?.slice(0, 80) ?? '')
+  return [`Sprache abgelegt: ${relative(root, datei)} (Stimme ${r.voice}).`, `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`].join('\n')
 }
 
 /**
@@ -3058,6 +3141,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     // KLANG: Musik und Geräusche von ElevenLabs auf dem Klang-Baustein der Marke (Standard zuerst).
     klang: { store: klaenge, marke: (team) => markenklang(blocksFor(board.blocks(), team).find((b) => b.kind === 'klang')), fetch: (u, init) => net.fetch(u, init) },
+    stimmen: stimmenVerlauf,
     probeDir: join(board.assets, 'probe'),
     jpeg: (bgra, w, h) => nativeImage.createFromBitmap(Buffer.from(bgra.buffer, bgra.byteOffset, bgra.byteLength), { width: w, height: h }).toJPEG(82),
     // ART DIRECTOR: frischer Blick im eigenen Worker (Opus), nur Read auf den Bildordner, mit Zeitgrenze.
@@ -3549,8 +3633,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     learnContext: (team) => ({
       skills: skills.list(team).map((s) => `- ${s.name}: ${s.description}`).join('\n'),
-      otherTeams: TEAMS.filter((t) => t.id !== team).map((t) => `${t.id}: ${t.focus}`).join('\n')
+      otherTeams: TEAMS.filter((t) => t.id !== team).map((t) => `${t.id}: ${t.focus}`).join('\n'),
+      merksaetze: merksaetzeListe(merksaetze.fuer(team))
     }),
+    merksaetze: (team) => merksaetzeBlock(merksaetze.fuer(team), true),
     learn: (team, task, j, noteId) => learn(team, task, j, noteId),
     artifacts: (task) => taskOutputs(task),
     skillsOf: (team) => skills.list(team).map((x) => ({ slug: x.slug, name: x.name })),
@@ -3559,7 +3645,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Stand-Datei und Todos je Chat.
     chatContext: (task) => handover?.planContext(task) ?? '',
     // PROJEKTWISSEN: Standard-Skills des Teams und des Projekts stehen in jedem neuen Ausführer-Lauf.
-    executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? ''].filter(Boolean).join('\n\n'),
+    executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? '', merksaetzeBlock(merksaetze.fuer(task.team))].filter(Boolean).join('\n\n'),
     kontextFuer,
     consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
     chatRegeln: (task) => handover?.chatRegeln(task) ?? '',
@@ -4326,13 +4412,15 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
         if (isTeam(from)) skills.copyTo(from, slug, x.toTeam)
       } else if (x.kind === 'skill-neu' && x.payload) {
         const own = x.fromTeam === x.toTeam
-        const s = skills.create(x.toTeam, x.payload.name || x.title.replace(/^Neuer Skill aus „|“$/g, ''), x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
+        const s = skills.create(x.toTeam, x.payload.name || x.title.replace(/^Neuer Skill aus (dem Video )?„|“$/g, ''), x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
         if (s && own) askAfterSkillChange(cross(), s)
       } else if (x.kind === 'skill-update' && x.payload?.slug) {
         const own = x.fromTeam === x.toTeam
         const s = skills.improve(x.toTeam, x.payload.slug, x.payload.body, own ? x.why || 'Vorschlag übernommen' : `neue Fassung von ${x.ref} übernommen`) ?? skills.create(x.toTeam, x.payload.name || x.payload.slug, x.payload.description, x.payload.body, own ? {} : { derivedFrom: x.ref })
         // Eigene Änderungen gehen als Frage an passende Teams und als neue Fassung an Kopien. Übernommene Fassungen nicht weiter.
         if (s && own) askAfterSkillChange(cross(), s)
+      } else if (x.kind === 'merksatz' && x.payload) {
+        merksaetze.merken(x.toTeam, { stichwort: x.payload.description, regel: x.payload.body, ...(x.payload.slug ? { ersetzt: x.payload.slug } : {}) }, x.why)
       } else if (x.kind === 'notiz') {
         const n = vault.read(x.ref)
         if (n) vault.write(`teams/${x.toTeam}`, `hinweis-${n.id}`, `---\ntype: learning\nteam: ${x.toTeam}\ntags: [hinweis]\n---\n# Hinweis: ${n.title}\n\nVom ${x.fromTeam}-Team, relevant für dieses Team: ${x.why}\n\nSiehe [[${n.id}]].\n`)
@@ -4342,6 +4430,14 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     libraryChanged()
   })
   const target = (v: unknown): TeamId | 'shared' | null => (v === 'shared' ? 'shared' : isTeam(v) ? v : null)
+  // MERKSÄTZE: Liste unter „Skills und Lernen“, ändern und löschen.
+  ipcMain.handle('merksaetze:list', () => merksaetze.alle())
+  ipcMain.handle('merksaetze:update', (_e, id: unknown, patch: unknown) => {
+    if (typeof id !== 'string' || !patch || typeof patch !== 'object') return null
+    const p = patch as Record<string, unknown>
+    return merksaetze.aendern(id, { ...(typeof p.stichwort === 'string' ? { stichwort: p.stichwort } : {}), ...(typeof p.regel === 'string' ? { regel: p.regel } : {}) })
+  })
+  ipcMain.handle('merksaetze:remove', (_e, id: unknown) => (typeof id === 'string' ? merksaetze.entfernen(id) : false))
   ipcMain.handle('learn:text', (_e, team: unknown, title: unknown, text: unknown) => {
     const t = target(team)
     if (!t || typeof text !== 'string') return 'Bitte Ziel und Text angeben.'

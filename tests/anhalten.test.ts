@@ -455,7 +455,7 @@ describe('Änderung während der Arbeit (Master gibt sie ans Team)', () => {
     expect(weiter).toEqual([id])
     expect(h.said.some((x) => x.startsWith('note:Master:Deine Änderung ist beim Team.'))).toBe(true)
     await h.p.resume(id)
-    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'executor', 'executor', 'analyzer'])
+    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'executor', 'executor', 'analyzer', 'consolidator'])
     const fort = h.calls[2]
     expect(fort.resume).toBe('sess-live')
     expect(fort.prompt).toBe(aenderungPrompt(AENDERUNG))
@@ -480,7 +480,7 @@ describe('Änderung während der Arbeit (Master gibt sie ans Team)', () => {
     await start
     expect(h.p.byId(id)?.halt).toMatchObject({ step: 'planung', by: 'aenderung' })
     await h.p.resume(id)
-    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'orchestrator', 'executor', 'analyzer'])
+    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'orchestrator', 'executor', 'analyzer', 'consolidator'])
     expect(h.calls[1].prompt).toContain('Änderungen von Thomas während der Arbeit (gehen dem Text oben vor, spätere vor früheren):\n- Nur zwei Hooks.')
     expect(h.calls[2].prompt).toContain('- Nur zwei Hooks.')
     expect(h.p.byId(id)?.status).toBe('freigegeben')
@@ -496,7 +496,7 @@ describe('Änderung während der Arbeit (Master gibt sie ans Team)', () => {
     await start
     expect(h.p.byId(id)?.halt).toMatchObject({ step: 'pruefung', by: 'aenderung' })
     await h.p.resume(id)
-    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'executor', 'analyzer', 'executor', 'analyzer'])
+    expect(h.calls.map((c) => c.role)).toEqual(['orchestrator', 'executor', 'analyzer', 'executor', 'analyzer', 'consolidator'])
     expect(h.calls[3].prompt).toBe(aenderungPrompt(AENDERUNG))
     expect(h.p.byId(id)).toMatchObject({ status: 'freigegeben', result: 'Reel, Beitrag, Reel, Beitrag.' })
   })
@@ -587,7 +587,7 @@ describe('Änderung während der Arbeit (Master gibt sie ans Team)', () => {
     expect(h.calls).toHaveLength(0)
     await h.p.resume(id)
     // Kein Planer: der feste Plan bleibt, die Ausführung bekommt den Text samt Änderung.
-    expect(h.calls.map((c) => c.role)).toEqual(['executor', 'analyzer'])
+    expect(h.calls.map((c) => c.role)).toEqual(['executor', 'analyzer', 'consolidator'])
     expect(h.calls[0].prompt).toContain(`- ${AENDERUNG}`)
     expect(h.p.byId(id)).toMatchObject({ status: 'freigegeben', workflowId: 'w1' })
   })

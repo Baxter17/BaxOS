@@ -126,6 +126,7 @@ Wähle das Tempo so, dass ein Schlag eine ganze Zahl von Bildern ergibt:
 ## 5. Ton (Pflicht)
 
 - Beschreib die Musik in Worten: Stimmung, Instrumente, Tempo in BPM passend zum Takt, den Verlauf passend zur Tempo-Kurve, was vermeiden, ohne Gesang. Etwa „treibender Elektro-Beat, 120 BPM, Break bei 6 s, Aufbau mit Riser, Drop bei 11 s, klar und modern, keine Vocals“.
+- Die Erzählerstimme wählst du mit `stimmen_liste` und nennst ihre ID im Brief. Ohne Wunsch von Thomas nimm keine der zuletzt benutzten Stimmen. Content erzeugt die Erzählerspur mit `sprache_erzeugen` (mit ordner) im Remotion-Projekt.
 - Die Musik entsteht mit `klang_erzeugen` (ElevenLabs). BaxOS legt den Klang-Baustein der Marke darunter, so klingt jedes Reel nach der Marke. Beschreib nur, was dieses Reel anders macht. **Keine Stücke aus dem Netz**, auch keine Geräusche anderer Dienste.
 - Nenne Akzente auf den Schnitten, etwa ein Whoosh oder ein Hit, mit einer kurzen Beschreibung je Akzent.
 - Content erzeugt Musik und Akzente mit `klang_erzeugen` direkt ins Projekt. Ohne Ton gilt ein Reel als nicht fertig.

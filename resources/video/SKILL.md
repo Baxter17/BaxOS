@@ -282,6 +282,8 @@ Schema:
 }
 ```
 
+Stimme: `"stimme": "<ID>"` wählt die Erzählerstimme für dieses Video (IDs und zuletzt benutzte Stimmen mit `stimmen_liste`, Probe mit `sprache_erzeugen`). Ohne `stimme` gilt die Stimme aus den Einstellungen. Wünscht Thomas Abwechslung, nimm keine der zuletzt benutzten.
+
 Ohne Erzähler: `"erzaehler": false` setzen. Die `sprecher`-Sätze schreibst du trotzdem, kurz (4 bis 8 Wörter): Sie bestimmen nur die Szenenlänge und erscheinen nicht im Bild. Was gelesen werden soll, gehört in `text` oder `titel`.
 
 `screen`: `{ "typ": "screen", "karten": ["<Screen 1>", "<Screen 2>"], "text": "Alle Gruppen. Ein Ort.", "seite": "rechts", "tipp": { "x": 0.58, "y": 0.26 }, "zoom": { "x": 0.5, "y": 0.45 }, "sprecher": "…" }`. seite = wo das Handy steht. text höchstens 40 Zeichen.

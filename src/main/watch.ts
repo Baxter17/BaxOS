@@ -47,6 +47,15 @@ export const WATCH_LIMITS = { splitIdleMs: 5 * 60_000, evaluateMs: 15 * 60_000, 
 
 /** Ziel des Skill-Vorschlags: das gewählte Team, bei „Alle Teams“ das Team der Karte, sonst das zur Kategorie passende. */
 const CATEGORY_TEAM: Record<Category, TeamId> = { 'UI-Design': 'design', Motion: 'design', Content: 'content', Marketing: 'marketing', Coding: 'coding', Sonstiges: 'design' }
+/**
+ * Ein Skill-Vorschlag nur aus fremden Videos (Referenzen, Tutorials) mit einem Vorgehen von mindestens 3 Schritten.
+ * Eigene Videos (von BaxOS gerendert) zeigen nur ihren Ablauf, etwa „Hook, Punkt 1 bis 5, Logo“: daraus wird kein Skill.
+ */
+export function skillAusVideo(card: Pick<Card, 'source' | 'tags'>, schritte: string[]): boolean {
+  if (card.source === 'generiert' || card.tags?.includes('generiert')) return false
+  return schritte.length >= 3
+}
+
 export function skillTarget(team: WatchTarget, card: Pick<Card, 'team' | 'category'>): TeamId {
   if (team !== 'shared') return team
   return card.team ?? CATEGORY_TEAM[card.category] ?? 'design'
@@ -318,7 +327,7 @@ export class Watcher {
         const b = this.d.board.saveBlock(stale?.draft ? { ...draft, id: stale.id } : draft)
         if (typeof b !== 'string') blockId = b.id
       }
-      if (result.schritte.length >= 3) {
+      if (skillAusVideo(card, result.schritte)) {
         // Ein Vorschlag, nicht einer je Team: bei „Alle Teams“ an das Team der Karte (sonst passend zur Kategorie).
         this.d.library.suggest({ kind: 'skill-neu', title: `Neuer Skill aus dem Video „${card.title.slice(0, 60)}“`, fromTeam: 'lernen', toTeam: skillTarget(team, card), why: `Das Video zeigt ein Vorgehen in ${result.schritte.length} Schritten.`, ref: `gesehen/${slugify(card.title)}`, payload: { description: `Vorgehen aus dem Video „${card.title.slice(0, 60)}“`, body: result.schritte.map((x, i) => `${i + 1}. ${x}`).join('\n') } })
         this.d.libraryChanged()

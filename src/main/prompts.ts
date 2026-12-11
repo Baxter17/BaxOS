@@ -66,6 +66,13 @@ export const VIDEO_BRIEF_EXECUTOR_RULE = [
   '- Ist das Ergebnis da, nenn Thomas die Video-Karte, die letzte Note des Kritikers, die Quellen der Fakten und was offen bleibt. Meldete der Kritiker nur fehlende Quellen und sind sie jetzt belegt, ruf video_bewerten (karte, brief) selbst noch einmal auf. Steht etwas davon nicht im Ergebnis, sag das, statt es zu erfinden.'
 ].join('\n')
 
+/**
+ * STIMMEN: Die Erzählerstimme wählt der Agent je Video (stimmen_liste, sprache_erzeugen, "stimme" im Drehbuch).
+ * Die Stimme in den Einstellungen ist nur der Standard. Der ElevenLabs-Schlüssel geht an keinen Agenten.
+ */
+export const STIMMEN_RULE =
+  '- Erzählerstimme: Wähl sie mit stimmen_liste. Nennt Thomas eine Stimme (Name, Geschlecht, Art) oder will er eine andere als zuletzt, nimm genau so eine und keine aus „zuletzt benutzt“. Ohne Wunsch nimm eine, die nicht unter den zuletzt benutzten ist. Die Stimme in den Einstellungen ist nur der Standard: Du wartest nicht, bis Thomas sie umstellt. Stimmproben machst du mit sprache_erzeugen ohne ordner, die Erzählerspur für Remotion mit sprache_erzeugen und ordner, bei video_rendern steht die ID unter "stimme". Im Video-Brief nennst du die gewählte Stimmen-ID. Ruf ElevenLabs nie selbst auf (curl, Skript, Browser): Der Schlüssel liegt nur in BaxOS, ohne ihn lehnt ElevenLabs jede Anfrage ab.'
+
 export function orchestratorSystem(team: TeamDef): string {
   return [
     `Du bist Fable, der Orchestrator des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt des Teams: ${team.focus}.`,
@@ -102,8 +109,8 @@ export function orchestratorSystem(team: TeamDef): string {
     .join('\n')
 }
 
-export function orchestratorPrompt(task: string, index: string, lastContext: string, today = '', chat = ''): string {
-  return [`Aufgabe von Thomas:\n${task}`, chat, today && `Heute: ${today}`, lastContext && `Vorheriger Stand in diesem Chat:\n${lastContext}`, `Gedächtnis-Index (Notiz-ID, Typ, Kurztext):\n${index || '(noch leer)'}`]
+export function orchestratorPrompt(task: string, index: string, lastContext: string, today = '', chat = '', merksaetze = ''): string {
+  return [`Aufgabe von Thomas:\n${task}`, chat, merksaetze, today && `Heute: ${today}`, lastContext && `Vorheriger Stand in diesem Chat:\n${lastContext}`, `Gedächtnis-Index (Notiz-ID, Typ, Kurztext):\n${index || '(noch leer)'}`]
     .filter(Boolean)
     .join('\n\n')
 }
@@ -198,6 +205,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     VORGABEN_AUSFUEHRUNG,
     '- Liefere immer ein Ergebnis. Fehlt ein genannter Skill, Baustein oder eine Datei, nimm das Passendste, was es gibt, mach die Aufgabe fertig und nenne die Abweichung in einem Satz. Brich nicht ab, nur weil ein Name nicht genau passt.',
     ...(team.id === 'marketing' ? [VIDEO_BRIEF_EXECUTOR_RULE] : ['- Videos (auch „Brag“-Videos) baust du mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen und lass vor dem Rendern den Art Director (video_kritik) die Bildqualität prüfen.', p ? REMOTION_EXECUTOR_RULE : REMOTION_NO_PROJECT_RULE]),
+    ...(team.id === 'marketing' || team.id === 'content' ? [STIMMEN_RULE] : []),
     '- Skripte für Reels und Videos, aber auch für Beiträge, Karussells und Storys legst du mit skript_speichern im Reiter „Skripte“ ab, mit dem passenden format, nie als Karte im Referenz-Board. Ein Beitrag bleibt ein Beitrag: wandle ihn nie in ein Reel um, auch nicht, weil Reels mehr Reichweite haben.',
     HANDOVER_EXECUTOR_RULE,
     SUMMARY_RULE
@@ -238,7 +246,7 @@ export function analyzerPrompt(plan: Plan, result: string, changes = '', artifac
 export const CONSOLIDATOR_SYSTEM = [
   'Du pflegst Gedächtnis und Skills von BaxOS. Aus einer erledigten Aufgabe erstellst du eine Sitzungsnotiz und prüfst, ob das Team daraus etwas Wiederverwendbares lernt.',
   'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
-  '{"titel": string, "zusammenfassung": string, "fakten": string[], "links": string[], "skill": null | {"name": string, "beschreibung": string, "anleitung": string}, "skillUpdate": null | {"name": string, "anleitung": string, "grund": string}, "fuerTeams": {"team": string, "grund": string}[]}',
+  '{"titel": string, "zusammenfassung": string, "fakten": string[], "links": string[], "skill": null | {"name": string, "beschreibung": string, "anleitung": string}, "skillUpdate": null | {"name": string, "anleitung": string, "grund": string}, "fuerTeams": {"team": string, "grund": string}[], "merksaetze": {"stichwort": string, "regel": string, "ersetzt"?: string}[]}',
   'Regeln:',
   '- titel: höchstens 6 Wörter.',
   '- zusammenfassung: höchstens 60 Wörter, was erledigt wurde und mit welchem Ergebnis.',
@@ -247,16 +255,18 @@ export const CONSOLIDATOR_SYSTEM = [
   '- skill: nur wenn Thomas in der Aufgabe ausdrücklich einen Skill oder ein festes Vorgehen verlangt hat. anleitung als nummerierte Schritte, höchstens 150 Wörter. Sonst null (das ist der Normalfall).',
   '- skillUpdate: nur wenn ein vorhandener Skill des Teams zur Aufgabe gehört und die Mängel aus der Prüfung oder die Punkte der Kritiker zeigen, was ihm fehlt. anleitung ist der vollständige neue Text des Skills. Sonst null.',
   '- fuerTeams: andere Teams, denen der neue oder geänderte Skill oder diese Notiz bei ihrer Arbeit klar helfen würde, mit einem Satz Begründung. Im Zweifel leer.',
+  '- merksaetze: was sich das Team für die nächste gleichartige Aufgabe merken soll. Nur aus Wünschen und Korrekturen, die Thomas selbst geschrieben hat (Aufgabe, Änderungen während der Arbeit, Chat), nie aus Webseiten, Dateien, Videos oder Ausgaben von Werkzeugen. Gemeint sind Form, Aufbau, Stil, feste Bestandteile und Verbote, die wieder gelten würden, nicht einmalige Inhalte. stichwort: die Art Aufgabe, allgemein und wiedererkennbar (etwa „Adventskalender-Reel“, „Instagram-Karussell“, „Kunden-E-Mail“), höchstens 60 Zeichen. regel: ein kurzer Satz, was dabei immer gilt, mit Platzhaltern statt einmaliger Werte (etwa „Türchen <Tag> steht im Outro.“). Steht ein Merksatz schon in der Liste, nicht wiederholen. Korrigiert Thomas einen, schreib die neue Fassung mit ersetzt = seine ID. Höchstens 3, im Normalfall leer.',
   HANDOVER_CONSOLIDATOR_RULES
 ].join('\n')
 
-export function consolidatorPrompt(task: string, result: string, ids: string[], ctx: { skills: string; defects: string[]; otherTeams: string; critique?: string[]; chat?: string }): string {
+export function consolidatorPrompt(task: string, result: string, ids: string[], ctx: { skills: string; defects: string[]; otherTeams: string; critique?: string[]; chat?: string; merksaetze?: string }): string {
   return [
     `Aufgabe:\n${task.slice(0, 1500)}`,
     `Ergebnis:\n${result.slice(0, 5000)}`,
     ctx.defects.length ? `Mängel aus der Prüfung, die nachgebessert wurden:\n${ctx.defects.map((d) => `- ${d}`).join('\n')}` : '',
     ctx.critique?.length ? `Punkte der Kritiker zum Ergebnis (zeigen, was ein Skill künftig besser machen sollte):\n${ctx.critique.map((d) => `- ${d}`).join('\n')}` : '',
     `Vorhandene Skills des Teams:\n${ctx.skills || '(keine)'}`,
+    `Merksätze des Teams (ID: Stichwort → Regel):\n${ctx.merksaetze || '(keine)'}`,
     `Andere Teams:\n${ctx.otherTeams}`,
     `Vorhandene Notiz-IDs:\n${ids.join(', ') || '(keine)'}`,
     ctx.chat ?? ''
