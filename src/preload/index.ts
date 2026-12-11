@@ -165,6 +165,9 @@ const api: BaxApi = {
     return () => ipcRenderer.removeListener('library:changed', fn)
   },
   learnText: (team, title, text) => ipcRenderer.invoke('learn:text', team, title, text),
+  merksaetze: () => ipcRenderer.invoke('merksaetze:list'),
+  merksatzAendern: (id, patch) => ipcRenderer.invoke('merksaetze:update', id, patch),
+  merksatzLoeschen: (id) => ipcRenderer.invoke('merksaetze:remove', id),
   learnFile: (team) => ipcRenderer.invoke('learn:file', team),
   onLearnStatus: (cb) => {
     const fn = (_e: IpcRendererEvent, status: string): void => cb(status)

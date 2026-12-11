@@ -7,6 +7,7 @@ import { BAXOS_DONE_NOTE } from './baxosTeam'
 import { uiCriterion, uiPlanField } from './draftGate'
 import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngles, critAngle, critiqueForLearning, critiqueNote, criticPrompt, criticsFor, defectsFrom, parseCheckAndCritique, parseCritiques } from './critic'
 import { parseHandoffs } from './handoverPrompts'
+import { MERK_WUNSCH } from './merksaetze'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
 import { aenderungPrompt, mitAenderung, textMitAenderungen, vorgabenBlock } from '../shared/vorgaben'
 
@@ -98,7 +99,9 @@ export interface PipelineDeps {
   attention(item: Omit<AttentionItem, 'id' | 'at'>): void
   saveSessionNote(team: TeamId, task: Task, note: SessionNote): string | null
   /** Kontext für die Gedächtnis- und Skill-Pflege nach einer Freigabe. */
-  learnContext(team: TeamId): { skills: string; otherTeams: string }
+  learnContext(team: TeamId): { skills: string; otherTeams: string; merksaetze?: string }
+  /** MERKSÄTZE: Block für den Planer (merksaetze.ts merksaetzeBlock), leer ohne Merksätze. */
+  merksaetze?(team: TeamId): string
   /** Skill-Vorschläge und Hinweise für andere Teams aus der Pflege. */
   learn(team: TeamId, task: Task, result: Record<string, unknown>, noteId: string | null): void
   /** VORGABEN: Eine Änderung hat die Aufgabe kurz angehalten. Der Aufrufer reiht das Fortsetzen in ihrer Spur ein. */
@@ -524,7 +527,7 @@ export class Pipeline {
       role: 'orchestrator',
       model: m.orchestrator,
       system: this.d.orchestratorSystem(team),
-      prompt: orchestratorPrompt(textMitAenderungen(task.text, task.aenderungen), this.d.memoryIndex(team, task.text), previous, this.d.today?.() ?? '', chat),
+      prompt: orchestratorPrompt(textMitAenderungen(task.text, task.aenderungen), this.d.memoryIndex(team, task.text), previous, this.d.today?.() ?? '', chat, this.safe(() => this.d.merksaetze?.(team)) ?? ''),
       tools: false,
       stream: false
     })
@@ -973,7 +976,8 @@ export class Pipeline {
   }
 
   private consolidateNeeded(task: Task): boolean {
-    return task.attempts > 1 || (task.plan?.komplexitaet ?? 'M') !== 'S' || !!task.workspace || (task.critiques ?? []).some((c) => c.punkte.length > 0)
+    // MERKSÄTZE: Änderungen von Thomas während der Arbeit oder ein „merk dir“ lohnen den Gedächtnis-Pfleger auch bei kleinen Aufgaben.
+    return task.attempts > 1 || (task.plan?.komplexitaet ?? 'M') !== 'S' || !!task.workspace || (task.critiques ?? []).some((c) => c.punkte.length > 0) || !!task.aenderungen?.length || MERK_WUNSCH.test(task.text)
   }
 
   private async approve(task: Task, manual: boolean): Promise<void> {
@@ -1007,7 +1011,7 @@ export class Pipeline {
           role: 'consolidator',
           model: this.d.models().analyzer,
           system: CONSOLIDATOR_SYSTEM,
-          prompt: consolidatorPrompt(task.text, task.result ?? '', this.d.noteIds(), { ...this.d.learnContext(task.team), defects: this.defects.get(task.id) ?? [], critique: critiqueForLearning(task.critiques ?? []), chat: this.safe(() => this.d.consolidatorContext?.(task)) }),
+          prompt: consolidatorPrompt(textMitAenderungen(task.text, task.aenderungen), task.result ?? '', this.d.noteIds(), { ...this.d.learnContext(task.team), defects: this.defects.get(task.id) ?? [], critique: critiqueForLearning(task.critiques ?? []), chat: this.safe(() => this.d.consolidatorContext?.(task)) }),
           tools: false,
           stream: false
         })
