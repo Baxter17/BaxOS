@@ -18,9 +18,10 @@ export const HANDOVER_EXECUTOR_RULE =
 
 /** Zusätzliches Feld des Konsolidierers für die Stand-Datei (kein zusätzlicher Aufruf). */
 export const HANDOVER_CONSOLIDATOR_RULES = [
-  'Zusätzliches Feld im selben Objekt: "chat": null | {"arbeitsweise": string[], "entscheidungen": string[], "verdichtet": null | {"arbeitsweise": string[], "entscheidungen": string[]}}',
+  'Zusätzliches Feld im selben Objekt: "chat": null | {"arbeitsweise": string[], "entscheidungen": string[], "ueberholt": string[], "verdichtet": null | {"arbeitsweise": string[], "entscheidungen": string[]}}',
   '- chat.arbeitsweise: Regeln und Vorlieben, die Thomas in dieser Aufgabe ausdrücklich genannt hat (wie gearbeitet werden soll), je ein kurzer Satz, höchstens 5. Nichts, was schon in der Stand-Datei steht. Sonst leer.',
   '- chat.entscheidungen: Entscheidungen, die in dieser Aufgabe gefallen sind und später gelten, je ein Satz, höchstens 5. Sonst leer.',
+  '- chat.ueberholt: Punkte aus „So arbeiten wir“ oder „Entscheidungen“ der Stand-Datei, die in dieser Aufgabe geändert oder zurückgenommen wurden (etwa „weibliche Stimme I592…“, wenn jetzt George spricht), wörtlich wie dort. Sie fallen aus der Datei und liegen danach im Verlauf. Nur, was wirklich nicht mehr gilt. Sonst leer.',
   '- chat.verdichtet: nur wenn darum gebeten wird. Dann die vollständigen Listen „So arbeiten wir“ und „Entscheidungen“, zusammengefasst ohne Verlust einer geltenden Regel, je höchstens 12 Punkte. Sonst null.'
 ].join('\n')
 

@@ -115,3 +115,88 @@ export function stimmenText(stimmen: Stimme[], o: { standard: string; zuletzt: s
     'Probe hören: sprache_erzeugen mit stimme und einem kurzen Satz. Im Drehbuch: "stimme": "<ID>". Für Remotion: sprache_erzeugen mit ordner.'
   ].join('\n')
 }
+
+/*
+ * ZEILEN: Welche Stimme jede Sprechdatei im Arbeitsordner spricht (ROOT/video/zeilen-stimmen.json). So fällt ein
+ * Stimmenmix auf, bevor Thomas ihn hört: eine Zeile mit der Standardstimme zwischen Zeilen einer anderen Stimme.
+ * Belegt wird die Stimmen-ID je Datei, nicht ein gemessener Mittelwert.
+ */
+
+const ZEILEN_MAX = 500
+
+/** Wünscht Thomas ausdrücklich mehrere Stimmen (Dialog, Rollen), ist ein Mix kein Fehler. */
+export const MEHRSTIMMIG = /\b(dialog|gespräch|zwei stimmen|mehrere stimmen|verschiedene stimmen|zwei sprecher|sprecherin und (ein )?sprecher|sprecher und (eine )?sprecherin|rollen ?spiel|mit rollen)\b/i
+
+export interface ZeilenEintrag {
+  datei: string
+  voice: string
+  at: string
+}
+
+export interface StimmenGruppe {
+  voice: string
+  dateien: string[]
+}
+
+export class ZeilenStimmen {
+  constructor(
+    private readonly file: string,
+    private readonly gibtEs: (datei: string) => boolean = existsSync
+  ) {}
+
+  private lesen(): ZeilenEintrag[] {
+    try {
+      if (!existsSync(this.file)) return []
+      const j = JSON.parse(readFileSync(this.file, 'utf8')) as unknown
+      if (!Array.isArray(j)) return []
+      return j.filter((e): e is ZeilenEintrag => !!e && typeof e === 'object' && typeof (e as ZeilenEintrag).datei === 'string' && stimmeOk((e as ZeilenEintrag).voice))
+    } catch {
+      return []
+    }
+  }
+
+  /** Eine Sprechdatei wurde (neu) erzeugt. Eine ältere Angabe zur selben Datei gilt nicht mehr. */
+  merken(datei: string, voice: string, at = new Date().toISOString()): void {
+    if (!STIMME_ID.test(voice)) return
+    const next = [{ datei, voice, at }, ...this.lesen().filter((e) => e.datei !== datei)].slice(0, ZEILEN_MAX)
+    try {
+      mkdirSync(dirname(this.file), { recursive: true })
+      writeFileSync(this.file, JSON.stringify(next, null, 2))
+    } catch {
+      /* Ohne Liste fehlt nur die Mix-Prüfung. */
+    }
+  }
+
+  /** Stimmen der vorhandenen Sprechdateien eines Ordners, die häufigste zuerst. */
+  gruppen(ordner: string): StimmenGruppe[] {
+    const by = new Map<string, string[]>()
+    for (const e of this.lesen()) {
+      if (dirname(e.datei) !== ordner || !this.gibtEs(e.datei)) continue
+      by.set(e.voice, [...(by.get(e.voice) ?? []), e.datei])
+    }
+    return [...by.entries()].map(([voice, dateien]) => ({ voice, dateien: dateien.sort() })).sort((a, b) => b.dateien.length - a.dateien.length || a.voice.localeCompare(b.voice))
+  }
+
+  /** Die Stimme, mit der die anderen Zeilen dieses Ordners sprechen (die häufigste), sonst undefined. */
+  stimmeIn(ordner: string): string | undefined {
+    return this.gruppen(ordner)[0]?.voice
+  }
+}
+
+const stimmeOk = (v: unknown): v is string => typeof v === 'string' && STIMME_ID.test(v)
+
+/**
+ * Mangel für die Prüfung: In einem Ordner sprechen die Zeilen mit verschiedenen Stimmen. name: Pfad für die Ausgabe
+ * (relativ zum Arbeitsordner). Leer, wenn alles eine Stimme ist oder Thomas mehrere Stimmen will.
+ */
+export function stimmenMixMangel(ordner: { gruppen: StimmenGruppe[]; name: (datei: string) => string }[], wunsch: string): string[] {
+  if (MEHRSTIMMIG.test(wunsch)) return []
+  const out: string[] = []
+  for (const o of ordner) {
+    if (o.gruppen.length < 2) continue
+    const [haupt, ...rest] = o.gruppen
+    const fremd = rest.flatMap((g) => g.dateien.map((d) => `${o.name(d)} (${g.voice})`))
+    out.push(`Stimmenmix: Die meisten Sprechzeilen sprechen mit ${haupt.voice}, diese mit einer anderen Stimme: ${fremd.join(', ')}. Sprich sie mit sprache_erzeugen und stimme ${haupt.voice} neu ein, oder lösche die Datei, wenn sie nicht ins Video gehört. Erst dann ist das Video fertig.`)
+  }
+  return out
+}

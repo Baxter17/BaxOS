@@ -169,3 +169,22 @@ export function regelnAusChats(chats: { team: string; titel: string; regeln: str
   }
   return out
 }
+
+/**
+ * RÜCKSCHAU: Lehren aus Marketings Rückschau zum Advents-Reel vom 11.12.2026 („Besser beim nächsten Mal“), von
+ * Thomas als erste Merksätze freigegeben. BaxOS legt sie einmal an; danach pflegt Thomas sie unter Skills und Lernen.
+ */
+export const RUECKSCHAU_QUELLE = 'Rückschau Advents-Reel 11.12.'
+const VIDEO_BRIEF = 'Video-Brief mit Erzähler'
+const REEL_TON = 'Reel mit Erzähler'
+export const RUECKSCHAU_MERKSAETZE: { teams: string[]; stichwort: string; regel: string }[] = [
+  { teams: ['marketing'], stichwort: VIDEO_BRIEF, regel: 'Vor dem Brief Stimme, Schlüssel, Guthaben und Render-Weg mit voraussetzungen_pruefen prüfen und das Ergebnis oben in den Brief schreiben.' },
+  { teams: ['marketing'], stichwort: VIDEO_BRIEF, regel: 'Erzähler ja oder nein, Stimme und Plan B gleich am Anfang festlegen; nie „keine Ersatzstimme“ ohne geprüften Weg.' },
+  { teams: ['marketing', 'content'], stichwort: REEL_TON, regel: 'Sprechtext erst schreiben, wenn das Bild steht, aus dem gerenderten Video ableiten und die Sprechlänge vorher gegen den Platz rechnen.' },
+  { teams: ['marketing', 'content'], stichwort: REEL_TON, regel: 'Die Stimme je Video im Drehbuch festlegen ("stimme"), nicht die Standardstimme in den Einstellungen umstellen.' },
+  { teams: ['marketing', 'content'], stichwort: REEL_TON, regel: 'Jede Sprechzeile einzeln prüfen, nie nur den Mittelwert; Gemessenes heißt „gemessen, nicht gehört“, bis Thomas es angehört hat.' },
+  { teams: ['marketing', 'content'], stichwort: 'Instagram-Reel', regel: 'Titel und Texte schon vor dem ersten Render in die Safe-Zone legen (60–850 × 260–1440 bei 1080 × 1920).' },
+  { teams: ['marketing', 'content'], stichwort: 'Video fertigstellen', regel: 'Punkte des Kritikers vor „final“ abarbeiten oder Thomas zeigen und ihn entscheiden lassen.' },
+  { teams: ['marketing'], stichwort: 'Auftrag an ein Team', regel: 'Jeder Auftrag hat Plan B und Frist; denselben Auftrag erst wieder geben, wenn sich die Voraussetzung nachweislich geändert hat.' },
+  { teams: ['marketing', 'content'], stichwort: 'Adventskalender-Reel', regel: 'Vorgaben früherer Advents-Reels vor dem ersten Entwurf als Checkliste nehmen: Kalenderhaus, Türchen <Tag>, humorvoll, keine Figur.' }
+]
