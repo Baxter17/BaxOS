@@ -9,6 +9,7 @@ import { CHECK_AND_CRITIC_SYSTEM, CRITIC_SYSTEM, checkAndCriticPrompt, cleanAngl
 import { parseHandoffs } from './handoverPrompts'
 import { MERK_WUNSCH } from './merksaetze'
 import { WENDE } from '../shared/chatStand'
+import { istSchnellFrage } from '../shared/facts'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
 import { aenderungPrompt, mitAenderung, textMitAenderungen, vorgabenBlock } from '../shared/vorgaben'
 
@@ -525,6 +526,14 @@ export class Pipeline {
     const team = task.team
     const m = this.d.models()
     this.update(task, { status: 'planung', failedStep: undefined })
+    // SCHNELLWEG: Eine kurze Frage ohne Arbeitsauftrag geht ohne Planer direkt an das Team, eine Antwort, keine Prüfung.
+    if (!task.aenderungen?.length && !task.auftragVon && !task.workflowId && istSchnellFrage(task.text)) {
+      const plan: Plan = { art: 'frage', komplexitaet: 'S', modell: choice.modell ?? 'standard', kriterien: [], auftrag: task.text }
+      this.update(task, { plan, model: plan.modell === 'stark' ? m.executorHeavy : m.executorDefault, budget: BUDGET.S, budgetUsd: this.sized(task, 'S') })
+      this.update(task, this.planned(task, plan))
+      await this.loop(task)
+      return
+    }
     // Mit Stand-Datei ersetzt sie den bisherigen „vorherigen Stand“; eine offene Rückfrage geht trotzdem mit.
     let chat = ''
     try {

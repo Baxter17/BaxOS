@@ -430,3 +430,36 @@ export function toggleSection(stored: ReadonlySet<string>, id: string, defaultOp
   if (!open && !defaultOpen) next.add(`+${id}`)
   return next
 }
+
+/** KURZ: Obergrenze für die Antwort an Thomas (ohne bestellte Ergebnisse wie Skript oder Caption). */
+export const ANTWORT_WORTE = 120
+
+export const KURZ_RULE = `- Deine Antwort an Thomas ist kurz: höchstens etwa ${ANTWORT_WORTE} Wörter, das Wichtigste zuerst, keine Wiederholung des Auftrags, keine Aufzählung deiner Zwischenschritte. Hat Thomas ein Ergebnis zum Weiterverwenden bestellt (Skript, Caption, Text, Hook-Liste), steht es vollständig in einem eigenen Abschnitt mit Überschrift wie „## Skript“ oder „## Caption“; dafür gilt die Grenze nicht.`
+
+/** Überschriften, unter denen ein Ergebnis zum Weiterverwenden steht. */
+const ERGEBNIS_KOPF = /^\s*(#{1,4}\s*|\*\*)\s*(skript|sprechtext|caption|captions|hooks?|text|post|beitrag|story|storys|karussell|e-?mail|brief|drehbuch|titel|bio|newsletter|anzeige|ad-text|werbetext|entwurf)\b/im
+
+/**
+ * BOARD: Lohnt „Zum Board“ für diese Antwort? Nur bei echten Ergebnissen: ein Abschnitt wie „## Skript“ oder
+ * „## Caption“, ein Codeblock, oder ein langer Hauptteil (über das Doppelte der Antwortgrenze).
+ */
+export function istAblegbar(text: string): boolean {
+  const main = splitSummary(text ?? '').main
+  if (ERGEBNIS_KOPF.test(main) || /```/.test(main)) return true
+  return main.split(/\s+/).filter(Boolean).length > ANTWORT_WORTE * 2
+}
+
+/** Wörter, die Arbeit verlangen statt einer Auskunft. */
+const ARBEIT = /(?<!\p{L})(mach|macht|mache|erstell\w*|bau\w*|schreib\w*|render\w*|generier\w*|erzeug\w*|post\w*|veröffentlich\w*|änder\w*|aender\w*|füg\w*|lösch\w*|entfern\w*|aktualisier\w*|implementier\w*|programmier\w*|fix\w*|behebe?\w*|repariere?\w*|übernimm|übernehm\w*|leg\w* an|schick\w*|send\w*|plan\w*|recherchier\w*|analysier\w*|prüf\w*|teste?\w*|dreh\w*|schneid\w*|übersetz\w*|formulier\w*|entwirf|entwerf\w*|überarbeit\w*|optimier\w*|verbesser\w*)(?!\p{L})/iu
+const FRAGEWORT = /^\s*(wie|was|warum|wieso|weshalb|wo|wann|wer|welche[rsmn]?|wieviel\w*|ist|sind|gibt es|hast du|habt ihr|kannst du mir sagen|weißt du|stimmt es|bist du)\b/i
+
+/**
+ * SCHNELLWEG: kurze Frage nach einer Auskunft, ohne Arbeitsauftrag. Sie geht ohne Planer direkt an das Team
+ * (eine Antwort, keine Prüfung). Im Zweifel nein.
+ */
+export function istSchnellFrage(text: string): boolean {
+  const t = (text ?? '').trim()
+  if (!t || t.length > 300 || t.split('\n').length > 3) return false
+  if (ARBEIT.test(t)) return false
+  return /\?\s*$/.test(t) || FRAGEWORT.test(t)
+}

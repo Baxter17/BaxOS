@@ -1,7 +1,7 @@
 import { BAXOS_EXECUTOR_RULES, BAXOS_PLAN_RULE } from './baxosTeam'
 import { CODE_TEAMS } from './ablage'
 import { MAX_SEND_CARDS, type Account, type Plan, type SendOptions, type Task, type TeamDef } from '../shared/types'
-import { SUMMARY_RULE } from '../shared/facts'
+import { KURZ_RULE, SUMMARY_RULE } from '../shared/facts'
 import { HANDOVER_CONSOLIDATOR_RULES, HANDOVER_EXECUTOR_RULE, HANDOVER_PLAN_RULES } from './handoverPrompts'
 import { IMPLEMENT_RULES } from './implementPrompt'
 import { canvasRule, uiPlanRule } from './draftGate'
@@ -211,6 +211,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     ...(team.id === 'marketing' || team.id === 'content' ? [STIMMEN_RULE, ERZAEHLER_REGEL] : []),
     '- Skripte für Reels und Videos, aber auch für Beiträge, Karussells und Storys legst du mit skript_speichern im Reiter „Skripte“ ab, mit dem passenden format, nie als Karte im Referenz-Board. Ein Beitrag bleibt ein Beitrag: wandle ihn nie in ein Reel um, auch nicht, weil Reels mehr Reichweite haben.',
     HANDOVER_EXECUTOR_RULE,
+    KURZ_RULE,
     SUMMARY_RULE
   ]
     .filter(Boolean)
@@ -218,7 +219,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
 }
 
 export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task['workspace'], ui?: string, original?: string): string {
-  const parts = plan.art === 'frage' ? [`Frage von Thomas:\n${plan.auftrag}`, 'Beantworte die Frage direkt, kurz und belegt. Schau nur nach, was du für die Antwort brauchst. Ändere nichts, lege nichts an und übergib nichts. Was du nicht prüfen konntest, sag offen.'] : [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
+  const parts = plan.art === 'frage' ? [`Frage von Thomas:\n${plan.auftrag}`, 'Beantworte die Frage direkt, kurz und belegt: höchstens etwa 120 Wörter, die Antwort im ersten Satz. Schau nur nach, was du für die Antwort brauchst. Ändere nichts, lege nichts an und übergib nichts. Was du nicht prüfen konntest, sag offen.'] : [`Auftrag:\n${plan.auftrag}`, `Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`]
   // Der Auftrag ist eine Kurzfassung. Eingefügte Listen und Texte von Thomas gehen sonst verloren, darum geht der Originaltext mit.
   if (original?.trim()) parts.push(`Originaltext von Thomas, vollständig. Bei Abweichung vom Auftrag oben gilt dieser Text:\n<material>\n${original.trim()}\n</material>`)
   if (plan.umsetzung) parts.push(IMPLEMENT_RULES)
