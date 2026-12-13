@@ -9,7 +9,7 @@ import { asset } from './boardMedia'
 import { ChatApprovals } from './Master'
 import { AutoTextarea, CARD_KIND, Dialog, Disclosure, fmt, IconButton, InfoTip, listDate, Menu, PageHeader, STATUS_LABEL, TeamTile, Tip, useMedia, useOutside } from './ui'
 import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
-import { splitSummary } from '../../shared/facts'
+import { istAblegbar, splitSummary } from '../../shared/facts'
 import { useMic } from './Mic'
 import { flowFields, FlowForm } from './FlowForm'
 import { Facts } from './Facts'
@@ -482,7 +482,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                     error={m.role === 'error'}
                     login={m.role === 'error' && isLoginError(m.text) ? { latest: m.id === lastError?.id, onRetry: retry, onOpenConnections: () => onOpenConnections('claude') } : undefined}
                     onKeep={
-                      m.role === 'assistant' && !m.who
+                      // BOARD: nur bei echten Ergebnissen (Skript, Caption, langer Text), nicht unter jeder Antwort.
+                      m.role === 'assistant' && !m.who && istAblegbar(m.text)
                         ? async () => {
                             const card = await window.bax.addText(m.text.replace(/^#+\s*/, '').split('\n')[0].slice(0, 60), m.text, 'chat', team.id)
                             // Kategorie aus dem Team übernehmen, statt sie doppelt einordnen zu lassen.
