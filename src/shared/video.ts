@@ -272,6 +272,22 @@ export function drehbuchKompakt(d: Drehbuch): Record<string, unknown> {
   return { ...d, szenen: d.szenen.map((s) => (s.typ === 'frei' && s.quelle ? s.quelle : s)) }
 }
 
+/**
+ * ERZÄHLER als Hinweis (erzaehler.ts): Er erzählt, er liest nicht vor. Sperrt nichts; video_rendern nennt es beim
+ * Ergebnis. Ohne Erzähler bestimmen die Sätze nur die Länge, dann leer.
+ */
+export function erzaehlerHinweise(d: Drehbuch): string[] {
+  if (d.erzaehler === false) return []
+  const out: string[] = []
+  d.szenen.forEach((sz, i) => {
+    if (!sz.sprecher) return
+    const r = sz as Record<string, unknown>
+    const bild = ['text', 'zeile2', 'titel', 'label', 'wert'].map((k) => (typeof r[k] === 'string' ? r[k] : '')).concat(Array.isArray(r.punkte) ? (r.punkte as unknown[]).filter((x): x is string => typeof x === 'string') : []).join(' ')
+    out.push(...erzaehlerMaengel(sz.sprecher, bild, `Szene ${i + 1}, sprecher`))
+  })
+  return [...out, ...erzaehlerFluss(d.szenen.map((sz) => sz.sprecher ?? '').filter(Boolean))]
+}
+
 export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | { ok: false; fehler: string[] } {
   const f: string[] = []
   let v = raw
@@ -492,18 +508,10 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (codeGesamt > FREI_MAX.gesamt) f.push(`Der Code der freien Szenen ist zusammen länger als ${FREI_MAX.gesamt} Zeichen.`)
   const gesamt = szenen.reduce((n, s) => n + (s.sprecher?.length ?? 0), 0)
   if (gesamt > MAX_SPRECHER_GESAMT) f.push(`Der Erzählertext ist zusammen länger als ${MAX_SPRECHER_GESAMT} Zeichen (etwa 60 s). Kürze ihn.`)
-  // ERZÄHLER: Er erzählt, er liest nicht vor (erzaehler.ts). Ohne Erzähler bestimmen die Sätze nur die Länge.
-  if (o.erzaehler !== false) {
-    szenen.forEach((sz, i) => {
-      if (!sz.sprecher) return
-      const r = sz as Record<string, unknown>
-      const bild = ['text', 'zeile2', 'titel', 'label', 'wert'].map((k) => (typeof r[k] === 'string' ? r[k] : '')).concat(Array.isArray(r.punkte) ? (r.punkte as unknown[]).filter((x): x is string => typeof x === 'string') : []).join(' ')
-      // PAUSEN: Im Drehbuch entstehen Pausen aus den Szenen (dauer), Zeichen im Text erschienen sonst im Untertitel.
-      if (/<[^>]*>/.test(sz.sprecher)) return void f.push(`Szene ${i + 1}, sprecher: Keine Zeichen in spitzen Klammern. Eine längere Pause im Drehbuch machst du mit "dauer" der Szene (Mindestlänge), nicht mit <break>.`)
-      f.push(...erzaehlerMaengel(sz.sprecher, bild, `Szene ${i + 1}, sprecher`))
-    })
-    f.push(...erzaehlerFluss(szenen.map((sz) => sz.sprecher ?? '').filter(Boolean)))
-  }
+  // PAUSEN: Im Drehbuch entstehen Pausen aus den Szenen (dauer), Zeichen im Text erschienen sonst im Untertitel.
+  if (o.erzaehler !== false) szenen.forEach((sz, i) => {
+    if (sz.sprecher && /<[^>]*>/.test(sz.sprecher)) f.push(`Szene ${i + 1}, sprecher: Keine Zeichen in spitzen Klammern. Eine längere Pause im Drehbuch machst du mit "dauer" der Szene (Mindestlänge), nicht mit <break>.`)
+  })
   if (f.length) return { ok: false, fehler: f }
   const stil = parseStil(o.stil)
   return { ok: true, drehbuch: { titel, format, musik, ...(mb && musik !== 'keine' ? { musikBeschreibung: mb } : {}), erzaehler: o.erzaehler !== false, ...(stimme ? { stimme } : {}), szenen, ...(stil ? { stil } : {}) } }

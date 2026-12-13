@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { MODELL_MAX_BYTES, drehbuchKompakt, parseDrehbuch, type Alignment, type Drehbuch } from '../shared/video'
+import { MODELL_MAX_BYTES, drehbuchKompakt, erzaehlerHinweise, parseDrehbuch, type Alignment, type Drehbuch } from '../shared/video'
 import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
@@ -71,10 +71,16 @@ const PROBE_W = 540
 /** Unterordner des Probe-Ordners für die Bilder des Art Directors (je Kritik ein Ordner). */
 export const KRITIK_ORDNER = 'kritik'
 
+/** PARALLEL: Ab so vielen gleichzeitigen Kritikern ein Hinweis (keine Grenze). */
+export const KRITIKER_WARNUNG = 5
+
 export class VideoRenderer {
   private busy: string | null = null
   /** Art Director prüft gerade (Standbilder und Lauf): immer nur eine Kritik, sonst stören sich die Läufe. */
-  private kritikLaeuft = false
+  /** PARALLEL: laufende Video-Kritiker (video_bewerten). Keine Obergrenze, ab KRITIKER_WARNUNG ein Hinweis. */
+  private kritikerAktiv = 0
+  /** Art Director: rendert Standbilder im eigenen Fenster, darum einer nach dem anderen. */
+  private artDirectorLaeuft = false
 
   constructor(private readonly d: VideoDeps) {}
 
@@ -86,6 +92,11 @@ export class VideoRenderer {
   status(): VideoStatus {
     const cfg = loadVideoConfig(this.d.configFile)
     return { ffmpeg: this.ffmpeg(), key: !!this.d.key(), voice: cfg.voice, configuredFfmpeg: cfg.ffmpeg, busy: this.busy }
+  }
+
+  /** PARALLEL: Wie viele Video-Kritiker gerade laufen. */
+  kritiker(): number {
+    return this.kritikerAktiv
   }
 
   /** Karte zu einer Szene: muss es geben, nicht archiviert, und die passende Art haben. */
@@ -109,7 +120,10 @@ export class VideoRenderer {
     if (!ff) return 'Für den Render fehlt ffmpeg. Sag Thomas: unter Verbindungen, Video, den Pfad zu ffmpeg eintragen (oder die Brag-Werkzeuge unter ~/.brag-tools einrichten).'
     this.busy = parsed.drehbuch.titel
     try {
-      return await this.render(team, parsed.drehbuch, ff)
+      const r = await this.render(team, parsed.drehbuch, ff)
+      // ERZÄHLER: nur ein Hinweis, das Video ist trotzdem da.
+      const tipps = erzaehlerHinweise(parsed.drehbuch)
+      return tipps.length ? `${r}\n\nHinweis zum Erzähler (sperrt nicht): ${tipps.join(' ')}` : r
     } catch (e) {
       return `Render fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`
     } finally {
@@ -361,7 +375,7 @@ export class VideoRenderer {
     const parsed = parseDrehbuch(p.drehbuch)
     if (!parsed.ok) return `Drehbuch nicht angenommen:\n- ${parsed.fehler.join('\n- ')}`
     if (!this.d.probeDir || !this.d.kritik) return 'Der Art Director ist hier nicht verfügbar.'
-    if (this.kritikLaeuft) return 'Der Art Director prüft gerade ein anderes Video. Versuch es in ein paar Minuten noch einmal.'
+    if (this.artDirectorLaeuft) return 'Der Art Director prüft gerade ein anderes Video. Versuch es in ein paar Minuten noch einmal.'
     if (this.busy) return `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.`
     const db = parsed.drehbuch
     const ff = this.ffmpeg() ?? ''
@@ -378,11 +392,11 @@ export class VideoRenderer {
     const id = `kritik-${Date.now().toString(36)}`
     const arbeit = join(this.d.root, 'video', id)
     const ordner = join(this.d.probeDir, KRITIK_ORDNER, id)
-    this.kritikLaeuft = true
+    this.artDirectorLaeuft = true
     try {
       return await this.kritikLauf(p, db, ff, refDatei, nur, arbeit, ordner)
     } finally {
-      this.kritikLaeuft = false
+      this.artDirectorLaeuft = false
     }
   }
 
@@ -393,8 +407,7 @@ export class VideoRenderer {
    */
   async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[] }> {
     if (!this.d.probeDir || !this.d.kritik) return { text: 'Der Kritiker ist hier nicht verfügbar.' }
-    if (this.kritikLaeuft) return { text: 'Der Kritiker prüft gerade ein anderes Video. Versuch es in ein paar Minuten noch einmal.' }
-    if (this.busy) return { text: `Gerade läuft ein Render („${this.busy}“). Versuch es gleich noch einmal.` }
+    // PARALLEL: Jeder Kritiker hat seinen eigenen Bildordner und eigenen Lauf; mehrere gleichzeitig sind kein Problem.
     const datei = this.cardFile(e.karte, 'video')
     if (typeof datei !== 'string') return { text: `karte: ${datei.error} Leg das gerenderte Video mit clip_import (pfad) ins Board und gib die Karten-ID an.` }
     const ff = this.ffmpeg()
@@ -405,10 +418,9 @@ export class VideoRenderer {
     const hatTon = /Stream #[^\n]*Audio:/.test(roh)
     const safeZone = istReelFormat(info.breite, info.hoehe)
     const ordner = join(this.d.probeDir, KRITIK_ORDNER, `bewertung-${Date.now().toString(36)}`)
-    this.kritikLaeuft = true
+    this.kritikerAktiv++
+    const gleichzeitig = this.kritikerAktiv
     try {
-      // Nur das Ziehen der Bilder sperrt Renders, nicht der lange Lauf des Kritikers (wie beim Art Director).
-      this.busy = 'Kritiker: Bilder'
       let hook = ''
       const blaetter: { datei: string; von: number; bis: number; abstand: number }[] = []
       const vergleich: VergleichsVideo[] = []
@@ -486,7 +498,7 @@ export class VideoRenderer {
         }
         if (!blaetter.length) return { text: 'Aus dem Video ließen sich keine Bilder ziehen. Prüf, ob die Datei vollständig gerendert ist.' }
       } finally {
-        this.busy = null
+        /* Bilder gezogen. */
       }
       // Änderungen der letzten Runde nur, wenn es um dasselbe Video geht (gleiche Länge, etwa eine neue Fassung).
       const vorher = e.vorher && Math.abs(e.vorher.dauer - info.dauer) <= 1.5 ? e.vorher.aenderungen : undefined
@@ -500,12 +512,13 @@ export class VideoRenderer {
       const grenzen = [...(messwerte ? messGrenzen(messwerte, bibliothekAbstand(vergleich), istRuhig(e.brief?.text), bibliothekStreuung(vergleich)) : []), ...(e.quellen?.grenzen ?? [])]
       if (grenzen.length) b.urteil = 'nachbessern'
       const hinweise = [...grenzen.map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...(e.hinweise ?? [])]
-      return { text: bewertungText(b, e.runde, hinweise, e.wuensche ? { wuensche: e.wuensche.modus } : {}), bewertung: b, dauer: info.dauer, ...(messwerte ? { messwerte } : {}), grenzen }
+      const viele = gleichzeitig >= KRITIKER_WARNUNG ? `Hinweis: ${gleichzeitig} Kritiker liefen gleichzeitig. Das geht, kostet aber Rechenzeit und Guthaben.\n\n` : ''
+      return { text: viele + bewertungText(b, e.runde, hinweise, e.wuensche ? { wuensche: e.wuensche.modus } : {}), bewertung: b, dauer: info.dauer, ...(messwerte ? { messwerte } : {}), grenzen }
     } catch (err) {
       // Mit Länge: der Lauf zählt als Versuch (index.ts), auch wenn der Kritiker abbrach.
       return { text: `Bewertung fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`, dauer: info.dauer }
     } finally {
-      this.kritikLaeuft = false
+      this.kritikerAktiv--
     }
   }
 

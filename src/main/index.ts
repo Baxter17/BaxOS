@@ -96,7 +96,7 @@ import { readsWatchingNote, registerWatch, watchAssetFile, watchRunOptions, type
 import { registerRemote, RemoteHub, serverRepo } from './remote'
 import { remoteExecutorSystem } from './prompts'
 import { claudeBinary } from './health'
-import { saveVideoConfig, VideoRenderer } from './videoTool' // VIDEO
+import { KRITIKER_WARNUNG, saveVideoConfig, VideoRenderer } from './videoTool' // VIDEO
 import { VideoScripts } from './videoScripts'
 import { FolderHolder, freeLane, LaneBook, LaneJobs, pickLane } from './lanes'
 import { Serial } from './serial'
@@ -108,7 +108,7 @@ import { GLB_SCHEME, openFrameSource } from './videoWindow'
 import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
 import { credit, fetchTrack, musikErlaubt, musikZiel } from './openverse'
-import { erzaehlerMaengel, satzZeiten, satzZeitenText } from '../shared/erzaehler'
+import { erzaehlerMaengel, pausenMaengel, satzZeiten, satzZeitenText } from '../shared/erzaehler'
 import { auftragFreiFuerErzaehler, ERZAEHLER, pruefungText, voraussetzungenPruefen, type Pruefung } from './voraussetzungen'
 import { STIMME_ID, StimmenVerlauf, stimmenLaden, stimmenMixMangel, stimmenText, ZeilenStimmen } from './stimmen'
 import { IMMER, MERK_WUNSCH, Merksaetze, merksaetzeBlock, merksaetzeLesen, merksaetzeListe, regelnAusChats, RUECKSCHAU_ERSETZT, RUECKSCHAU_MERKSAETZE, RUECKSCHAU_QUELLE } from './merksaetze' // MERKSÄTZE // STIMMEN: Erzählerstimmen ohne Schlüssel im Agent
@@ -2433,6 +2433,17 @@ function merksaetzeAusChats(): void {
   if (n) libraryChanged()
 }
 
+/** ENTSCHLACKT: Teams, bei denen nur die Safe-Zone sperrt und alles andere ein Hinweis ist. */
+const CONTENT_TEAMS = new Set<string>(['content', 'marketing'])
+
+/** Erzähler und Stimmenmix einer Aufgabe: bei Content und Marketing ein Hinweis, sonst eine Sperre. */
+function videoHinweise(task: Task): string[] {
+  return [
+    ...erzaehlerGrenze(bewertungen.get(task.id)?.letzte, [...(spracheTexte.get(task.id)?.values() ?? [])]),
+    ...stimmenMixMangel((spracheOrdner.get(task.id) ?? []).map((o) => ({ gruppen: zeilenStimmen.gruppen(o.ordner), name: (d: string) => relative(o.root, d) })), task.original ?? task.text)
+  ]
+}
+
 /** ERZÄHLER: Sprechtext eines Videos: aus dem Drehbuch (video_rendern) oder den Zeilen aus sprache_erzeugen der Aufgabe. */
 function sprechtextZu(karte: string, taskId: string | undefined): string {
   try {
@@ -2506,10 +2517,10 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
     ziel = z
   }
   // ERZÄHLER: Eine Sprechzeile fürs Video wird erzählt, nicht vorgelesen. Abgelehnt, bevor Guthaben verbraucht wird.
-  if (ziel) {
-    const m = erzaehlerMaengel(text)
-    if (m.length) return `Nicht erzeugt: ${m.join(' ')} Schreib die Zeile so, wie du sie einem Freund erzählen würdest.`
-  }
+  // ENTSCHLACKT: Erzähl-Mängel sind ein Hinweis, die Zeile wird trotzdem erzeugt. Nur ungültige Pausen-Zeichen halten an.
+  const erzaehlTipps = ziel ? erzaehlerMaengel(text) : []
+  const pausenFehler = pausenMaengel(text)
+  if (pausenFehler.length) return `Nicht erzeugt: ${pausenFehler.join(' ')}`
   // ZEILEN: Ohne stimme spricht eine neue Zeile wie die anderen im Ordner, nicht mit der Standardstimme (kein Mix).
   const ordnerJetzt = ziel && existsSync(ziel) ? realpathSync(ziel) : null
   const imOrdner = ordnerJetzt ? zeilenStimmen.stimmeIn(ordnerJetzt) : undefined
@@ -2542,6 +2553,7 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
     `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`,
     ...(zeiten.length ? [`Zeitliste ${relative(root, zeitDatei)} (Start, Ende, Pause danach je Satz):\n${satzZeitenText(zeiten)}`, 'Pausen änderst du mit <break time="0.8s" /> im Text (höchstens 3 s) und sprichst neu ein.'] : []),
     ...(andere.length ? [`Achtung Stimmenmix: Im Ordner sprechen ${andere.flatMap((g) => g.dateien).map((d) => relative(root, d)).join(', ')} mit ${andere.map((g) => g.voice).join(', ')}. Sprich alle Zeilen mit derselben Stimme, sonst nimmt BaxOS das Video nicht als fertig an.`] : []),
+    ...(erzaehlTipps.length ? [`Hinweis zum Erzähler (sperrt nicht): ${erzaehlTipps.join(' ')}`] : []),
     'Die Stimme ist je Datei belegt, gehört hat sie noch niemand: Melde Ton als „gemessen, nicht gehört“, bis Thomas ihn angehört hat.'
   ].join('\n')
 }
@@ -2815,6 +2827,8 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   const vorher = stand.letzte && stand.dauer !== undefined && (stand.briefId ?? '') === briefId ? { aenderungen: stand.letzte.aenderungen, dauer: stand.dauer } : undefined
   // ERZÄHLER: gesprochener Text für den Kritiker, aus dem Drehbuch der Karte oder den Sprechzeilen dieser Aufgabe.
   const erzaehlerText = sprechtextZu(karte, pipeline.task(lane)?.id)
+  // PARALLEL: keine Grenze für Kritiker, ab dem fünften gleichzeitigen ein Hinweis im Chat.
+  if (videos.kritiker() + 1 >= KRITIKER_WARNUNG) say(team, 'note', 'Master', `Achtung: Jetzt laufen ${videos.kritiker() + 1} Video-Kritiker gleichzeitig. Das geht, dauert aber länger und kostet mehr.`, pipeline.task(lane)?.chatId)
   const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}), ...(erzaehlerText ? { erzaehler: erzaehlerText } : {}) })
   // Nur Läufe, die den Kritiker erreicht haben, zählen als Versuch (eine falsche Karten-ID nicht).
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
@@ -2858,8 +2872,9 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const auftragsText = `${ok.aufgabe}\n${ok.zusammenhang ?? ''}\n${kartenText}`
   const pruefung = pruefungen.get(task.id)
   const halt = auftragFreiFuerErzaehler({ ziel: ok.ziel.id, text: auftragsText, ...(pruefung ? { pruefung } : {}) })
-  if (halt) return halt
-  const zusammenhang = ok.ziel.id === 'content' && pruefung && ERZAEHLER.test(auftragsText) ? [ok.zusammenhang, pruefungText(pruefung)].filter(Boolean).join('\n\n') : ok.zusammenhang
+  // ENTSCHLACKT: Ohne Prüfung geht der Auftrag trotzdem raus, der Hinweis reist mit.
+  const haltHinweis = halt ? halt.replace(/^Nicht übergeben: /, 'Hinweis von BaxOS: ').replace(/ Dann den Auftrag noch einmal geben\./, '') : ''
+  const zusammenhang = [ok.zusammenhang, ok.ziel.id === 'content' && pruefung && ERZAEHLER.test(auftragsText) ? pruefungText(pruefung) : '', haltHinweis].filter(Boolean).join('\n\n') || undefined
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
   // Kette: Der Chat eines Auftrags heißt schon „Aufträge von …“; der neue trägt den Namen des ursprünglichen Chats und das
   // Team dazwischen. So teilt er sich keinen Chat (und keine Warteschlange) mit Aufträgen direkt aus dem ursprünglichen Chat.
@@ -2871,7 +2886,7 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   pipeline.setOrders(task.id, [...(task.auftraege ?? []), item])
   say(task.team, 'note', 'Master', `Auftrag ${nr} an das ${ok.ziel.name}-Team: ${ok.aufgabe}`, task.chatId)
   if (task.chatId) pipeline.useChat(task.id, chat.id)
-  const text = auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang })
+  const text = auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: zusammenhang ?? '' })
   void send(ok.ziel.id, text, undefined, { cards: karten, auftragVon: { taskId: task.id, nr, team: task.team, ...(task.chatId ? { chatId: task.chatId } : {}) } }, 'auftrag', chat.id)
   chatsChanged()
   return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.`
@@ -3708,7 +3723,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     uiBrief: (task) => canvasHub.uiBrief(task),
     say,
     // SAFE-ZONE: Fand der Kritiker Text außerhalb der Safe-Zone, geht das Video nicht als fertig durch.
-    gate: async (task) => [...(await implementer.gate(task)), ...safeZoneGrenze(bewertungen.get(task.id)?.letzte), ...erzaehlerGrenze(bewertungen.get(task.id)?.letzte, [...(spracheTexte.get(task.id)?.values() ?? [])]), ...stimmenMixMangel((spracheOrdner.get(task.id) ?? []).map((o) => ({ gruppen: zeilenStimmen.gruppen(o.ordner), name: (d: string) => relative(o.root, d) })), task.original ?? task.text)],
+    // ENTSCHLACKT: Bei Content und Marketing sperrt nur die Safe-Zone. Erzähler und Stimmenmix sind dort Hinweise.
+    gate: async (task) => (CONTENT_TEAMS.has(task.team) ? safeZoneGrenze(bewertungen.get(task.id)?.letzte) : [...(await implementer.gate(task)), ...safeZoneGrenze(bewertungen.get(task.id)?.letzte), ...videoHinweise(task)]),
+    nurSperren: (task) => CONTENT_TEAMS.has(task.team),
+    hinweise: async (task) => (CONTENT_TEAMS.has(task.team) ? videoHinweise(task) : []),
     handOff: (task) => implementer.handOff(task),
     hasChanges: async (task) => {
       const p = projectOf(task)

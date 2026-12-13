@@ -125,6 +125,10 @@ export interface PipelineDeps {
   outcome?: (o: TaskOutcome) => void
   /** false = keine Prüfung und Kritik, das Ergebnis geht direkt an Thomas (nur rote Projekttests gehen zurück). Fehlt: mit Prüfung. */
   reviewOn?: () => boolean
+  /** ENTSCHLACKT: true = nur die festen Sperren aus gate zählen (Content, Marketing), keine Prüfung und Kritik danach. */
+  nurSperren?(task: Task): boolean
+  /** ENTSCHLACKT: Hinweise, die nicht sperren (etwa Erzähler, Stimmenmix); sie stehen beim Ergebnis. */
+  hinweise?(task: Task): Promise<string[]>
   /** Faktor auf das Budget je Aufgabe aus den Einstellungen (knapp 0,5, normal 1, großzügig 3). */
   budgetFactor?: () => number
   /** Schwelle, ab der eine Aufgabe als sehr token-intensiv gilt. Fehlt: keine Nachfrage. */
@@ -193,6 +197,12 @@ export const EXEC_FLOOR = 0.5
 export const PAUSE_SHARE = 0.8
 /** Erster Versuch plus höchstens zwei Nachbesserungen. */
 export const MAX_ATTEMPTS = 3
+
+/** KLAR: Kurzname der Prüfung zu einem Mangel aus gate, für die Karte. */
+export function pruefName(mangel: string): string {
+  const m = /^(Safe-Zone|Erzähler|Stimmenmix)\b/.exec(mangel)
+  return m ? m[1] : 'Projekttests'
+}
 /** So oft setzt die Ausführung automatisch fort, wenn ein Lauf die Höchstzahl an Schritten erreicht. */
 export const MAX_TURN_CONTINUES = 4
 /** AUFTRAG: Fortsetzungen mit Ergebnissen je Ausführung (höchstens 3 Aufträge, also 3 Ergebnis-Runden plus Reserve). */
@@ -838,7 +848,16 @@ export class Pipeline {
     // UMSETZUNG: Projektprüfung durch BaxOS vor Prüfung und Kritik. Rot geht ohne Modellaufruf als Mangel zurück.
     const gated = this.d.gate ? await this.d.gate(task) : []
     // EINFACH: Ohne „Ergebnisse prüfen lassen“ keine Prüfung und keine Kritik. Nur rote Projekttests gehen zurück.
-    if (this.d.reviewOn && !this.d.reviewOn() && !gated.length) {
+    // ENTSCHLACKT: Bei Content und Marketing zählen nur die festen Sperren (Safe-Zone); der Rest ist ein Hinweis.
+    let nurSperren = false
+    try {
+      nurSperren = this.d.nurSperren?.(task) === true
+    } catch {
+      /* Im Zweifel mit voller Prüfung. */
+    }
+    if (((this.d.reviewOn && !this.d.reviewOn()) || nurSperren) && !gated.length) {
+      const tipps = this.d.hinweise ? await this.d.hinweise(task).catch(() => [] as string[]) : []
+      if (tipps.length) this.note(task, 'note', 'BaxOS', `Hinweise (sperren nicht, nur zur Info):\n${tipps.map((v) => `• ${v}`).join('\n')}`)
       this.update(task, { verdict: { pass: true, verletzt: [], hinweise: '' }, critiques: [] })
       this.unreviewed.add(task.id)
       await this.approve(task, false)
@@ -856,7 +875,8 @@ export class Pipeline {
       await this.approve(task, false)
       return false
     }
-    const reasonOf = verdict.pass ? 'Der Kritiker hat einen schweren Einwand.' : ''
+    // KLAR: Welche Prüfung abgelehnt hat, steht vorn auf der Karte.
+    const reasonOf = gated.length ? `Gesperrt von der festen Prüfung (${pruefName(gated[0])}).` : verdict.pass ? 'Der Kritiker hat einen schweren Einwand.' : 'Der Abgleich mit dem Plan hat Lücken gefunden.'
     if (repeated) {
       this.escalate(task, `Derselbe Mangel trat zweimal auf.${reasonOf ? ` ${reasonOf}` : ''}`)
       return false
@@ -1081,7 +1101,7 @@ export class Pipeline {
       taskId: task.id,
       kind: 'eskalation',
       title: 'Prüfung nicht bestanden',
-      detail: `„${task.text.slice(0, 120)}“\n${reason}\nOffen: ${task.verdict?.verletzt.join(' ') ?? ''}`,
+      detail: `${reason}\nWoran: ${(task.verdict?.verletzt ?? []).slice(0, 3).map((v) => v.slice(0, 220)).join(' · ') || 'nicht genannt'}\nAufgabe: „${task.text.slice(0, 120)}“`,
       actions: [
         { id: 'retry-strong', label: 'Nochmal mit Opus', primary: true },
         { id: 'approve', label: 'Ergebnis so übernehmen' },
