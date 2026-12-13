@@ -498,6 +498,8 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
       if (!sz.sprecher) return
       const r = sz as Record<string, unknown>
       const bild = ['text', 'zeile2', 'titel', 'label', 'wert'].map((k) => (typeof r[k] === 'string' ? r[k] : '')).concat(Array.isArray(r.punkte) ? (r.punkte as unknown[]).filter((x): x is string => typeof x === 'string') : []).join(' ')
+      // PAUSEN: Im Drehbuch entstehen Pausen aus den Szenen (dauer), Zeichen im Text erschienen sonst im Untertitel.
+      if (/<[^>]*>/.test(sz.sprecher)) return void f.push(`Szene ${i + 1}, sprecher: Keine Zeichen in spitzen Klammern. Eine längere Pause im Drehbuch machst du mit "dauer" der Szene (Mindestlänge), nicht mit <break>.`)
       f.push(...erzaehlerMaengel(sz.sprecher, bild, `Szene ${i + 1}, sprecher`))
     })
     f.push(...erzaehlerFluss(szenen.map((sz) => sz.sprecher ?? '').filter(Boolean)))
