@@ -8,6 +8,7 @@ import { canvasRule, uiPlanRule } from './draftGate'
 import { attachmentSection, type SavedFile } from '../shared/attachments'
 import { REFERENCE_RULE, referenceSection } from '../shared/referenz'
 import { SAFE_ZONE_SATZ } from '../shared/videoBewertung'
+import { ERZAEHLER_REGEL } from '../shared/erzaehler'
 import { VORGABEN_AUSFUEHRUNG, VORGABEN_NACHBESSERUNG, VORGABEN_PRUEFUNG } from '../shared/vorgaben'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
@@ -73,7 +74,7 @@ export const VIDEO_BRIEF_EXECUTOR_RULE = [
  * Die Stimme in den Einstellungen ist nur der Standard. Der ElevenLabs-Schlüssel geht an keinen Agenten.
  */
 export const STIMMEN_RULE =
-  '- Erzählerstimme: Wähl sie mit stimmen_liste. Nennt Thomas eine Stimme (Name, Geschlecht, Art) oder will er eine andere als zuletzt, nimm genau so eine und keine aus „zuletzt benutzt“. Ohne Wunsch nimm eine, die nicht unter den zuletzt benutzten ist. Die Stimme in den Einstellungen ist nur der Standard: Du wartest nicht, bis Thomas sie umstellt. Stimmproben machst du mit sprache_erzeugen ohne ordner, die Erzählerspur für Remotion mit sprache_erzeugen und ordner, bei video_rendern steht die ID unter "stimme". Im Video-Brief nennst du die gewählte Stimmen-ID. Ruf ElevenLabs nie selbst auf (curl, Skript, Browser): Der Schlüssel liegt nur in BaxOS, ohne ihn lehnt ElevenLabs jede Anfrage ab. Vor einem Video-Brief mit Erzähler prüfst du mit voraussetzungen_pruefen Stimme, Schlüssel, Guthaben, Render-Weg und Sprechlänge; das Ergebnis steht oben im Brief, dazu ein Plan B. Den Sprechtext schreibst du erst, wenn das Bild steht, und misst den Platz daran. Alle Sprechzeilen eines Videos sprechen mit derselben Stimme: Prüf Ton je Zeile, nie nur im Schnitt. Was du nur gemessen hast, meldest du als „gemessen, nicht gehört“, bis Thomas es angehört hat.'
+  '- Erzählerstimme: Wähl sie mit stimmen_liste. Nennt Thomas eine Stimme (Name, Geschlecht, Art) oder will er eine andere als zuletzt, nimm genau so eine und keine aus „zuletzt benutzt“. Ohne Wunsch nimm eine, die nicht unter den zuletzt benutzten ist. Die Stimme in den Einstellungen ist nur der Standard: Du wartest nicht, bis Thomas sie umstellt. Stimmproben machst du mit sprache_erzeugen ohne ordner, die Erzählerspur für Remotion mit sprache_erzeugen und ordner, bei video_rendern steht die ID unter "stimme". Im Video-Brief nennst du die gewählte Stimmen-ID. Ruf ElevenLabs nie selbst auf (curl, Skript, Browser): Der Schlüssel liegt nur in BaxOS, ohne ihn lehnt ElevenLabs jede Anfrage ab. Vor einem Video-Brief mit Erzähler prüfst du mit voraussetzungen_pruefen Stimme, Schlüssel, Guthaben, Render-Weg und Sprechlänge; das Ergebnis steht oben im Brief, dazu ein Plan B. Die Länge des Sprechtexts misst du am fertigen Bild; den Inhalt erzählst du aus der Geschichte, du beschreibst nicht, was zu sehen ist. Alle Sprechzeilen eines Videos sprechen mit derselben Stimme: Prüf Ton je Zeile, nie nur im Schnitt. Was du nur gemessen hast, meldest du als „gemessen, nicht gehört“, bis Thomas es angehört hat.'
 
 export function orchestratorSystem(team: TeamDef): string {
   return [
@@ -207,7 +208,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     VORGABEN_AUSFUEHRUNG,
     '- Liefere immer ein Ergebnis. Fehlt ein genannter Skill, Baustein oder eine Datei, nimm das Passendste, was es gibt, mach die Aufgabe fertig und nenne die Abweichung in einem Satz. Brich nicht ab, nur weil ein Name nicht genau passt.',
     ...(team.id === 'marketing' ? [VIDEO_BRIEF_EXECUTOR_RULE] : ['- Videos (auch „Brag“-Videos) baust du mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen und lass vor dem Rendern den Art Director (video_kritik) die Bildqualität prüfen.', p ? REMOTION_EXECUTOR_RULE : REMOTION_NO_PROJECT_RULE]),
-    ...(team.id === 'marketing' || team.id === 'content' ? [STIMMEN_RULE] : []),
+    ...(team.id === 'marketing' || team.id === 'content' ? [STIMMEN_RULE, ERZAEHLER_REGEL] : []),
     '- Skripte für Reels und Videos, aber auch für Beiträge, Karussells und Storys legst du mit skript_speichern im Reiter „Skripte“ ab, mit dem passenden format, nie als Karte im Referenz-Board. Ein Beitrag bleibt ein Beitrag: wandle ihn nie in ein Reel um, auch nicht, weil Reels mehr Reichweite haben.',
     HANDOVER_EXECUTOR_RULE,
     SUMMARY_RULE

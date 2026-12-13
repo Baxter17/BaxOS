@@ -60,6 +60,10 @@ MARKE
 - Frei: <welche kräftigen Farben, harte Schnitte, Überschwingen, Kamera>
 - Bausteine, die gelten: <Logo-Baustein … | keine>. Alle anderen Bausteine gelten für dieses Reel nicht.
 
+ERZÄHLER
+<„ohne“, oder: Stimme (ID aus stimmen_liste) und der ganze Sprechtext am Stück, wie du einem Freund davon erzählst. Alltagssprache, Du-Form, kurze Sätze. Er sagt, was das Bild nicht zeigt (Grund, Gefühl, Folge), und liest keine Texte im Bild vor. Kein „Punkt 1“, „erstens“ oder „Schritt 2“, keine Anführungszeichen, kein „wie du hier siehst“.>
+Verteilung: <S1: „erster Satz …“ · S2: … – erst nach dem Text oben aufteilen>
+
 SZENEN
 S1 · Frame <von>–<bis> · Hook
 <Bildidee in einem Satz. Texte wörtlich mit Größe. Was auf welchem Schlag (Frame) passiert. Schnitt.>

@@ -65,7 +65,7 @@ describe('Voraussetzungs-Check vor dem Brief', () => {
   it('alles da: Schlüssel, Stimme, Guthaben, ffmpeg, Text passt', async () => {
     const p = await voraussetzungenPruefen({ stimme: GEORGE, sprechtext: 'Wer zu spät kommt, zahlt drauf. Das passiert jedes Jahr wieder.', dauer: 10 }, { key: 'k', standardStimme: SARAH, ffmpeg: true, fetch: fetchVon({ '/v1/voices': STIMMEN, '/v1/user/subscription': ABO(1000) }) })
     expect(p.ok).toBe(true)
-    expect(p.punkte.map((x) => x.punkt)).toEqual(['Schlüssel', 'Stimme', 'Guthaben', 'Render-Weg', 'Sprechlänge'])
+    expect(p.punkte.map((x) => x.punkt)).toEqual(['Schlüssel', 'Stimme', 'Guthaben', 'Render-Weg', 'Sprechlänge', 'Erzählweise'])
     const t = pruefungText(p)
     expect(t).toMatch(/^VORAUSSETZUNGEN \(von BaxOS geprüft, .*\): alles da\./)
     expect(t).toContain('✓ Stimme: George')

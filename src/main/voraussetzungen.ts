@@ -1,3 +1,4 @@
+import { erzaehlerFluss, erzaehlerMaengel } from '../shared/erzaehler'
 import { STIMME_ID, stimmenLaden, type Stimme } from './stimmen'
 
 /*
@@ -119,6 +120,11 @@ export async function voraussetzungenPruefen(e: VoraussetzungsEingabe, d: Voraus
     } else punkte.push({ punkt: 'Sprechlänge', ok: null, text: `Geschätzt ${zahl(s)} s Sprache. Miss den Platz im fertigen Bild und gib dauer an.` })
   }
 
+  // ERZÄHLER: Der geplante Text erzählt, er liest nicht vor und zählt nicht auf.
+  if (text) {
+    const m = [...erzaehlerMaengel(text), ...erzaehlerFluss(text.split(/(?<=[.!?])\s+/))]
+    punkte.push({ punkt: 'Erzählweise', ok: m.length === 0, text: m.length ? m.join(' ') : 'Erzählt statt vorgelesen (Prüfung auf Aufzählung, Zitate und Kommentare zum Video).' })
+  }
   return { ok: punkte.every((p) => p.ok !== false), at: (d.jetzt ?? new Date()).toISOString(), punkte }
 }
 

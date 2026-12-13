@@ -1,3 +1,4 @@
+import { erzaehlerFluss, erzaehlerMaengel } from './erzaehler'
 import { MOTIVE } from './videoMotive.gen'
 import { aufRaster, endeAufSchlag } from './takt'
 /*
@@ -491,6 +492,16 @@ export function parseDrehbuch(raw: unknown): { ok: true; drehbuch: Drehbuch } | 
   if (codeGesamt > FREI_MAX.gesamt) f.push(`Der Code der freien Szenen ist zusammen länger als ${FREI_MAX.gesamt} Zeichen.`)
   const gesamt = szenen.reduce((n, s) => n + (s.sprecher?.length ?? 0), 0)
   if (gesamt > MAX_SPRECHER_GESAMT) f.push(`Der Erzählertext ist zusammen länger als ${MAX_SPRECHER_GESAMT} Zeichen (etwa 60 s). Kürze ihn.`)
+  // ERZÄHLER: Er erzählt, er liest nicht vor (erzaehler.ts). Ohne Erzähler bestimmen die Sätze nur die Länge.
+  if (o.erzaehler !== false) {
+    szenen.forEach((sz, i) => {
+      if (!sz.sprecher) return
+      const r = sz as Record<string, unknown>
+      const bild = ['text', 'zeile2', 'titel', 'label', 'wert'].map((k) => (typeof r[k] === 'string' ? r[k] : '')).concat(Array.isArray(r.punkte) ? (r.punkte as unknown[]).filter((x): x is string => typeof x === 'string') : []).join(' ')
+      f.push(...erzaehlerMaengel(sz.sprecher, bild, `Szene ${i + 1}, sprecher`))
+    })
+    f.push(...erzaehlerFluss(szenen.map((sz) => sz.sprecher ?? '').filter(Boolean)))
+  }
   if (f.length) return { ok: false, fehler: f }
   const stil = parseStil(o.stil)
   return { ok: true, drehbuch: { titel, format, musik, ...(mb && musik !== 'keine' ? { musikBeschreibung: mb } : {}), erzaehler: o.erzaehler !== false, ...(stimme ? { stimme } : {}), szenen, ...(stil ? { stil } : {}) } }
