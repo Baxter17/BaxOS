@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { ERZAEHLER_REGEL, erzaehlerFluss, erzaehlerMaengel, vorleseAnteil } from '../src/shared/erzaehler'
-import { parseDrehbuch } from '../src/shared/video'
+import { erzaehlerHinweise, parseDrehbuch } from '../src/shared/video'
 import { bewertungPrompt, erzaehlerGrenze, KRITERIEN, parseBewertung } from '../src/shared/videoBewertung'
 import { voraussetzungenPruefen } from '../src/main/voraussetzungen'
 import { RUECKSCHAU_ERSETZT, RUECKSCHAU_MERKSAETZE } from '../src/main/merksaetze'
@@ -38,17 +38,19 @@ describe('Erzähler erzählt, er liest nicht vor', () => {
 
 const db = (sprecher: string, extra: Record<string, unknown> = {}): unknown => ({ titel: 'T', format: '9:16', szenen: [{ typ: 'aussage', text: 'Ein Foto statt Zettelwirtschaft.', sprecher }], ...extra })
 
-describe('video_rendern lehnt vorgelesene Drehbücher ab', () => {
-  it('vorgelesen: abgelehnt mit Szene', () => {
+describe('video_rendern: Erzähler-Mängel sind ein Hinweis, keine Sperre', () => {
+  it('vorgelesen: angenommen, aber mit Hinweis je Szene', () => {
     const r = parseDrehbuch(db('Ein Foto statt Zettelwirtschaft.'))
-    expect(r.ok).toBe(false)
-    if (!r.ok) expect(r.fehler[0]).toMatch(/^Szene 1, sprecher: Der Erzähler liest den Bildtext vor/)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(erzaehlerHinweise(r.drehbuch)[0]).toMatch(/^Szene 1, sprecher: Der Erzähler liest den Bildtext vor/)
   })
-  it('erzählt: angenommen', () => {
-    expect(parseDrehbuch(db('Und der Schuhkarton mit den Belegen kann in Rente.')).ok).toBe(true)
+  it('erzählt: kein Hinweis', () => {
+    const r = parseDrehbuch(db('Und der Schuhkarton mit den Belegen kann in Rente.'))
+    expect(r.ok && erzaehlerHinweise(r.drehbuch)).toEqual([])
   })
   it('ohne Erzähler zählen die Sätze nur als Länge', () => {
-    expect(parseDrehbuch(db('Ein Foto statt Zettelwirtschaft.', { erzaehler: false })).ok).toBe(true)
+    const r = parseDrehbuch(db('Ein Foto statt Zettelwirtschaft.', { erzaehler: false }))
+    expect(r.ok && erzaehlerHinweise(r.drehbuch)).toEqual([])
   })
 })
 
