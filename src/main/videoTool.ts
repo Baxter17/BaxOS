@@ -1,7 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { MODELL_MAX_BYTES, drehbuchKompakt, parseDrehbuch, type Drehbuch } from '../shared/video'
+import { MODELL_MAX_BYTES, drehbuchKompakt, parseDrehbuch, type Alignment, type Drehbuch } from '../shared/video'
 import type { Card, TeamId } from '../shared/types'
 import type { VideoStatus } from '../shared/uiTypes'
 import { isObject, readJson, writeJson } from './store'
@@ -702,7 +702,7 @@ export class VideoRenderer {
    * STIMMEN: Sprache bei ElevenLabs erzeugen (Werkzeug sprache_erzeugen). Der Schlüssel bleibt hier im Hauptprozess.
    * Ohne stimme gilt die Stimme aus den Einstellungen. Liefert die MP3 oder einen Fehlersatz.
    */
-  async sprache(text: string, stimme?: string): Promise<{ audio: Buffer; voice: string } | string> {
+  async sprache(text: string, stimme?: string): Promise<{ audio: Buffer; voice: string; alignment: Alignment } | string> {
     const key = this.d.key()
     if (!key) return 'Für die Stimme fehlt der ElevenLabs-Schlüssel. Thomas trägt ihn unter Verbindungen, Video ein.'
     const t = text.trim()
@@ -712,7 +712,7 @@ export class VideoRenderer {
     if (!STIMME_ID.test(voice)) return 'stimme ist eine Stimmen-ID aus stimmen_liste.'
     try {
       const r = await elevenTts(t, voice, key, this.d.fetch)
-      return { audio: r.audio, voice }
+      return { audio: r.audio, voice, alignment: r.alignment }
     } catch (e) {
       return e instanceof Error ? e.message : String(e)
     }
