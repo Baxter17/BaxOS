@@ -257,6 +257,7 @@ Wenn ein Motiv fehlt (Menschen, Wohnung, Übergabe, Stimmung), erzeugst du es mi
 - **Musik:** Beschreib sie in Worten in `"musikBeschreibung"`: Stimmung, Instrumente, Tempo in BPM, was vermeiden (höchstens 300 Zeichen), etwa „ruhiges Klavier mit leisem Beat, 90 BPM, warm, kein EDM“. BaxOS erzeugt sie beim Render passend zur Länge (ElevenLabs, ohne Gesang) und legt den Klang-Baustein der Marke darunter, damit jedes Video nach der Marke klingt. Gleiches Drehbuch = gleiche Musik, ein zweiter Render kostet nichts. Nenn das Tempo in BPM: BaxOS misst damit die Schläge und legt die Szenenwechsel darauf; die Rückmeldung des Renders sagt, wie viele Schnitte auf einem Schlag liegen. Willst du ein Stück vorher festlegen, erzeug es mit `klang_erzeugen` und schreib `"musik": "klang:<id>"`. Ohne Beschreibung: `"ruhig"` (eingebaut) oder `"keine"`. Bevorzugt warm und rhythmisch statt aggressiv; harte, verzerrte oder dramatische Musik nur, wenn Thomas das verlangt. BaxOS gleicht die Lautstärke an und legt die Musik deutlich unter den Erzähler.
 - **Geräusche:** je Szene `"geraeusch"` als kurze Beschreibung (höchstens 160 Zeichen), etwa „weicher Whoosh“ oder „leiser Klick“. BaxOS erzeugt es in Szenenlänge (höchstens 6 s) und legt es auf den Szenenbeginn. Höchstens 2 pro Video, kurz und weich. Keine Stücke aus dem Netz.
 - **Erzähler:** Feste Szenen außer dem Outro brauchen einen `sprecher`-Satz (Du-Form, 6 bis 15 Wörter, gesprochen statt geschrieben). Freie und 3D-Szenen dürfen ohne sein, dann bestimmt `dauer` die Länge. Ohne Erzähler: `"erzaehler": false`.
+- **Erzählen statt vorlesen:** Schreib den ganzen Sprechtext zuerst am Stück, als würdest du einem Freund davon erzählen, dann verteil ihn auf die Szenen. Der Erzähler sagt, was das Bild nicht zeigt (Grund, Gefühl, Folge), und liest Titel und Texte im Bild nicht vor. Kein „Punkt 1“, „erstens“ oder „Schritt 2“, keine Anführungszeichen, kein „wie du hier siehst“. `video_rendern` lehnt solche Sätze ab und sagt, welche Szene.
 - **Texte im Bild:** kurz, keine Emoji, keine Anglizismen, nur echte Funktionen und echte UI-Texte. Bei ImmoMVP gelten Brandbook und Demo-Daten (Werte weiß, Farbe nur für Status).
 - **Stil fürs ganze Video** (optional): `"stil": { "motion": "dynamisch", "ringe": false, "koernung": true, "untertitel": true, "tempo": 2.4, "finish": "kino" }`. `finish` siehe Look-Regeln.
 
@@ -270,13 +271,13 @@ Schema:
   "format": "9:16",
   "musikBeschreibung": "Warmes Klavier, leiser Beat, 90 BPM, ruhig und hochwertig",
   "szenen": [
-    { "typ": "hook", "text": "Belege abtippen?", "zeile2": "Das war einmal.", "sprecher": "Belege abtippen? Das war einmal." },
+    { "typ": "hook", "text": "Belege abtippen?", "zeile2": "Das war einmal.", "sprecher": "Jeden Monat sitzt du da und tippst Zettel ab. Muss nicht sein." },
     { "typ": "bild", "karte": "<Bild-Karte>", "titel": "Foto machen.", "zeile2": "Den Rest macht die KI.", "kamera": "rein", "sprecher": "Du fotografierst die Rechnung, die App liest Betrag, Datum und Firma aus." },
     { "typ": "clip", "karte": "<Video-Karte>", "von": 2.5, "titel": "Abgleich mit der Bank.", "sprecher": "Der passende Bankumsatz wird automatisch gefunden." },
     { "typ": "zahl", "wert": "480,00 €", "label": "Betrag erkannt", "farbe": "gruen", "sprecher": "480 Euro, sauber erkannt." },
     { "typ": "symbol", "symbol": "lupe", "text": "Alles auf einen Blick", "sprecher": "Und du siehst sofort, was fehlt." },
-    { "typ": "liste", "titel": "Was du sparst", "punkte": ["Kein Abtippen", "Kein Suchen im Konto", "Alles für die Abrechnung"], "sprecher": "Kein Abtippen, kein Suchen, alles bereit für die Abrechnung." },
-    { "typ": "aussage", "text": "Ein Foto statt Zettelwirtschaft.", "sprecher": "Ein Foto statt Zettelwirtschaft." },
+    { "typ": "liste", "titel": "Was du sparst", "punkte": ["Kein Abtippen", "Kein Suchen im Konto", "Alles für die Abrechnung"], "sprecher": "Du sparst dir die halbe Nacht vor der Nebenkostenabrechnung." },
+    { "typ": "aussage", "text": "Ein Foto statt Zettelwirtschaft.", "sprecher": "Und der Schuhkarton mit den Belegen kann in Rente." },
     { "typ": "outro", "marke": "ImmoMVP", "claim": "Dein ganzes Portfolio. Ein ruhiges Cockpit.", "cta": "Kostenlos starten", "url": "immomvp.de", "karte": "<Logo-Karte>" }
   ]
 }
