@@ -3593,6 +3593,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     teams: () => TEAMS.map((t) => ({ team: t.id, name: t.name, focus: t.focus, skills: skills.list(t.id).map((x) => ({ name: x.name, description: x.description })) })),
     teamName: (team) => (isTeam(team) ? teamDef(team).name : team),
     used: (taskId, chatId) => pipeline.useChat(taskId, chatId),
+    messages: (chatId) => chats.messages(chatId),
     changed: () => {
       chatsChanged()
       win?.webContents.send('handover:changed')
