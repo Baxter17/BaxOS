@@ -1,19 +1,22 @@
 /*
- * ERZÄHLER: Ein guter Erzähler erzählt, er liest nicht vor. Er spricht wie zu einem Freund, ergänzt das Bild statt es
- * vorzulesen, zählt nicht auf („Punkt 1“, „erstens“) und zitiert nichts. Diese Regeln gelten für Marketing (Brief),
+ * ERZÄHLER: Ein guter Erzähler erklärt das Thema, er liest nicht vor und beschreibt nicht die Animation. Er spricht wie
+ * zu einem Freund, zählt nicht auf („Punkt 1“, „erstens“) und zitiert nichts. Diese Regeln gelten für Marketing (Brief),
  * Content (Drehbuch, Remotion) und den Kritiker. erzaehlerMaengel prüft einen Sprechtext ohne Modell.
  */
 
 export const ERZAEHLER_REGEL = [
-  'Erzähler: Er erzählt, er liest nicht vor. Wie bei einer guten Präsentation, bei der niemand die Folien vorliest.',
-  '- Schreib den Sprechtext zuerst am Stück, als würdest du einem Freund in 15 Sekunden davon erzählen, und verteil ihn erst dann auf die Szenen. Nie Szene für Szene beschreiben, was zu sehen ist.',
-  '- Alltagssprache in Du-Form, kurze Sätze, wie gesprochen. Keine Fachwörter, keine Werbefloskeln, kein Amtsdeutsch.',
-  '- Der Erzähler ergänzt das Bild: Er sagt, was das Bild nicht zeigt (Gefühl, Grund, Folge). Titel und Texte im Bild liest er nicht vor; höchstens ein Schlagwort darf in beidem vorkommen.',
+  'Erzähler: Er erklärt das Thema, er beschreibt nicht das Bild. Wie ein Freund, der sich auskennt und es dir in 15 Sekunden erklärt.',
+  '- Fang mit der Kernaussage an: ein Satz, was der Vermieter danach weiß oder tut. Daraus schreibst du den Sprechtext am Stück und verteilst ihn erst dann auf die Szenen.',
+  '- Er erklärt die Sache selbst: was es bedeutet, warum es wichtig ist, was man tun soll. Fachbegriffe des Themas (etwa Kaltmiete, Nebenkosten, Rendite) sagt er ruhig und erklärt sie in Alltagssprache.',
+  '- Nie beschreiben, was sich im Bild bewegt oder erscheint: kein „der Ball rollt rein“, „jetzt taucht … auf“, „wird eingeblendet“, „fliegt ins Bild“. Die Animation zeigt es schon, der Erzähler sagt, was es heißt.',
+  '- Bildtexte nicht Wort für Wort vorlesen. Dieselben Themenwörter in Bild und Ton sind gut; nur ganze Titel oder Zeilen nachsprechen ist Vorlesen.',
+  '- Alltagssprache in Du-Form, kurze Sätze, wie gesprochen. Keine Werbefloskeln, kein Amtsdeutsch.',
   '- Keine Aufzählung ansagen: kein „Punkt 1“, „erstens“, „Schritt 2“, „Satz 3“, „Tipp Nummer …“. Übergänge wie im Gespräch („Und dann?“, „Das Gute:“).',
   '- Nichts zitieren und sich nicht selbst kommentieren: keine Anführungszeichen, kein „wie du hier siehst“, „in diesem Video“, „auf dem Bild“, „hier steht“.',
-  '- Pausen setzt du mit <break time="0.8s" /> direkt im Text (höchstens 3 s je Zeichen), etwa nach einer Frage oder vor der Pointe. Wünscht Thomas andere Pausen, änderst du genau diese Zeichen und sprichst neu ein. sprache_erzeugen legt neben die MP3 eine Zeitliste (<name>.zeiten.json) mit Start, Ende und Pause nach jedem Satz: Danach legst du Schnitte und Einblendungen.',
+  '- Pausen setzt du mit <break time="0.8s" /> direkt im Text (höchstens 3 s je Zeichen), etwa nach einer Frage oder vor der Pointe. Wünscht Thomas andere Pausen, änderst du genau diese Zeichen und sprichst neu ein. sprache_erzeugen legt neben die MP3 eine Zeitliste (<name>.zeiten.json) mit Start, Ende und Pause nach jedem Satz; an ihr richtest du Schnitte und Einblendungen aus. Den Inhalt des Texts bestimmt das Thema, nie das Bild.',
   '- „Am Stück“ heißt am Stück schreiben, nicht zwingend am Stück einsprechen. Für genaue Pausen an Schnitten sprich lieber je Szene eine Datei ein.',
-  '- Die Länge misst du am Bild (Platz in Sekunden); den Inhalt nimmst du aus der Geschichte, nicht aus dem, was im Bild steht.'
+  '- Die Länge misst du am Platz in Sekunden; den Inhalt nimmst du aus dem Thema und der Kernaussage.',
+  '- Prüfung: Wer nur den Ton hört, ohne Bild, muss das Thema verstehen. Beschreibt der Text vor allem, was zu sehen ist, ist er nicht natürlich.'
 ].join('\n')
 
 /*
@@ -44,6 +47,12 @@ export function pausenMaengel(text: string, wo = 'Sprechtext'): string[] {
 const AUFZAEHLUNG = /\b(punkt|schritt|satz|tipp|teil|nummer|nr\.?|regel|fehler|grund)\s*(nummer\s*)?(\d+|eins|zwei|drei|vier|fünf)\b|\b(erstens|zweitens|drittens|viertens|fünftens|als erstes|als zweites|als nächstes|zum ersten|zum zweiten)\b|^\s*\d+[.)]\s/i
 /** Kommentar über das Video statt Erzählung. */
 const SELBSTBEZUG = /\b(wie (du|ihr|man) (hier |oben |unten )?(sehen kannst|siehst|seht|sieht)|in diesem (video|reel|clip)|auf (dem|diesem) bild|hier steht|da steht|im bild (steht|siehst)|wie (oben|unten) (zu sehen|gezeigt)|dieses (video|reel) zeigt|folie)\b/i
+/**
+ * Beschreibung der Animation statt Erklärung des Themas („der Ball rollt rein“, „jetzt taucht … auf“). Nur Hinweis.
+ * Nur klare Bewegungsverben (nicht „fallen an“, „wachsen“, die im Thema vorkommen); \p{L}-Grenzen, weil \b vor Umlauten versagt.
+ */
+const BILDBESCHREIBUNG = /(?<!\p{L})(rollt|rollen|fliegt|fliegen|hüpft|hüpfen|ploppt|ploppen|poppt|poppen|gleitet|gleiten|schiebt sich|schieben sich|dreht sich|drehen sich|zoomt|blinkt|blinken|leuchtet auf|leuchten auf|tauch(?:t|en)(?:\s+[\p{L}\d-]+){0,4}\s+auf|eingeblendet|ausgeblendet|blendet ein|kommt ins bild|kommen ins bild|ins bild (?:rollt|fliegt|kommt|gleitet))(?!\p{L})(\s+(rein|herein|hinein|raus|heraus|ein|weg|hoch|runter|ins bild|aus dem bild)(?!\p{L}))?/iu
+
 /** Zitate im Sprechtext („…“, "…", ‚…‘, »…«). */
 const ZITAT = /[„“"»«‚‘]/
 
@@ -78,8 +87,10 @@ export function erzaehlerMaengel(sprecher: string, bild = '', wo = 'Sprechtext')
   if (a) out.push(`${wo}: „${a[0].trim()}“ sagt eine Aufzählung an. Erzähl den Übergang wie im Gespräch.`)
   const z = SELBSTBEZUG.exec(t)
   if (z) out.push(`${wo}: „${z[0].trim()}“ kommentiert das Video. Erzähl die Sache selbst.`)
+  const b = BILDBESCHREIBUNG.exec(t)
+  if (b) out.push(`${wo}: „${b[0].trim()}“ beschreibt die Animation. Erklär stattdessen das Thema: was es bedeutet, warum es wichtig ist.`)
   if (ZITAT.test(t)) out.push(`${wo}: Anführungszeichen. Der Erzähler zitiert nicht, auch nicht sich selbst oder den Bildtext.`)
-  if (bild.trim() && vorleseAnteil(t, bild) >= VORLESE_GRENZE) out.push(`${wo}: Der Erzähler liest den Bildtext vor („${bild.replace(/\s+/g, ' ').trim().slice(0, 60)}“). Sag, was das Bild nicht zeigt: Grund, Gefühl oder Folge.`)
+  if (bild.trim() && vorleseAnteil(t, bild) >= VORLESE_GRENZE) out.push(`${wo}: Der Erzähler liest den Bildtext vor („${bild.replace(/\s+/g, ' ').trim().slice(0, 60)}“). Erklär, was es bedeutet, statt die Zeile nachzusprechen.`)
   return out
 }
 

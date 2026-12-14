@@ -426,7 +426,7 @@ export function parseBewertung(antwort: string): Bewertung | null {
   const szAenderungen = (sz?.verstoesse ?? []).map((v) => ({ zeit: v.zeit, was: `In die Safe-Zone verschieben: ${v.was}`, warum: 'Außerhalb der Safe-Zone verdeckt Instagram den Inhalt oder er ist schlecht lesbar.' }))
   // ERZÄHLER: vorgelesen statt erzählt heißt nachbessern.
   const ez = erzaehlerLesen(j.erzaehler)
-  const ezAenderungen = ez && !ez.natuerlich ? [{ zeit: '', was: `Erzähler neu schreiben: ${ez.maengel.join(' ') || 'er liest vor statt zu erzählen.'}`, warum: 'Ein Erzähler, der das Bild vorliest oder aufzählt, klingt nach Präsentation, nicht nach Gespräch.' }] : []
+  const ezAenderungen = ez && !ez.natuerlich ? [{ zeit: '', was: `Erzähler neu schreiben: ${ez.maengel.join(' ') || 'er erklärt das Thema nicht.'}`, warum: 'Ein Erzähler, der das Bild beschreibt, vorliest oder aufzählt, erklärt nichts; wer nur den Ton hört, muss das Thema verstehen.' }] : []
   return {
     gesamt,
     kriterien,
@@ -455,7 +455,7 @@ export function erzaehlerGrenze(b: Pick<Bewertung, 'erzaehler'> | undefined, spr
   const eigen = (sprechtext ?? []).flatMap((z, i) => erzaehlerMaengel(z, '', `Sprechzeile ${i + 1}`)).concat(erzaehlerFluss(sprechtext ?? []))
   const kritik = b?.erzaehler && !b.erzaehler.natuerlich ? b.erzaehler.maengel : []
   if (!eigen.length && !kritik.length) return []
-  return [`Erzähler: Er liest vor statt zu erzählen (${[...eigen, ...kritik].join(' ')}). Schreib den Sprechtext am Stück neu, wie zu einem Freund, sprich ihn neu ein und lass das Video erneut bewerten. Erst dann ist es fertig.`]
+  return [`Erzähler: Er erklärt das Thema nicht (${[...eigen, ...kritik].join(' ')}). Schreib den Sprechtext aus der Kernaussage am Stück neu, wie zu einem Freund, sprich ihn neu ein und lass das Video erneut bewerten. Erst dann ist es fertig.`]
 }
 
 /** SAFE-ZONE aus der Antwort: Verstöße zählen auch, wenn der Kritiker „ok“ dazuschreibt. */

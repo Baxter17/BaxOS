@@ -67,7 +67,7 @@ describe('Kritiker prüft den Erzähler', () => {
     const b = parseBewertung(antwort({ natuerlich: false, maengel: ['Liest „Satz 1“ vor.'] }))!
     expect(b.urteil).toBe('nachbessern')
     expect(b.aenderungen[0].was).toContain('Erzähler neu schreiben: Liest „Satz 1“ vor.')
-    expect(erzaehlerGrenze(b)[0]).toContain('liest vor statt zu erzählen')
+    expect(erzaehlerGrenze(b)[0]).toContain('erklärt das Thema nicht')
   })
   it('natürlich: fertig, keine Sperre', () => {
     const b = parseBewertung(antwort({ natuerlich: true, maengel: [] }))!
@@ -93,7 +93,7 @@ describe('Brief, Regeln, Merksatz', () => {
   })
   it('der missverständliche Merksatz ist ersetzt', () => {
     expect(RUECKSCHAU_MERKSAETZE.some((m) => /aus dem gerenderten Video ableiten/.test(m.regel))).toBe(false)
-    expect(Object.values(RUECKSCHAU_ERSETZT)[0]).toContain('statt vorlesen')
+    expect(Object.values(RUECKSCHAU_ERSETZT)[0]).toContain('nie die Animation beschreiben')
     expect(RUECKSCHAU_MERKSAETZE.some((m) => m.regel === Object.values(RUECKSCHAU_ERSETZT)[0])).toBe(true)
   })
 })

@@ -61,7 +61,8 @@ MARKE
 - Bausteine, die gelten: <Logo-Baustein … | keine>. Alle anderen Bausteine gelten für dieses Reel nicht.
 
 ERZÄHLER
-<„ohne“, oder: Stimme (ID aus stimmen_liste) und der ganze Sprechtext am Stück, wie du einem Freund davon erzählst. Alltagssprache, Du-Form, kurze Sätze. Er sagt, was das Bild nicht zeigt (Grund, Gefühl, Folge), und liest keine Texte im Bild vor. Kein „Punkt 1“, „erstens“ oder „Schritt 2“, keine Anführungszeichen, kein „wie du hier siehst“.>
+Kernaussage: <ein Satz: was weiß oder tut der Vermieter nach dem Reel? Etwa: Warmmiete ist Kaltmiete plus Nebenkosten und Heizung, darum nennst du im Inserat beides.>
+<„ohne“, oder: Stimme (ID aus stimmen_liste) und der ganze Sprechtext am Stück, aus der Kernaussage geschrieben, bevor es Szenen gibt. Er erklärt das Thema wie ein Freund, der sich auskennt: was es bedeutet, warum es wichtig ist, was man tun soll. Themenwörter wie Kaltmiete sind erwünscht. Nie beschreiben, was sich im Bild bewegt („der Ball rollt rein“), keine Bildzeile Wort für Wort nachsprechen. Alltagssprache, Du-Form, kurze Sätze. Kein „Punkt 1“, „erstens“ oder „Schritt 2“, keine Anführungszeichen, kein „wie du hier siehst“. Test: Wer nur den Ton hört, versteht das Thema.>
 Verteilung: <S1: „erster Satz …“ · S2: … – erst nach dem Text oben aufteilen>
 
 SZENEN

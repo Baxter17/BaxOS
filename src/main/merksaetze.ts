@@ -179,12 +179,14 @@ const VIDEO_BRIEF = 'Video-Brief mit Erzähler'
 const REEL_TON = 'Reel mit Erzähler'
 /** Fassungen von Rückschau-Merksätzen, die BaxOS ersetzt hat (alte Regel → neue). */
 export const RUECKSCHAU_ERSETZT: Record<string, string> = {
-  'Sprechtext erst schreiben, wenn das Bild steht, aus dem gerenderten Video ableiten und die Sprechlänge vorher gegen den Platz rechnen.': 'Sprechtext am Stück erzählen wie zu einem Freund, das Bild ergänzen statt vorlesen; nur die Länge am fertigen Bild messen.'
+  'Sprechtext erst schreiben, wenn das Bild steht, aus dem gerenderten Video ableiten und die Sprechlänge vorher gegen den Platz rechnen.': 'Erst die Kernaussage in einem Satz, dann den Sprechtext daraus am Stück: das Thema erklären, nie die Animation beschreiben; nur die Länge am fertigen Bild messen.',
+  // 0.82 → 0.86: „das Bild ergänzen“ trieb den Erzähler dazu, die Animation zu beschreiben statt das Thema zu erklären.
+  'Sprechtext am Stück erzählen wie zu einem Freund, das Bild ergänzen statt vorlesen; nur die Länge am fertigen Bild messen.': 'Erst die Kernaussage in einem Satz, dann den Sprechtext daraus am Stück: das Thema erklären, nie die Animation beschreiben; nur die Länge am fertigen Bild messen.'
 }
 export const RUECKSCHAU_MERKSAETZE: { teams: string[]; stichwort: string; regel: string }[] = [
   { teams: ['marketing'], stichwort: VIDEO_BRIEF, regel: 'Vor dem Brief Stimme, Schlüssel, Guthaben und Render-Weg mit voraussetzungen_pruefen prüfen und das Ergebnis oben in den Brief schreiben.' },
   { teams: ['marketing'], stichwort: VIDEO_BRIEF, regel: 'Erzähler ja oder nein, Stimme und Plan B gleich am Anfang festlegen; nie „keine Ersatzstimme“ ohne geprüften Weg.' },
-  { teams: ['marketing', 'content'], stichwort: REEL_TON, regel: 'Sprechtext am Stück erzählen wie zu einem Freund, das Bild ergänzen statt vorlesen; nur die Länge am fertigen Bild messen.' },
+  { teams: ['marketing', 'content'], stichwort: REEL_TON, regel: 'Erst die Kernaussage in einem Satz, dann den Sprechtext daraus am Stück: das Thema erklären, nie die Animation beschreiben; nur die Länge am fertigen Bild messen.' },
   { teams: ['marketing', 'content'], stichwort: REEL_TON, regel: 'Die Stimme je Video im Drehbuch festlegen ("stimme"), nicht die Standardstimme in den Einstellungen umstellen.' },
   { teams: ['marketing', 'content'], stichwort: REEL_TON, regel: 'Jede Sprechzeile einzeln prüfen, nie nur den Mittelwert; Gemessenes heißt „gemessen, nicht gehört“, bis Thomas es angehört hat.' },
   { teams: ['marketing', 'content'], stichwort: 'Instagram-Reel', regel: 'Titel und Texte schon vor dem ersten Render in die Safe-Zone legen (60–850 × 260–1440 bei 1080 × 1920).' },
