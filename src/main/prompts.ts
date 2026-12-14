@@ -9,6 +9,7 @@ import { attachmentSection, type SavedFile } from '../shared/attachments'
 import { REFERENCE_RULE, referenceSection } from '../shared/referenz'
 import { SAFE_ZONE_SATZ } from '../shared/videoBewertung'
 import { ERZAEHLER_REGEL } from '../shared/erzaehler'
+import { WOERTLICH_REGEL } from '../shared/verlauf'
 import { VORGABEN_AUSFUEHRUNG, VORGABEN_NACHBESSERUNG, VORGABEN_PRUEFUNG } from '../shared/vorgaben'
 
 // Alle System-Prompts sind pro Team fest, damit der Prompt-Cache greift.
@@ -149,6 +150,8 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     '- Antworte auf Deutsch, kurz und ohne Einleitung. Liefere das Ergebnis, keinen Bericht über deine Arbeit.',
     '- Arbeite token-sparsam: lies nur, was du für den Auftrag brauchst.',
     `- Das Gedächtnis liegt als Markdown-Vault unter ${vaultDir}. Suche dort mit Grep oder Glob und lies einzelne Notizen mit Read, bevor du etwas annimmst.`,
+    // VERLAUF: nie eigenmächtig neu schreiben, was nach außen geht (Caption Türchen 14).
+    WOERTLICH_REGEL,
     // ABLAGE: eigener Arbeitsordner des Teams, lokales Git ohne GitHub, direkt auf main.
     p?.ablage
       ? [
