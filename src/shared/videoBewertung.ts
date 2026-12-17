@@ -17,6 +17,21 @@ export const MAX_VERGLEICH = 8
 export const MIN_VERGLEICH = 5
 /** Höchstens so viele Bewertungen je Aufgabe (erste Fassung und eine Nachbesserung). */
 export const MAX_RUNDEN = 2
+/**
+ * SAFE-ZONE: Zusätzliche Bewertungen, solange die letzte einen Safe-Zone-Verstoß hatte. Sonst sperrt die Safe-Zone
+ * nach Runde 2 mit einer alten Bewertung, die keine Nachbesserung mehr ändern kann.
+ */
+export const SAFE_ZONE_NACHPRUEFUNGEN = 2
+
+/** Höchstzahl der Bewertungen je Aufgabe nach dem Stand der letzten Bewertung. */
+export function rundenGrenze(letzte: Pick<Bewertung, 'safeZone'> | undefined): number {
+  return MAX_RUNDEN + (letzte?.safeZone && !letzte.safeZone.ok ? SAFE_ZONE_NACHPRUEFUNGEN : 0)
+}
+
+/** „Runde 1 von 2“ oder, darüber hinaus, „Safe-Zone-Nachprüfung 1 von 2“. */
+export function rundenName(runde: number): string {
+  return runde > MAX_RUNDEN ? `Safe-Zone-Nachprüfung ${runde - MAX_RUNDEN} von ${SAFE_ZONE_NACHPRUEFUNGEN}` : `Runde ${runde} von ${MAX_RUNDEN}`
+}
 /** Ab dieser Note in jedem Punkt ist ein Video fertig. */
 export const FERTIG_AB = 7
 /** Länge eines Kontaktbogens in Sekunden (2 Bilder je Sekunde, 4 × 2 Bilder). */
@@ -335,7 +350,7 @@ export const istRuhig = (brief: string | undefined): boolean => !!brief && brief
 /** Auftrag an den Kritiker: Brief, eigene Bögen, Vergleichsvideos, Raster. */
 export function bewertungPrompt(e: BewertungsEingabe): string {
   const teile = [
-    `Runde ${e.runde} von ${MAX_RUNDEN}. Video: ${zahl(e.dauer)} s, ${e.hochformat ? 'Hochformat' : 'Querformat'}.`,
+    `${rundenName(e.runde)}. Video: ${zahl(e.dauer)} s, ${e.hochformat ? 'Hochformat' : 'Querformat'}.`,
     istRuhig(e.brief) ? `Der Brief verlangt ausdrücklich ein ${RUHIG_MARKE}: Für Energie ist hier der Brief der Maßstab, die Obergrenze 5 gilt nicht.` : '',
     e.brief ? `Video-Brief${e.briefTitel ? ` ${titel(e.briefTitel)}` : ''}:\n<brief>\n${material(e.brief, 24000)}\n</brief>` : 'Es gibt keinen Video-Brief. Bewerte „Marke“ nach dem, was das Video selbst verspricht, und sag das im beleg.',
     [
@@ -500,17 +515,22 @@ function wunschZeilen(b: Bewertung): string {
 
 /** Antwort für das bauende Team: Noten, Änderungen und was jetzt zu tun ist. */
 export function bewertungText(b: Bewertung, runde: number, hinweise: string[] = [], o: { wuensche?: Wuensche['modus'] } = {}): string {
-  const letzte = runde >= MAX_RUNDEN
+  const letzte = runde >= rundenGrenze(b)
+  const szOffen = !!b.safeZone && !b.safeZone.ok
   const naechstes =
     o.wuensche === 'vorher'
       ? 'Urteil: nachbessern nach den Wünschen von Thomas. Setz die Änderungen um, rendere neu (remotion_rendern legt die Karte selbst ins Board) und ruf video_bewerten mit der neuen Karte auf. Der Kritiker prüft dann, ob die Wünsche erfüllt sind.'
       : b.urteil === 'fertig'
         ? 'Urteil: fertig. Nachbessern ist nicht nötig. Nenne Thomas die Video-Karte und die Note.'
-        : letzte
+        : letzte && szOffen
+          ? 'Urteil: nachbessern. Das war die letzte Bewertung dieser Aufgabe und die Safe-Zone ist noch verletzt: das Video ist so nicht fertig. Verschieb, was außerhalb liegt, rendere neu, leg die Fassung ins Board und nenne Thomas, dass die Safe-Zone nicht mehr geprüft werden konnte, statt „fertig“ zu melden.'
+          : letzte
           ? 'Urteil: nachbessern. Das war die letzte Bewertung dieser Aufgabe: setz um, was du sicher schaffst, rendere neu, leg die Fassung ins Board und nenne den Rest unter „Offen“.'
-          : 'Urteil: nachbessern. Setz die Änderungen um, rendere neu (remotion_rendern legt die Karte selbst ins Board, sonst clip_import) und ruf video_bewerten noch einmal mit der neuen Karte auf.'
+          : szOffen && runde >= MAX_RUNDEN
+            ? 'Urteil: nachbessern. Die Safe-Zone ist noch verletzt: verschieb, was außerhalb liegt, rendere neu und ruf video_bewerten noch einmal mit der neuen Karte auf. Das ist eine Safe-Zone-Nachprüfung, sie zählt zusätzlich zu den Runden. Andere Punkte setzt du nur um, wenn sie schnell gehen.'
+            : 'Urteil: nachbessern. Setz die Änderungen um, rendere neu (remotion_rendern legt die Karte selbst ins Board, sonst clip_import) und ruf video_bewerten noch einmal mit der neuen Karte auf.'
   return [
-    o.wuensche === 'vorher' ? `Kritiker, Wünsche geprüft (zählt nicht als Runde): Note dieser Fassung ${zahl(b.gesamt)} von 10.` : `Kritiker, Runde ${runde} von ${MAX_RUNDEN}: Gesamtnote ${zahl(b.gesamt)} von 10.`,
+    o.wuensche === 'vorher' ? `Kritiker, Wünsche geprüft (zählt nicht als Runde): Note dieser Fassung ${zahl(b.gesamt)} von 10.` : `Kritiker, ${rundenName(runde)}: Gesamtnote ${zahl(b.gesamt)} von 10.`,
     ...b.kriterien.map((k) => `- ${k.name}: ${zahl(k.note)}${k.vergleich !== 'offen' ? ` (${k.vergleich} als die Vergleichsvideos)` : ''}${k.beleg ? `. ${k.beleg}` : ''}`),
     b.aenderungen.length
       ? [
@@ -540,7 +560,7 @@ export function bibliothekZeile(b: Bewertung): string {
 export function bewertungKurz(b: Bewertung, runde: number, hinweise: string[] = [], o: { wuensche?: Wuensche['modus'] } = {}): string {
   const schwach = b.kriterien.filter((k) => k.note < FERTIG_AB || k.vergleich === 'schlechter').map((k) => `${k.name} ${zahl(k.note)}`)
   return [
-    o.wuensche === 'vorher' ? `Kritiker hat deine Wünsche geprüft (zählt nicht als Runde): Diese Fassung hat ${zahl(b.gesamt)} von 10, das Team setzt die Änderungen jetzt um.` : `Kritiker (Runde ${runde} von ${MAX_RUNDEN}): ${zahl(b.gesamt)} von 10, ${b.urteil === 'fertig' ? 'fertig' : 'wird nachgebessert'}.`,
+    o.wuensche === 'vorher' ? `Kritiker hat deine Wünsche geprüft (zählt nicht als Runde): Diese Fassung hat ${zahl(b.gesamt)} von 10, das Team setzt die Änderungen jetzt um.` : `Kritiker (${rundenName(runde)}): ${zahl(b.gesamt)} von 10, ${b.urteil === 'fertig' ? 'fertig' : 'wird nachgebessert'}.`,
     schwach.length ? `Schwächer: ${schwach.join(', ')}.` : '',
     b.wuensche?.length ? `Deine Wünsche: ${b.wuensche.filter((w) => w.status === 'umgesetzt').length} von ${b.wuensche.length} umgesetzt.` : '',
     b.aenderungen[0] ? `Größter Hebel: ${b.aenderungen[0].was}` : '',
