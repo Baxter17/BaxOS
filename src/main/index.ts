@@ -19,7 +19,7 @@ import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
 import { Blendkit, schluesselOk } from './blendkit'
-import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, erzaehlerGrenze, safeZoneGrenze, schnittStreuung, type Bewertung } from '../shared/videoBewertung'
+import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, erzaehlerGrenze, rundenGrenze, SAFE_ZONE_NACHPRUEFUNGEN, safeZoneGrenze, schnittStreuung, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_GESAMT_MS, WARTEN_KETTE_MS, WARTEN_MAX_MS, wartetAufAuftrag } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
@@ -2758,7 +2758,7 @@ function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string
   return { chatId: chat.id, team: a.team }
 }
 
-/** KRITIKER: Runden und letzte Bewertung je Aufgabe (höchstens MAX_RUNDEN). */
+/** KRITIKER: Runden und letzte Bewertung je Aufgabe (höchstens MAX_RUNDEN, bei offenem Safe-Zone-Verstoß mehr: rundenGrenze). */
 const bewertungen = new Map<string, { runde: number; versuche: number; letzte?: Bewertung; briefId?: string; dauer?: number; wunschGeprueft?: boolean }>()
 
 /**
@@ -2769,9 +2769,14 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   const task = pipeline.task(lane)
   const key = task?.id ?? `spur-${lane}`
   const stand = bewertungen.get(key) ?? { runde: 0, versuche: 0 }
-  if (stand.runde >= MAX_RUNDEN) return `Grenze erreicht: höchstens ${MAX_RUNDEN} Bewertungen je Aufgabe. Nenne die offenen Punkte der letzten Bewertung unter „Offen“.`
+  // SAFE-ZONE: Ist die Safe-Zone in der letzten Bewertung verletzt, gibt es Nachprüfungen über MAX_RUNDEN hinaus.
+  // Die Sperre selbst bleibt: fertig ist das Video erst, wenn eine Bewertung die Safe-Zone sauber findet.
+  const grenze = rundenGrenze(stand.letzte)
+  const szOffen = !!stand.letzte?.safeZone && !stand.letzte.safeZone.ok
+  const szSatz = szOffen ? ' Die Safe-Zone ist noch verletzt: melde das Video nicht als fertig, sondern nenne Thomas, dass die Safe-Zone nicht mehr geprüft werden konnte.' : ''
+  if (stand.runde >= grenze) return `Grenze erreicht: höchstens ${MAX_RUNDEN} Bewertungen je Aufgabe${szOffen ? ` und ${SAFE_ZONE_NACHPRUEFUNGEN} Safe-Zone-Nachprüfungen` : ''}. Nenne die offenen Punkte der letzten Bewertung unter „Offen“.${szSatz}`
   // Auch fehlgeschlagene Läufe kosten: höchstens ein zusätzlicher Versuch über die Runden hinaus.
-  if (stand.versuche >= MAX_RUNDEN + 1) return 'Grenze erreicht: Der Kritiker ist in dieser Aufgabe schon zu oft gelaufen. Liefere das Video ohne weitere Bewertung und nenne das unter „Offen“.'
+  if (stand.versuche >= grenze + 1) return `Grenze erreicht: Der Kritiker ist in dieser Aufgabe schon zu oft gelaufen. Liefere das Video ohne weitere Bewertung und nenne das unter „Offen“.${szSatz}`
   const karte = typeof p.karte === 'string' ? p.karte.trim() : ''
   if (!karte) return 'karte fehlt: die ID der Video-Karte (von remotion_rendern oder clip_import).'
   // VERBESSERN: In einem Verbessern-Chat sind die Wünsche von Thomas fest; die alte Karte = Wünsche prüfen.
