@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSyn
 import { delimiter, join } from 'node:path'
 import { GERAEUSCH_MAX_SEK, KLANG_REF, alignmentMatches, buildZeitplan, cardsOf, narration, stageSize, type Alignment, type Drehbuch, type VoSeg, type Zeitplan } from '../shared/video'
 import { videoDauer } from '../shared/artDirector'
+import { alphaDecoder, clipInfoAus, type ClipInfo } from '../shared/clipInfo'
 import { bpmAusText, musikVersatz, nominellesRaster, RASTER_ENDE, RASTER_TOLERANZ, taktAus, TAKT_MAX_SEK, TAKT_RATE, TAKT_SICHER, type Takt } from '../shared/takt'
 
 /*
@@ -12,7 +13,7 @@ import { bpmAusText, musikVersatz, nominellesRaster, RASTER_ENDE, RASTER_TOLERAN
  * ffmpeg kommt aus Thomas' Brag-Werkzeugen (~/.brag-tools) oder aus dem PATH. Kein Paket in BaxOS nötig.
  */
 
-/** Bildrate des fertigen Videos: 60 für flüssige Bewegung. Clips werden mit CLIP_FPS zerlegt. */
+/** Bildrate des fertigen Videos: 60 für flüssige Bewegung. Clips werden mit CLIP_FPS zerlegt (60-fps-Clips mit FPS). */
 export const FPS = 60
 export const CLIP_FPS = 30
 export const DEFAULT_VOICE = 'JBFqnCBsd6RMkjVDRZzb'
@@ -296,6 +297,25 @@ export interface SceneAsset {
   srcs?: string[]
   frames?: string[]
   fps?: number
+  /** Clip mit durchsichtigem Hintergrund: Einzelbilder als PNG, die Vorlage malt sie frei über die Szene. */
+  alpha?: boolean
+}
+
+/**
+ * ffmpeg-Aufruf zum Zerlegen eines Clips in Einzelbilder. Durchsichtige Clips als PNG mit Alpha (VP9 über libvpx
+ * gelesen), undurchsichtige als JPG (klein). Clips mit 50 fps oder mehr in der Bildrate des Videos, sonst CLIP_FPS.
+ */
+export function clipAuszug(o: { datei: string; info: ClipInfo | null; voll: boolean; buehne: { w: number; h: number }; von: number; len: number; out: string }): { args: string[]; endung: 'png' | 'jpg'; fps: number; alpha: boolean } {
+  const alpha = o.info?.alpha === true
+  const fps = (o.info?.fps ?? 0) >= 50 ? FPS : CLIP_FPS
+  const st = o.buehne
+  // Vollbild: erst mittig auf das Seitenverhältnis des Videos zuschneiden (wie beim Zeichnen), dann auf
+  // höchstens Bildbreite. Ein Querformat-Clip wird so nicht aus 1080 px Breite auf das Ganze hochgezogen.
+  const vf = o.voll ? `fps=${fps},crop='min(iw,ih*${st.w}/${st.h})':'min(ih,iw*${st.h}/${st.w})',scale='min(${st.w},iw)':-2` : `fps=${fps},scale='min(900,iw)':-2`
+  const endung = alpha ? 'png' : 'jpg'
+  const ziel = join(o.out, `f%04d.${endung}`).replace(/%(?!04d)/g, '%%')
+  const qualitaet = alpha ? ['-pix_fmt', 'rgba', '-compression_level', '3'] : ['-q:v', o.voll ? '2' : '3']
+  return { args: ['-ss', String(o.von), ...alphaDecoder(o.info), '-i', o.datei, '-t', o.len.toFixed(3), '-vf', vf, ...qualitaet, ziel], endung, fps, alpha }
 }
 
 export interface RenderPlan {
@@ -542,14 +562,13 @@ export async function prepareRender(d: PrepareDeps): Promise<{ plan: RenderPlan;
       const len = zeit.szenen[i].b - zeit.szenen[i].a + 0.3
       // Auf Rahmengröße (höchstens 900 px breit), damit die Vorlage nicht Gigabytes an Bildern hält. Im Vollbild volle Breite und bessere Qualität.
       const voll = s.vollbild === true
-      // Vollbild: erst mittig auf das Seitenverhältnis des Videos zuschneiden (wie beim Zeichnen), dann auf
-      // höchstens Bildbreite. Ein Querformat-Clip wird so nicht aus 1080 px Breite auf das Ganze hochgezogen.
-      const st = stageSize(db.format)
-      const vf = voll ? `fps=${CLIP_FPS},crop='min(iw,ih*${st.w}/${st.h})':'min(ih,iw*${st.h}/${st.w})',scale='min(${st.w},iw)':-2` : `fps=${CLIP_FPS},scale='min(900,iw)':-2`
-      await runFfmpeg(d.ffmpeg, ['-ss', String(s.von ?? 0), '-i', f, '-t', len.toFixed(3), '-vf', vf, '-q:v', voll ? '2' : '3', join(out, 'f%04d.jpg').replace(/%(?!04d)/g, '%%')])
-      const frames = readdirSync(out).filter((x) => x.endsWith('.jpg')).sort().map((x) => d.toUrl(join(out, x)))
+      // Durchsichtige Clips (WebM mit Alpha aus Blender) als PNG, sonst lägen sie auf Schwarz. 60-fps-Clips in 60 fps.
+      const info = clipInfoAus(await ffmpegInfo(d.ffmpeg, f))
+      const z = clipAuszug({ datei: f, info, voll, buehne: stageSize(db.format), von: s.von ?? 0, len, out })
+      await runFfmpeg(d.ffmpeg, z.args)
+      const frames = readdirSync(out).filter((x) => x.endsWith(`.${z.endung}`)).sort().map((x) => d.toUrl(join(out, x)))
       if (!frames.length) throw new Error(`Szene ${i + 1}: Aus dem Video ließen sich ab Sekunde ${s.von ?? 0} keine Bilder lesen.`)
-      assets.push({ frames, fps: CLIP_FPS })
+      assets.push({ frames, fps: z.fps, ...(z.alpha ? { alpha: true } : {}) })
     } else if (s.typ === 'screen') assets.push({ src: d.toUrl(f), srcs: fs!.map((x) => d.toUrl(x)) })
     else assets.push({ src: d.toUrl(f) })
   }

@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import { basename, dirname, join, resolve } from 'node:path'
 import type { BlenderScene, Card, TeamId } from '../shared/types'
 import { runFfmpeg } from './video'
+import { sekText } from '../shared/clipInfo'
 import { PH_ID, PH_QUELLE, type PhArt, type PhAsset, type PolyHaven } from './polyhaven'
 import { BK_ID, BK_QUELLE, MAX_FLAECHEN, type BkArt, type BkAsset, type Blendkit } from './blendkit'
 
@@ -171,6 +172,26 @@ export function parseFortschritt(line: string): { k: number; n: number; sek: num
 const str = (v: unknown, max: number): string => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 const ids = (v: unknown, max: number): string[] => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(x)))].slice(0, max) : [])
 const min = (sek: number): string => (sek < 90 ? `${Math.max(1, Math.round(sek))} s` : `${Math.round(sek / 60)} Min.`)
+
+/**
+ * Ergebnistext eines gerenderten Clips: Länge in Sekunden und Bildern, beide Einbauwege (eigener Renderer und Remotion)
+ * und eine laute Warnung, wenn der Clip durchsichtig sein sollte, aber nur als MP4 mit Schwarz kam.
+ */
+export function clipErgebnis(o: { karte: string; bilder: number; fps: number; breite: number; hoehe: number; webm: boolean; verlust: string; renderzeit: string }): string {
+  const sek = o.bilder / o.fps
+  const s = sekText(sek)
+  const bei = (f: number) => Math.round(sek * f)
+  // Vollbild nur bei undurchsichtigen Hochformat-Clips: der füllt das Bild. Eine durchsichtige Figur steht frei unter dem Titel.
+  const voll = !o.webm && o.hoehe > o.breite
+  return [
+    ...(o.verlust ? [`WARNUNG: Der Clip hat KEINEN durchsichtigen Hintergrund. Gewollt war film_transparent, aber ffmpeg konnte kein WebM mit Alpha schreiben (vermutlich ohne libvpx): ${o.verlust}. Es gibt nur ein MP4, die Figur steht auf Schwarz. Sag das Content und Thomas, bevor der Clip über Motion-Design gelegt wird.`] : []),
+    `Clip gerendert: Karte ${o.karte} (${s} s = ${o.bilder} Bilder bei ${o.fps} fps, ${o.breite}×${o.hoehe}, Renderzeit ${o.renderzeit}).`,
+    o.webm ? 'Der Clip hat einen durchsichtigen Hintergrund (WebM mit Alpha).' : 'Der Clip hat einen festen Hintergrund (MP4).',
+    `Länge für die Szene: ${s} s, in einem Video mit 30 fps ${bei(30)} Frames, mit 60 fps ${bei(60)} Frames. Die Szene sollte so lang sein; ist sie länger, den Clip in Schleife legen oder auf dem letzten Bild halten, sonst mit passender Länge neu rendern.`,
+    `Eigener Renderer (Drehbuch): {"typ": "clip", "karte": "${o.karte}", ${voll ? '"vollbild": true, ' : ''}"sprecher": "…"}${o.webm ? ' (ohne vollbild steht die Figur frei unter dem Titel, mit "vollbild": true füllt sie das ganze Bild)' : ''}`,
+    `Remotion: clip_holen (karte ${o.karte}) legt die Datei ins Projekt, dann <OffthreadVideo ${o.webm ? 'transparent ' : ''}src={staticFile('<name>.${o.webm ? 'webm' : 'mp4'}')} /> in einer <Sequence durationInFrames={${bei(30)}}> (bei 30 fps).`
+  ].join('\n')
+}
 
 export class BlenderJobs {
   private chain: Promise<unknown> = Promise.resolve()
@@ -741,9 +762,8 @@ export class BlenderJobs {
     if (endung === 'mp4') await runFfmpeg(ff, [...eingabe, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '14', '-preset', 'medium', '-movflags', '+faststart', datei], 30 * 60_000)
     const posterPng = join(frames, `${String(Math.max(1, Math.round(anzahl / 2))).padStart(5, '0')}.png`)
     const poster = this.d.jpeg?.(posterPng) ?? undefined
-    const sek = (anzahl / fps).toFixed(1).replace('.', ',')
     if (token.cancelled) return 'Abgebrochen: Der Lauf wurde beendet, der Clip kommt nicht ins Board.'
-    const card = await this.d.addClip(datei, `${meta.id}.${endung}`, { title: str(p.titel, 120) || meta.titel, note: `3D-Clip aus Blender${endung === 'webm' ? ' mit durchsichtigem Hintergrund' : ''} (Szene ${meta.id}, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster, szene: meta.id })
+    const card = await this.d.addClip(datei, `${meta.id}.${endung}`, { title: str(p.titel, 120) || meta.titel, note: `${verlust ? 'ACHTUNG: KEIN durchsichtiger Hintergrund (WebM mit Alpha ging nicht, MP4 auf Schwarz). ' : ''}3D-Clip aus Blender${endung === 'webm' ? ' mit durchsichtigem Hintergrund' : ''} (Szene ${meta.id}, ${sekText(anzahl / fps)} s, ${anzahl} Bilder, ${fps} fps). Szene: ${join(this.dir(meta.id), 'szene.blend')}${quelleText(meta)}`, team: ctx.team, ...(ctx.taskId ? { taskId: ctx.taskId } : {}), poster, szene: meta.id })
     if (typeof card === 'string') return `Der Clip ist gerendert, ließ sich aber nicht ins Board legen: ${card}`
     // Frisch lesen: eine neue Fassung während des Renders darf nicht überschrieben werden.
     const jetzt = this.meta(meta.id)
@@ -752,13 +772,7 @@ export class BlenderJobs {
       this.saveMeta(jetzt)
     }
     return [
-      `Clip gerendert: Karte ${card.id} (${sek} s, ${breite}×${hoehe}, ${fps} fps, Renderzeit ${min(Number(r.ergebnis.info.renderzeit) || 0)}).`,
-      ...(endung === 'webm'
-        ? [`Der Clip hat einen durchsichtigen Hintergrund (WebM). Das Content-Team holt ihn mit clip_holen (karte ${card.id}) in ein Remotion-Projekt und nutzt ihn als <OffthreadVideo transparent src={staticFile('<name>.webm')} />, über Motion-Design.`]
-        : [
-            ...(verlust ? [`Achtung: Der Clip hat seine Durchsichtigkeit verloren. ffmpeg konnte kein WebM mit Alpha schreiben (vermutlich ohne libvpx): ${verlust}. Es gibt nur ein MP4 mit festem Hintergrund.`] : []),
-            `Im Drehbuch des Content-Teams: {"typ": "clip", "karte": "${card.id}", "vollbild": true, "sprecher": "…"}`
-          ]),
+      clipErgebnis({ karte: card.id, bilder: anzahl, fps, breite, hoehe, webm: endung === 'webm', verlust, renderzeit: min(Number(r.ergebnis.info.renderzeit) || 0) }),
       'Thomas öffnet die Szene im Board unter 3D („In Blender öffnen“). Nenne ihm keine Dateipfade.'
     ].join('\n')
   }

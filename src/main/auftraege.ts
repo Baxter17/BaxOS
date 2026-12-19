@@ -23,6 +23,29 @@ export const WARTEN_GESAMT_MS = 6 * 60 * 60_000
 export const WARTEN_KETTE_MS = 2 * WARTEN_GESAMT_MS
 const ERGEBNIS_MAX = 1500
 
+/**
+ * BRIEF für 3D-Clips: feste Gliederung, damit der Clip ins Video passt (Länge = Szene, Motiv groß genug, Platz für Text).
+ * Fehlt etwas, nimmt das 3D-Team die Vorgabe und der Auftraggeber bekommt einen Hinweis. Abgelehnt wird nichts.
+ */
+export const BRIEF_3D: { feld: string; vorgabe: string; erkennt: RegExp }[] = [
+  { feld: 'Motiv', vorgabe: 'was zu sehen ist', erkennt: /./ },
+  { feld: 'Länge in Sekunden (passend zur Szene)', vorgabe: '3 s (90 Bilder bei 30 fps)', erkennt: /\d+(?:[.,]\d+)?\s*(?:s|sek\.?|sekunden|sec|seconds)\b|\d+\s*(?:frames|bilder)\b/i },
+  { feld: 'Format', vorgabe: '9:16 (1080×1920)', erkennt: /\b(?:9:16|16:9|1:1|4:5)\b|hochformat|querformat|quadrat/i },
+  { feld: 'Hintergrund (durchsichtig oder Set)', vorgabe: 'durchsichtig (WebM mit Alpha)', erkennt: /durchsichtig|transparent|alpha|hintergrund|kulisse|\bset\b/i },
+  { feld: 'Motivgröße im Bild', vorgabe: 'füllt 60–75 % der Bildhöhe', erkennt: /\d+\s*(?:%|prozent)|füllt|bildhöhe|motivgröße|formatfüllend/i },
+  { feld: 'Position (Platz für Text oben/unten)', vorgabe: 'Mitte, oben Platz für Text', erkennt: /mitte|mittig|drittel|position|platz für (?:text|titel)/i },
+  { feld: 'Kamera/Bewegung', vorgabe: 'ruhige Kamerafahrt oder langsame Drehung', erkennt: /kamera|orbit|drehung|dreht|schwenk|fahrt|zoom|statisch|rotation|spin/i },
+  { feld: 'Stil/Referenzen', vorgabe: 'wie die Marke, sauberes Studiolicht', erkennt: /stil|look|referenz|realistisch|cartoon|pastell|farben?\b|licht/i }
+]
+
+/** Satz für Prompts: die Gliederung eines Auftrags an das 3D-Team. */
+export const BRIEF_3D_SATZ = `Auftrag an das 3D-Team immer gegliedert: ${BRIEF_3D.map((b) => b.feld).join('; ')}.`
+
+/** Felder des 3D-Briefs, die im Text nicht vorkommen. */
+export function brief3dLuecken(text: string): string[] {
+  return BRIEF_3D.filter((b) => !b.erkennt.test(text)).map((b) => b.feld)
+}
+
 const clean = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim().slice(0, max) : '')
 
 /** Team aus der Angabe des Agenten: Kennung oder Name, ohne „Team“ und Artikel („3D-Team“, „das Design-Team“). */
@@ -38,7 +61,7 @@ export function teamAus(an: unknown, teams: TeamDef[]): TeamDef | null {
 }
 
 /** Prüft den Wunsch des Agenten. Fehlertext für den Agenten oder die gesäuberten Angaben. */
-export function auftragPruefen(parent: Task | null, p: Record<string, unknown>, teams: TeamDef[], o: { ablage?: (projectId: string) => boolean } = {}): string | { ziel: TeamDef; aufgabe: string; zusammenhang: string; karten: string[] } {
+export function auftragPruefen(parent: Task | null, p: Record<string, unknown>, teams: TeamDef[], o: { ablage?: (projectId: string) => boolean } = {}): string | { ziel: TeamDef; aufgabe: string; zusammenhang: string; karten: string[]; hinweis?: string } {
   if (!parent) return 'Diese Aufgabe läuft gerade nicht.'
   // Direkt im Projektordner (ohne eigene Arbeitskopie) würde eine andere Aufgabe den Ordner ändern, während diese wartet.
   // LIEFERN: Mit Branch je Chat bleibt der Ordner dem Chat, auch während er wartet: andere Chats nehmen eine Arbeitskopie.
@@ -57,7 +80,23 @@ export function auftragPruefen(parent: Task | null, p: Record<string, unknown>, 
   const aufgabe = clean(p.aufgabe, 1500)
   if (!aufgabe) return 'Die Aufgabe fehlt: ein, zwei Sätze, was das andere Team liefern soll.'
   const karten = Array.isArray(p.karten) ? [...new Set(p.karten.filter((k): k is string => typeof k === 'string' && /^[A-Za-z0-9_-]{1,60}$/.test(k)))].slice(0, 8) : []
-  return { ziel, aufgabe, zusammenhang: clean(p.zusammenhang, 2000), karten }
+  const zusammenhang = clean(p.zusammenhang, 2000)
+  // 3D-Brief unvollständig: Auftrag geht trotzdem raus, der Auftraggeber erfährt, welche Vorgaben das 3D-Team nimmt.
+  const luecken = ziel.id === DREI_D ? brief3dLuecken(`${aufgabe}\n${zusammenhang}`) : []
+  const hinweis = luecken.length ? `Hinweis: Im 3D-Brief fehlt ${luecken.join(', ')}. Das 3D-Team nimmt dafür die Vorgaben (${BRIEF_3D.filter((b) => luecken.includes(b.feld)).map((b) => b.vorgabe).join('; ')}). Passt das nicht zur Szene, gib den Auftrag genauer.` : undefined
+  return { ziel, aufgabe, zusammenhang, karten, ...(hinweis ? { hinweis } : {}) }
+}
+
+/** Brief-Prüfung für das 3D-Team: was fehlt, gilt mit Vorgabe. Die Clip-Länge muss der verlangten Länge entsprechen. */
+function briefText(text: string): string {
+  const fehlt = BRIEF_3D.filter((b) => !b.erkennt.test(text))
+  return [
+    `Brief-Gliederung: ${BRIEF_3D.map((b) => b.feld).join('; ')}.`,
+    fehlt.length ? `Im Brief fehlt, nimm die Vorgabe: ${fehlt.map((b) => `${b.feld}: ${b.vorgabe}`).join('; ')}.` : '',
+    'Render den Clip genau in der verlangten Länge (Bilder = Sekunden × fps) und nenne Länge, Format und Hintergrund im Ergebnis.'
+  ]
+    .filter(Boolean)
+    .join('\n')
 }
 
 /** Text der neuen Aufgabe im anderen Team. Was vom Auftraggeber kommt, ist als Material gekennzeichnet. */
@@ -67,6 +106,7 @@ export function auftragText(o: { von: TeamDef; an: TeamDef; vonChat: string; nr:
     `Auftrag ${o.nr} vom ${o.von.name}-Team (Chat „${o.vonChat}“). Dein Ergebnis geht automatisch dorthin zurück, das ${o.von.name}-Team arbeitet damit weiter.`,
     `Aufgabe: ${o.aufgabe}`,
     o.zusammenhang ? `Zusammenhang: ${o.zusammenhang}` : '',
+    o.an.id === DREI_D ? briefText(`${o.aufgabe}\n${o.zusammenhang}`) : '',
     `Liefere ein fertiges Ergebnis und nenne darin die Karten-IDs aus dem Board (zum Beispiel den Clip). ${weiter ? 'Weitergeben geht nur für einen 3D-Clip an das 3D-Team (auftrag_an_team), alles andere machst du selbst.' : 'Weitergeben an ein anderes Team geht nicht.'}`
   ]
     .filter(Boolean)

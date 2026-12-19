@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -270,6 +271,24 @@ describe.skipIf(!FF)('Render-Vorbereitung mit ffmpeg', () => {
     expect(warnings).toEqual([])
     expect(plan.assets[1]?.frames?.length).toBeGreaterThan(20)
     expect(statSync(audio).size).toBeGreaterThan(48000 * 4 * plan.dauer * 0.9)
+  }, 60000)
+
+  it('zerlegt durchsichtige 60-fps-Clips als PNG mit Alpha in 60 fps', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vidalpha-'))
+    const clip = join(dir, 'figur.webm')
+    await runFfmpeg(FF!, ['-f', 'lavfi', '-i', 'color=c=red@0.5:s=180x320:r=60:d=4,format=rgba', '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '40', clip])
+    const r = parseDrehbuch({ ...gut, musik: 'keine', szenen: [gut.szenen[0], { typ: 'clip', karte: 'v1', vollbild: true, sprecher: 'Hier steht die Figur frei im Bild.' }, gut.szenen[3]] })
+    if (!r.ok) throw new Error(r.fehler.join())
+    const { plan } = await prepareRender({ ffmpeg: FF!, dir: join(dir, 'w'), drehbuch: r.drehbuch, cardFile: (id) => (id === 'v1' ? clip : { error: 'fehlt' }), tts: null, toUrl: (f) => f, ohneTon: true })
+    const a = plan.assets[1]!
+    expect(a.alpha).toBe(true)
+    expect(a.fps).toBe(60)
+    expect(a.frames!.every((f) => f.endsWith('.png'))).toBe(true)
+    expect(a.frames!.length).toBeGreaterThan(100)
+    // Der Alpha-Kanal bleibt erhalten (halb durchsichtig), statt auf Schwarz zu liegen.
+    const px = execFileSync(FF!, ['-hide_banner', '-loglevel', 'error', '-i', a.frames![0], '-f', 'rawvideo', '-pix_fmt', 'rgba', '-frames:v', '1', '-'])
+    expect(px[3]).toBeGreaterThan(100)
+    expect(px[3]).toBeLessThan(160)
   }, 60000)
 
   it('bezahlt den Erzähler bei gleichem Text und gleicher Stimme nur einmal', async () => {

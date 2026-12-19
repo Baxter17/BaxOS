@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BK_KEIN_EXPORT, BlenderJobs, blenderEnv, parseFortschritt, parseVersion, PROBE_DATEI, probeAsset, type BlenderDeps } from '../src/main/blenderJobs'
+import { BK_KEIN_EXPORT, BlenderJobs, blenderEnv, clipErgebnis, parseFortschritt, parseVersion, PROBE_DATEI, probeAsset, type BlenderDeps } from '../src/main/blenderJobs'
 import type { BkArt, BkAsset, BkTreffer } from '../src/main/blendkit'
 import type { PhAsset } from '../src/main/polyhaven'
 
@@ -230,7 +230,7 @@ describe.skipIf(process.platform === 'win32')('Blender: Clip mit durchsichtigem 
     return f
   }
   function lauf(transparent: boolean, ohneVp9: boolean) {
-    const clips: { file: string; name: string; inhalt: string }[] = []
+    const clips: { file: string; name: string; inhalt: string; note: string }[] = []
     const base = mkdtempSync(join(tmpdir(), 'baxos-ff-'))
     const h = harness(
       (a) => {
@@ -243,8 +243,8 @@ describe.skipIf(process.platform === 'win32')('Blender: Clip mit durchsichtigem 
       () => 'normal',
       {
         ffmpeg: () => ffmpegFake(base, ohneVp9),
-        addClip: async (file, name) => {
-          clips.push({ file, name, inhalt: readFileSync(file, 'utf8') })
+        addClip: async (file, name, o) => {
+          clips.push({ file, name, inhalt: readFileSync(file, 'utf8'), note: o.note })
           return { id: 'c1' } as never
         }
       }
@@ -268,6 +268,10 @@ describe.skipIf(process.platform === 'win32')('Blender: Clip mit durchsichtigem 
     expect(t).toContain('durchsichtigen Hintergrund')
     expect(t).toContain('clip_holen')
     expect(t).toContain("<OffthreadVideo transparent src={staticFile('<name>.webm')} />")
+    // Beide Wege: auch das Drehbuch des eigenen Renderers, ohne vollbild (die Figur steht frei).
+    expect(t).toContain('{"typ": "clip", "karte": "c1", "sprecher": "…"}')
+    expect(t).not.toMatch(/^WARNUNG/)
+    expect(l.clips[0].note).toContain('mit durchsichtigem Hintergrund')
   })
   it('bleibt ohne Durchsicht beim MP4', async () => {
     const l = lauf(false, false)
@@ -275,8 +279,12 @@ describe.skipIf(process.platform === 'win32')('Blender: Clip mit durchsichtigem 
     expect(l.clips[0].name).toMatch(/\.mp4$/)
     expect(l.clips[0].inhalt).toContain('libx264')
     expect(l.clips[0].inhalt).toContain('yuv420p')
-    expect(t).not.toContain('clip_holen')
     expect(t).not.toContain('Durchsichtigkeit')
+    expect(t).not.toContain('WARNUNG')
+    // Beide Wege: Drehbuch mit vollbild (Hochformat, fester Hintergrund) und Remotion ohne transparent.
+    expect(t).toContain('{"typ": "clip", "karte": "c1", "vollbild": true, "sprecher": "…"}')
+    expect(t).toContain("<OffthreadVideo src={staticFile('<name>.mp4')} />")
+    expect(t).not.toContain('transparent')
   })
   it('fällt ohne libvpx auf MP4 zurück und sagt, dass die Durchsichtigkeit fehlt', async () => {
     const l = lauf(true, true)
@@ -284,9 +292,21 @@ describe.skipIf(process.platform === 'win32')('Blender: Clip mit durchsichtigem 
     expect(l.clips).toHaveLength(1)
     expect(l.clips[0].name).toMatch(/\.mp4$/)
     expect(l.clips[0].inhalt).toContain('libx264')
-    expect(t).toContain('Durchsichtigkeit verloren')
+    // Laut: der Text beginnt mit der Warnung, die Karte sagt es auch.
+    expect(t).toMatch(/^WARNUNG: Der Clip hat KEINEN durchsichtigen Hintergrund/)
     expect(t).toContain('libvpx')
-    expect(t).not.toContain('<OffthreadVideo')
+    expect(t).not.toContain('<OffthreadVideo transparent')
+    expect(l.clips[0].note).toMatch(/^ACHTUNG: KEIN durchsichtiger Hintergrund/)
+  })
+  it('nennt Länge in Sekunden und Frames für die Szene', () => {
+    const t = clipErgebnis({ karte: 'c9', bilder: 120, fps: 30, breite: 1080, hoehe: 1920, webm: true, verlust: '', renderzeit: '2 Min.' })
+    expect(t).toContain('4,0 s = 120 Bilder bei 30 fps')
+    expect(t).toContain('mit 30 fps 120 Frames, mit 60 fps 240 Frames')
+    expect(t).toContain('<Sequence durationInFrames={120}>')
+    // Querformat mit festem Hintergrund: kein vollbild (würde beschnitten), gerahmt.
+    const q = clipErgebnis({ karte: 'c9', bilder: 90, fps: 30, breite: 1920, hoehe: 1080, webm: false, verlust: '', renderzeit: '1 Min.' })
+    expect(q).toContain('{"typ": "clip", "karte": "c9", "sprecher": "…"}')
+    expect(q).toContain('3,0 s')
   })
 })
 

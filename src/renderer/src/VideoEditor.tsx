@@ -6,14 +6,16 @@ import { SKRIPT_FORMAT_NAME, type EditorCanvasElement, type VideoSkript, type Vi
 import { ALLE_SYMBOLE, EDITOR_TYPEN, editorPlan, geschaetzteDauer, skriptZeilen, STANDARD_STIL, type EditorEingabe, type EditorStil, type EditorSzene, type EditorTyp, type SzenenWahl } from '../../shared/videoEditor'
 import type { Symbol as VSymbol } from '../../shared/video'
 import './video-editor.css'
+import { Studio } from './Studio'
 import { IconCrop, IconCross, IconDisk, IconDocument, IconFilm, IconPlus, IconTrash } from './icons'
 
 /*
- * VIDEO-EDITOR: Skript + Screens + Stil → Drehbuch → Video, ohne Agent. Reiter Editor, Skripte (Ablage des
- * Content-Teams, getrennt vom Referenz-Board) und Fertige Videos.
+ * VIDEO: Reiter Studio (Live-Sicht auf die Produktion der Teams, Studio.tsx), Editor (Skript + Screens + Stil →
+ * Drehbuch → Video, ohne Agent), Skripte (Ablage des Content-Teams, getrennt vom Referenz-Board) und Fertige Videos.
  */
 
-type Tab = 'editor' | 'skripte' | 'videos'
+type Tab = 'studio' | 'editor' | 'skripte' | 'videos'
+const TAB_KEY = 'bax.videoTab'
 interface Gewaehlt {
   /** Karten-ID der Bild-Karte. */
   id: string
@@ -49,7 +51,21 @@ const sek = (n: number): string => `${n.toFixed(1).replace('.', ',')} s`
 const TYP_LABEL: Record<string, string> = Object.fromEntries(EDITOR_TYPEN.map((t) => [t.id, t.label]))
 
 export function VideoEditor({ onOpenCard }: { onOpenCard: (id: string) => void }): React.JSX.Element {
-  const [tab, setTab] = useState<Tab>('editor')
+  // STUDIO: Startreiter ist das Studio; der zuletzt gewählte Reiter bleibt.
+  const [tab, setTabNow] = useState<Tab>(() => {
+    const t = localStorage.getItem(TAB_KEY)
+    return t === 'editor' || t === 'skripte' || t === 'videos' ? t : 'studio'
+  })
+  const setTab = useCallback((t: Tab) => {
+    localStorage.setItem(TAB_KEY, t)
+    setTabNow(t)
+  }, [])
+  const [laufend, setLaufend] = useState(0)
+  useEffect(() => {
+    const zaehlen = (): void => void window.bax.studioListe().then((l) => setLaufend(l.filter((p) => p.status === 'laeuft' || p.status === 'wartet').length))
+    zaehlen()
+    return window.bax.onStudioChanged(zaehlen)
+  }, [])
   const [z, setZ] = useState<Zustand>(laden)
   const [skripte, setSkripte] = useState<VideoSkript[]>([])
   const [cards, setCards] = useState<Card[]>([])
@@ -90,7 +106,7 @@ export function VideoEditor({ onOpenCard }: { onOpenCard: (id: string) => void }
       <PageHeader
         crumb="Werkzeuge / Video"
         title="Video"
-        info="Kein Agent dazwischen: Aus deinem Skript, deinen Screens und dem Stil baut BaxOS das Video nach festen Regeln, in 60 fps."
+        info={tab === 'studio' ? 'Live: was Marketing, Content und das 3D-Team gerade an deinen Videos tun, mit Timeline, 3D-Clips, Render und Kritik.' : 'Kein Agent dazwischen: Aus deinem Skript, deinen Screens und dem Stil baut BaxOS das Video nach festen Regeln, in 60 fps.'}
       >
         {tab === 'editor' && (
           <>
@@ -112,6 +128,7 @@ export function VideoEditor({ onOpenCard }: { onOpenCard: (id: string) => void }
         <div className="ve-tabs" role="tablist" aria-label="Video">
           {(
             [
+              ['studio', 'Studio', laufend],
               ['editor', 'Editor', 0],
               ['skripte', 'Skripte', skripte.length],
               ['videos', 'Fertige Videos', videos.length]
@@ -123,6 +140,7 @@ export function VideoEditor({ onOpenCard }: { onOpenCard: (id: string) => void }
             </button>
           ))}
         </div>
+        {tab === 'studio' && <Studio onOpenCard={onOpenCard} />}
         {tab === 'editor' && <Editor z={z} setZ={setZ} skripte={skripte} cards={cards} status={status} onCards={() => (loadCards(), loadStatus())} onOpenCard={onOpenCard} />}
         {tab === 'skripte' && <Skripte skripte={skripte} onOpen={oeffnen} />}
         {tab === 'videos' && <Videos videos={videos} onOpenCard={onOpenCard} />}

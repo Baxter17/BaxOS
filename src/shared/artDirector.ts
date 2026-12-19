@@ -18,7 +18,7 @@ export const ART_DIRECTOR_SYSTEM = [
   '3. Licht: Gibt es ein klares Hauptlicht, Glanzlichter, weiche Schatten, Überstrahlung an hellen Stellen, oder ist alles gleichmäßig hell?',
   '4. Tiefe: Mindestens drei Ebenen (Vordergrund unscharf, Motiv scharf, Hintergrund weich), Schärfentiefe, Überlagerungen?',
   '5. Schrift: Steht sie im Raum (als Objekt, hinter oder vor Dingen, perspektivisch) oder klebt sie als Balken oder Überschrift oben drauf? Klare Größen, ein Wort trägt die Aussage?',
-  '6. Bildaufbau: Füllt das Motiv 60 bis 90 Prozent, gibt es Diagonalen und Anschnitt, oder sitzt alles klein und mittig?',
+  '6. Bildaufbau: Füllt das Motiv 60 bis 90 Prozent, gibt es Diagonalen und Anschnitt, oder sitzt alles klein und mittig? Bei 3D-Szenen (clip, modell): Ist die Figur groß, scharf und sauber freigestellt, ohne schwarzen Kasten und ohne Kulissen-Fläche um eine freie Figur? Steht sie im Verlauf bis zum Ende in Bewegung oder friert sie ein?',
   '7. Finish: Korn, Lichtschein, Partikel, Farblook, ein einheitlicher Look über alle Szenen?',
   '8. Leben (wenn ein Verlauf dabei ist): Der Verlauf zeigt Anfang, Mitte und Ende der Szene. Passiert in der App etwas (eine Zeile wird bezahlt, eine Mitteilung kommt, ein Finger tippt, eine Karte hebt sich, die Kamera fährt nah an einen Betrag oder Knopf) oder steht ein Screen nur da (eingeblendet, gekippt, Glanz darüber, sonst gleich)? Ein Screen, der nur dasteht, ist immer ein Befund, auch wenn das Bild schön ist. Passen Text und App zusammen (der Satz sagt „bezahlt“, aber die Zeile bleibt offen; ein Betrag zählt, die Liste bleibt gleich)?',
   'Sieh dir jedes Bild mit Read an, bevor du urteilst. Erfinde nichts, was du nicht siehst.',

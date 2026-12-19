@@ -11,6 +11,7 @@ import type { CanvasApi } from './canvasTypes'
 import type { RemoteApi, RemoteTaskState } from './remoteTypes'
 import type { SkillImportApi } from './skillImportTypes'
 import type { ProjektWissenApi } from './projektwissenTypes' // PROJEKTWISSEN
+import type { StudioApi } from './studio' // STUDIO
 import type { OutgoingFile, SavedFile } from './attachments'
 
 export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos' | '3d'
@@ -805,7 +806,7 @@ export const slugify = (s: string): string =>
 /** Höchstzahl angehängter Board-Karten je Auftrag (reicht für 8 bis 10 Video-Referenzen). */
 export const MAX_SEND_CARDS = 10
 
-export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi, SkillImportApi, ProjektWissenApi {
+export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, UpdateApi, WatchApi, CloudApi, RemoteApi, SkillImportApi, ProjektWissenApi, StudioApi {
   platform: string
   /** Verlauf des zuletzt benutzten Chats des Teams. */
   history(team: TeamId): Promise<ChatMessage[]>

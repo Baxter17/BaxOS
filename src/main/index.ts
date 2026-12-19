@@ -87,6 +87,9 @@ import { istMedium } from '../shared/boardShared'
 import { checkEnv, execCheck, runChecks, scanProject, validChecks } from './projectChecks'
 import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProjekt, renderArgs, starteRemotion, type RemotionLauf } from './remotionRender'
 import { clipHolen } from './clipHolen'
+// STUDIO: Live-Sicht auf die Video-Produktion der Teams.
+import { StudioHub } from './studio'
+import { szeneTitel } from '../shared/studio'
 import { kannVerbessern, verbessernAuftrag } from '../shared/verbessern'
 import { faktenAusBrief, pruefeQuelle, quellenGrenzen, quellenMarkdown, quellenPrompt, QuellenStore, STATUS_TEXT, type QuelleEintrag } from './quellen'
 import { openFolderIfFound } from './editor'
@@ -138,7 +141,7 @@ const KRITIK_MS = 10 * 60_000
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
 /** 3D: Fassungen des mitgelieferten Skills „3D-Szene bauen“, die beim Start auf den neuen Stand gehoben werden. */
-const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a', 'f97f1b87cf52e4f876e000c446186275add7598b06742d4a3ec7a45eb3d56c06', 'eb88fd66306600f7bfda546fc86de0348aa736c19d9f1e1fabaf63c2055cf745', 'b412fa89af8147f67900be9d12c4be91f60774410290e84c4e41eb109351145f']
+const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a', 'f97f1b87cf52e4f876e000c446186275add7598b06742d4a3ec7a45eb3d56c06', 'eb88fd66306600f7bfda546fc86de0348aa736c19d9f1e1fabaf63c2055cf745', 'b412fa89af8147f67900be9d12c4be91f60774410290e84c4e41eb109351145f', '2e509c64d19b57676563c0d83788aadd945f152d01068b877dad8ad4bc65ea46']
 
 /** VIDEO-BRIEF: unveränderte Fassungen ab 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
@@ -148,7 +151,7 @@ const VIDEO_BRIEF_ALT = {
     'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5']
   }
 }
-const VIDEO_SKILL_OLD = ['e09a0f524696af614fe8fa73f1f5a32da06699120a8f3deabe46323f951d88ef', '3406d507c1754c36411cdddda48ed24db8d9526e66b855102b573aca4db180d7', 'b487cbe042368434d1ea8b0adb01fffb2a4963ca4ee8637e6a29c389c129266f', 'c8a24c7e2be92b60332f9260fc67283812ea2d664ec24ba0971c0eba9d50dd27', '0a808a6ff4bcf727f919bf444cc7b5052e7a86ad153b51509a1e8e53a8113af2', 'bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367', 'eb8a1641d1a11c7eb323d35953afd7737628e18f4903c2ca0d5c17155441dcc7']
+const VIDEO_SKILL_OLD = ['e09a0f524696af614fe8fa73f1f5a32da06699120a8f3deabe46323f951d88ef', '3406d507c1754c36411cdddda48ed24db8d9526e66b855102b573aca4db180d7', 'b487cbe042368434d1ea8b0adb01fffb2a4963ca4ee8637e6a29c389c129266f', 'c8a24c7e2be92b60332f9260fc67283812ea2d664ec24ba0971c0eba9d50dd27', '0a808a6ff4bcf727f919bf444cc7b5052e7a86ad153b51509a1e8e53a8113af2', 'bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367', 'eb8a1641d1a11c7eb323d35953afd7737628e18f4903c2ca0d5c17155441dcc7', '55ac00514f45ea92744f38b20bd998d9ca4e321cbd2fcd2a829944a9a0c01134']
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -253,6 +256,16 @@ const permissions = new Map<string, { team: Lane; permId: string; taskId?: strin
 /** Eine Freigabe pro Anfrage: gilt für alle weiteren Schritte der Aufgabe und ihrer Aufträge (anfrageFreigabe.ts). */
 // Eine freigegebene Anfrage gilt für die ganze Auftragskette (Marketing → Content → 3D).
 const anfragen = new AnfrageFreigaben((id) => obersterAuftraggeber(id, (x) => pipeline.byId(x)))
+/** STUDIO: Was die Teams an einem Video tun, je Auftragskette (src/main/studio.ts). */
+const studio = new StudioHub({
+  dir: join(ROOT, 'studio'),
+  wurzel: (id) => obersterAuftraggeber(id, (x) => pipeline.byId(x)) ?? id,
+  task: (id) => pipeline.byId(id),
+  karte: (id) => board?.card(id),
+  changed: () => win?.webContents.send('studio:changed')
+})
+/** STUDIO: Aufgabe, deren video_rendern gerade läuft (der eigene Renderer rendert immer nur ein Video zur Zeit). */
+let studioEigen: Task | null = null
 /** AUTO-MODUS: Urteile je Aufgabe und Schritt, nur im Speicher. */
 const urteile = new UrteilSpeicher()
 let urteilQueue: Promise<unknown> = Promise.resolve()
@@ -408,6 +421,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
   } else if (ev.type === 'tool') {
     const t = isTeamKey(key) ? pipeline.task(lane) : null
     if (t) aktivitaet.werkzeug(t.id, run.role, ev.name, ev.hint)
+    // STUDIO: nur der Ausführer arbeitet am Video (Planer und Prüfer lesen nur).
+    if (t && run.role === 'executor') studio.werkzeug(t, ev.name, ev.hint)
   } else if (ev.type === 'session') {
     // ANHALTEN: Sitzung des Ausführers sofort an der Aufgabe merken (tasks.json), nicht erst am Ende des Laufs.
     const t = isTeamKey(key) && run.role === 'executor' ? pipeline.task(lane) : null
@@ -415,7 +430,12 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     pipeline.setSession(t.id, ev.sessionId)
     if (run.resume && !ev.resumed) say(team, 'note', 'Master', 'Die bisherige Sitzung des Agenten war nicht mehr da. Die Ausführung beginnt neu mit dem Plan und dem Hinweis, nichts doppelt zu machen.', t.chatId)
   } else if (ev.type === 'rpc') {
-    const reply = (result: string): void => void workers.get(key)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
+    const studioTask = isTeamKey(key) ? pipeline.task(lane) : null
+    const reply = (result: string): void => {
+      // STUDIO: Ergebnis des Werkzeugs (Schritt fertig oder Fehler).
+      if (studioTask) studio.ergebnis(studioTask, ev.method, result)
+      void workers.get(key)?.postMessage({ type: 'rpc-reply', rpcId: ev.rpcId, result } satisfies WorkerRequest)
+    }
     if (!isTeamKey(key)) return reply('Nicht verfügbar.')
     // ZUSCHAUEN: Seh-Notiz und Bilder eines Videos, startet sonst die Auswertung.
     if (ev.method === 'video_ansehen') return reply(watcher.tool(ev.params, team))
@@ -447,11 +467,27 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       return
     }
     if (ev.method === 'video_rendern') {
-      void videos.tool(team, ev.params as Record<string, unknown>)
+      void (async (): Promise<string> => {
+        // STUDIO: 3D-Clips im Drehbuch erst nach deiner Freigabe (wenn eingeschaltet).
+        const abgelehnt = await clipsFreigeben(studioTask, drehbuchClips(ev.params))
+        if (abgelehnt) return abgelehnt
+        studio.renderStart(studioTask, 'eigen')
+        studioEigen = studioTask
+        try {
+          const r = await videos.tool(team, ev.params as Record<string, unknown>)
+          const karte = /Karte: (\S+?)\./.exec(r)?.[1]
+          studio.renderEnde(studioTask, !!karte, karte, karte ? undefined : r.split('\n')[0])
+          return r
+        } finally {
+          if (studioEigen === studioTask) studioEigen = null
+        }
+      })()
         .catch((e: unknown) => `Render fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`)
         .then(reply)
       return
     }
+    // STUDIO: Content meldet die Szenen einer Remotion-Komposition für die Timeline.
+    if (ev.method === 'studio_szenen') return reply(studio.szenen(studioTask, ev.params as Record<string, unknown>))
     if (ev.method === 'video_drehbuch') return reply(videos.drehbuch(ev.params as Record<string, unknown>))
     // AUFTRAG: Auftrag an ein anderes Team, das Ergebnis kommt zurück (auftraege.ts).
     if (ev.method === 'auftrag_an_team') {
@@ -560,7 +596,15 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     }
     // FIGUREN: Video-Karte aus dem Board in den Ordner eines Remotion-Projekts (etwa 3D-Clips mit Alpha).
     if (ev.method === 'clip_holen') {
-      void clipHolen({ workspace: pipeline.task(lane)?.workspace?.path, card: (id) => board.card(id), assetPath: (a) => join(board.assets, a) }, ev.params as Record<string, unknown>)
+      void (async (): Promise<string> => {
+        const karte = typeof (ev.params as Record<string, unknown>).karte === 'string' ? ((ev.params as Record<string, unknown>).karte as string).trim() : ''
+        // STUDIO: Ist die Freigabe an, wartet der Clip auf Thomas; abgelehnt geht der Wunsch zurück an Content.
+        const abgelehnt = karte ? await clipsFreigeben(studioTask, [karte]) : null
+        if (abgelehnt) return abgelehnt
+        const r = await clipHolen({ workspace: pipeline.task(lane)?.workspace?.path, card: (id) => board.card(id), assetPath: (a) => join(board.assets, a), ffmpeg: () => videos.ffmpeg() }, ev.params as Record<string, unknown>)
+        if (karte && !/^Nicht /.test(r)) studio.clipInfo(studioTask, karte, clipInfoAusText(r))
+        return r
+      })()
         .catch((e: unknown) => `Nicht geholt: ${e instanceof Error ? e.message : String(e)}`)
         .then(reply)
       return
@@ -2348,6 +2392,8 @@ async function klangErzeugen(lane: Lane, team: TeamId, p: Record<string, unknown
   // BEAT-SYNC: Schläge der Musik messen, damit Schnitte auf dem Beat liegen (Remotion: Datei daneben).
   const quelleTakt = art === 'musik' ? klaenge.file(m.id) : null
   const takt = quelleTakt ? await videos.taktVon(quelleTakt, beschreibung) : null
+  // STUDIO: Musik und Schläge als Spur der Timeline.
+  if (art === 'musik') studio.musik(pipeline.task(lane), { titel: beschreibung || name, dauer: m.dauer, ...(takt ? { schlaege: takt.schlaege } : {}) })
   if (!ziel) {
     return [
       `${wort} erzeugt: klang:${m.id} (${m.dauer} s).`,
@@ -2541,6 +2587,8 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
   const zeiten = satzZeiten(r.alignment)
   const zeitDatei = join(echt, `${name}.zeiten.json`)
   if (!existsSync(zeitDatei) || lstatSync(zeitDatei).isFile()) writeFileSync(zeitDatei, JSON.stringify({ stimme: r.voice, saetze: zeiten }, null, 2))
+  // STUDIO: Sätze als Stimmspur der Timeline.
+  studio.stimme(pipeline.task(lane), { saetze: zeiten })
   stimmenVerlauf.merken(r.voice, pipeline.task(lane)?.text?.slice(0, 80) ?? '')
   zeilenStimmen.merken(datei, r.voice)
   const tId = pipeline.task(lane)?.id
@@ -2562,6 +2610,47 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
  * Werkzeug remotion_rendern: rendert eine Komposition im Remotion-Projekt des Arbeitsordners ohne die 10-Minuten-Grenze
  * eines Bash-Befehls. Intern, ohne Freigabe (interneFreigaben.ts), danach eine Video-Karte im Board.
  */
+/** STUDIO: Länge und Transparenz aus der Antwort von clip_holen. */
+function clipInfoAusText(t: string): { dauer?: number; alpha?: boolean } {
+  const d = /(\d+,\d) s/.exec(t)
+  const alpha = /durchsichtigem Hintergrund \(Alpha\)/.test(t) ? true : /ohne Alpha/.test(t) ? false : undefined
+  return { ...(d ? { dauer: Number(d[1].replace(',', '.')) } : {}), ...(alpha !== undefined ? { alpha } : {}) }
+}
+
+/** STUDIO: Karten der clip-Szenen eines Drehbuchs (video_rendern). */
+function drehbuchClips(params: unknown): string[] {
+  let d = params && typeof params === 'object' ? (params as { drehbuch?: unknown }).drehbuch : undefined
+  if (typeof d === 'string') {
+    try {
+      d = JSON.parse(d)
+    } catch {
+      return []
+    }
+  }
+  const szenen = d && typeof d === 'object' && Array.isArray((d as { szenen?: unknown }).szenen) ? (d as { szenen: unknown[] }).szenen : []
+  const karten = szenen.flatMap((s) => {
+    const o = s && typeof s === 'object' ? (s as Record<string, unknown>) : {}
+    return o.typ === 'clip' && typeof o.karte === 'string' ? [o.karte] : []
+  })
+  return [...new Set(karten)].slice(0, 12)
+}
+
+/**
+ * STUDIO: 3D-Clips vom 3D-Team erst nach deiner Freigabe einbauen (Schalter im Studio). Abgelehnt: Text für den
+ * Agenten mit deinem Grund, sonst null.
+ */
+async function clipsFreigeben(task: Task | null, karten: string[]): Promise<string | null> {
+  if (!task) return null
+  for (const k of karten) {
+    // Nur Clips aus Blender (Karte mit Szene) brauchen die Freigabe, keine Bildschirmaufnahmen oder Stock-Videos.
+    if (!board.card(k)?.herkunft?.szene) continue
+    const r = await studio.clipFreigabeAbwarten(task, k)
+    if (!r.ok) return `Nicht eingebaut: Thomas hat den 3D-Clip ${k} im Studio abgelehnt${r.grund ? `: „${r.grund}“` : ''}. Bestell beim 3D-Team eine neue Fassung mit genau diesem Wunsch (auftrag_an_team) und bau dann den neuen Clip ein.`
+    if (r.hinweis) say(task.team, 'note', 'Studio', r.hinweis, task.chatId)
+  }
+  return null
+}
+
 async function remotionRendern(lane: Lane, p: Record<string, unknown>): Promise<string> {
   const team = laneTeam(lane)
   const task = pipeline.task(lane)
@@ -2632,6 +2721,8 @@ async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: strin
   const args = renderArgs(komposition, ausgabe, von, bis)
   const start = Date.now()
   let gemeldet = ''
+  let studioStufe = ''
+  studio.renderStart(task, 'remotion')
   const lauf = starteRemotion({
     cwd: dir,
     args,
@@ -2640,6 +2731,14 @@ async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: strin
     onLine: (line) => {
       const f = remotionFortschritt(line)
       if (!f) return
+      // STUDIO: feiner als im Chat (je Prozent).
+      const prozent = `${f.phase}-${Math.floor((f.k / f.n) * 100)}`
+      if (prozent !== studioStufe) {
+        studioStufe = prozent
+        const sekS = (Date.now() - start) / 1000
+        const restS = f.phase === 'render' && f.k > 0 ? (sekS / f.k) * (f.n - f.k) : 0
+        studio.renderFortschritt(task, `${f.phase === 'render' ? 'Rendern' : 'Zusammensetzen'}: Bild ${f.k} von ${f.n}${restS > 30 ? `, noch etwa ${Math.max(1, Math.round(restS / 60))} Min.` : ''}`)
+      }
       const stufe = `${f.phase}-${Math.floor((f.k / f.n) * 10)}`
       if (stufe === gemeldet) return
       gemeldet = stufe
@@ -2648,7 +2747,10 @@ async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: strin
       say(team, 'note', 'Remotion', `${f.phase === 'render' ? 'Rendern' : 'Zusammensetzen'}: Bild ${f.k} von ${f.n}${rest > 30 ? `, noch etwa ${Math.max(1, Math.round(rest / 60))} Min.` : ''}`, task.chatId)
     }
   })
-  if (typeof lauf === 'string') return lauf
+  if (typeof lauf === 'string') {
+    studio.renderEnde(task, false, undefined, lauf)
+    return lauf
+  }
   remotionLaeufe.set(lane, lauf)
   say(team, 'note', 'Remotion', `Render gestartet: ${komposition} → ${relative(root, join(dir, ausgabe))}`, task.chatId)
   let r: Awaited<RemotionLauf['done']>
@@ -2659,11 +2761,16 @@ async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: strin
   }
   const datei = join(dir, ausgabe)
   const minuten = Math.max(1, Math.round((Date.now() - start) / 60_000))
+  if (r.timedOut || r.code !== 0 || !existsSync(datei)) studio.renderEnde(task, false, undefined, r.timedOut ? 'Abgebrochen nach 3 Stunden' : `Fehlgeschlagen (Code ${r.code})`)
   if (r.timedOut) return `Abgebrochen: Der Render lief länger als 3 Stunden. Verringere Bewegungsunschärfe (samples) oder rendere in Teilen mit von und bis.\nLetzte Ausgabe:\n${r.tail}`
   if (r.code !== 0 || !existsSync(datei)) return `Render fehlgeschlagen (Code ${r.code}) nach ${minuten} Min. Letzte Ausgabe von Remotion:\n${r.tail}`
   const titel = (typeof p.titel === 'string' && p.titel.trim().slice(0, 120)) || komposition
   const card = await board.addFilePath(datei, basename(datei), 'generiert', { title: titel, category: 'Content', tags: ['remotion', 'generiert'], team, only: 'video', note: `Remotion-Render: Komposition ${komposition} im Projekt ${relative(root, dir)}, Datei ${relative(root, datei)}.` })
-  if (typeof card === 'string') return `Gerendert (${relative(root, datei)}), aber nicht im Board: ${card}`
+  if (typeof card === 'string') {
+    studio.renderEnde(task, true)
+    return `Gerendert (${relative(root, datei)}), aber nicht im Board: ${card}`
+  }
+  studio.renderEnde(task, true, card.id)
   const vorher = verbesserungFuer(task)
   board.setHerkunft(card.id, { team, projekt: relative(root, dir), komposition, ...(task.workspace?.worktree && task.workspace.branch ? { branch: task.workspace.branch } : {}), ...(vorher ? { vorgaenger: vorher.alt } : {}) })
   remember(lane, card.id)
@@ -2839,6 +2946,8 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
   if (!r.bewertung) return r.text
   bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer, ...(modus === 'vorher' || stand.wunschGeprueft ? { wunschGeprueft: true } : {}) })
+  // STUDIO: Noten, Änderungen und Kontaktbögen.
+  if (modus !== 'vorher') studio.bewertung(task, { runde: Math.max(1, runde), gesamt: r.bewertung.gesamt, urteil: r.bewertung.urteil, kriterien: r.bewertung.kriterien, aenderungen: r.bewertung.aenderungen, karte }, r.boegen ?? [])
   const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise].slice(0, 2), modus ? { wuensche: modus } : {})
   say(team, 'note', 'Kritiker', kurz, task?.chatId)
   // Auch im Chat des Auftraggebers (etwa Marketing): das Ergebnis eines Auftrags ist auf 1500 Zeichen gekürzt.
@@ -2894,7 +3003,7 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const text = auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: zusammenhang ?? '' })
   void send(ok.ziel.id, text, undefined, { cards: karten, auftragVon: { taskId: task.id, nr, team: task.team, ...(task.chatId ? { chatId: task.chatId } : {}) } }, 'auftrag', chat.id)
   chatsChanged()
-  return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.`
+  return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.${ok.hinweis ? `\n${ok.hinweis}` : ''}`
 }
 
 /** Stand eines Auftrags nachziehen, wenn sich die Aufgabe im anderen Team ändert; ist alles da, geht es weiter. */
@@ -3328,7 +3437,14 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       }
     },
     // Fortschritt auch an die Oberfläche (Video-Editor zeigt ihn beim eigenen Render).
-    progress: (_team, text) => win?.webContents.send('video:progress', text),
+    progress: (_team, text) => {
+      win?.webContents.send('video:progress', text)
+      if (studioEigen) studio.renderFortschritt(studioEigen, text)
+    },
+    // STUDIO: Szenen, Untertitel und Takt des Renders als Timeline.
+    plan: (_team, plan) => {
+      if (studioEigen) studio.zeitplan(studioEigen, plan.zeit, plan.szenen.map((sz) => ({ typ: sz.typ, titel: szeneTitel(sz as unknown as Record<string, unknown>), ...('karte' in sz && typeof sz.karte === 'string' ? { karte: sz.karte } : {}) })), plan.takt?.schlaege)
+    },
     addVideo: async (file, name, o) => {
       const r = await board.addFilePath(file, name, 'generiert', { title: o.title, note: o.note, category: 'Content', tags: ['video', 'generiert'], team: o.team, poster: o.poster })
       if (typeof r !== 'string') {
@@ -3491,6 +3607,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const klangFile = klangAssetFile(klaenge.dir, new URL(request.url).pathname)
     if (klangFile) return assetResponse(klangFile, request.headers.get('range'))
     if (new URL(request.url).pathname.startsWith('/klang/')) return new Response('Nicht gefunden', { status: 404 })
+    // STUDIO: Kontaktbögen unter bax-asset://a/studio/<produktion>/<datei>.
+    const studioFile = studio.datei(new URL(request.url).pathname)
+    if (studioFile) return assetResponse(studioFile, request.headers.get('range'))
+    if (new URL(request.url).pathname.startsWith('/studio/')) return new Response('Nicht gefunden', { status: 404 })
     // ZUSCHAUEN: Schlüsselbilder unter bax-asset://a/watch/<karte>/<datei>.
     const watchFile = watchAssetFile(board.assets, new URL(request.url).pathname)
     if (watchFile) return assetResponse(watchFile, request.headers.get('range'))
@@ -3768,6 +3888,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     onTask: (task) => {
       implementer?.onTask(task)
+      // STUDIO: Stand der Aufgabe in ihrer Produktion (läuft, wartet, fertig).
+      studio.aufgabe(task)
       // AUFTRAG: Stand eines Auftrags an die auftraggebende Aufgabe weitergeben.
       if (task.auftragVon) syncAuftrag(task)
       // AUFTRAG: Auftraggeber verworfen oder fertig: laufende Aufträge anhalten. Nach diesem Durchlauf, damit hier
@@ -4263,6 +4385,38 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('video:status', () => videos.status())
   // VERBESSERN: Video-Karte mit Wünschen zurück an Kritiker und Team.
   ipcMain.handle('video:verbessern', (_e, karte: unknown, wuensche: unknown) => videoVerbessern(karte, wuensche))
+  // STUDIO: Live-Sicht auf die Video-Produktion (studio.ts).
+  ipcMain.handle('studio:liste', () => studio.liste())
+  ipcMain.handle('studio:einstellungen', () => studio.einstellungen())
+  ipcMain.handle('studio:setEinstellungen', (_e, patch: unknown) => studio.setEinstellungen(patch))
+  ipcMain.handle('studio:clipFreigabe', (_e, id: unknown, karte: unknown, ok: unknown, grund: unknown) => studio.clipFreigabe(id, karte, ok, grund))
+  ipcMain.handle('studio:entfernen', (_e, id: unknown) => studio.entfernen(id))
+  ipcMain.handle('studio:anhalten', (_e, id: unknown) => {
+    const p = typeof id === 'string' ? studio.get(id) : undefined
+    if (!p) return 'Diese Produktion gibt es nicht.'
+    const aktiv = p.aufgaben.filter((a) => a.aktiv && a.chatId)
+    if (!aktiv.length) return 'Gerade arbeitet kein Team an diesem Video.'
+    for (const a of aktiv) anhalten(a.team, a.chatId!)
+    studio.notiz(p.id, `Du hast ${aktiv.length === 1 ? 'die Arbeit' : `${aktiv.length} Aufgaben`} angehalten.`)
+    return 'Angehalten.'
+  })
+  ipcMain.handle('studio:senden', (_e, id: unknown, text: unknown) => {
+    const p = typeof id === 'string' ? studio.get(id) : undefined
+    const t = typeof text === 'string' ? text.trim().slice(0, 4000) : ''
+    if (!p || !t) return { fehler: 'Keine Änderungen zum Schicken.' }
+    // Fertiges Video: über „Verbessern“ (Kritiker prüft jede Änderung). Sonst in die laufende Aufgabe, bevorzugt beim Content-Team.
+    if (p.video) {
+      const r = videoVerbessern(p.video.karte, t)
+      if (!('fehler' in r)) studio.notiz(p.id, `Du hast ${t.split('\n').length} Änderung${t.includes('\n') ? 'en' : ''} als „Verbessern“ geschickt.`)
+      return r
+    }
+    const ziel = p.aufgaben.find((a) => a.aktiv && a.team === 'content' && a.chatId) ?? p.aufgaben.find((a) => a.aktiv && a.chatId) ?? p.aufgaben.find((a) => a.id === p.id && a.chatId)
+    if (!ziel?.chatId) return { fehler: 'Gerade arbeitet kein Team an diesem Video, und es gibt noch keine fertige Fassung.' }
+    say(ziel.team, 'note', 'Studio', `Änderungen von Thomas aus dem Studio:\n${t}`, ziel.chatId)
+    const antwort = aenderungAnTeam(ziel.chatId, ziel.id, `Änderungen aus dem Studio (Timeline):\n${t}`)
+    studio.notiz(p.id, `Du hast Änderungen an ${teamDef(ziel.team).name} geschickt. ${antwort}`)
+    return { chatId: ziel.chatId, team: ziel.team }
+  })
   ipcMain.handle('video:set', (_e, patch: unknown) => {
     if (!isObject(patch)) return 'Ungültig.'
     const r = saveVideoConfig(join(ROOT, 'video.json'), { ...(typeof patch.voice === 'string' ? { voice: patch.voice } : {}), ...(typeof patch.ffmpeg === 'string' ? { ffmpeg: patch.ffmpeg } : {}) })
@@ -5314,3 +5468,6 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
+
+// STUDIO: Stand der Produktionen beim Beenden sofort schreiben (sonst nach 400 ms).
+app.on('before-quit', () => studio.flush())

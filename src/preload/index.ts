@@ -11,6 +11,8 @@ import { watchApi } from './watch'
 import { cloudApi } from './cloud' // Cloud-Eingang
 // REMOTE: Cloud-Coding
 import { remoteApi } from './remote'
+// STUDIO
+import { studioApi } from './studio'
 import type { UpdateApi } from '../shared/updateTypes'
 
 const updateApi: UpdateApi = {
@@ -31,6 +33,7 @@ const api: BaxApi = {
   ...updateApi,
   ...watchApi,
   ...cloudApi, // Cloud-Eingang
+  ...studioApi, // STUDIO
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),
