@@ -14,5 +14,7 @@ export const studioApi: StudioApi = {
   studioClipFreigabe: (id, karte, ok, grund) => ipcRenderer.invoke('studio:clipFreigabe', id, karte, ok, grund),
   studioAnhalten: (id) => ipcRenderer.invoke('studio:anhalten', id),
   studioSenden: (id, text) => ipcRenderer.invoke('studio:senden', id, text),
-  studioEntfernen: (id) => ipcRenderer.invoke('studio:entfernen', id)
+  studioEntfernen: (id) => ipcRenderer.invoke('studio:entfernen', id),
+  studioCaption: (id, text) => ipcRenderer.invoke('studio:caption', id, text),
+  studioNeu: (text) => ipcRenderer.invoke('studio:neu', text)
 }

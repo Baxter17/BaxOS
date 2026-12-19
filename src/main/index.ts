@@ -19,7 +19,7 @@ import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
 import { Blendkit, schluesselOk } from './blendkit'
-import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, erzaehlerGrenze, rundenGrenze, SAFE_ZONE_NACHPRUEFUNGEN, safeZoneGrenze, schnittStreuung, type Bewertung } from '../shared/videoBewertung'
+import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, erzaehlerGrenze, rundenGrenze, SAFE_ZONE_NACHPRUEFUNGEN, safeZoneGrenze, schnittStreuung, unterLatte, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_GESAMT_MS, WARTEN_KETTE_MS, WARTEN_MAX_MS, wartetAufAuftrag } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
@@ -90,6 +90,13 @@ import { clipHolen } from './clipHolen'
 // STUDIO: Live-Sicht auf die Video-Produktion der Teams.
 import { StudioHub } from './studio'
 import { szeneTitel } from '../shared/studio'
+// LEITPLANKEN: Regeln, Hook-Ideen und Mindestlatte für Videos (leitplanken.ts).
+import { LeitplankenStore, registerLeitplanken } from './leitplanken'
+// META: Reels auf Instagram posten (meta.ts), nur auf Klick oder zu geplanten Zeiten.
+import { MetaHub, metaTokenAblage } from './meta'
+import { metaMelden, registerMeta } from './metaIpc'
+import { naechsterSlot } from '../shared/meta'
+import { latteCheck, leitplankenPrompt } from '../shared/leitplanken'
 import { kannVerbessern, verbessernAuftrag } from '../shared/verbessern'
 import { faktenAusBrief, pruefeQuelle, quellenGrenzen, quellenMarkdown, quellenPrompt, QuellenStore, STATUS_TEXT, type QuelleEintrag } from './quellen'
 import { openFolderIfFound } from './editor'
@@ -262,8 +269,37 @@ const studio = new StudioHub({
   wurzel: (id) => obersterAuftraggeber(id, (x) => pipeline.byId(x)) ?? id,
   task: (id) => pipeline.byId(id),
   karte: (id) => board?.card(id),
-  changed: () => win?.webContents.send('studio:changed')
+  changed: () => win?.webContents.send('studio:changed'),
+  // FASSUNGEN: Verbessern-Chats bauen eine neue Fassung des Videos auf ihrer alten Karte.
+  vorgaenger: (id) => verbesserungFuer(pipeline.byId(id))?.alt
 })
+/** LEITPLANKEN: Regeln, Hook-Ideen, Mindestlatte und Posting-Zeiten für Videos (studio/leitplanken.json). */
+const leitplanken = new LeitplankenStore(join(ROOT, 'studio'), () => win?.webContents.send('leit:changed'))
+/** LEITPLANKEN: Block für den Ausführer von Marketing und Content, sonst leer. */
+const leitBlock = (team: TeamId): string => (team === 'marketing' || team === 'content' ? leitplankenPrompt(leitplanken.get(), team) : '')
+/** META: Instagram-Posten, angelegt in whenReady. */
+let metaHub: MetaHub | null = null
+/** META: Mindestlatte für eine Video-Karte, nach der letzten Bewertung ihrer Produktion im Studio. */
+function latteFuerKarte(karte: string): { ok: boolean; fehlt: string[] } {
+  const p = studio.liste().find((x) => x.video?.karte === karte)
+  if (!p) return { ok: false, fehlt: ['Keine Bewertung im Studio zu diesem Video'] }
+  return latteCheck(p.bewertung, leitplanken.get().latte)
+}
+/**
+ * META: Automatisch planen (Schalter in den Leitplanken). Ein fertiges Video über der Mindestlatte mit Caption kommt
+ * zur nächsten freien Posting-Zeit in den Plan. Geplante Posts siehst und stoppst du im Studio.
+ */
+async function autoPlanen(karte: string): Promise<void> {
+  const l = leitplanken.get()
+  if (!metaHub || !l.posting.auto || !l.posting.zeiten.length) return
+  const p = studio.liste().find((x) => x.video?.karte === karte)
+  if (!p?.caption || !latteFuerKarte(karte).ok) return
+  if (!metaHub.status().verbunden) return
+  const belegt = metaHub.liste().filter((x) => x.status === 'geplant' && x.geplantFuer).map((x) => x.geplantFuer!)
+  const r = await metaHub.posten({ karte, caption: p.caption, produktion: p.id, wann: naechsterSlot(l.posting.zeiten, new Date(), belegt) })
+  studio.notiz(p.id, 'id' in r ? `Automatisch geplant für ${new Date(r.geplantFuer ?? '').toLocaleString('de-DE')}.` : `Nicht automatisch geplant: ${r.fehler}`)
+}
+
 /** STUDIO: Aufgabe, deren video_rendern gerade läuft (der eigene Renderer rendert immer nur ein Video zur Zeit). */
 let studioEigen: Task | null = null
 /** AUTO-MODUS: Urteile je Aufgabe und Schritt, nur im Speicher. */
@@ -487,7 +523,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       return
     }
     // STUDIO: Content meldet die Szenen einer Remotion-Komposition für die Timeline.
-    if (ev.method === 'studio_szenen') return reply(studio.szenen(studioTask, ev.params as Record<string, unknown>))
+    if (ev.method === 'studio_szenen') return reply(studio.szenen(studioTask, ev.params as Record<string, unknown>, studioProjekt(studioTask, (ev.params as Record<string, unknown>).projekt)))
+    if (ev.method === 'studio_caption') return reply(studio.caption(studioTask, (ev.params as Record<string, unknown>).caption))
     if (ev.method === 'video_drehbuch') return reply(videos.drehbuch(ev.params as Record<string, unknown>))
     // AUFTRAG: Auftrag an ein anderes Team, das Ergebnis kommt zurück (auftraege.ts).
     if (ev.method === 'auftrag_an_team') {
@@ -546,6 +583,13 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
       return reply(`Skript gespeichert (${r.id}, ${SKRIPT_FORMAT_NAME[r.format ?? 'reel']}, ${r.text.split('\n').filter((z) => z.trim()).length} Zeilen). Thomas findet es im Video-Editor unter „Skripte“.`)
     }
     if (ev.method === 'skript_liste') return reply(skripte.listText())
+    // LEITPLANKEN: Marketing und Content legen Hook-Ideen in der zentralen Sammlung ab.
+    if (ev.method === 'hook_speichern') {
+      if (team !== 'marketing' && team !== 'content') return reply('Hooks speichern nur Marketing und Content.')
+      const p = ev.params as Record<string, unknown>
+      const r = leitplanken.hookAdd(p.text, p.notiz, team)
+      return reply(typeof r === 'string' ? `Nicht gespeichert: ${r}` : 'Hook gespeichert. Thomas sieht ihn im Studio unter Leitplanken, er steht ab jetzt als Anregung in jedem Lauf von Marketing und Content.')
+    }
     if (ev.method === 'skript_lesen') {
       const id = String((ev.params as Record<string, unknown>).id ?? '')
       const s = skripte.get(id)
@@ -2610,6 +2654,18 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
  * Werkzeug remotion_rendern: rendert eine Komposition im Remotion-Projekt des Arbeitsordners ohne die 10-Minuten-Grenze
  * eines Bash-Befehls. Intern, ohne Freigabe (interneFreigaben.ts), danach eine Video-Karte im Board.
  */
+/** STUDIO: Ordner des Remotion-Projekts einer Aufgabe (für Stimme und Musik in der Timeline), sonst undefined. */
+function studioProjekt(task: Task | null, projekt: unknown): string | undefined {
+  const ws = task?.workspace?.path
+  if (!ws || !existsSync(ws)) return undefined
+  try {
+    const dir = remotionProjekt(realpathSync(ws), projekt)
+    return typeof dir === 'string' ? dir : undefined
+  } catch {
+    return undefined
+  }
+}
+
 /** STUDIO: Länge und Transparenz aus der Antwort von clip_holen. */
 function clipInfoAusText(t: string): { dauer?: number; alpha?: boolean } {
   const d = /(\d+,\d) s/.exec(t)
@@ -2671,6 +2727,8 @@ async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: strin
   const root = realpathSync(ws)
   const dir = remotionProjekt(root, p.projekt)
   if (typeof dir !== 'string') return dir.fehler
+  // STUDIO: Stimme und Musik aus dem public-Ordner, falls die Timeline sie noch nicht kennt.
+  studio.projektTon(task, dir)
   const komposition = typeof p.komposition === 'string' ? p.komposition.trim() : ''
   if (!KOMPOSITION.test(komposition)) return 'komposition fehlt oder enthält Zeichen außer Buchstaben, Ziffern, - und _.'
   const ganz = (x: unknown): number | undefined => (typeof x === 'number' && Number.isInteger(x) && x >= 0 && x <= 1_000_000 ? x : undefined)
@@ -2939,15 +2997,26 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   const vorher = stand.letzte && stand.dauer !== undefined && (stand.briefId ?? '') === briefId ? { aenderungen: stand.letzte.aenderungen, dauer: stand.dauer } : undefined
   // ERZÄHLER: gesprochener Text für den Kritiker, aus dem Drehbuch der Karte oder den Sprechzeilen dieser Aufgabe.
   const erzaehlerText = sprechtextZu(karte, pipeline.task(lane)?.id)
+  // LEITPLANKEN: Regeln und Mindestlatte gehen an den Kritiker.
+  const leit = leitplanken.get()
   // PARALLEL: keine Grenze für Kritiker, ab dem fünften gleichzeitigen ein Hinweis im Chat.
   if (videos.kritiker() + 1 >= KRITIKER_WARNUNG) say(team, 'note', 'Master', `Achtung: Jetzt laufen ${videos.kritiker() + 1} Video-Kritiker gleichzeitig. Das geht, dauert aber länger und kostet mehr.`, pipeline.task(lane)?.chatId)
-  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}), ...(erzaehlerText ? { erzaehler: erzaehlerText } : {}) })
+  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}), ...(erzaehlerText ? { erzaehler: erzaehlerText } : {}), leitplanken: leitplankenPrompt(leit, 'kritiker') })
   // Nur Läufe, die den Kritiker erreicht haben, zählen als Versuch (eine falsche Karten-ID nicht).
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
   if (!r.bewertung) return r.text
+  // LEITPLANKEN: Unter der Mindestlatte heißt nachbessern, mit den fehlenden Punkten. Keine Sperre der Aufgabe:
+  // nach der letzten Runde liefert das Team wie sonst, die Latte gilt erst beim Posten.
+  const latte = modus === 'vorher' ? null : latteCheck(r.bewertung, leit.latte, quellenTeil ? !quellenTeil.grenzen.length : undefined)
+  if (latte && !latte.ok) {
+    r.text = unterLatte(r.text, latte.fehlt, Math.max(1, runde) >= rundenGrenze(r.bewertung))
+    r.bewertung = { ...r.bewertung, urteil: 'nachbessern' }
+  }
   bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer, ...(modus === 'vorher' || stand.wunschGeprueft ? { wunschGeprueft: true } : {}) })
   // STUDIO: Noten, Änderungen und Kontaktbögen.
   if (modus !== 'vorher') studio.bewertung(task, { runde: Math.max(1, runde), gesamt: r.bewertung.gesamt, urteil: r.bewertung.urteil, kriterien: r.bewertung.kriterien, aenderungen: r.bewertung.aenderungen, karte }, r.boegen ?? [])
+  // META: Über der Mindestlatte mit Caption und eingeschaltetem „Automatisch planen“ kommt das Video in den Posting-Plan.
+  if (modus !== 'vorher') void autoPlanen(karte).catch(() => undefined)
   const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise].slice(0, 2), modus ? { wuensche: modus } : {})
   say(team, 'note', 'Kritiker', kurz, task?.chatId)
   // Auch im Chat des Auftraggebers (etwa Marketing): das Ergebnis eines Auftrags ist auf 1500 Zeichen gekürzt.
@@ -3950,7 +4019,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // Stand-Datei und Todos je Chat.
     chatContext: (task) => handover?.planContext(task) ?? '',
     // PROJEKTWISSEN: Standard-Skills des Teams und des Projekts stehen in jedem neuen Ausführer-Lauf.
-    executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? '', merksaetzeBlock(merksaetze.fuer(task.team))].filter(Boolean).join('\n\n'),
+    // LEITPLANKEN: Regeln, Hook-Ideen und Mindestlatte für Videos bei Marketing und Content.
+    executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? '', merksaetzeBlock(merksaetze.fuer(task.team)), leitBlock(task.team)].filter(Boolean).join('\n\n'),
     kontextFuer,
     consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
     chatRegeln: (task) => handover?.chatRegeln(task) ?? '',
@@ -4385,12 +4455,30 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('video:status', () => videos.status())
   // VERBESSERN: Video-Karte mit Wünschen zurück an Kritiker und Team.
   ipcMain.handle('video:verbessern', (_e, karte: unknown, wuensche: unknown) => videoVerbessern(karte, wuensche))
+  // LEITPLANKEN: Regeln, Hook-Ideen, Mindestlatte und Posting-Zeiten (leitplanken.ts).
+  registerLeitplanken(ipcMain, leitplanken, () => win)
   // STUDIO: Live-Sicht auf die Video-Produktion (studio.ts).
   ipcMain.handle('studio:liste', () => studio.liste())
   ipcMain.handle('studio:einstellungen', () => studio.einstellungen())
   ipcMain.handle('studio:setEinstellungen', (_e, patch: unknown) => studio.setEinstellungen(patch))
   ipcMain.handle('studio:clipFreigabe', (_e, id: unknown, karte: unknown, ok: unknown, grund: unknown) => studio.clipFreigabe(id, karte, ok, grund))
   ipcMain.handle('studio:entfernen', (_e, id: unknown) => studio.entfernen(id))
+  ipcMain.handle('studio:caption', (_e, id: unknown, text: unknown) => {
+    const r = studio.captionSetzen(id, text)
+    const k = typeof id === 'string' ? studio.get(id)?.video?.karte : undefined
+    if (k) void autoPlanen(k).catch(() => undefined)
+    return r
+  })
+  // STUDIO: Neues Video direkt aus dem Studio: Auftrag an Marketing in einem eigenen Chat.
+  ipcMain.handle('studio:neu', (_e, text: unknown) => {
+    const t = typeof text === 'string' ? text.trim().slice(0, 4000) : ''
+    if (t.length < 5) return { fehler: 'Beschreib kurz, worum es im Video gehen soll.' }
+    const titel = `Video: ${t.split('\n')[0].slice(0, 60)}`
+    const chat = chats.create('marketing', { title: titel })
+    void send('marketing', `Neues Video aus dem Studio. Schreib den Video-Brief und gib ihn an Content. Schreib auch die Caption zum Posten (studio_caption).\n\n${t}`, undefined, {}, 'du', chat.id)
+    chatsChanged()
+    return { chatId: chat.id, team: 'marketing' }
+  })
   ipcMain.handle('studio:anhalten', (_e, id: unknown) => {
     const p = typeof id === 'string' ? studio.get(id) : undefined
     if (!p) return 'Diese Produktion gibt es nicht.'
@@ -5436,6 +5524,23 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     cancelStep: () => workers.get('watch')?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
   })
   registerUi({ root: ROOT, window: () => win, openaiKey: () => secrets.get('OPENAI_API_KEY'), fetch: (u, init) => net.fetch(u, init), path: loginPath })
+  // ── META: Instagram-Posten aus dem Studio ──
+  const metaDir = join(ROOT, 'meta')
+  metaHub = new MetaHub({
+    dir: metaDir,
+    fetch: (u, init) => net.fetch(u, init),
+    token: metaTokenAblage(metaDir, { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) }),
+    datei: (id) => {
+      const c = board.card(id)
+      return c?.kind === 'video' && c.asset ? { pfad: join(board.assets, c.asset), titel: c.title || 'Video' } : null
+    },
+    ffmpeg: () => videos.ffmpeg(),
+    freigabe: latteFuerKarte,
+    changed: metaMelden(() => win),
+    log: (t) => console.log(t)
+  })
+  registerMeta(ipcMain, metaHub, () => win)
+  metaHub.start()
   // ── Cloud-Eingang (Vercel): Abgleich, Board-Auszug, Einrichtung ──
   cloud = registerCloud({
     root: ROOT,
@@ -5470,4 +5575,7 @@ app.on('window-all-closed', () => {
 })
 
 // STUDIO: Stand der Produktionen beim Beenden sofort schreiben (sonst nach 400 ms).
-app.on('before-quit', () => studio.flush())
+app.on('before-quit', () => {
+  studio.flush()
+  metaHub?.stop()
+})

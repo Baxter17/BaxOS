@@ -7,6 +7,7 @@ import { ALLE_SYMBOLE, EDITOR_TYPEN, editorPlan, geschaetzteDauer, skriptZeilen,
 import type { Symbol as VSymbol } from '../../shared/video'
 import './video-editor.css'
 import { Studio } from './Studio'
+import { Leitplanken } from './Leitplanken'
 import { IconCrop, IconCross, IconDisk, IconDocument, IconFilm, IconPlus, IconTrash } from './icons'
 
 /*
@@ -14,7 +15,7 @@ import { IconCrop, IconCross, IconDisk, IconDocument, IconFilm, IconPlus, IconTr
  * Drehbuch → Video, ohne Agent), Skripte (Ablage des Content-Teams, getrennt vom Referenz-Board) und Fertige Videos.
  */
 
-type Tab = 'studio' | 'editor' | 'skripte' | 'videos'
+type Tab = 'studio' | 'leitplanken' | 'editor' | 'skripte' | 'videos'
 const TAB_KEY = 'bax.videoTab'
 interface Gewaehlt {
   /** Karten-ID der Bild-Karte. */
@@ -54,7 +55,7 @@ export function VideoEditor({ onOpenCard }: { onOpenCard: (id: string) => void }
   // STUDIO: Startreiter ist das Studio; der zuletzt gewählte Reiter bleibt.
   const [tab, setTabNow] = useState<Tab>(() => {
     const t = localStorage.getItem(TAB_KEY)
-    return t === 'editor' || t === 'skripte' || t === 'videos' ? t : 'studio'
+    return t === 'editor' || t === 'skripte' || t === 'videos' || t === 'leitplanken' ? t : 'studio'
   })
   const setTab = useCallback((t: Tab) => {
     localStorage.setItem(TAB_KEY, t)
@@ -106,7 +107,7 @@ export function VideoEditor({ onOpenCard }: { onOpenCard: (id: string) => void }
       <PageHeader
         crumb="Werkzeuge / Video"
         title="Video"
-        info={tab === 'studio' ? 'Live: was Marketing, Content und das 3D-Team gerade an deinen Videos tun, mit Timeline, 3D-Clips, Render und Kritik.' : 'Kein Agent dazwischen: Aus deinem Skript, deinen Screens und dem Stil baut BaxOS das Video nach festen Regeln, in 60 fps.'}
+        info={tab === 'leitplanken' ? 'Regeln, Hook-Ideen, Mindestlatte und Posting-Zeiten für alle Videos. Marketing, Content und der Kritiker richten sich danach.' : tab === 'studio' ? 'Live: was Marketing, Content und das 3D-Team gerade an deinen Videos tun, mit Timeline, 3D-Clips, Render und Kritik.' : 'Kein Agent dazwischen: Aus deinem Skript, deinen Screens und dem Stil baut BaxOS das Video nach festen Regeln, in 60 fps.'}
       >
         {tab === 'editor' && (
           <>
@@ -129,6 +130,7 @@ export function VideoEditor({ onOpenCard }: { onOpenCard: (id: string) => void }
           {(
             [
               ['studio', 'Studio', laufend],
+              ['leitplanken', 'Leitplanken', 0],
               ['editor', 'Editor', 0],
               ['skripte', 'Skripte', skripte.length],
               ['videos', 'Fertige Videos', videos.length]
@@ -141,6 +143,7 @@ export function VideoEditor({ onOpenCard }: { onOpenCard: (id: string) => void }
           ))}
         </div>
         {tab === 'studio' && <Studio onOpenCard={onOpenCard} />}
+        {tab === 'leitplanken' && <Leitplanken />}
         {tab === 'editor' && <Editor z={z} setZ={setZ} skripte={skripte} cards={cards} status={status} onCards={() => (loadCards(), loadStatus())} onOpenCard={onOpenCard} />}
         {tab === 'skripte' && <Skripte skripte={skripte} onOpen={oeffnen} />}
         {tab === 'videos' && <Videos videos={videos} onOpenCard={onOpenCard} />}

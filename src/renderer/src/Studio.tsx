@@ -10,11 +10,14 @@ import {
   type StudioClip,
   type StudioEinstellungen,
   type StudioProduktion,
-  type StudioSpuren
+  type StudioSpuren,
+  type StudioSpurId,
+  SPUR_NAME
 } from '../../shared/studio'
+import { Posten } from './StudioPosten'
 import { asset } from './boardMedia'
 import { niceDate, ProgressBar, StatePill, Switch, TeamTile, teamColor, teamName, type PillTone } from './ui'
-import { IconCheck, IconCircleDashed, IconCross, IconExternal, IconFilm, IconNote, IconSend, IconStop, IconTrash, IconWarning } from './icons'
+import { IconCheck, IconCircleDashed, IconCross, IconExternal, IconFilm, IconNote, IconPlus, IconSend, IconStop, IconTrash, IconWarning } from './icons'
 import './studio.css'
 
 /*
@@ -34,6 +37,8 @@ export interface StudioAktionen {
   onEntfernen: (id: string) => void
   onEinstellungen: (patch: Partial<StudioEinstellungen>) => void
   onOpenCard: (id: string) => void
+  onNeu: (text: string) => Promise<string | null>
+  onCaption: (id: string, text: string) => void
 }
 
 /** Studio mit Daten aus dem Main-Prozess. */
@@ -55,7 +60,12 @@ export function Studio({ onOpenCard }: { onOpenCard: (id: string) => void }): Re
     },
     onEntfernen: (id) => void window.bax.studioEntfernen(id).then(laden),
     onEinstellungen: (patch) => void window.bax.setStudioEinstellungen(patch).then(setEinst),
-    onOpenCard
+    onOpenCard,
+    onNeu: async (text) => {
+      const r = await window.bax.studioNeu(text)
+      return 'fehler' in r ? r.fehler : null
+    },
+    onCaption: (id, text) => void window.bax.studioCaption(id, text)
   }
   return <StudioAnsicht liste={liste} einst={einst} {...aktionen} />
 }
@@ -71,18 +81,21 @@ export function StudioAnsicht({ liste, einst, ...a }: { liste: StudioProduktion[
       <div className="stu-leer">
         <IconFilm size={28} aria-hidden="true" />
         <h2>Noch keine Produktion</h2>
-        <p className="muted">Bitte das Marketing-Team um ein Video. Sobald ein Team Stimme, Musik, 3D oder Render anfasst, siehst du hier jeden Schritt live.</p>
+        <p className="muted">Beschreib dein erstes Video. Marketing schreibt den Brief, Content baut, und du siehst hier jeden Schritt live.</p>
+        <NeuesVideo onNeu={a.onNeu} offen />
       </div>
     )
   return (
     <div className="stu">
       <nav className="stu-liste" aria-label="Produktionen">
+        <NeuesVideo onNeu={a.onNeu} />
         {sortiert.map((x) => (
           <button key={x.id} type="button" className="stu-prod" aria-current={x.id === p.id} onClick={() => setWahl(x.id)}>
             <TeamTile team={x.team} size="s" />
             <span className="stu-prod-main">
               <span className="stu-prod-titel">{x.titel}</span>
               <span className="stu-prod-meta muted">
+                {x.fassung && x.fassung > 1 ? `Fassung ${x.fassung} · ` : ''}
                 {fertigeSchritte(x)} von {x.schritte.length} · {niceDate(x.geaendert, true)}
               </span>
             </span>
@@ -97,12 +110,56 @@ export function StudioAnsicht({ liste, einst, ...a }: { liste: StudioProduktion[
   )
 }
 
+function NeuesVideo({ onNeu, offen = false }: { onNeu: (text: string) => Promise<string | null>; offen?: boolean }): React.JSX.Element {
+  const [auf, setAuf] = useState(offen)
+  const [text, setText] = useState('')
+  const [meldung, setMeldung] = useState('')
+  const [laeuft, setLaeuft] = useState(false)
+  if (!auf)
+    return (
+      <button type="button" className="btn primary stu-neu" onClick={() => setAuf(true)}>
+        <IconPlus size={14} aria-hidden="true" /> Neues Video
+      </button>
+    )
+  return (
+    <div className="stu-neu-feld">
+      <textarea className="stu-feld stu-gesamt" rows={4} autoFocus value={text} placeholder="Worum geht es? Thema, Zielgruppe, Länge, Stil, was es zeigen soll" aria-label="Neues Video beschreiben" onChange={(e) => setText(e.target.value)} />
+      {meldung && <p className="stu-klein stu-meldung">{meldung}</p>}
+      <div className="stu-row">
+        <button
+          type="button"
+          className="btn primary"
+          disabled={text.trim().length < 5 || laeuft}
+          onClick={async () => {
+            setLaeuft(true)
+            const f = await onNeu(text.trim())
+            setLaeuft(false)
+            if (f) setMeldung(f)
+            else {
+              setText('')
+              setMeldung('Marketing schreibt den Brief. Die Produktion erscheint hier, sobald das Team loslegt.')
+            }
+          }}
+        >
+          <IconSend size={14} aria-hidden="true" /> An Marketing
+        </button>
+        {!offen && (
+          <button type="button" className="btn ghost" onClick={() => (setAuf(false), setMeldung(''))}>
+            Abbrechen
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
+
 const fertigeSchritte = (p: StudioProduktion): number => p.schritte.filter((s) => s.status === 'fertig').length
 
 function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEinstellungen } & StudioAktionen): React.JSX.Element {
   const [zeit, setZeit] = useState(0)
   const [aend, setAend] = useState<StudioAenderung[]>([])
   const [meldung, setMeldung] = useState('')
+  const [gesamt, setGesamt] = useState('')
   const videoRef = useRef<HTMLVideoElement>(null)
   const teams = [...new Set([p.team, ...p.aufgaben.map((x) => x.team)])]
   const laeuft = p.aufgaben.some((x) => x.aktiv)
@@ -110,11 +167,13 @@ function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEins
     setZeit(t)
     if (videoRef.current) videoRef.current.currentTime = t
   }
+  const alle: StudioAenderung[] = [...aend, ...(gesamt.trim() ? [{ art: 'gesamt' as const, text: gesamt.trim() }] : [])]
   const senden = async (): Promise<void> => {
-    const f = await a.onSenden(p.id, aenderungenText(aend))
+    const f = await a.onSenden(p.id, aenderungenText(alle))
     if (f) setMeldung(f)
     else {
       setAend([])
+      setGesamt('')
       setMeldung(p.video ? 'Als „Verbessern“ an das Team geschickt. Der Kritiker prüft jede Änderung.' : 'An den laufenden Chat geschickt.')
     }
   }
@@ -122,7 +181,10 @@ function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEins
     <section className="stu-main" aria-label={p.titel}>
       <header className="stu-kopf">
         <div className="stu-kopf-titel">
-          <h2>{p.titel}</h2>
+          <h2>
+            {p.titel}
+            {p.fassung && p.fassung > 1 && <span className="stu-fassung num">Fassung {p.fassung}</span>}
+          </h2>
           <div className="stu-teams">
             {teams.map((t) => (
               <span key={t} className="stu-team" style={{ '--tc': teamColor(t) } as React.CSSProperties}>
@@ -169,14 +231,25 @@ function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEins
       <Render p={p} />
 
       <div className="stu-unten">
-        <Kritik p={p} onZeit={springe} />
+        <div className="stu-spalte">
+          <Kritik p={p} onZeit={springe} />
+          <Posten p={p} onCaption={(t) => a.onCaption(p.id, t)} onNachbessern={(t) => a.onSenden(p.id, t)} />
+        </div>
         <section className="stu-card" aria-label="Deine Änderungen">
           <div className="stu-h">
             <h3>Deine Änderungen</h3>
             <span className="muted stu-klein">{p.video ? 'gehen als „Verbessern“ an das Team' : 'gehen in den laufenden Chat'}</span>
           </div>
+          <textarea
+            className="stu-feld stu-gesamt"
+            value={gesamt}
+            rows={3}
+            placeholder="Was soll am ganzen Video besser werden? Etwa: mehr Action, eine zweite Figur, schnellere Schnitte"
+            aria-label="Wunsch für das ganze Video"
+            onChange={(e) => setGesamt(e.target.value)}
+          />
           {aend.length === 0 ? (
-            <p className="muted stu-klein">Zieh in der Timeline das Ende einer Szene, klick einen Satz der Stimme zum Ändern oder doppelklick auf die Zeitleiste für eine Notiz.</p>
+            <p className="muted stu-klein">Dazu kannst du in der Timeline jedes Element anklicken und einen Wunsch dazu schreiben, das Ende einer Szene ziehen oder doppelt auf die Zeitleiste klicken für eine Notiz.</p>
           ) : (
             <ul className="stu-aend">
               {aenderungenText(aend)
@@ -193,10 +266,10 @@ function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEins
           )}
           {meldung && <p className="stu-klein stu-meldung">{meldung}</p>}
           <div className="stu-row">
-            <button type="button" className="btn primary" disabled={!aend.length || (!p.video && !laeuft)} onClick={() => void senden()}>
+            <button type="button" className="btn primary" disabled={!alle.length || (!p.video && !laeuft)} onClick={() => void senden()}>
               <IconSend size={14} aria-hidden="true" /> An das Team schicken
             </button>
-            {!p.video && !laeuft && aend.length > 0 && <span className="muted stu-klein">Es gibt noch kein fertiges Video und keinen laufenden Chat.</span>}
+            {!p.video && !laeuft && alle.length > 0 && <span className="muted stu-klein">Es gibt noch kein fertiges Video und keinen laufenden Chat.</span>}
           </div>
         </section>
       </div>
@@ -212,6 +285,7 @@ function Schritte({ p }: { p: StudioProduktion }): React.JSX.Element {
         {STUDIO_SCHRITTE.map((def) => {
           const s = p.schritte.find((x) => x.id === def.id)!
           const ausgelassen = s.status === 'offen' && (p.status === 'fertig' || p.status === 'fehler')
+          const uebernommen = s.status === 'offen' && !!p.vorgaenger && ((def.id === 'stimme' || def.id === 'timing') ? !!p.spuren?.stimme.length : def.id === 'musik' ? !!p.spuren?.musik.length : def.id === 'dreiD' ? p.clips.length > 0 : false)
           return (
             <li key={def.id} className={`stu-schritt ${s.status}${ausgelassen ? ' aus' : ''}`} style={s.team ? ({ '--tc': teamColor(s.team) } as React.CSSProperties) : undefined}>
               <span className="stu-schritt-ico" aria-hidden="true">
@@ -219,7 +293,7 @@ function Schritte({ p }: { p: StudioProduktion }): React.JSX.Element {
               </span>
               <span className="stu-schritt-main">
                 <span className="stu-schritt-label">{def.label}</span>
-                <span className="stu-schritt-text muted">{ausgelassen ? 'nicht gebraucht' : s.text ? s.text : s.status === 'offen' ? 'wartet' : ''}</span>
+                <span className="stu-schritt-text muted">{uebernommen ? 'aus der Fassung davor übernommen' : ausgelassen ? 'nicht gebraucht' : s.text ? s.text : s.status === 'offen' ? 'wartet' : ''}</span>
               </span>
               {s.team && <span className="stu-schritt-team">{teamName(s.team)}</span>}
             </li>
@@ -342,7 +416,7 @@ function ClipKarte({ c, wartet, onFreigabe, onAenderung }: { c: StudioClip; wart
   )
 }
 
-const SPUREN: { id: 'szenen' | 'stimme' | 'untertitel' | 'musik' | 'geraeusche' | 'drei'; label: string }[] = [
+const SPUREN: { id: string; label: string }[] = [
   { id: 'szenen', label: 'Bild' },
   { id: 'stimme', label: 'Stimme' },
   { id: 'untertitel', label: 'Untertitel' },
@@ -351,12 +425,32 @@ const SPUREN: { id: 'szenen' | 'stimme' | 'untertitel' | 'musik' | 'geraeusche' 
   { id: 'drei', label: '3D' }
 ]
 
+/** Ein angeklicktes Element der Timeline (i = -1: die ganze Spur). */
+interface Wahl {
+  spur: StudioSpurId
+  i: number
+  von: number
+  bis: number
+  titel: string
+  text?: string
+}
+
+const VORSCHLAEGE: Record<StudioSpurId, string[]> = {
+  szene: ['mehr Action', 'kürzer', 'andere Bildidee', 'Text größer'],
+  stimme: ['langsamer', 'mehr Betonung', 'andere Stimme'],
+  untertitel: ['kürzer', 'größer', 'anderer Text'],
+  musik: ['mehr Energie', 'ruhiger', 'anderes Stück', 'leiser'],
+  geraeusch: ['lauter', 'weglassen', 'anderes Geräusch'],
+  drei: ['größer', 'näher ran', 'andere Bewegung']
+}
+
 function Timeline({ spuren, zeit, onZeit, aend, onAenderung }: { spuren?: StudioSpuren; zeit: number; onZeit: (t: number) => void; aend: StudioAenderung[]; onAenderung: (a: StudioAenderung) => void }): React.JSX.Element {
   const flaeche = useRef<HTMLDivElement>(null)
   const [zieh, setZieh] = useState<{ szene: number; bis: number } | null>(null)
-  const [satz, setSatz] = useState<{ i: number; text: string } | null>(null)
+  const [wahl, setWahl] = useState<Wahl | null>(null)
   const dauer = Math.max(1, spuren?.dauer || 0)
   const pct = (t: number): string => `${(Math.max(0, Math.min(dauer, t)) / dauer) * 100}%`
+  const breite = (von: number, bis: number): string => `calc(${pct(bis)} - ${pct(von)})`
   const zeitBei = (clientX: number): number => {
     const r = flaeche.current?.getBoundingClientRect()
     if (!r) return 0
@@ -370,11 +464,21 @@ function Timeline({ spuren, zeit, onZeit, aend, onAenderung }: { spuren?: Studio
     const schritt = dauer > 40 ? 5 : dauer > 12 ? 2 : 1
     return Array.from({ length: Math.floor(dauer / schritt) + 1 }, (_, i) => i * schritt)
   }, [dauer])
-  if (!spuren || (!spuren.szenen.length && !spuren.stimme.length && !spuren.musik.length))
+  const waehle = (w: Wahl): void => {
+    setWahl(w)
+    if (w.i >= 0) onZeit(w.von)
+  }
+  /** Klick auf eine leere Stelle einer Spur: Wunsch für die ganze Spur (etwa „Musik dazu“). */
+  const leer = (spur: StudioSpurId) => (e: React.MouseEvent): void => {
+    if (e.target === e.currentTarget) waehle({ spur, i: -1, von: 0, bis: dauer, titel: `ganze Spur ${SPUR_NAME[spur]}` })
+  }
+  const istWahl = (spur: StudioSpurId, i: number): string => (wahl?.spur === spur && wahl.i === i ? ' gewaehlt' : '')
+  const hatWunsch = (spur: StudioSpurId, von: number): boolean => aend.some((a) => (a.art === 'element' && a.spur === spur && a.von === von) || (spur === 'stimme' && a.art === 'sprechtext' && a.von === von))
+  if (!spuren)
     return (
       <section className="stu-card stu-tl" aria-label="Timeline">
         <h3>Timeline</h3>
-        <p className="muted stu-klein">Die Spuren erscheinen, sobald das Team Stimme, Musik oder Szenen anlegt.</p>
+        <p className="muted stu-klein">Die Spuren erscheinen, sobald das Team Stimme, Musik oder Szenen anlegt. Wünsche fürs ganze Video schreibst du unten bei „Deine Änderungen“.</p>
       </section>
     )
   const drei = spuren.szenen.filter((s) => s.clip)
@@ -409,23 +513,33 @@ function Timeline({ spuren, zeit, onZeit, aend, onAenderung }: { spuren?: Studio
             setZieh(null)
           }}
         >
-          <div className="stu-lineal" onClick={(e) => onZeit(zeitBei(e.clientX))} onDoubleClick={(e) => {
-            const t = zeitBei(e.clientX)
-            const text = window.prompt(`Notiz bei ${zeitText(t)}`)
-            if (text?.trim()) onAenderung({ art: 'notiz', zeit: t, text: text.trim() })
-          }}>
+          <div
+            className="stu-lineal"
+            onClick={(e) => onZeit(zeitBei(e.clientX))}
+            onDoubleClick={(e) => {
+              const t = zeitBei(e.clientX)
+              const text = window.prompt(`Notiz bei ${zeitText(t)}`)
+              if (text?.trim()) onAenderung({ art: 'notiz', zeit: t, text: text.trim() })
+            }}
+          >
             {striche.map((t) => (
               <span key={t} className="stu-strich num" style={{ left: pct(t) }}>
                 {zeitText(t).replace(/,\d$/, '')}
               </span>
             ))}
-            {aend.filter((a) => a.art === 'notiz').map((a, i) => a.art === 'notiz' && <span key={i} className="stu-notiz" style={{ left: pct(a.zeit) }} title={a.text}><IconNote size={12} /></span>)}
+            {aend.map((a, i) =>
+              a.art === 'notiz' ? (
+                <span key={i} className="stu-notiz" style={{ left: pct(a.zeit) }} title={a.text}>
+                  <IconNote size={12} />
+                </span>
+              ) : null
+            )}
           </div>
-          <div className="stu-spur">
+          <div className="stu-spur" onClick={leer('szene')}>
             {spuren.szenen.map((s) => {
               const bis = zieh?.szene === s.nr ? zieh.bis : (geaendert(s.nr) ?? s.bis)
               return (
-                <button key={s.nr} type="button" className={`stu-block szene${bis !== s.bis ? ' neu' : ''}${s.clip ? ' drei' : ''}`} style={{ left: pct(s.von), width: `calc(${pct(bis)} - ${pct(s.von)})` }} onClick={() => onZeit(s.von)} title={`${s.titel} · ${zeitText(s.von)}–${zeitText(bis)}`}>
+                <button key={s.nr} type="button" className={`stu-block szene${bis !== s.bis || hatWunsch('szene', s.von) ? ' neu' : ''}${s.clip ? ' drei' : ''}${istWahl('szene', s.nr)}`} style={{ left: pct(s.von), width: breite(s.von, bis) }} onClick={() => waehle({ spur: 'szene', i: s.nr, von: s.von, bis: s.bis, titel: s.titel })} title={`${s.titel} · ${zeitText(s.von)}–${zeitText(bis)}`}>
                   <span className="stu-block-nr num">{String(s.nr).padStart(2, '0')}</span>
                   <span className="stu-block-text">{s.titel}</span>
                   <span
@@ -436,6 +550,7 @@ function Timeline({ spuren, zeit, onZeit, aend, onAenderung }: { spuren?: Studio
                     aria-valuemin={s.von}
                     aria-valuemax={dauer}
                     tabIndex={0}
+                    onClick={(e) => e.stopPropagation()}
                     onPointerDown={(e) => {
                       e.stopPropagation()
                       e.currentTarget.setPointerCapture?.(e.pointerId)
@@ -452,68 +567,103 @@ function Timeline({ spuren, zeit, onZeit, aend, onAenderung }: { spuren?: Studio
               )
             })}
           </div>
-          <div className="stu-spur">
-            {spuren.stimme.map((z, i) =>
-              satz?.i === i ? (
-                <input
-                  key={i}
-                  className="stu-block stimme edit"
-                  style={{ left: pct(z.von), minWidth: `calc(${pct(z.bis)} - ${pct(z.von)})` }}
-                  autoFocus
-                  value={satz.text}
-                  aria-label="Neuer Sprechtext"
-                  onChange={(e) => setSatz({ i, text: e.target.value })}
-                  onBlur={() => setSatz(null)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Escape') setSatz(null)
-                    if (e.key === 'Enter') {
-                      if (satz.text.trim() && satz.text.trim() !== z.text) onAenderung({ art: 'sprechtext', von: z.von, alt: z.text, neu: satz.text.trim() })
-                      setSatz(null)
-                    }
-                  }}
-                />
-              ) : (
-                <button key={i} type="button" className={`stu-block stimme${aend.some((a) => a.art === 'sprechtext' && a.von === z.von) ? ' neu' : ''}`} style={{ left: pct(z.von), width: `calc(${pct(z.bis)} - ${pct(z.von)})` }} title={`${z.text} (klicken zum Ändern)`} onClick={() => setSatz({ i, text: z.text })}>
-                  <Welle n={Math.max(4, Math.round((z.bis - z.von) * 6))} seed={i} />
-                </button>
-              )
-            )}
-          </div>
-          <div className="stu-spur">
-            {spuren.untertitel.map((z, i) => (
-              <span key={i} className="stu-block untertitel" style={{ left: pct(z.von), width: `calc(${pct(z.bis)} - ${pct(z.von)})` }} title={z.text}>
-                <span className="stu-block-text">{z.text}</span>
-              </span>
+          <div className="stu-spur" onClick={leer('stimme')}>
+            {spuren.stimme.map((z, i) => (
+              <button key={i} type="button" className={`stu-block stimme${hatWunsch('stimme', z.von) ? ' neu' : ''}${istWahl('stimme', i)}`} style={{ left: pct(z.von), width: breite(z.von, z.bis) }} title={`${z.text} (klicken zum Ändern)`} onClick={() => waehle({ spur: 'stimme', i, von: z.von, bis: z.bis, titel: z.text.slice(0, 40), text: z.text })}>
+                <Welle n={Math.max(4, Math.round((z.bis - z.von) * 6))} seed={i} />
+              </button>
             ))}
           </div>
-          <div className="stu-spur">
+          <div className="stu-spur" onClick={leer('untertitel')}>
+            {spuren.untertitel.map((z, i) => (
+              <button key={i} type="button" className={`stu-block untertitel${hatWunsch('untertitel', z.von) ? ' neu' : ''}${istWahl('untertitel', i)}`} style={{ left: pct(z.von), width: breite(z.von, z.bis) }} title={z.text} onClick={() => waehle({ spur: 'untertitel', i, von: z.von, bis: z.bis, titel: z.text.slice(0, 40) })}>
+                <span className="stu-block-text">{z.text}</span>
+              </button>
+            ))}
+          </div>
+          <div className="stu-spur" onClick={leer('musik')}>
             {spuren.musik.map((m, i) => (
-              <span key={i} className="stu-block musik" style={{ left: pct(m.von), width: `calc(${pct(Math.min(m.bis, dauer))} - ${pct(m.von)})` }} title={m.titel}>
+              <button key={i} type="button" className={`stu-block musik${hatWunsch('musik', m.von) ? ' neu' : ''}${istWahl('musik', i)}`} style={{ left: pct(m.von), width: breite(m.von, Math.min(m.bis, dauer)) }} title={m.titel} onClick={() => waehle({ spur: 'musik', i, von: m.von, bis: Math.min(m.bis, dauer), titel: m.titel })}>
                 <Welle n={Math.max(8, Math.round((Math.min(m.bis, dauer) - m.von) * 5))} seed={i + 7} />
-              </span>
+              </button>
             ))}
             {spuren.schlaege.filter((s) => s <= dauer).map((s, i) => (
               <span key={i} className="stu-schlag" style={{ left: pct(s) }} aria-hidden="true" />
             ))}
           </div>
-          <div className="stu-spur">
+          <div className="stu-spur" onClick={leer('geraeusch')}>
             {spuren.geraeusche.map((g, i) => (
-              <span key={i} className="stu-block geraeusch" style={{ left: pct(g.von), width: `calc(${pct(g.bis)} - ${pct(g.von)})` }} title={g.titel}>
+              <button key={i} type="button" className={`stu-block geraeusch${hatWunsch('geraeusch', g.von) ? ' neu' : ''}${istWahl('geraeusch', i)}`} style={{ left: pct(g.von), width: breite(g.von, g.bis) }} title={g.titel} onClick={() => waehle({ spur: 'geraeusch', i, von: g.von, bis: g.bis, titel: g.titel })}>
                 <span className="stu-block-text">{g.titel}</span>
-              </span>
+              </button>
             ))}
           </div>
-          <div className="stu-spur">
+          <div className="stu-spur" onClick={leer('drei')}>
             {drei.map((s) => (
-              <span key={s.nr} className="stu-block dreispur" style={{ left: pct(s.von), width: `calc(${pct(s.bis)} - ${pct(s.von)})` }} title={`3D-Clip in Szene ${s.nr}`}>
+              <button key={s.nr} type="button" className={`stu-block dreispur${hatWunsch('drei', s.von) ? ' neu' : ''}${istWahl('drei', s.nr)}`} style={{ left: pct(s.von), width: breite(s.von, s.bis) }} title={`3D-Clip in Szene ${s.nr}`} onClick={() => waehle({ spur: 'drei', i: s.nr, von: s.von, bis: s.bis, titel: s.titel })}>
                 <span className="stu-block-text">{s.titel}</span>
-              </span>
+              </button>
             ))}
           </div>
           <span className="stu-kopflinie" style={{ left: pct(zeit) }} aria-hidden="true" />
         </div>
       </div>
+      {wahl ? (
+        <ElementWunsch key={`${wahl.spur}-${wahl.i}`} wahl={wahl} onZu={() => setWahl(null)} onAenderung={(a) => (onAenderung(a), setWahl(null))} />
+      ) : (
+        <p className="muted stu-klein">Klick ein Element an (Szene, Satz, Untertitel, Musik, Geräusch, 3D) oder eine leere Stelle einer Spur, um dazu einen Wunsch zu schreiben.</p>
+      )}
     </section>
+  )
+}
+
+/** Wunsch zu einem Element der Timeline: freier Text mit Vorschlägen, bei der Stimme auch neuer Sprechtext. */
+function ElementWunsch({ wahl, onZu, onAenderung }: { wahl: Wahl; onZu: () => void; onAenderung: (a: StudioAenderung) => void }): React.JSX.Element {
+  const [text, setText] = useState('')
+  const [satz, setSatz] = useState(wahl.text ?? '')
+  const ganz = wahl.i < 0
+  return (
+    <div className="stu-wunsch" role="group" aria-label={`Wunsch zu ${SPUR_NAME[wahl.spur]}`}>
+      <div className="stu-h">
+        <strong>
+          {ganz ? wahl.titel : `${SPUR_NAME[wahl.spur]} „${wahl.titel}“`} <span className="muted num">{ganz ? '' : `${zeitText(wahl.von)}–${zeitText(wahl.bis)}`}</span>
+        </strong>
+        <button type="button" className="icon-btn" aria-label="Schließen" onClick={onZu}>
+          <IconCross size={14} />
+        </button>
+      </div>
+      {wahl.spur === 'stimme' && !ganz && (
+        <div className="stu-row">
+          <input className="stu-feld stu-wunsch-feld" value={satz} aria-label="Neuer Sprechtext" onChange={(e) => setSatz(e.target.value)} />
+          <button type="button" className="btn" disabled={!satz.trim() || satz.trim() === wahl.text} onClick={() => onAenderung({ art: 'sprechtext', von: wahl.von, alt: wahl.text ?? '', neu: satz.trim() })}>
+            Text ändern
+          </button>
+        </div>
+      )}
+      <div className="stu-row">
+        {VORSCHLAEGE[wahl.spur].map((v) => (
+          <button key={v} type="button" className="stu-chip" aria-pressed={text === v} onClick={() => setText(v)}>
+            {v}
+          </button>
+        ))}
+      </div>
+      <div className="stu-row">
+        <input
+          className="stu-feld stu-wunsch-feld"
+          value={text}
+          autoFocus={wahl.spur !== 'stimme'}
+          placeholder={ganz ? `Was soll in der Spur ${SPUR_NAME[wahl.spur]} passieren?` : 'Was soll sich hier ändern?'}
+          aria-label="Wunsch"
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && text.trim()) onAenderung({ art: 'element', spur: wahl.spur, von: wahl.von, bis: wahl.bis, titel: wahl.titel, text: text.trim() })
+          }}
+        />
+        <button type="button" className="btn" disabled={!text.trim()} onClick={() => onAenderung({ art: 'element', spur: wahl.spur, von: wahl.von, bis: wahl.bis, titel: wahl.titel, text: text.trim() })}>
+          <IconPlus size={14} aria-hidden="true" /> Hinzufügen
+        </button>
+      </div>
+    </div>
   )
 }
 

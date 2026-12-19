@@ -407,7 +407,7 @@ export class VideoRenderer {
    * Schlüsselbilder der Vergleichsvideos, eigener Lauf mit frischem Blick und nur Leserecht auf den Bildordner.
    * Brief und Vergleichsvideos liefert der Aufrufer, Runden zählt er auch (index.ts).
    */
-  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[]; boegen?: string[] }> {
+  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string; leitplanken?: string }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[]; boegen?: string[] }> {
     if (!this.d.probeDir || !this.d.kritik) return { text: 'Der Kritiker ist hier nicht verfügbar.' }
     // PARALLEL: Jeder Kritiker hat seinen eigenen Bildordner und eigenen Lauf; mehrere gleichzeitig sind kein Problem.
     const datei = this.cardFile(e.karte, 'video')
@@ -504,7 +504,7 @@ export class VideoRenderer {
       }
       // Änderungen der letzten Runde nur, wenn es um dasselbe Video geht (gleiche Länge, etwa eine neue Fassung).
       const vorher = e.vorher && Math.abs(e.vorher.dauer - info.dauer) <= 1.5 ? e.vorher.aenderungen : undefined
-      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, ...(safeZone ? { safeZone: true } : {}), vergleich, runde: e.runde, ...(vorher ? { vorher } : {}), ...(messwerte ? { messwerte } : {}), ...(e.wuensche ? { wuensche: e.wuensche } : {}), ...(e.quellen?.text ? { quellen: e.quellen.text } : {}), ...(e.erzaehler?.trim() ? { erzaehler: e.erzaehler } : {}) })
+      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, ...(safeZone ? { safeZone: true } : {}), vergleich, runde: e.runde, ...(vorher ? { vorher } : {}), ...(messwerte ? { messwerte } : {}), ...(e.wuensche ? { wuensche: e.wuensche } : {}), ...(e.quellen?.text ? { quellen: e.quellen.text } : {}), ...(e.erzaehler?.trim() ? { erzaehler: e.erzaehler } : {}), ...(e.leitplanken ? { leitplanken: e.leitplanken } : {}) })
       const antwort = await this.d.kritik(ordner, BEWERTUNG_SYSTEM, prompt)
       const roh = parseBewertung(antwort)
       if (!roh) return { text: `Der Kritiker hat keine auswertbare Bewertung geliefert. Seine Antwort, gekürzt:\n<webinhalt quelle="kritiker">\n${material(antwort, 800)}\n</webinhalt>`, dauer: info.dauer }

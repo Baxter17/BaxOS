@@ -129,6 +129,13 @@ export interface StudioProduktion {
   video?: { karte: string; asset?: string }
   /** Wartet BaxOS gerade auf deine Freigabe eines 3D-Clips? */
   wartetAuf?: { karte: string; seit: string }
+  /** FASSUNGEN: erste Produktion des Videos, Nummer dieser Fassung, Produktion davor und die früheren Videos. */
+  kette?: string
+  fassung?: number
+  vorgaenger?: string
+  fassungen?: { karte: string; asset?: string; at: string; gesamt?: number }[]
+  /** Text zum Posten (schreibt Marketing mit studio_caption, du änderst ihn im Studio). */
+  caption?: string
 }
 
 export interface StudioEinstellungen {
@@ -435,8 +442,13 @@ export function renderAnteil(r: StudioRender | undefined): number {
 
 // ── Steuern ──
 
+export type StudioSpurId = 'szene' | 'stimme' | 'untertitel' | 'musik' | 'geraeusch' | 'drei'
+export const SPUR_NAME: Record<StudioSpurId, string> = { szene: 'Szene', stimme: 'Stimme', untertitel: 'Untertitel', musik: 'Musik', geraeusch: 'Geräusch', drei: '3D-Clip' }
+
 export type StudioAenderung =
   | { art: 'laenge'; szene: number; titel: string; von: number; bis: number; neuBis: number }
+  | { art: 'element'; spur: StudioSpurId; von: number; bis: number; titel: string; text: string }
+  | { art: 'gesamt'; text: string }
   | { art: 'sprechtext'; von: number; alt: string; neu: string }
   | { art: 'notiz'; zeit: number; text: string }
   | { art: 'clip'; karte: string; titel: string; text: string }
@@ -459,6 +471,8 @@ export function aenderungenText(liste: StudioAenderung[]): string {
       }
       if (a.art === 'sprechtext') return `Sprechtext bei ${zeitText(a.von)} ändern: statt „${a.alt}“ soll der Erzähler sagen: „${a.neu}“${/[.!?]$/.test(a.neu) ? '' : '.'} Neu einsprechen, gleiche Stimme.`
       if (a.art === 'clip') return `3D-Clip „${a.titel}“ (Karte ${a.karte}): ${a.text}`
+      if (a.art === 'element') return a.titel.startsWith('ganze Spur') ? `${SPUR_NAME[a.spur]} im ganzen Video: ${a.text}` : `${SPUR_NAME[a.spur]} „${a.titel}“ (${zeitText(a.von)}–${zeitText(a.bis)}): ${a.text}`
+      if (a.art === 'gesamt') return `Ganzes Video: ${a.text}`
       return `Bei ${zeitText(a.zeit)}: ${a.text}`
     })
     .join('\n')
@@ -491,6 +505,10 @@ export interface StudioApi {
   /** Änderungen an das Team: mit fertigem Video als „Verbessern“, sonst als Nachricht in den laufenden Chat. */
   studioSenden(id: string, text: string): Promise<{ chatId: string; team: string } | { fehler: string }>
   studioEntfernen(id: string): Promise<void>
+  /** Caption zum Posten ändern. */
+  studioCaption(id: string, text: string): Promise<string>
+  /** Neues Video: Auftrag an Marketing in einem eigenen Chat. */
+  studioNeu(text: string): Promise<{ chatId: string; team: string } | { fehler: string }>
 }
 
 /** Kurzer Titel einer Drehbuch-Szene für die Timeline. */
@@ -500,4 +518,50 @@ export function szeneTitel(s: Record<string, unknown>): string {
     if (typeof v === 'string' && v.trim()) return v.replace(/\s+/g, ' ').trim().slice(0, 60)
   }
   return typeof s.typ === 'string' ? s.typ : 'Szene'
+}
+
+// ── Fassungen und Ton aus dem Projekt ──
+
+/**
+ * VERBESSERN: Eine neue Fassung übernimmt vom Vorgänger Szenen, Stimme, Musik, Geräusche, 3D-Clips und Caption,
+ * damit jedes Video im Studio bearbeitbar bleibt, auch wenn das Team in der neuen Fassung nichts neu erzeugt.
+ */
+export function fassungErben(neu: StudioProduktion, alt: StudioProduktion): void {
+  neu.kette = alt.kette ?? alt.id
+  neu.fassung = (alt.fassung ?? 1) + 1
+  neu.vorgaenger = alt.id
+  neu.titel = alt.titel
+  if (alt.spuren) neu.spuren = JSON.parse(JSON.stringify(alt.spuren)) as StudioSpuren
+  neu.clips = alt.clips.map((c) => ({ ...c }))
+  if (alt.caption) neu.caption = alt.caption
+  const frueher = [...(alt.fassungen ?? [])]
+  if (alt.video) frueher.push({ karte: alt.video.karte, ...(alt.video.asset ? { asset: alt.video.asset } : {}), at: alt.geaendert, ...(alt.bewertung ? { gesamt: alt.bewertung.gesamt } : {}) })
+  neu.fassungen = frueher.slice(-20)
+}
+
+/** Stimmspur aus mehreren Sprechdateien, je mit Einsatz im Video (Sekunden). */
+export function stimmeAusDateien(eintraege: { ab: number; zeiten: unknown }[]): StudioZeile[] {
+  return eintraege.flatMap((e) => stimmeAusZeiten(e.zeiten, e.ab)).sort((a, b) => a.von - b.von).slice(0, 300)
+}
+
+/** Musikstück aus einer takt.json (Schläge in Sekunden), um den Einsatz verschoben. */
+export function musikAusTakt(json: unknown, titel: string, ab = 0, bis?: number): { klang: StudioKlang; schlaege: number[] } {
+  const roh = json && typeof json === 'object' && Array.isArray((json as { schlaege?: unknown }).schlaege) ? (json as { schlaege: unknown[] }).schlaege : []
+  const schlaege = roh.filter((x): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0).slice(0, 4000).map((x) => Math.round((x + ab) * 1000) / 1000)
+  const ende = bis ?? (schlaege.length ? schlaege[schlaege.length - 1] + 0.5 : ab + 1)
+  return { klang: { von: ab, bis: Math.round(ende * 1000) / 1000, titel: titel.slice(0, 60) || 'Musik' }, schlaege }
+}
+
+/** Liest stimme und musik aus einer Meldung (studio_szenen): Dateinamen im public-Ordner mit Einsatz. */
+export function tonAusMeldung(p: Record<string, unknown>): { stimme: { datei: string; ab: number }[]; musik: { datei: string; ab: number; bis?: number; titel?: string }[] } {
+  const liste = (x: unknown): Record<string, unknown>[] => (Array.isArray(x) ? x.filter((o): o is Record<string, unknown> => !!o && typeof o === 'object').slice(0, 40) : [])
+  const datei = (x: unknown): string => (typeof x === 'string' && /^[A-Za-z0-9._/-]{1,160}$/.test(x) && !x.includes('..') ? x.replace(/^\/+/, '') : '')
+  const stimme = liste(p.stimme).flatMap((o) => (datei(o.datei) ? [{ datei: datei(o.datei), ab: zahl(o.ab) ?? 0 }] : []))
+  const musik = liste(p.musik).flatMap((o) => {
+    const d = datei(o.datei)
+    if (!d) return []
+    const bis = zahl(o.bis)
+    return [{ datei: d, ab: zahl(o.ab) ?? 0, ...(bis !== undefined ? { bis } : {}), ...(txt(o.titel, 60) ? { titel: txt(o.titel, 60) } : {}) }]
+  })
+  return { stimme, musik }
 }

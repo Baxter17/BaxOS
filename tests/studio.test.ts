@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,10 @@ import {
   aufSchlag,
   ereignisAnhaengen,
   ergebnisAnwenden,
+  fassungErben,
+  musikAusTakt,
+  stimmeAusDateien,
+  tonAusMeldung,
   MAX_EREIGNISSE,
   neueProduktion,
   renderAnteil,
@@ -291,5 +295,94 @@ describe('StudioHub (Main-Prozess)', () => {
     const c = aufgabe('k1', 'content')
     expect(h.szenen(c, { szenen: [{ von: 0, bis: 2.5, titel: 'Hook' }] })).toBe('Szenen gemeldet: 1 Szene, 2,5 s. Thomas sieht sie im Studio als Timeline.')
     expect(h.szenen(c, {})).toMatch(/^Nicht übernommen/)
+  })
+})
+
+describe('Studio 0.90: Fassungen, Ton aus dem Projekt, Wünsche', () => {
+  it('eine neue Fassung erbt Spuren, Clips, Caption und kennt die Fassungen davor', () => {
+    const alt = neueProduktion('a1', 'Reel', 'marketing', AT)
+    alt.spuren = { dauer: 10, szenen: [{ nr: 1, von: 0, bis: 10, titel: 'S1' }], stimme: [{ von: 0, bis: 2, text: 'Hallo' }], untertitel: [], musik: [{ von: 0, bis: 10, titel: 'Beat' }], schlaege: [0.5], geraeusche: [], quelle: 'gemeldet' }
+    alt.caption = 'Caption'
+    alt.video = { karte: 'v8', asset: 'v8.mp4' }
+    alt.fassung = 8
+    alt.bewertung = { runde: 2, gesamt: 6.5, urteil: 'nachbessern', kriterien: [], aenderungen: [] }
+    const neu = neueProduktion('b1', 'Verbessern: Reel', 'content', AT)
+    fassungErben(neu, alt)
+    expect(neu).toMatchObject({ kette: 'a1', fassung: 9, vorgaenger: 'a1', titel: 'Reel', caption: 'Caption' })
+    expect(neu.spuren?.stimme).toHaveLength(1)
+    expect(neu.fassungen).toEqual([{ karte: 'v8', asset: 'v8.mp4', at: AT, gesamt: 6.5 }])
+    neu.spuren!.stimme.push({ von: 3, bis: 4, text: 'neu' })
+    expect(alt.spuren.stimme).toHaveLength(1)
+  })
+
+  it('liest stimme und musik aus der Meldung und lehnt Pfade nach außen ab', () => {
+    const t = tonAusMeldung({ stimme: [{ datei: 'erzaehler.mp3', ab: 0.4 }, { datei: '../geheim.mp3', ab: 0 }], musik: [{ datei: 'musik.mp3', bis: 30, titel: 'Beat' }] })
+    expect(t.stimme).toEqual([{ datei: 'erzaehler.mp3', ab: 0.4 }])
+    expect(t.musik).toEqual([{ datei: 'musik.mp3', ab: 0, bis: 30, titel: 'Beat' }])
+    const m = musikAusTakt({ schlaege: [0, 0.5, 1] }, 'Beat', 2)
+    expect(m.klang).toEqual({ von: 2, bis: 3.5, titel: 'Beat' })
+    expect(m.schlaege).toEqual([2, 2.5, 3])
+    expect(stimmeAusDateien([{ ab: 5, zeiten: { saetze: [{ satz: 'B', von: 0, bis: 1 }] } }, { ab: 0, zeiten: { saetze: [{ satz: 'A', von: 0, bis: 1 }] } }]).map((z) => z.text)).toEqual(['A', 'B'])
+  })
+
+  it('macht aus Wünschen zu Elementen und zum ganzen Video Zeilen', () => {
+    expect(aenderungenText([{ art: 'element', spur: 'musik', von: 0, bis: 34.2, titel: 'ganze Spur Musik', text: 'treibender Beat' }, { art: 'element', spur: 'szene', von: 7.3, bis: 10.1, titel: 'Nebenkosten', text: 'mehr Action' }, { art: 'gesamt', text: 'eine zweite Figur' }])).toBe(
+      'Musik im ganzen Video: treibender Beat\nSzene „Nebenkosten“ (0:07,3–0:10,1): mehr Action\nGanzes Video: eine zweite Figur'
+    )
+  })
+})
+
+describe('StudioHub 0.90', () => {
+  let dir = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'studio2-'))
+  })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  const t = (id: string, team: Task['team'] = 'content'): Task => ({ id, team, text: `Reel ${id}`, status: 'ausfuehrung', attempts: 1, tokens: 0, budget: 0, createdAt: AT, chatId: `c-${id}` }) as Task
+
+  it('verknüpft eine Verbessern-Fassung mit der Produktion des alten Videos', () => {
+    const vor: Record<string, string> = { neu1: 'v8' }
+    const h = new StudioHub({ dir: join(dir, 'studio'), wurzel: (id) => id, task: () => null, karte: () => null, changed: () => {}, vorgaenger: (id) => vor[id] })
+    h.werkzeug(t('alt1'), 'remotion_rendern')
+    h.renderStart(t('alt1'), 'remotion')
+    h.renderEnde(t('alt1'), true, 'v8')
+    h.musik(t('alt1'), { titel: 'Beat', dauer: 20, schlaege: [0.5, 1] })
+    h.werkzeug(t('neu1'), 'remotion_rendern')
+    const neu = h.get('neu1')!
+    expect(neu.vorgaenger).toBe('alt1')
+    expect(neu.fassung).toBe(2)
+    expect(neu.spuren?.musik[0].titel).toBe('Beat')
+    expect(neu.fassungen?.[0].karte).toBe('v8')
+  })
+
+  it('liest Stimme und Musik aus dem public-Ordner des Remotion-Projekts', () => {
+    const projekt = join(dir, 'reel')
+    const pub = join(projekt, 'public')
+    mkdirSync(pub, { recursive: true })
+    writeFileSync(join(pub, 'erzaehler.zeiten.json'), JSON.stringify({ saetze: [{ satz: 'Hallo.', von: 0, bis: 1.2 }] }))
+    writeFileSync(join(pub, 'musik.takt.json'), JSON.stringify({ schlaege: [0, 0.5, 1, 1.5] }))
+    const h = new StudioHub({ dir: join(dir, 'studio'), wurzel: (id) => id, task: () => null, karte: () => null, changed: () => {} })
+    const c = t('k1')
+    h.werkzeug(c, 'remotion_rendern')
+    // Ohne Meldung: genau eine Zeitliste und eine Taktdatei werden gefunden.
+    h.projektTon(c, projekt)
+    let s = h.get('k1')!.spuren!
+    expect(s.stimme).toEqual([{ von: 0, bis: 1.2, text: 'Hallo.' }])
+    expect(s.musik).toEqual([{ von: 0, bis: 2, titel: 'musik' }])
+    // Mit Meldung: Einsatz der Stimme aus stimme[].ab.
+    h.szenen(c, { szenen: [{ von: 0, bis: 3, titel: 'A' }], stimme: [{ datei: 'erzaehler.mp3', ab: 0.5 }], musik: [{ datei: 'musik.mp3', bis: 3, titel: 'Beat' }] }, projekt)
+    s = h.get('k1')!.spuren!
+    expect(s.stimme[0]).toEqual({ von: 0.5, bis: 1.7, text: 'Hallo.' })
+    expect(s.musik[0]).toEqual({ von: 0, bis: 3, titel: 'Beat' })
+    expect(s.szenen).toHaveLength(1)
+  })
+
+  it('Caption vom Team und aus dem Studio', () => {
+    const h = new StudioHub({ dir: join(dir, 'studio'), wurzel: (id) => id, task: () => null, karte: () => null, changed: () => {} })
+    expect(h.caption(t('k1'), 'x'.repeat(2201))).toMatch(/Zu lang/)
+    expect(h.caption(t('k1'), 'Hook! #reel')).toMatch(/gespeichert/)
+    expect(h.get('k1')?.caption).toBe('Hook! #reel')
+    h.captionSetzen('k1', 'Neu')
+    expect(h.get('k1')?.caption).toBe('Neu')
   })
 })

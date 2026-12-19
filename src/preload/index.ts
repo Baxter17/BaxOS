@@ -13,6 +13,10 @@ import { cloudApi } from './cloud' // Cloud-Eingang
 import { remoteApi } from './remote'
 // STUDIO
 import { studioApi } from './studio'
+// META: Instagram
+import { metaApi } from './meta'
+// LEITPLANKEN
+import { leitplankenApi } from './leitplanken'
 import type { UpdateApi } from '../shared/updateTypes'
 
 const updateApi: UpdateApi = {
@@ -34,6 +38,8 @@ const api: BaxApi = {
   ...watchApi,
   ...cloudApi, // Cloud-Eingang
   ...studioApi, // STUDIO
+  ...metaApi, // META: Instagram
+  ...leitplankenApi, // LEITPLANKEN
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),
