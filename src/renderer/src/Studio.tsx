@@ -12,11 +12,12 @@ import {
   type StudioProduktion,
   type StudioSpuren,
   type StudioSpurId,
-  SPUR_NAME
+  SPUR_NAME,
+  videosGruppieren
 } from '../../shared/studio'
 import { Posten } from './StudioPosten'
 import { asset } from './boardMedia'
-import { niceDate, ProgressBar, StatePill, Switch, TeamTile, teamColor, teamName, type PillTone } from './ui'
+import { niceDate, ProgressBar, Select, StatePill, Switch, TeamTile, teamColor, teamName, type PillTone } from './ui'
 import { IconCheck, IconCircleDashed, IconCross, IconExternal, IconFilm, IconNote, IconPlus, IconSend, IconStop, IconTrash, IconWarning } from './icons'
 import './studio.css'
 
@@ -73,8 +74,11 @@ export function Studio({ onOpenCard }: { onOpenCard: (id: string) => void }): Re
 /** Reine Ansicht (auch für Vorschau und Tests mit Beispieldaten). */
 export function StudioAnsicht({ liste, einst, ...a }: { liste: StudioProduktion[] | null; einst: StudioEinstellungen; startId?: string } & StudioAktionen): React.JSX.Element {
   const [wahl, setWahl] = useState<string | null>(null)
-  const sortiert = useMemo(() => [...(liste ?? [])].sort((x, y) => (x.status === 'laeuft' || x.status === 'wartet' ? 0 : 1) - (y.status === 'laeuft' || y.status === 'wartet' ? 0 : 1) || y.geaendert.localeCompare(x.geaendert)), [liste])
-  const p = sortiert.find((x) => x.id === wahl) ?? sortiert[0]
+  // FASSUNGEN: je Video die gewählte Fassung; ohne Wahl die neueste.
+  const [fassungWahl, setFassungWahl] = useState<Record<string, string>>({})
+  const videos = useMemo(() => videosGruppieren(liste ?? []), [liste])
+  const v = videos.find((x) => x.id === wahl) ?? videos[0]
+  const p = v ? (v.fassungen.find((f) => f.id === fassungWahl[v.id]) ?? v.aktuell) : undefined
   if (!liste) return <div className="stu-leer muted">Lädt</div>
   if (!p)
     return (
@@ -89,14 +93,14 @@ export function StudioAnsicht({ liste, einst, ...a }: { liste: StudioProduktion[
     <div className="stu">
       <nav className="stu-liste" aria-label="Produktionen">
         <NeuesVideo onNeu={a.onNeu} />
-        {sortiert.map((x) => (
-          <button key={x.id} type="button" className="stu-prod" aria-current={x.id === p.id} onClick={() => setWahl(x.id)}>
-            <TeamTile team={x.team} size="s" />
+        {videos.map((x) => (
+          <button key={x.id} type="button" className="stu-prod" aria-current={x.id === v!.id} onClick={() => setWahl(x.id)}>
+            <TeamTile team={x.fassungen[0].team} size="s" />
             <span className="stu-prod-main">
-              <span className="stu-prod-titel">{x.titel}</span>
+              <span className="stu-prod-titel">{x.fassungen[0].titel}</span>
               <span className="stu-prod-meta muted">
-                {x.fassung && x.fassung > 1 ? `Fassung ${x.fassung} · ` : ''}
-                {fertigeSchritte(x)} von {x.schritte.length} · {niceDate(x.geaendert, true)}
+                {x.fassungen.length > 1 ? `${x.fassungen.length} Fassungen · ` : ''}
+                {fertigeSchritte(x.aktuell)} von {x.aktuell.schritte.length} · {niceDate(x.geaendert, true)}
               </span>
             </span>
             <StatePill tone={STATUS[x.status][0]} small>
@@ -105,7 +109,17 @@ export function StudioAnsicht({ liste, einst, ...a }: { liste: StudioProduktion[
           </button>
         ))}
       </nav>
-      <Produktion key={p.id} p={p} einst={einst} {...a} />
+      <Produktion
+        key={p.id}
+        p={p}
+        einst={einst}
+        fassungen={v!.fassungen}
+        onFassung={(id) => setFassungWahl((m) => ({ ...m, [v!.id]: id }))}
+        onVideoEntfernen={() => {
+          if (window.confirm(v!.fassungen.length > 1 ? `Das Video mit ${v!.fassungen.length} Fassungen aus dem Studio nehmen? Die Videos im Board bleiben.` : 'Das Video aus dem Studio nehmen? Das Video im Board bleibt.')) v!.fassungen.forEach((f) => a.onEntfernen(f.id))
+        }}
+        {...a}
+      />
     </div>
   )
 }
@@ -155,7 +169,7 @@ function NeuesVideo({ onNeu, offen = false }: { onNeu: (text: string) => Promise
 
 const fertigeSchritte = (p: StudioProduktion): number => p.schritte.filter((s) => s.status === 'fertig').length
 
-function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEinstellungen } & StudioAktionen): React.JSX.Element {
+function Produktion({ p, einst, fassungen, onFassung, onVideoEntfernen, ...a }: { p: StudioProduktion; einst: StudioEinstellungen; fassungen: StudioProduktion[]; onFassung: (id: string) => void; onVideoEntfernen: () => void } & StudioAktionen): React.JSX.Element {
   const [zeit, setZeit] = useState(0)
   const [aend, setAend] = useState<StudioAenderung[]>([])
   const [meldung, setMeldung] = useState('')
@@ -181,10 +195,7 @@ function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEins
     <section className="stu-main" aria-label={p.titel}>
       <header className="stu-kopf">
         <div className="stu-kopf-titel">
-          <h2>
-            {p.titel}
-            {p.fassung && p.fassung > 1 && <span className="stu-fassung num">Fassung {p.fassung}</span>}
-          </h2>
+          <h2>{fassungen[0].titel}</h2>
           <div className="stu-teams">
             {teams.map((t) => (
               <span key={t} className="stu-team" style={{ '--tc': teamColor(t) } as React.CSSProperties}>
@@ -199,6 +210,15 @@ function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEins
           </div>
         </div>
         <div className="stu-kopf-aktion">
+          {fassungen.length > 1 && (
+            <Select
+              compact
+              label="Fassung"
+              value={p.id}
+              options={[...fassungen].reverse().map((f) => ({ value: f.id, label: `Fassung ${f.fassung ?? 1}`, hint: `${STATUS[f.status][1]} · ${niceDate(f.geaendert, true)}` }))}
+              onChange={onFassung}
+            />
+          )}
           <Switch checked={einst.clipFreigabe} onChange={(v) => a.onEinstellungen({ clipFreigabe: v })} label="3D-Clips vor dem Einbau freigeben">
             3D-Clips freigeben
           </Switch>
@@ -212,7 +232,7 @@ function Produktion({ p, einst, ...a }: { p: StudioProduktion; einst: StudioEins
               <IconStop size={14} aria-hidden="true" /> Anhalten
             </button>
           ) : (
-            <button type="button" className="btn ghost" aria-label="Produktion aus dem Studio nehmen" onClick={() => a.onEntfernen(p.id)}>
+            <button type="button" className="btn ghost" aria-label="Video aus dem Studio nehmen" onClick={onVideoEntfernen}>
               <IconTrash size={14} aria-hidden="true" />
             </button>
           )}

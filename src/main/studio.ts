@@ -46,6 +46,8 @@ export interface StudioDeps {
   now?: () => Date
   /** VERBESSERN: alte Video-Karte, wenn die Aufgabe eine neue Fassung baut. */
   vorgaenger?: (taskId: string) => string | undefined
+  /** Eine neue Fassung ist fertig gerendert (etwa: Caption erzeugen, falls keine da ist). */
+  nachRender?: (p: StudioProduktion) => void
 }
 
 const AKTIV: Task['status'][] = ['planung', 'ausfuehrung', 'pruefung', 'nachbessern']
@@ -337,6 +339,7 @@ export class StudioHub {
       p.video = { karte, ...(c?.asset ? { asset: c.asset } : {}) }
     }
     this.geaendert(p)
+    if (ok && karte) this.d.nachRender?.(p)
   }
 
   /** Bewertung des Kritikers samt Kontaktbögen (werden kopiert, die Originale löscht BaxOS nach einem Tag). */
