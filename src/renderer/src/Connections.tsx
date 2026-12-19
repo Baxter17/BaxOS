@@ -3,6 +3,7 @@ import { type LucideIcon } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import type { CodingSkillsStand, HealthReport, RoleModels, VoiceRoute, VoiceStatus, VideoStatus } from '../../shared/uiTypes'
 import type { UpdateInfo } from '../../shared/updateTypes'
+import { META_RECHTE, type MetaStatus } from '../../shared/meta' // META: Instagram
 import { checkNow } from './UpdateButton'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
@@ -40,6 +41,7 @@ const ROW_SECTION: Record<string, SettingsSection> = {
   kalender: 'verbindungen',
   figma: 'verbindungen',
   video: 'verbindungen',
+  instagram: 'verbindungen',
   bilder: 'verbindungen',
   programme: 'verbindungen',
   cloud: 'handy',
@@ -62,6 +64,7 @@ const DESC: Record<string, string> = {
   kalender: 'Zeigt deine Termine in BaxOS. Mit Google-Anmeldung kann die Assistenz sie auch pflegen.',
   figma: 'Holt Frames aus Figma-Links und Bauteile aus deinen Kit-Dateien.',
   video: 'Rendert Videos aus den Drehbüchern des Content-Teams, mit Erzähler von ElevenLabs.',
+  instagram: 'Postet fertige Videos als Reel auf Instagram, sofort oder zu einer geplanten Zeit.',
   bilder: 'Legt fest, womit Bilder entstehen und wie viele es am Tag höchstens werden.',
   programme: 'Prüft, ob Git und die übrigen Werkzeuge der Teams auf diesem Rechner bereitliegen.',
   cloud: 'Schickt Bilder und Links vom Handy ins Board und zeigt das Board unterwegs.',
@@ -296,6 +299,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
                 <FigmaRow />
                 <BlendkitRow />
                 <VideoRow />
+                <InstagramRow />
                 {img && <ImageSettings img={img} ready={imgReady} onChange={load} onJump={jump} />}
                 <Programs health={health} checking={checking} onRecheck={recheck} />
               </div>
@@ -1594,6 +1598,107 @@ function FigmaRow(): React.JSX.Element {
           </span>
         )}
       </form>
+    </ConnRow>
+  )
+}
+
+/** Anleitung zum Token für Instagram in vier Schritten. */
+const META_SCHRITTE: [string, string][] = [
+  ['Konto vorbereiten', 'Dein Instagram-Konto muss ein Business- oder Creator-Konto sein und mit einer Facebook-Seite verknüpft.'],
+  ['Meta-App anlegen', 'Auf developers.facebook.com eine App vom Typ Business anlegen und das Produkt Instagram Graph API hinzufügen.'],
+  ['Token erzeugen', `Im Graph API Explorer deine App wählen, die Rechte ${META_RECHTE.join(', ')} anhaken und ein Nutzer-Token erzeugen.`],
+  ['Langlebig machen', 'Im Access Token Debugger auf „Extend Access Token“ klicken. Das Token hält dann etwa 60 Tage. Hier einfügen und verbinden.']
+]
+
+/** META: Instagram (Meta). Token geht nur hinein; BaxOS zeigt nur, ob und als wer es verbunden ist. */
+function InstagramRow(): React.JSX.Element {
+  const [st, setSt] = useState<MetaStatus | null>(null)
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [sure, setSure] = useState(false)
+  const load = useCallback(() => void window.bax.metaStatus().then(setSt), [])
+  useEffect(() => {
+    load()
+    return window.bax.onMetaChanged(load)
+  }, [load])
+  const verbinden = (e: React.FormEvent): void => {
+    e.preventDefault()
+    if (!token.trim()) return
+    setBusy(true)
+    setMsg(null)
+    void window.bax
+      .metaVerbinden(token)
+      .then((r) => {
+        setSt(r)
+        setMsg(r.fehler ? { ok: r.verbunden, text: r.fehler } : { ok: true, text: 'Verbunden' })
+        if (r.verbunden) setToken('')
+      })
+      .finally(() => setBusy(false))
+  }
+  const trennen = (): void => {
+    if (!sure) return setSure(true)
+    void window.bax.metaTrennen().then((r) => {
+      setSt(r)
+      setSure(false)
+      setMsg({ ok: true, text: 'Getrennt. Geplante Posts sind abgebrochen.' })
+    })
+  }
+  const name = st?.konto ? (st.konto.username ? `@${st.konto.username}` : st.konto.igUserId) : ''
+  return (
+    <ConnRow
+      id="instagram"
+      title="Instagram (Meta)"
+      tip="BaxOS postet direkt über die Graph API von Meta. Gepostet wird nur, wenn du im Studio auf Posten klickst oder einen Termin planst. Kein Agent kann posten. Das Token bleibt verschlüsselt in BaxOS und geht an keinen Agenten."
+      state={<span className={st?.verbunden ? 'chip ok' : 'chip state-wartet'}>{st?.verbunden ? `verbunden als ${name}` : 'nicht verbunden'}</span>}
+      status={
+        st?.fehler && !msg ? (
+          <span className="error-text" role="alert">
+            {st.fehler}
+          </span>
+        ) : st?.verbunden && st.limit ? (
+          <span className="muted">
+            <span className="num">{st.limit.genutzt}</span> von <span className="num">{st.limit.max}</span> Posts in 24 Stunden
+          </span>
+        ) : undefined
+      }
+    >
+      <form className="secret" onSubmit={verbinden} aria-label="Instagram verbinden">
+        <span className="field-label with-tip">
+          <label htmlFor="meta-token">Token</label>
+          <InfoTip text="Langlebiges Nutzer- oder Seiten-Token mit Zugriff auf dein Instagram-Konto. Ein neues ersetzt das alte." label="Hinweis zum Token" />
+        </span>
+        <input id="meta-token" type="password" className="mono" autoComplete="off" spellCheck={false} placeholder={st?.verbunden ? '••••••••' : 'EAAG…'} value={token} onChange={(e) => setToken(e.target.value)} />
+        <button className="btn" type="submit" disabled={busy || !token.trim()}>
+          {busy ? 'Prüft …' : 'Verbinden'}
+        </button>
+        {st?.konto && (
+          <button className="btn" type="button" onClick={trennen} onBlur={() => setSure(false)}>
+            {sure ? 'Wirklich trennen?' : 'Trennen'}
+          </button>
+        )}
+        {msg && (
+          <span className={msg.ok ? 'muted' : 'error-text full'} role={msg.ok ? 'status' : 'alert'}>
+            {msg.text}
+          </span>
+        )}
+      </form>
+      {st?.konto?.seite && (
+        <div className="secret">
+          <span className="field-label">Facebook-Seite</span>
+          <span className="grow ellipsis">{st.konto.seite}</span>
+        </div>
+      )}
+      <Disclosure className="guide" summary="So bekommst du das Token">
+        <ol>
+          {META_SCHRITTE.map(([t, d]) => (
+            <li key={t}>
+              <strong>{t}</strong>
+              <span>{d}</span>
+            </li>
+          ))}
+        </ol>
+      </Disclosure>
     </ConnRow>
   )
 }

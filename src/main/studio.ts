@@ -1,9 +1,13 @@
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { basename, join, relative } from 'node:path'
 import type { Task, TeamId } from '../shared/types'
 import {
   abschliessen,
   aufgabeMerken,
+  fassungErben,
+  musikAusTakt,
+  stimmeAusDateien,
+  tonAusMeldung,
   ergebnisAnwenden,
   ereignisAnhaengen,
   MAX_PRODUKTIONEN,
@@ -40,6 +44,8 @@ export interface StudioDeps {
   karte: (id: string) => { title: string; poster?: string; asset?: string; kind: string } | null | undefined
   changed: () => void
   now?: () => Date
+  /** VERBESSERN: alte Video-Karte, wenn die Aufgabe eine neue Fassung baut. */
+  vorgaenger?: (taskId: string) => string | undefined
 }
 
 const AKTIV: Task['status'][] = ['planung', 'ausfuehrung', 'pruefung', 'nachbessern']
@@ -88,6 +94,10 @@ export class StudioHub {
     if (!p && start) {
       const w = this.d.task(id) ?? task
       p = neueProduktion(id, w.original ?? w.text, w.team, this.jetzt(), w.chatId)
+      // FASSUNGEN: Eine Verbessern-Aufgabe gehört zum Video davor und übernimmt dessen Spuren.
+      const alt = this.d.vorgaenger?.(id)
+      const vor = alt ? [...this.p.values()].find((x) => x.video?.karte === alt || x.fassungen?.some((f) => f.karte === alt)) : undefined
+      if (vor) fassungErben(p, vor)
       this.p.set(id, p)
       this.aufraeumen()
     }
@@ -186,15 +196,103 @@ export class StudioHub {
   }
 
   /** Werkzeug studio_szenen: Content meldet die Szenen einer Remotion-Komposition. */
-  szenen(task: Task | null | undefined, params: Record<string, unknown>): string {
+  szenen(task: Task | null | undefined, params: Record<string, unknown>, projekt?: string): string {
     const p = this.von(task, true)
     if (!p) return 'Nur in einer Aufgabe.'
     const s = spurenAusMeldung(params, p.spuren)
     if (typeof s === 'string') return `Nicht übernommen: ${s}`
     p.spuren = s
+    if (projekt) this.tonAusProjekt(p, projekt, params)
     schrittSetzen(p, 'komposition', 'fertig', this.jetzt(), task?.team, `${s.szenen.length} Szenen, ${s.dauer.toFixed(1).replace('.', ',')} s`)
     this.geaendert(p)
     return `Szenen gemeldet: ${s.szenen.length} ${s.szenen.length === 1 ? 'Szene' : 'Szenen'}, ${s.dauer.toFixed(1).replace('.', ',')} s. Thomas sieht sie im Studio als Timeline.`
+  }
+
+  /**
+   * Stimme und Musik aus dem public-Ordner eines Remotion-Projekts: die gemeldeten Dateien (stimme, musik) mit
+   * ihrem Einsatz, sonst genau eine Zeitliste und genau eine Taktdatei. So bleiben Stimme und Musik in der Timeline,
+   * auch wenn eine Fassung sie nicht neu erzeugt.
+   */
+  tonAusProjekt(p: StudioProduktion, projekt: string, params: Record<string, unknown> = {}): void {
+    const pub = join(projekt, 'public')
+    if (!existsSync(pub)) return
+    let wurzel: string
+    try {
+      wurzel = realpathSync(pub)
+    } catch {
+      return
+    }
+    const lesen = (rel: string): unknown => {
+      const f = join(wurzel, rel)
+      try {
+        if (!existsSync(f) || !lstatSync(f).isFile() || statSync(f).size > 2_000_000) return undefined
+        const echt = realpathSync(f)
+        if (relative(wurzel, echt).startsWith('..') || echt === wurzel) return undefined
+        return JSON.parse(readFileSync(echt, 'utf8'))
+      } catch {
+        return undefined
+      }
+    }
+    const neben = (datei: string, endung: string): string => datei.replace(/\.(mp3|wav|m4a|aac|ogg)$/i, '') + endung
+    const ton = tonAusMeldung(params)
+    const s = p.spuren ?? leereSpuren()
+    const ab = typeof params.stimmeAb === 'number' && Number.isFinite(params.stimmeAb) ? Math.max(0, params.stimmeAb) : 0
+    const dateien = (endung: string): string[] => {
+      try {
+        return readdirSync(wurzel).filter((f) => f.endsWith(endung)).sort().slice(0, 40)
+      } catch {
+        return []
+      }
+    }
+    if (ton.stimme.length) {
+      const z = stimmeAusDateien(ton.stimme.map((e) => ({ ab: e.ab, zeiten: lesen(neben(e.datei, '.zeiten.json')) })))
+      if (z.length) s.stimme = z
+    } else if (!s.stimme.length || s.quelle === 'ton') {
+      const z = dateien('.zeiten.json')
+      if (z.length === 1) s.stimme = stimmeAusDateien([{ ab, zeiten: lesen(z[0]) }])
+    }
+    if (ton.musik.length) {
+      const m = ton.musik.map((e) => musikAusTakt(lesen(neben(e.datei, '.takt.json')), e.titel ?? basename(e.datei).replace(/\.[a-z0-9]+$/i, ''), e.ab, e.bis))
+      s.musik = m.map((x) => x.klang)
+      s.schlaege = m.flatMap((x) => x.schlaege).sort((a, b) => a - b).slice(0, 4000)
+    } else if (!s.musik.length) {
+      const t = dateien('.takt.json')
+      if (t.length === 1) {
+        const m = musikAusTakt(lesen(t[0]), t[0].replace(/\.takt\.json$/, ''), 0)
+        s.musik = [m.klang]
+        s.schlaege = m.schlaege
+      }
+    }
+    s.dauer = s.szenen.length ? s.dauer || spurDauer(s) : spurDauer(s)
+    p.spuren = s
+    this.geaendert(p)
+  }
+
+  /** Remotion-Render startet: Ton aus dem Projekt nachlesen, falls die Spuren noch leer sind. */
+  projektTon(task: Task | null | undefined, projekt: string): void {
+    const p = this.von(task)
+    if (p) this.tonAusProjekt(p, projekt)
+  }
+
+  /** Werkzeug studio_caption: Text zum Posten. */
+  caption(task: Task | null | undefined, text: unknown): string {
+    const p = this.von(task, true)
+    const t = typeof text === 'string' ? text.trim() : ''
+    if (!p) return 'Nur in einer Aufgabe.'
+    if (!t) return 'caption fehlt.'
+    if (t.length > 2200) return `Zu lang: ${t.length} Zeichen, Instagram erlaubt 2200.`
+    p.caption = t
+    this.geaendert(p)
+    return 'Caption gespeichert. Thomas sieht und ändert sie im Studio vor dem Posten.'
+  }
+
+  /** Caption aus dem Studio (Thomas). */
+  captionSetzen(id: unknown, text: unknown): string {
+    const p = typeof id === 'string' ? this.p.get(id) : undefined
+    if (!p || typeof text !== 'string') return 'Ungültig.'
+    p.caption = text.slice(0, 2200)
+    this.geaendert(p)
+    return 'Gespeichert.'
   }
 
   /** Eigener Renderer: Zeitplan und Szenen des Drehbuchs. */

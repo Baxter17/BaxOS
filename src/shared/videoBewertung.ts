@@ -328,6 +328,8 @@ export interface BewertungsEingabe {
   safeZone?: boolean
   /** ERZÄHLER: der gesprochene Text, soweit BaxOS ihn kennt (Drehbuch oder sprache_erzeugen). */
   erzaehler?: string
+  /** LEITPLANKEN: Regeln von Thomas und Mindestlatte, fertig als Block (shared/leitplanken.ts). */
+  leitplanken?: string
 }
 
 const zahl = (n: number): string => n.toFixed(1).replace('.', ',').replace(/,0$/, '')
@@ -383,7 +385,8 @@ export function bewertungPrompt(e: BewertungsEingabe): string {
     e.wuensche
       ? `${e.wuensche.modus === 'vorher' ? 'Wünsche prüfen: Thomas gefällt diese Fassung so nicht. Mach aus seinen Wünschen konkrete Änderungen für die nächste Fassung.' : 'Wünsche nachprüfen: Das ist die neue Fassung nach den Wünschen von Thomas. Prüf je Wunsch, ob sie ihn erfüllt.'}\n<wuensche>\n${material(e.wuensche.text, 2000)}\n</wuensche>`
       : '',
-    e.quellen ?? ''
+    e.quellen ?? '',
+    e.leitplanken ?? ''
   ]
   return teile.filter(Boolean).join('\n\n')
 }
@@ -514,6 +517,22 @@ function wunschZeilen(b: Bewertung): string {
   return ['Wünsche von Thomas:', ...b.wuensche.map((w) => `- ${w.wunsch}: ${wort[w.status]}${w.beleg ? `. ${w.beleg}` : ''}`)].join('\n')
 }
 
+export const URTEIL_FERTIG = 'Urteil: fertig. Nachbessern ist nicht nötig. Nenne Thomas die Video-Karte und die Note.'
+
+/**
+ * LEITPLANKEN: Das Video liegt unter der Mindestlatte von Thomas. Aus „fertig“ wird „nachbessern“, die fehlenden
+ * Punkte stehen am Ende. Das ist keine Sperre: Nach der letzten Runde liefert das Team wie sonst und nennt den Rest
+ * unter „Offen“. Die Latte gilt erst beim Posten.
+ */
+export function unterLatte(text: string, fehlt: string[], letzte: boolean): string {
+  if (!fehlt.length) return text
+  const satz = letzte
+    ? 'Urteil: nachbessern. Das Video liegt unter der Mindestlatte von Thomas. Das war die letzte Bewertung dieser Aufgabe: setz um, was du sicher schaffst, rendere neu, leg die Fassung ins Board und nenne den Rest unter „Offen“.'
+    : 'Urteil: nachbessern. Das Video liegt unter der Mindestlatte von Thomas: setz die Änderungen um, rendere neu und ruf video_bewerten noch einmal mit der neuen Karte auf.'
+  const neu = text.includes(URTEIL_FERTIG) ? text.replace(URTEIL_FERTIG, satz) : text
+  return `${neu}\nMindestlatte nicht erreicht (vor dem Posten nötig):\n${fehlt.map((f) => `- ${f}`).join('\n')}`
+}
+
 /** Antwort für das bauende Team: Noten, Änderungen und was jetzt zu tun ist. */
 export function bewertungText(b: Bewertung, runde: number, hinweise: string[] = [], o: { wuensche?: Wuensche['modus'] } = {}): string {
   const letzte = runde >= rundenGrenze(b)
@@ -522,7 +541,7 @@ export function bewertungText(b: Bewertung, runde: number, hinweise: string[] = 
     o.wuensche === 'vorher'
       ? 'Urteil: nachbessern nach den Wünschen von Thomas. Setz die Änderungen um, rendere neu (remotion_rendern legt die Karte selbst ins Board) und ruf video_bewerten mit der neuen Karte auf. Der Kritiker prüft dann, ob die Wünsche erfüllt sind.'
       : b.urteil === 'fertig'
-        ? 'Urteil: fertig. Nachbessern ist nicht nötig. Nenne Thomas die Video-Karte und die Note.'
+        ? URTEIL_FERTIG
         : letzte && szOffen
           ? 'Urteil: nachbessern. Das war die letzte Bewertung dieser Aufgabe und die Safe-Zone ist noch verletzt: das Video ist so nicht fertig. Verschieb, was außerhalb liegt, rendere neu, leg die Fassung ins Board und nenne Thomas, dass die Safe-Zone nicht mehr geprüft werden konnte, statt „fertig“ zu melden.'
           : letzte
