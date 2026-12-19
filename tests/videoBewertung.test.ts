@@ -275,6 +275,11 @@ describe('Kritiker: Messwerte statt Eindruck', () => {
     expect(BEWERTUNG_SYSTEM).toContain('Ein App-Bildschirm ist kein Muss')
   })
 
+  it('prüft 3D-Clips und Figuren eigens: groß, scharf, freigestellt, nicht eingefroren, als konkrete Änderung', () => {
+    for (const w of ['3D-Clips, 3D-Figuren oder 3D-Modelle', '60 bis 75 % der Bildhöhe', 'ohne schwarzen Kasten', 'auf dem letzten Bild ein', 'konkrete Änderung in aenderungen']) expect(BEWERTUNG_SYSTEM).toContain(w)
+    expect(KRITERIEN.find((k) => k.name === 'Bildqualität')!.frage).toContain('3D-Clips und Figuren')
+  })
+
   it('klang_erzeugen mit ordner schreibt nur in den Arbeitsordner', () => {
     // Wie in BaxOS ein echter Pfad des Systems (realpathSync), unter Windows also mit Laufwerk.
     const root = resolve('/w/projekt')

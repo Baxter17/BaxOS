@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, obersterAuftraggeber, wartetAufAuftrag, WARTEN_KETTE_MS, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, teamAus, WARTEN_GESAMT_MS, WARTEN_MAX_MS, zustandAus } from '../src/main/auftraege'
+import { abgelaufen, auftragMitKind, brief3dLuecken, BRIEF_3D_SATZ, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, obersterAuftraggeber, wartetAufAuftrag, WARTEN_KETTE_MS, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, teamAus, WARTEN_GESAMT_MS, WARTEN_MAX_MS, zustandAus } from '../src/main/auftraege'
 import { TEAMS, type Task, type TeamAuftrag } from '../src/shared/types'
 import type { Delegation, PipelineDeps } from '../src/main/pipeline'
 import { aenderungPrompt } from '../src/shared/vorgaben'
@@ -27,6 +27,27 @@ describe('Aufträge an Teams: Regeln', () => {
     const r = auftragPruefen(task(), { an: '3D', aufgabe: 'Kamerafahrt, 6 s', zusammenhang: 'Pastell', karten: ['k1', 'k1', '../x', 'k2'] }, TEAMS)
     expect(r).toMatchObject({ ziel: { id: '3d' }, aufgabe: 'Kamerafahrt, 6 s', zusammenhang: 'Pastell', karten: ['k1', 'k2'] })
     expect(auftragText({ von: TEAMS.find((t) => t.id === 'content')!, an: TEAMS.find((t) => t.id === '3d')!, vonChat: 'Mahnen-Reel', nr: 'A1', aufgabe: 'Clip', zusammenhang: '' })).toContain('Auftrag A1 vom Content-Team')
+  })
+  it('3D-Brief: fehlende Punkte werden gemeldet und mit Vorgabe an das 3D-Team gegeben, abgelehnt wird nichts', () => {
+    const r = auftragPruefen(task(), { an: '3D', aufgabe: 'Kamerafahrt um ein Haus, 6 s' }, TEAMS)
+    if (typeof r === 'string') throw new Error(r)
+    expect(r.hinweis).toContain('Im 3D-Brief fehlt Format, Hintergrund (durchsichtig oder Set), Motivgröße im Bild')
+    expect(r.hinweis).not.toContain('Länge in Sekunden')
+    expect(r.hinweis).toContain('füllt 60–75 % der Bildhöhe')
+    const voll = 'Motiv: Handy mit App. Länge: 4 s. Format: 9:16. Hintergrund: durchsichtig. Motivgröße: füllt 70 % der Bildhöhe. Position: Mitte, oben Platz für Text. Kamera: langsame Drehung. Stil: Pastell, weiches Licht.'
+    expect(brief3dLuecken(voll)).toEqual([])
+    const ok = auftragPruefen(task(), { an: '3D', aufgabe: voll }, TEAMS)
+    expect(typeof ok !== 'string' && ok.hinweis).toBeFalsy()
+    // Andere Teams bekommen keinen 3D-Hinweis.
+    const d = auftragPruefen(task(), { an: 'Design', aufgabe: 'Buttons' }, TEAMS)
+    expect(typeof d !== 'string' && d.hinweis).toBeFalsy()
+    // Der Auftragstext ans 3D-Team nennt die Gliederung, die Vorgaben und die Länge.
+    const t = auftragText({ von: TEAMS.find((x) => x.id === 'content')!, an: TEAMS.find((x) => x.id === '3d')!, vonChat: 'Reel', nr: 'A1', aufgabe: 'Haus, 6 s', zusammenhang: '' })
+    expect(t).toContain('Brief-Gliederung: Motiv; Länge in Sekunden (passend zur Szene); Format')
+    expect(t).toContain('Format: 9:16 (1080×1920)')
+    expect(t).toContain('genau in der verlangten Länge')
+    expect(auftragText({ von: TEAMS.find((x) => x.id === 'marketing')!, an: TEAMS.find((x) => x.id === 'content')!, vonChat: 'Reel', nr: 'A1', aufgabe: 'Video', zusammenhang: '' })).not.toContain('Brief-Gliederung')
+    expect(BRIEF_3D_SATZ).toContain('Motivgröße im Bild')
   })
   it('liest den Stand der Aufgabe im anderen Team', () => {
     expect(zustandAus(task({ status: 'freigegeben', result: 'Karte c1', outputs: [{ cardId: 'c1', title: 'Clip', kind: 'video' }] }))).toEqual({ state: 'fertig', ergebnis: 'Karte c1', ergebnisKarten: ['c1'] })

@@ -861,7 +861,10 @@ class Helfer:
         return teile
 
     def _motiv_ecken(self, ziel):
-        """Eckpunkte (Welt) des Motivs: Objekt samt Kindern, sonst alle Handys aus baxos.handy. Leer, wenn unbekannt."""
+        """Eckpunkte (Welt) des Motivs: Objekt samt Kindern, sonst alle Handys aus baxos.handy, sonst alle sichtbaren
+        Formen der Szene ohne Kulisse (Boden, Wände, Hohlkehle), etwa ein Blendkit-Haus in echter Größe. Leer, wenn unbekannt."""
+        if not isinstance(ziel, bpy.types.Object) and not self._handys:
+            return szene_motiv_ecken(bpy.context.scene)
         wurzeln = [ziel] if isinstance(ziel, bpy.types.Object) else list(self._handys)
         in_szene = bpy.context.scene.objects
         punkte = []
@@ -878,11 +881,12 @@ class Helfer:
     def kamerafahrt(self, ziel=None, art='orbit', von=None, bis=None, abstand=None, hoehe=None, winkel=(-28.0, 22.0), brennweite=None, unschaerfe=True, fuellen=0.75):
         """
         Fertige Kamerafahrt mit weichem Anfahren und Auslaufen. ziel: Punkt oder Objekt, auf das die Kamera schaut
-        (Standard (0, 0, 1.6)). art: orbit (fährt im Bogen um das Ziel, winkel von/bis in Grad), heran (fährt näher,
+        (Standard (0, 0, 1.6); ohne Handys die Mitte aller sichtbaren Formen ohne Kulisse). art: orbit (fährt im Bogen um das Ziel, winkel von/bis in Grad), heran (fährt näher,
         leichter Bogen), auftauchen (kommt von unten hoch und dreht ein), schwenk (fährt seitlich vorbei).
         von/bis: Bildnummern (Standard: ganze Szene). hoehe 0.6, brennweite 55, wenn nicht angegeben. Ohne abstand
-        rückt die Kamera so nah, dass das Motiv (Objekt als ziel, sonst die Handys aus baxos.handy) höchstens fuellen
-        der Bildhöhe (Standard 0.75, meist etwa 70 %) und 90 % der Breite füllt; ohne bekanntes Motiv ist der Abstand 8.
+        rückt die Kamera so nah, dass das Motiv (Objekt als ziel, sonst die Handys aus baxos.handy, sonst alle sichtbaren
+        Formen ohne Kulisse) höchstens fuellen der Bildhöhe (Standard 0.75, meist etwa 70 %) und 90 % der Breite füllt;
+        ohne erkennbares Motiv ist der Abstand 8.
         Mehrere Fahrten: mehrmals aufrufen, zeitlich nacheinander. Jede weitere beginnt dort, wo die vorige endete
         (Pause dazwischen: die Kamera steht), und bewegt von dort weiter: orbit dreht um (bis - von) Grad, heran
         fährt ein Drittel näher, schwenk fährt weiter zur Seite; abstand, hoehe, brennweite und ein neuer Punkt
@@ -908,6 +912,10 @@ class Helfer:
         w0, w1 = (math.radians(float(winkel[0])), math.radians(float(winkel[1])))
         rig = getattr(self, '_kamera_rig', None)
         stand = getattr(self, '_kamera_stand', None)
+        # Ohne ziel und ohne Handys: auf die Mitte aller sichtbaren Formen schauen (Blendkit-Modelle in echter Größe).
+        szene_weit = rig is None and not ist_objekt and not self._handys
+        if szene_weit and punkt is None:
+            punkt = szene_mitte(sc, int(round(a + (b - a) * 5 / 6.0)))
         if rig is None:
             punkt = punkt if punkt is not None else mathutils.Vector((0.0, 0.0, 1.6))
             dreh = bpy.data.objects.new('Kameradrehpunkt', None)
@@ -940,6 +948,8 @@ class Helfer:
                 auto = self._auto_abstand(sc, ziel, kd.lens, fuellen, punkt, (w0, (w0 + w1) / 2, w1) if art == 'orbit' else (w0, w1), h, a, b)
                 if auto is None:
                     self._hinweise.append('Kamerafahrt: Motiv nicht gefunden, Abstand 8. Für den automatischen Abstand baxos.handy vor kamerafahrt aufrufen oder das Motiv als ziel (Objekt) übergeben.')
+                elif szene_weit:
+                    self._hinweise.append('Kamerafahrt ohne Objekt als ziel und ohne Handys: Abstand aus allen sichtbaren Objekten ohne Kulisse (fuellen %.2f). Für ein bestimmtes Motiv das Objekt als ziel übergeben; eigene Böden und Wände mit baxos.kulisse markieren.' % float(fuellen))
             dist = float(abstand) if abstand is not None else (auto if auto is not None else 8.0)
             if art == 'orbit':
                 start, ende = (w0, dist, h, 0.0), (w1, dist, h, 0.0)
@@ -2053,6 +2063,24 @@ class Helfer:
             pass
         return teile
 
+    def _hauptmotiv(self):
+        """Eckpunkte des Hauptmotivs im aktuellen Bild (für die Qualitätsliste): Ziel der Kamerafahrt, sonst die Handys,
+        sonst alle sichtbaren Formen ohne Kulisse, aber nur ohne Set oder bei durchsichtigem Hintergrund (ein volles Set
+        darf randvoll sein). Leer = kein Hauptmotiv bekannt."""
+        sc = bpy.context.scene
+        ziel = None
+        rig = getattr(self, '_kamera_rig', None)
+        if rig is not None:
+            try:
+                ziel = rig[2].parent
+            except ReferenceError:
+                ziel = None
+        if ziel is not None or self._handys:
+            return self._motiv_ecken(ziel)
+        if any(o.get(KULISSE) for o in sc.objects) and not sc.render.film_transparent:
+            return []
+        return szene_motiv_ecken(sc)
+
     def kulisse(self, *objekte):
         """Hintergrund, Wand oder Boden markieren: im Render sichtbar, in der 3D-Ansicht im Board und im .glb nicht."""
         for o in objekte:
@@ -2189,7 +2217,91 @@ def szene_info(sc):
     return info
 
 
-def warnungen_fuer(sc):
+FORMEN = ('MESH', 'CURVE', 'FONT', 'SURFACE', 'META')
+# Namen, die nach Kulisse klingen, auch ohne Markierung (eigene Böden und Wände im Skript): deutsche Wortanfänge
+# (Bodenplatte, Wandfläche) und englische ganze Wörter (nicht „Wallet“).
+KULISSE_ANFANG = ('boden', 'wand', 'hintergrund', 'hohlkehle', 'himmel', 'rückwand')
+KULISSE_WORT = ('floor', 'ground', 'wall', 'backdrop', 'sky', 'background')
+# Kulisse, die im durchsichtigen Clip nicht als Fläche stört (Lichtstaub, Dunst).
+KULISSE_LUFT = ('staub', 'dunst')
+
+
+def kulisse_name(name):
+    """Klingt der Name nach Boden, Wand oder Hintergrund?"""
+    woerter = ''.join(z if z.isalnum() else ' ' for z in name.lower()).split()
+    return any(w.startswith(KULISSE_ANFANG) or w in KULISSE_WORT for w in woerter)
+
+
+def gerendert(ob):
+    """Wird das Objekt gerendert (selbst und seine Sammlungen nicht ausgeblendet)?"""
+    if ob.hide_render:
+        return False
+    return not any(getattr(c, 'hide_render', False) for c in ob.users_collection)
+
+
+def szene_motiv_ecken(sc):
+    """
+    Eckpunkte (Welt) aller sichtbaren Formen ohne Kulisse: nicht markiert, kein Boden oder keine Wand im Namen,
+    keine Schattenfläche, keine flache Riesenplatte (ungemarkierter Boden). Leer, wenn nichts bleibt.
+    """
+    teile = []
+    for ob in sc.objects:
+        if ob.type not in FORMEN or not gerendert(ob) or ob.get(KULISSE):
+            continue
+        if getattr(ob, 'is_shadow_catcher', False) or getattr(ob, 'is_holdout', False):
+            continue
+        if kulisse_name(ob.name):
+            continue
+        ecken = [ob.matrix_world @ mathutils.Vector(e) for e in ob.bound_box]
+        mass = [max(p[i] for p in ecken) - min(p[i] for p in ecken) for i in range(3)]
+        teile.append((ecken, max(mass), min(mass)))
+    if len(teile) > 1:
+        groessen = sorted(t[1] for t in teile)
+        mitte = groessen[len(groessen) // 2]
+        # Flache Platte, viel größer als der Rest: Boden oder Hintergrund ohne Markierung.
+        rest = [t for t in teile if not (t[1] > 4 * mitte and t[2] < 0.02 * t[1])]
+        teile = rest or teile
+    return [p for t in teile for p in t[0]]
+
+
+def szene_mitte(sc, bild):
+    """Mitte der Hüllbox aller sichtbaren Formen ohne Kulisse im Bild bild. None, wenn keine da sind."""
+    jetzt = sc.frame_current
+    try:
+        sc.frame_set(bild)
+        bpy.context.view_layer.update()
+        ecken = szene_motiv_ecken(sc)
+    finally:
+        sc.frame_set(jetzt)
+    if not ecken:
+        return None
+    return mathutils.Vector([(min(p[i] for p in ecken) + max(p[i] for p in ecken)) / 2 for i in range(3)])
+
+
+def motiv_hoehen(sc, ecken_fn):
+    """Anteil der Bildhöhe, den das Motiv aus Sicht der Kamera einnimmt, am Anfang, in der Mitte und am Ende."""
+    from bpy_extras.object_utils import world_to_camera_view
+    cam = sc.camera
+    if cam is None or ecken_fn is None:
+        return []
+    jetzt = sc.frame_current
+    werte = []
+    try:
+        for k in (1, 3, 5):
+            sc.frame_set(int(round(sc.frame_start + (sc.frame_end - sc.frame_start) * k / 6.0)))
+            ecken = ecken_fn()
+            if not ecken:
+                continue
+            ys = [v.y for v in (world_to_camera_view(sc, cam, p) for p in ecken) if v.z > 0]
+            if ys:
+                werte.append(max(ys) - min(ys))
+    finally:
+        sc.frame_set(jetzt)
+    return werte
+
+
+def warnungen_fuer(sc, hauptmotiv=None):
+    """Hinweise zur fertigen Szene. hauptmotiv: Funktion, die die Eckpunkte des Hauptmotivs im aktuellen Bild liefert."""
     w = []
     lichter = [o for o in sc.objects if o.type == 'LIGHT']
     welt_hell = False
@@ -2202,6 +2314,17 @@ def warnungen_fuer(sc):
         w.append('Kein Licht und eine dunkle Welt: das Bild wird fast schwarz. Licht setzen oder baxos.studio() nutzen.')
     if sc.render.film_transparent:
         w.append('Transparenter Hintergrund: blender_render liefert ein WebM mit Alpha, das Content in Remotion über Motion-Design legt. Nur wenn ffmpeg kein WebM schreiben kann, wird es ein MP4 mit schwarzem Hintergrund.')
+        kulisse = [o.name for o in sc.objects if o.type in FORMEN and gerendert(o) and (o.get(KULISSE) or kulisse_name(o.name)) and not getattr(o, 'is_shadow_catcher', False) and not getattr(o, 'is_holdout', False) and not any(n in o.name.lower() for n in KULISSE_LUFT)]
+        if kulisse:
+            w.append('Durchsichtiger Hintergrund mit Kulisse im Bild (%s): Boden, Hohlkehle, Tisch oder Wände erscheinen im durchsichtigen Clip als Fläche statt freier Figur. studio(boden=False) bzw. produktlicht(boden=False) nehmen oder die Kulisse ausblenden (hide_render = True); Schatten nur auf einer Schattenfläche (is_shadow_catcher).' % ', '.join(kulisse[:4]))
+    try:
+        hoehen = motiv_hoehen(sc, hauptmotiv)
+    except Exception:
+        hoehen = []
+    if hoehen and max(hoehen) < 0.40:
+        w.append('Motiv zu klein: Es füllt aus Sicht der Kamera höchstens %d %% der Bildhöhe (Ziel 60 bis 75 %%). Näher heran (kamerafahrt ohne abstand, fuellen 0.7) oder größere Brennweite.' % round(max(hoehen) * 100))
+    if hoehen and max(hoehen) > 0.95:
+        w.append('Motiv zu groß: In einem Teil des Clips füllt es %d %% der Bildhöhe oder ragt aus dem Bild (Ziel 60 bis 75 %%, oben und unten Platz für Text). Weiter weg oder fuellen kleiner, außer der Auftrag will es so nah.' % round(max(hoehen) * 100))
     if not any(fcurves_von(o) for o in sc.objects):
         w.append('Nichts ist animiert: der Clip zeigt ein stehendes Bild. Kamera oder Objekte mit Keyframes bewegen.')
     return w
@@ -2296,7 +2419,7 @@ def art_szene():
     bpy.ops.file.pack_all()
     bpy.ops.wm.save_as_mainfile(filepath=auftrag['blend'], compress=True)
     ergebnis['info'].update(szene_info(sc))
-    ergebnis['warnungen'] = warnungen_fuer(sc) + list(helfer._hinweise)
+    ergebnis['warnungen'] = warnungen_fuer(sc, helfer._hauptmotiv) + list(helfer._hinweise)
     if helfer._quellen:
         ergebnis['info']['polyhaven'] = sorted(helfer._quellen)
     if helfer._bk_quellen:

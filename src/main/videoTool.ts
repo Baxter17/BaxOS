@@ -55,6 +55,8 @@ export interface VideoDeps {
   open: (resDir: string, plan: RenderPlan) => Promise<FrameSource & { image(t: number): Promise<{ toJPEG(q: number): Buffer; resize?(o: { width: number }): { toJPEG(q: number): Buffer } }> }>
   addVideo: (file: string, name: string, opts: { title: string; note: string; team: TeamId; poster: Buffer }) => Promise<Card | string>
   progress?: (team: TeamId, text: string) => void
+  /** STUDIO: Zeitplan eines Renders (Szenen, Untertitel, Takt), bevor die Zwischendateien gelöscht werden. */
+  plan?: (team: TeamId, plan: RenderPlan) => void
   /** Ablage der Probebilder, die die Agents mit Read ansehen dürfen (im Board-Asset-Ordner). */
   probeDir?: string
   /** BGRA-Bild als JPEG (für Bewegungsstreifen). */
@@ -405,7 +407,7 @@ export class VideoRenderer {
    * Schlüsselbilder der Vergleichsvideos, eigener Lauf mit frischem Blick und nur Leserecht auf den Bildordner.
    * Brief und Vergleichsvideos liefert der Aufrufer, Runden zählt er auch (index.ts).
    */
-  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[] }> {
+  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[]; boegen?: string[] }> {
     if (!this.d.probeDir || !this.d.kritik) return { text: 'Der Kritiker ist hier nicht verfügbar.' }
     // PARALLEL: Jeder Kritiker hat seinen eigenen Bildordner und eigenen Lauf; mehrere gleichzeitig sind kein Problem.
     const datei = this.cardFile(e.karte, 'video')
@@ -513,7 +515,9 @@ export class VideoRenderer {
       if (grenzen.length) b.urteil = 'nachbessern'
       const hinweise = [...grenzen.map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...(e.hinweise ?? [])]
       const viele = gleichzeitig >= KRITIKER_WARNUNG ? `Hinweis: ${gleichzeitig} Kritiker liefen gleichzeitig. Das geht, kostet aber Rechenzeit und Guthaben.\n\n` : ''
-      return { text: viele + bewertungText(b, e.runde, hinweise, e.wuensche ? { wuensche: e.wuensche.modus } : {}), bewertung: b, dauer: info.dauer, ...(messwerte ? { messwerte } : {}), grenzen }
+      // STUDIO: Kontaktbögen (volle Pfade), das Studio kopiert sie, bevor sie nach einem Tag gelöscht werden.
+      const boegen = [hook, ...blaetter.map((x) => x.datei)].filter(Boolean)
+      return { text: viele + bewertungText(b, e.runde, hinweise, e.wuensche ? { wuensche: e.wuensche.modus } : {}), bewertung: b, dauer: info.dauer, ...(messwerte ? { messwerte } : {}), grenzen, boegen }
     } catch (err) {
       // Mit Länge: der Lauf zählt als Versuch (index.ts), auch wenn der Kritiker abbrach.
       return { text: `Bewertung fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`, dauer: info.dauer }
@@ -785,6 +789,7 @@ export class VideoRenderer {
         toUrl: (f) => pathToFileURL(f).href,
         progress: say
       })
+      this.d.plan?.(team, plan)
       say('Bilder werden gerendert')
       src = await this.oeffnen(plan)
       const poster = (await src.image(posterTime(plan))).toJPEG(88)

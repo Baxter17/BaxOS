@@ -2,7 +2,10 @@ import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { copyFile } from 'node:fs/promises'
 import { dirname, extname, join, relative } from 'node:path'
 import type { Card } from '../shared/types'
+import { clipInfoAus, sekText, type ClipInfo } from '../shared/clipInfo'
+import { SAFE_ZONE } from '../shared/videoBewertung'
 import { musikErlaubt, musikZiel } from './openverse'
+import { ffmpegInfo } from './video'
 
 /*
  * Werkzeug clip_holen: kopiert eine Video-Karte aus dem Board (zum Beispiel einen 3D-Clip aus Blender) in den
@@ -19,6 +22,46 @@ export interface ClipHolenDeps {
   workspace: string | undefined
   card: (id: string) => Card | null | undefined
   assetPath: (asset: string) => string
+  /** ffmpeg zum Messen von Länge, Größe, fps und Alpha. Fehlt es: Hinweise ohne Messwerte. */
+  ffmpeg?: () => string | null
+}
+
+/**
+ * Hinweise für den Einbau in Remotion: Messwerte, eine fertige Sequence mit OffthreadVideo, Schleife oder Halten,
+ * wenn die Szene länger ist, und die Platzierung in der sicheren Zone.
+ */
+export function clipEinbau(sf: string, info: ClipInfo | null, webm: boolean): string[] {
+  // Durchsichtig nur, wenn gemessen; ohne Messung gilt WebM (aus Blender) als durchsichtig.
+  const alpha = info ? info.alpha : webm
+  const fps = info?.fps ?? null
+  const frames30 = info?.dauer ? Math.round(info.dauer * 30) : null
+  // Sichere Zone von Instagram bei 1080×1920 (60–850 × 260–1440).
+  const z = { x0: SAFE_ZONE.links, x1: SAFE_ZONE.breite - SAFE_ZONE.rechts, y0: SAFE_ZONE.oben, y1: SAFE_ZONE.hoehe - SAFE_ZONE.unten }
+  const zeilen: string[] = []
+  if (info) {
+    const teile = [
+      info.dauer !== null ? `${sekText(info.dauer)} s${frames30 !== null ? ` (${frames30} Frames bei 30 fps)` : ''}` : 'Länge unbekannt',
+      info.breite && info.hoehe ? `${info.breite}×${info.hoehe}` : null,
+      fps ? `${Math.round(fps * 100) / 100} fps` : null,
+      alpha ? 'mit durchsichtigem Hintergrund (Alpha)' : 'ohne Alpha (fester Hintergrund)'
+    ].filter(Boolean)
+    zeilen.push(`Clip: ${teile.join(', ')}.`)
+  }
+  const n = frames30 ?? 90
+  // Hochformat-Clip (9:16) ist schon für das ganze Bild gerahmt; andere Formate in die sichere Zone setzen.
+  const hoch = info?.breite && info.hoehe ? Math.abs(info.breite / info.hoehe - 9 / 16) < 0.02 : false
+  const fuellen = `style={{ width: '100%', height: '100%', objectFit: '${hoch ? 'cover' : 'contain'}' }}`
+  const video = `<OffthreadVideo ${alpha ? 'transparent ' : ''}src={staticFile('${sf}')} ${fuellen} />`
+  const box = hoch ? '<AbsoluteFill>' : `<AbsoluteFill style={{ top: ${z.y0}, left: ${z.x0}, width: ${z.x1 - z.x0}, height: ${z.y1 - z.y0} }}>`
+  zeilen.push(
+    `In Remotion (Datei im public-Ordner, Komposition mit 30 fps; bei anderer fps durationInFrames = Sekunden × fps):`,
+    `<Sequence from={<Startframe der Szene>} durationInFrames={${n}}>`,
+    `  ${box}${video}</AbsoluteFill>`,
+    `</Sequence>`,
+    `Ist die Szene länger als der Clip: für Drehungen und Kreisläufe <Loop durationInFrames={${n}}> um das Video legen; sonst das letzte Bild halten (danach eine zweite Sequence ab Start + ${n} mit <Freeze frame={${Math.max(0, n - 1)}}> um dasselbe Video). Nie die Figur mitten in der Szene verschwinden oder einfrieren lassen, ohne dass es gewollt ist. Kürzer: endAt={…} am Video.`,
+    `Platzierung: Das Motiv soll gut 60–75 % der Bildhöhe füllen und in der sicheren Zone liegen (bei 1080×1920: x ${z.x0}–${z.x1}, y ${z.y0}–${z.y1}); Text darüber oder darunter, nicht auf dem Motiv.${alpha ? ' Mit Alpha liegt die Figur über deinem Hintergrund, ohne schwarzen Kasten.' : ' Ohne Alpha bringt der Clip seinen eigenen Hintergrund mit: als ganzes Bild oder in einem Rahmen zeigen, nicht als freie Figur über Motion-Design.'}`
+  )
+  return zeilen
 }
 
 /** Name ohne Endung: die Angabe, sonst aus dem Kartentitel, sonst „clip“. */
@@ -74,10 +117,14 @@ export async function clipHolen(d: ClipHolenDeps, p: Record<string, unknown>): P
     const m = /(?:^|\/)public\/(.+)$/.exec(rel)
     const sf = m ? m[1] : `${name}${endung}`
     const webm = endung === '.webm'
-    return [
-      `Abgelegt: ${rel}.`,
-      `In Remotion: <OffthreadVideo src={staticFile('${sf}')} />${webm ? ', bei WebM mit durchsichtigem Hintergrund: <OffthreadVideo transparent src={staticFile(\'' + sf + '\')} />' : ''}, wenn die Datei im public-Ordner liegt.`
-    ].join('\n')
+    let info: ClipInfo | null = null
+    try {
+      const ff = d.ffmpeg?.()
+      info = ff ? clipInfoAus(await ffmpegInfo(ff, datei)) : null
+    } catch {
+      info = null
+    }
+    return [`Abgelegt: ${rel}.`, ...clipEinbau(sf, info, webm)].join('\n')
   } catch (err) {
     return `Nicht abgelegt: ${err instanceof Error ? err.message : String(err)}`
   }

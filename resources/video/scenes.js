@@ -467,8 +467,12 @@
       } else if (s.typ === 'clip' && s.vollbild) {
         // 3D-Clip (z. B. aus Blender) füllt das ganze Bild: kein Rahmen, keine Neigung, keine Ringe.
         // Titel oben über einem weichen Verlauf, damit Text auch auf hellen Clips lesbar bleibt.
+        // Durchsichtiger Clip (asset.alpha, PNG-Bilder): Figur frei über Leuchten und Ringen, mit weichem Schatten.
+        const alpha = !!asset?.alpha;
+        const ra = alpha ? ringsEl(H * 0.55) : null;
+        if (ra) node.appendChild(ra);
         const cv = el('canvas'); cv.width = 1080; cv.height = H;
-        Object.assign(cv.style, { position: 'absolute', left: '0', top: '0', width: '1080px', height: H + 'px' });
+        Object.assign(cv.style, { position: 'absolute', left: '0', top: '0', width: '1080px', height: H + 'px' }, alpha ? { filter: 'drop-shadow(0 30px 50px rgba(0,0,0,.45))' } : {});
         node.appendChild(cv);
         const ctx = cv.getContext('2d');
         const head = headEl(s.titel, s.zeile2);
@@ -491,9 +495,12 @@
         };
         sc.draw = (t, l) => {
           if (head) build(head, l, 0.04, 0.1);
+          if (ra) rings(ra, l);
           if (!list.length) return;
           const im = get(idx(l)).im;
           if (!im.naturalWidth) return;
+          // Mit Alpha erst leeren, sonst bleiben die Bilder davor stehen.
+          if (alpha) ctx.clearRect(0, 0, cv.width, cv.height);
           // Füllend (cover), mittig: ein 9:16-Clip passt genau, andere Formate werden beschnitten statt verzerrt.
           const q = Math.max(cv.width / im.naturalWidth, cv.height / im.naturalHeight);
           ctx.drawImage(im, (cv.width - im.naturalWidth * q) / 2, (cv.height - im.naturalHeight * q) / 2, im.naturalWidth * q, im.naturalHeight * q);
@@ -501,15 +508,19 @@
       } else if (s.typ === 'bild' || s.typ === 'clip') {
         const head = headEl(s.titel, s.zeile2); if (head) node.appendChild(head);
         const ratio = asset?.ratio || 9 / 16;
-        const phone = ratio < 0.7;
+        // Durchsichtiger Clip: kein Rahmen und kein Handy, die Figur steht frei und so groß wie der Platz erlaubt.
+        const alpha = s.typ === 'clip' && !!asset?.alpha;
+        const phone = ratio < 0.7 && !alpha;
         const top = motifTop(head);
         const avail = (TALL ? H - 160 : H - 60) - top;
         let w = phone ? (TALL ? 600 : 470) : 920, h = w / ratio;
-        if (!phone && h > avail) { h = avail; w = h * ratio; }
+        if (alpha) { h = avail; w = h * ratio; if (w > 1000) { w = 1000; h = w / ratio; } }
+        else if (!phone && h > avail) { h = avail; w = h * ratio; }
         const r = ringsEl(top + Math.min(h, avail) / 2); node.appendChild(r);
         const wrap = el('div', 'p3d');
         Object.assign(wrap.style, { left: (1080 - w) / 2 + 'px', top: top + 'px', width: w + 'px', height: h + 'px' });
         const fr = el('div', 'frame' + (phone ? ' phone' : ''));
+        if (alpha) Object.assign(fr.style, { background: 'transparent', border: '0', borderRadius: '0', boxShadow: 'none', overflow: 'visible', filter: 'drop-shadow(0 30px 50px rgba(0,0,0,.45))' });
         wrap.appendChild(fr);
         node.appendChild(wrap);
         if (phone && top + h > H - 40) node.appendChild(el('div', 'botfade'));
@@ -535,6 +546,7 @@
             if (!list.length) return;
             const im = get(idx(l)).im;
             if (!im.naturalWidth) return;
+            if (alpha) ctx.clearRect(0, 0, inner.width, inner.height);
             const q = Math.max(inner.width / im.naturalWidth, inner.height / im.naturalHeight);
             ctx.drawImage(im, (inner.width - im.naturalWidth * q) / 2, (inner.height - im.naturalHeight * q) / 2, im.naturalWidth * q, im.naturalHeight * q);
           };
@@ -546,7 +558,8 @@
           const k = eOut(prog(l, 0.0, 0.5));
           const p = eInOut(clamp(l / d));
           // 3D: kippt beim Reinkommen, dreht langsam weiter, schwebt leicht.
-          const flat = FLAT || FULL ? 0 : 1;
+          // Durchsichtige Figur kippt nicht wie eine Karte, sie schwebt nur.
+          const flat = FLAT || FULL || alpha ? 0 : 1;
           const ry = flat * (phone ? lerp(-34, 0, k) + lerp(0, cam === 'schwenk' ? 16 : 9, p) * (cam === 'ruhig' ? 0.3 : 1) : lerp(-14, 0, k) + lerp(0, 5, p));
           const rx = flat * (phone ? lerp(16, 6, k) - lerp(0, 4, p) : lerp(10, 3, k));
           const float = Math.sin(l * 1.6) * 8;
