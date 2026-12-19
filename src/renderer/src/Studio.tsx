@@ -103,9 +103,15 @@ export function StudioAnsicht({ liste, einst, ...a }: { liste: StudioProduktion[
                 {fertigeSchritte(x.aktuell)} von {x.aktuell.schritte.length} · {niceDate(x.geaendert, true)}
               </span>
             </span>
-            <StatePill tone={STATUS[x.status][0]} small>
-              {STATUS[x.status][1]}
-            </StatePill>
+            {x.fassungen.some((f) => f.gepostet) && x.status === 'fertig' ? (
+              <StatePill tone="accent" small>
+                gepostet
+              </StatePill>
+            ) : (
+              <StatePill tone={STATUS[x.status][0]} small>
+                {STATUS[x.status][1]}
+              </StatePill>
+            )}
           </button>
         ))}
       </nav>
@@ -252,7 +258,7 @@ function Produktion({ p, einst, fassungen, onFassung, onVideoEntfernen, ...a }: 
 
       <div className="stu-unten">
         <div className="stu-spalte">
-          <Kritik p={p} onZeit={springe} />
+          <Kritik p={p} onZeit={springe} letzte={Math.max(...fassungen.map((f) => f.fassung ?? 1))} />
           <Posten p={p} onCaption={(t) => a.onCaption(p.id, t)} onNachbessern={(t) => a.onSenden(p.id, t)} />
         </div>
         <section className="stu-card" aria-label="Deine Änderungen">
@@ -718,7 +724,7 @@ function Render({ p }: { p: StudioProduktion }): React.JSX.Element | null {
   )
 }
 
-function Kritik({ p, onZeit }: { p: StudioProduktion; onZeit: (t: number) => void }): React.JSX.Element {
+function Kritik({ p, onZeit, letzte }: { p: StudioProduktion; onZeit: (t: number) => void; letzte: number }): React.JSX.Element {
   const b = p.bewertung
   const sek = (z: string): number | null => {
     const m = /(\d+):(\d+(?:[.,]\d+)?)/.exec(z) ?? /(\d+(?:[.,]\d+)?)\s*s/.exec(z)
@@ -735,6 +741,17 @@ function Kritik({ p, onZeit }: { p: StudioProduktion; onZeit: (t: number) => voi
           </StatePill>
         )}
       </div>
+      {b && (
+        <p className={`stu-klein stu-weiter ${p.aufgaben.some((x) => x.aktiv) ? 'live' : b.urteil === 'fertig' ? 'ok' : 'offen'}`}>
+          {p.aufgaben.some((x) => x.aktiv)
+            ? 'Das Team arbeitet gerade weiter: es setzt die Punkte um und lässt danach neu bewerten.'
+            : b.urteil === 'fertig'
+              ? 'Der Kritiker gibt diese Fassung frei.'
+              : (p.fassung ?? 1) < letzte
+                ? `Diese Fassung ist abgeschlossen. Weiter geht es in Fassung ${letzte} (oben rechts wählen).`
+                : `Diese Fassung ist abgeschlossen, das Team macht nicht von selbst weiter. Nachbessern startet Fassung ${(p.fassung ?? 1) + 1}: „Bis zur Latte nachbessern“ unter Posten oder „An das Team schicken“.`}
+        </p>
+      )}
       {!b ? (
         <p className="muted stu-klein">Nach dem Render bewertet der Kritiker Hook, Energie, Bildideen, Botschaft, Lesbarkeit, Bildqualität und Marke.</p>
       ) : (

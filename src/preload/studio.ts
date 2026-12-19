@@ -17,5 +17,6 @@ export const studioApi: StudioApi = {
   studioEntfernen: (id) => ipcRenderer.invoke('studio:entfernen', id),
   studioCaption: (id, text) => ipcRenderer.invoke('studio:caption', id, text),
   studioNeu: (text) => ipcRenderer.invoke('studio:neu', text),
-  studioCaptionErzeugen: (id) => ipcRenderer.invoke('studio:captionErzeugen', id)
+  studioCaptionErzeugen: (id) => ipcRenderer.invoke('studio:captionErzeugen', id),
+  studioGepostet: (id, gepostet, link) => ipcRenderer.invoke('studio:gepostet', id, gepostet, link)
 }

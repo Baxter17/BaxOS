@@ -288,6 +288,22 @@ export class StudioHub {
     return 'Caption gespeichert. Thomas sieht und ändert sie im Studio vor dem Posten.'
   }
 
+  /** GEPOSTET: markieren (von Hand oder nach einem Post über Instagram) oder die Markierung entfernen. */
+  gepostetSetzen(id: unknown, an: unknown, link?: unknown, wie: 'instagram' | 'manuell' = 'manuell'): string {
+    const p = typeof id === 'string' ? this.p.get(id) : undefined
+    if (!p || typeof an !== 'boolean') return 'Ungültig.'
+    if (!an) {
+      delete p.gepostet
+      ereignisAnhaengen(p, { at: this.jetzt(), team: p.team, text: 'Du hast „gepostet“ zurückgenommen.', art: 'du' })
+    } else {
+      const l = typeof link === 'string' && /^https:\/\/[^\s]{4,300}$/.test(link.trim()) ? link.trim() : undefined
+      p.gepostet = { at: this.jetzt(), wie, ...(l ? { link: l } : {}) }
+      ereignisAnhaengen(p, { at: this.jetzt(), team: p.team, text: wie === 'instagram' ? 'Auf Instagram veröffentlicht.' : 'Du hast das Video als gepostet markiert.', art: 'du' })
+    }
+    this.geaendert(p)
+    return 'Gespeichert.'
+  }
+
   /** Caption aus dem Studio (Thomas). */
   captionSetzen(id: unknown, text: unknown): string {
     const p = typeof id === 'string' ? this.p.get(id) : undefined

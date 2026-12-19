@@ -106,7 +106,7 @@ interface Fake {
   status: string[]
 }
 
-function fakeMeta(o: { status?: string[]; accounts?: unknown; publishFail?: boolean } = {}): Fake {
+function fakeMeta(o: { status?: string[]; accounts?: unknown; publishFail?: boolean; igTyp?: string } = {}): Fake {
   const calls: Fake['calls'] = []
   const status = [...(o.status ?? ['IN_PROGRESS', 'FINISHED'])]
   let published = 0
@@ -119,6 +119,7 @@ function fakeMeta(o: { status?: string[]; accounts?: unknown; publishFail?: bool
     const u = new URL(url)
     const p = u.pathname
     if (u.host === 'rupload.facebook.com') return json({ success: true, message: 'Upload successful.' })
+    if (u.host === 'graph.instagram.com' && p.endsWith('/me')) return json(u.searchParams.get('fields')?.includes('account_type') ? { user_id: '1784', username: 'bax_ig', account_type: o.igTyp ?? 'BUSINESS', id: '999' } : { id: '999' })
     if (p.endsWith('/me/accounts')) return json(o.accounts ?? { data: [{ name: 'Bax Seite', instagram_business_account: { id: '1784', username: 'bax' } }] })
     if (p.endsWith('/me/permissions')) return json({ data: ['instagram_basic', 'instagram_content_publish', 'pages_show_list', 'pages_read_engagement', 'business_management'].map((permission) => ({ permission, status: 'granted' })) })
     if (p.endsWith('/1784/content_publishing_limit')) return json({ data: [{ quota_usage: 3, config: { quota_total: 50, quota_duration: 86400 } }] })
@@ -371,5 +372,30 @@ describe('Token-Ablage und IPC', () => {
     const s = await handler.get('meta:verbinden')!(eigen, TOKEN)
     expect(JSON.stringify(s)).not.toContain(TOKEN)
     expect(await handler.get('meta:posten')!(eigen, { karte: 'karte1', caption: 'x', wann: 'kaputt' })).toEqual({ fehler: 'Ungültige Zeit.' })
+  })
+})
+
+describe('Instagram Login (Token beginnt mit IG)', () => {
+  it('verbindet über graph.instagram.com und postet dort', async () => {
+    const { h, fake } = hub()
+    const st = await h.verbinden('IGAAtesttoken123')
+    expect(st.verbunden).toBe(true)
+    expect(st.konto).toMatchObject({ igUserId: '1784', username: 'bax_ig', api: 'instagram' })
+    expect(fake.calls.every((c) => !c.url.includes('graph.facebook.com'))).toBe(true)
+    const p = await h.posten({ karte: 'karte1', caption: 'Hallo #reel' })
+    if (!('id' in p)) throw new Error(p.fehler)
+    await fertig(h, p.id)
+    expect(h.liste()[0]).toMatchObject({ status: 'veroeffentlicht', permalink: 'https://www.instagram.com/reel/abc/' })
+    const graph = fake.calls.filter((c) => !c.url.includes('rupload.facebook.com'))
+    expect(graph.length).toBeGreaterThan(3)
+    expect(graph.every((c) => c.url.startsWith('https://graph.instagram.com/'))).toBe(true)
+    expect(fake.calls.some((c) => c.url.includes('rupload.facebook.com'))).toBe(true)
+  })
+
+  it('lehnt ein privates Instagram-Konto mit klarem Satz ab', async () => {
+    const { h } = hub({ fake: fakeMeta({ igTyp: 'PERSONAL' }) })
+    const st = await h.verbinden('IGAAtesttoken123')
+    expect(st.verbunden).toBe(false)
+    expect(st.fehler).toMatch(/professionelles Konto/)
   })
 })

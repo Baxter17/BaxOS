@@ -8,6 +8,8 @@ import { clipInfoAus, sekText, type ClipInfo } from './clipInfo'
 
 export interface MetaKonto {
   igUserId: string
+  /** Weg des Tokens: Facebook Login (Seite mit Instagram) oder Instagram Login (Token beginnt mit IG). Fehlt = facebook. */
+  api?: 'facebook' | 'instagram'
   username?: string
   seite?: string
 }
@@ -60,6 +62,12 @@ export interface MetaApi {
 export const META_API_VERSION = 'v26.0'
 export const META_GRAPH = `https://graph.facebook.com/${META_API_VERSION}`
 export const META_UPLOAD = `https://rupload.facebook.com/ig-api-upload/${META_API_VERSION}`
+/** Instagram Login (Anwendungsfall „Instagram API“ einer Meta-App): eigener Server, Token beginnt mit IG. */
+export const META_IG_GRAPH = `https://graph.instagram.com/${META_API_VERSION}`
+/** Rechte für Reels über Instagram Login. */
+export const META_RECHTE_IG = ['instagram_business_basic', 'instagram_business_content_publish'] as const
+/** Token aus dem Instagram Login (etwa IGAA…), nicht aus dem Facebook Login (EAA…). */
+export const istInstagramToken = (t: string): boolean => /^IG[A-Za-z]/.test(t.trim())
 
 /** Rechte, die das Token für Reels über Facebook Login braucht. */
 export const META_RECHTE = ['instagram_basic', 'instagram_content_publish', 'pages_show_list', 'pages_read_engagement', 'business_management'] as const

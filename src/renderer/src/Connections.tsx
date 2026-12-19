@@ -3,7 +3,7 @@ import { type LucideIcon } from 'lucide-react'
 import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type ConnectorInfo, type ImageProviderId, type ImageStatus, type ProjectInfo, type TeamId } from '../../shared/types'
 import type { CodingSkillsStand, HealthReport, RoleModels, VoiceRoute, VoiceStatus, VideoStatus } from '../../shared/uiTypes'
 import type { UpdateInfo } from '../../shared/updateTypes'
-import { META_RECHTE, type MetaStatus } from '../../shared/meta' // META: Instagram
+import { META_RECHTE, META_RECHTE_IG, type MetaStatus } from '../../shared/meta' // META: Instagram
 import { checkNow } from './UpdateButton'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
@@ -1602,12 +1602,15 @@ function FigmaRow(): React.JSX.Element {
   )
 }
 
-/** Anleitung zum Token für Instagram in vier Schritten. */
+/**
+ * Anleitung zum Token für Instagram. Einfachster Weg: Instagram Login (Token beginnt mit IG, keine Facebook-Seite
+ * nötig). Der Facebook-Login-Weg mit Seite (Token beginnt mit EAA) geht weiter.
+ */
 const META_SCHRITTE: [string, string][] = [
-  ['Konto vorbereiten', 'Dein Instagram-Konto muss ein Business- oder Creator-Konto sein und mit einer Facebook-Seite verknüpft.'],
-  ['Meta-App anlegen', 'Auf developers.facebook.com eine App vom Typ Business anlegen und das Produkt Instagram Graph API hinzufügen.'],
-  ['Token erzeugen', `Im Graph API Explorer deine App wählen, die Rechte ${META_RECHTE.join(', ')} anhaken und ein Nutzer-Token erzeugen.`],
-  ['Langlebig machen', 'Im Access Token Debugger auf „Extend Access Token“ klicken. Das Token hält dann etwa 60 Tage. Hier einfügen und verbinden.']
+  ['Konto vorbereiten', 'Stell dein Instagram-Konto in der App auf ein professionelles Konto um (Business oder Creator).'],
+  ['Meta-App anlegen', 'Auf developers.facebook.com eine App anlegen und den Anwendungsfall „Instagram API“ (Inhalte verwalten und veröffentlichen) wählen.'],
+  ['Token erzeugen', `In der App unter „API-Einrichtung mit Instagram-Login“ dein Instagram-Konto hinzufügen und „Token generieren“ klicken. Das Token beginnt mit IG und hat die Rechte ${META_RECHTE_IG.join(', ')}. Es hält etwa 60 Tage.`],
+  ['Einfügen und verbinden', `Token hier einfügen. Ein Token aus dem Facebook Login (beginnt mit EAA, Instagram mit einer Facebook-Seite verknüpft, Rechte ${META_RECHTE.join(', ')}) geht ebenfalls.`]
 ]
 
 /** META: Instagram (Meta). Token geht nur hinein; BaxOS zeigt nur, ob und als wer es verbunden ist. */

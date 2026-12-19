@@ -31,6 +31,7 @@ export function Posten({ p, onCaption, onNachbessern }: { p: StudioProduktion; o
   const [meldung, setMeldung] = useState('')
   const [laeuft, setLaeuft] = useState(false)
   const [schreibt, setSchreibt] = useState(false)
+  const [markieren, setMarkieren] = useState<string | null>(null)
   const laden = useCallback(() => {
     void window.bax.metaStatus().then(setMeta)
     void window.bax.metaPosts().then(setPosts)
@@ -70,7 +71,48 @@ export function Posten({ p, onCaption, onNachbessern }: { p: StudioProduktion; o
         <h3>Posten</h3>
         {meta?.verbunden ? <span className="muted stu-klein">Instagram @{meta.konto?.username ?? meta.konto?.igUserId}</span> : <span className="muted stu-klein">Instagram nicht verbunden</span>}
       </div>
-      {latte && (
+      {p.gepostet ? (
+        <div className="stu-latte ok">
+          <IconCheck size={14} aria-hidden="true" />
+          <span>
+            Gepostet {p.gepostet.wie === 'instagram' ? 'auf Instagram' : '(von dir markiert)'} am {niceDate(p.gepostet.at, true)}
+            {p.gepostet.link && (
+              <>
+                {' · '}
+                <a href={p.gepostet.link} target="_blank" rel="noreferrer">
+                  Ansehen
+                </a>
+              </>
+            )}
+          </span>
+          {p.gepostet.wie === 'manuell' && (
+            <button type="button" className="btn ghost" onClick={() => void window.bax.studioGepostet(p.id, false)}>
+              Zurücknehmen
+            </button>
+          )}
+        </div>
+      ) : (
+        p.video && (
+          <div className="stu-row">
+            {markieren === null ? (
+              <button type="button" className="btn ghost" onClick={() => setMarkieren('')}>
+                <IconCheck size={14} aria-hidden="true" /> Als gepostet markieren
+              </button>
+            ) : (
+              <>
+                <input className="stu-feld stu-wunsch-feld" value={markieren} autoFocus placeholder="Link zum Post (optional)" aria-label="Link zum Post" onChange={(e) => setMarkieren(e.target.value)} />
+                <button type="button" className="btn" onClick={() => void window.bax.studioGepostet(p.id, true, markieren.trim() || undefined).then(() => setMarkieren(null))}>
+                  Markieren
+                </button>
+                <button type="button" className="btn ghost" onClick={() => setMarkieren(null)}>
+                  Abbrechen
+                </button>
+              </>
+            )}
+          </div>
+        )
+      )}
+      {latte && !p.gepostet && (
         <div className={`stu-latte ${latte.ok ? 'ok' : 'offen'}`}>
           {latte.ok ? <IconCheck size={14} aria-hidden="true" /> : <IconWarning size={14} aria-hidden="true" />}
           <span>
