@@ -8,6 +8,10 @@ import {
   aufSchlag,
   ereignisAnhaengen,
   ergebnisAnwenden,
+  CAPTION_SYSTEM,
+  captionAusAntwort,
+  captionPrompt,
+  videosGruppieren,
   fassungErben,
   musikAusTakt,
   stimmeAusDateien,
@@ -384,5 +388,41 @@ describe('StudioHub 0.90', () => {
     expect(h.get('k1')?.caption).toBe('Hook! #reel')
     h.captionSetzen('k1', 'Neu')
     expect(h.get('k1')?.caption).toBe('Neu')
+  })
+})
+
+describe('Studio 0.91: Videos mit Fassungen und Caption', () => {
+  const prod = (id: string, geaendert: string, extra: Partial<StudioProduktion> = {}): StudioProduktion => ({ ...neueProduktion(id, `Reel ${id}`, 'marketing', AT), geaendert, status: 'fertig', ...extra })
+
+  it('bündelt alle Fassungen einer Kette in eine Zeile, die neueste ist aktuell', () => {
+    const liste = [
+      prod('a', '2026-12-19T19:00:00Z'),
+      prod('a2', '2026-12-19T20:16:00Z', { kette: 'a', fassung: 2, status: 'laeuft' }),
+      prod('b', '2026-12-19T20:30:00Z'),
+      prod('a3', '2026-12-19T20:10:00Z', { kette: 'a', fassung: 3 })
+    ]
+    const v = videosGruppieren(liste)
+    expect(v.map((x) => x.id)).toEqual(['a', 'b'])
+    expect(v[0].fassungen.map((f) => f.id)).toEqual(['a', 'a2', 'a3'])
+    expect(v[0].aktuell.id).toBe('a3')
+    expect(v[0].status).toBe('laeuft')
+    expect(v[0].geaendert).toBe('2026-12-19T20:16:00Z')
+    expect(v[1].fassungen).toHaveLength(1)
+  })
+
+  it('räumt die Antwort des Modells zur Caption auf', () => {
+    const viele = Array.from({ length: 35 }, (_, i) => `#tag${i}`).join(' ')
+    const c = captionAusAntwort(`Caption: „850 € Miete – wofür eigentlich?\n\nSpeichern!\n${viele}“`)
+    expect(c.startsWith('850 € Miete')).toBe(true)
+    expect(c.match(/#tag\d+/g)).toHaveLength(30)
+    expect(captionAusAntwort('```\nHallo #a\n```')).toBe('Hallo #a')
+    expect(captionAusAntwort('x'.repeat(3000))).toHaveLength(2200)
+  })
+
+  it('baut das Material für die Caption aus Auftrag, Spuren und Leitplanken', () => {
+    const p = prod('a', AT, { caption: 'Alt', spuren: { dauer: 5, szenen: [{ nr: 1, von: 0, bis: 5, titel: 'Hook' }], stimme: [{ von: 0, bis: 1, text: '850 Euro.' }], untertitel: [{ von: 0, bis: 1, text: '850 €' }], musik: [], schlaege: [], geraeusche: [], quelle: 'gemeldet' } })
+    const t = captionPrompt(p, 'Reel über Kaltmiete', 'Regel: kurz')
+    for (const teil of ['Auftrag:\nReel über Kaltmiete', 'Sprechtext:\n850 Euro.', 'Untertitel:\n850 €', 'Szenen: Hook', 'Leitplanken des Kanals:\nRegel: kurz', 'Bisherige Caption']) expect(t).toContain(teil)
+    expect(CAPTION_SYSTEM).toMatch(/2200 Zeichen/)
   })
 })

@@ -3,7 +3,7 @@ import type { StudioProduktion } from '../../shared/studio'
 import { naechsterSlot, type MetaPost, type MetaStatus } from '../../shared/meta'
 import { latteCheck, type Leitplanken } from '../../shared/leitplanken'
 import { StatePill, niceDate, type PillTone } from './ui'
-import { IconCheck, IconSend, IconWarning, IconCalendar, IconExternal } from './icons'
+import { IconCheck, IconSend, IconWarning, IconCalendar, IconExternal, IconSpark } from './icons'
 
 /*
  * STUDIO › POSTEN: Caption, Mindestlatte und Instagram (Meta). Gepostet wird nur auf deinen Klick oder zu einem
@@ -30,6 +30,7 @@ export function Posten({ p, onCaption, onNachbessern }: { p: StudioProduktion; o
   const [leit, setLeit] = useState<Leitplanken | null>(null)
   const [meldung, setMeldung] = useState('')
   const [laeuft, setLaeuft] = useState(false)
+  const [schreibt, setSchreibt] = useState(false)
   const laden = useCallback(() => {
     void window.bax.metaStatus().then(setMeta)
     void window.bax.metaPosts().then(setPosts)
@@ -42,7 +43,13 @@ export function Posten({ p, onCaption, onNachbessern }: { p: StudioProduktion; o
     return () => (a(), b())
   }, [laden])
   // Neue Caption vom Team übernehmen, solange du nichts geändert hast.
-  useEffect(() => setCaption((c) => (c && c !== p.caption ? c : (p.caption ?? ''))), [p.caption])
+  const [vorher, setVorher] = useState(p.caption ?? '')
+  useEffect(() => {
+    // Neue Caption (vom Team oder von BaxOS) übernehmen, solange du nichts Eigenes eingetippt hast.
+    setCaption((c) => (c === vorher || !c.trim() ? (p.caption ?? '') : c))
+    setVorher(p.caption ?? '')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [p.caption])
   const latte = leit ? latteCheck(p.bewertung, leit.latte) : null
   const meine = posts.filter((x) => (p.video && x.karte === p.video.karte) || x.produktion === p.id)
   const posten = async (wann?: string, trotzdem = false): Promise<void> => {
@@ -87,6 +94,24 @@ export function Posten({ p, onCaption, onNachbessern }: { p: StudioProduktion; o
         </div>
       )}
       <textarea className="stu-feld stu-gesamt" rows={5} value={caption} maxLength={2200} placeholder="Caption: Hook in der ersten Zeile, dann Nutzen, dann Hashtags. Marketing schreibt sie mit dem Brief." aria-label="Caption" onChange={(e) => setCaption(e.target.value)} onBlur={() => caption !== (p.caption ?? '') && onCaption(caption)} />
+      <div className="stu-row">
+        <button
+          type="button"
+          className="btn"
+          disabled={schreibt}
+          onClick={async () => {
+            setSchreibt(true)
+            setMeldung('')
+            const r = await window.bax.studioCaptionErzeugen(p.id)
+            setSchreibt(false)
+            if ('fehler' in r) setMeldung(r.fehler)
+            else setCaption(r.caption)
+          }}
+        >
+          <IconSpark size={14} aria-hidden="true" /> {schreibt ? 'Schreibt' : caption.trim() ? 'Neu schreiben lassen' : 'Caption schreiben lassen'}
+        </button>
+        {!caption.trim() && !schreibt && <span className="muted stu-klein">Ohne Caption schreibt BaxOS sie nach dem Render selbst.</span>}
+      </div>
       <span className="muted stu-klein num">
         {caption.length} / 2200 Zeichen · {(caption.match(/#[\p{L}\p{N}_]+/gu) ?? []).length} / 30 Hashtags
       </span>

@@ -507,6 +507,8 @@ export interface StudioApi {
   studioEntfernen(id: string): Promise<void>
   /** Caption zum Posten ändern. */
   studioCaption(id: string, text: string): Promise<string>
+  /** Caption von BaxOS schreiben lassen (ein Modellaufruf). */
+  studioCaptionErzeugen(id: string): Promise<{ caption: string } | { fehler: string }>
   /** Neues Video: Auftrag an Marketing in einem eigenen Chat. */
   studioNeu(text: string): Promise<{ chatId: string; team: string } | { fehler: string }>
 }
@@ -564,4 +566,74 @@ export function tonAusMeldung(p: Record<string, unknown>): { stimme: { datei: st
     return [{ datei: d, ab: zahl(o.ab) ?? 0, ...(bis !== undefined ? { bis } : {}), ...(txt(o.titel, 60) ? { titel: txt(o.titel, 60) } : {}) }]
   })
   return { stimme, musik }
+}
+
+// ── Caption erzeugen ──
+
+export const CAPTION_SYSTEM = [
+  'Du schreibst die Instagram-Caption zu einem Reel. Deutsch, Du-Form, Alltagssprache, keine Werbewörter.',
+  'Aufbau: Die erste Zeile ist ein Hook (höchstens 80 Zeichen), der neugierig macht und nicht den Untertitel wiederholt. Dann 1 bis 3 kurze Sätze mit dem Nutzen. Dann eine Aufforderung (speichern, teilen oder kommentieren). Am Ende 3 bis 8 passende Hashtags in einer Zeile.',
+  'Höchstens 2200 Zeichen, höchstens 30 Hashtags, keine Erwähnungen mit @, keine erfundenen Fakten oder Zahlen, die nicht im Material stehen.',
+  'Antworte nur mit der Caption, ohne Anführungszeichen und ohne Erklärung.'
+].join('\n')
+
+/** Material für die Caption: Auftrag, Sprechtext, Untertitel, Szenen, Leitplanken und die alte Caption. */
+export function captionPrompt(p: StudioProduktion, auftrag: string, leitplanken: string): string {
+  const s = p.spuren
+  const teile = [
+    `Video: ${p.titel}`,
+    auftrag.trim() ? `Auftrag:\n${auftrag.trim().slice(0, 3000)}` : '',
+    s?.stimme.length ? `Sprechtext:\n${s.stimme.map((z) => z.text).join(' ').slice(0, 2000)}` : '',
+    s?.untertitel.length ? `Untertitel:\n${s.untertitel.map((z) => z.text).join(' / ').slice(0, 1200)}` : '',
+    s?.szenen.length ? `Szenen: ${s.szenen.map((z) => z.titel).join(' · ').slice(0, 1200)}` : '',
+    leitplanken.trim() ? `Leitplanken des Kanals:\n${leitplanken.trim().slice(0, 3000)}` : '',
+    p.caption?.trim() ? `Bisherige Caption (besser machen, nicht kopieren):\n${p.caption.trim().slice(0, 2200)}` : ''
+  ]
+  return teile.filter(Boolean).join('\n\n')
+}
+
+/** Antwort des Modells als Caption: ohne Code-Zäune und Anführungszeichen, höchstens 30 Hashtags und 2200 Zeichen. */
+export function captionAusAntwort(text: string): string {
+  let t = text.trim().replace(/^```[a-z]*\n?|```$/gi, '').trim()
+  t = t.replace(/^(Caption|Bildunterschrift):\s*/i, '')
+  if (/^„.*“$/s.test(t) || /^".*"$/s.test(t)) t = t.slice(1, -1).trim()
+  let n = 0
+  t = t.replace(/#[\p{L}\p{N}_]+/gu, (h) => (++n <= 30 ? h : '')).replace(/[ \t]+\n/g, '\n').replace(/[ \t]{2,}/g, ' ')
+  return t.trim().slice(0, 2200)
+}
+
+// ── Videos mit Fassungen ──
+
+export interface StudioVideo {
+  /** Erste Produktion der Kette (Fassung 1). */
+  id: string
+  /** Alle Fassungen, aufsteigend (1, 2, 3 …). */
+  fassungen: StudioProduktion[]
+  /** Die neueste Fassung. */
+  aktuell: StudioProduktion
+  status: StudioProduktion['status']
+  geaendert: string
+}
+
+const fassungNr = (p: StudioProduktion): number => p.fassung ?? 1
+
+/**
+ * Bündelt Produktionen zu Videos: alle Fassungen einer Kette in einer Zeile. Videos, an denen gerade gearbeitet wird
+ * oder die auf dich warten, stehen oben, sonst das zuletzt geänderte zuerst.
+ */
+export function videosGruppieren(liste: StudioProduktion[]): StudioVideo[] {
+  const gruppen = new Map<string, StudioProduktion[]>()
+  for (const p of liste) {
+    const k = p.kette ?? p.id
+    gruppen.set(k, [...(gruppen.get(k) ?? []), p])
+  }
+  const videos = [...gruppen.entries()].map(([id, fs]): StudioVideo => {
+    const fassungen = [...fs].sort((a, b) => fassungNr(a) - fassungNr(b) || a.start.localeCompare(b.start))
+    const aktuell = fassungen[fassungen.length - 1]
+    const status = fassungen.some((f) => f.status === 'wartet') ? 'wartet' : fassungen.some((f) => f.status === 'laeuft') ? 'laeuft' : aktuell.status
+    const geaendert = fassungen.map((f) => f.geaendert).sort().pop() ?? aktuell.geaendert
+    return { id, fassungen, aktuell, status, geaendert }
+  })
+  const aktiv = (v: StudioVideo): number => (v.status === 'laeuft' || v.status === 'wartet' ? 0 : 1)
+  return videos.sort((a, b) => aktiv(a) - aktiv(b) || b.geaendert.localeCompare(a.geaendert))
 }

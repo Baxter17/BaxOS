@@ -89,7 +89,7 @@ import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProj
 import { clipHolen } from './clipHolen'
 // STUDIO: Live-Sicht auf die Video-Produktion der Teams.
 import { StudioHub } from './studio'
-import { szeneTitel } from '../shared/studio'
+import { CAPTION_SYSTEM, captionAusAntwort, captionPrompt, szeneTitel } from '../shared/studio'
 // LEITPLANKEN: Regeln, Hook-Ideen und Mindestlatte für Videos (leitplanken.ts).
 import { LeitplankenStore, registerLeitplanken } from './leitplanken'
 // META: Reels auf Instagram posten (meta.ts), nur auf Klick oder zu geplanten Zeiten.
@@ -271,7 +271,11 @@ const studio = new StudioHub({
   karte: (id) => board?.card(id),
   changed: () => win?.webContents.send('studio:changed'),
   // FASSUNGEN: Verbessern-Chats bauen eine neue Fassung des Videos auf ihrer alten Karte.
-  vorgaenger: (id) => verbesserungFuer(pipeline.byId(id))?.alt
+  vorgaenger: (id) => verbesserungFuer(pipeline.byId(id))?.alt,
+  // CAPTION: Ohne Caption schreibt BaxOS nach dem Render selbst eine (du änderst sie im Studio).
+  nachRender: (p) => {
+    if (!p.caption?.trim() && p.video) void captionErzeugen(p.id).catch(() => undefined)
+  }
 })
 /** LEITPLANKEN: Regeln, Hook-Ideen, Mindestlatte und Posting-Zeiten für Videos (studio/leitplanken.json). */
 const leitplanken = new LeitplankenStore(join(ROOT, 'studio'), () => win?.webContents.send('leit:changed'))
@@ -298,6 +302,39 @@ async function autoPlanen(karte: string): Promise<void> {
   const belegt = metaHub.liste().filter((x) => x.status === 'geplant' && x.geplantFuer).map((x) => x.geplantFuer!)
   const r = await metaHub.posten({ karte, caption: p.caption, produktion: p.id, wann: naechsterSlot(l.posting.zeiten, new Date(), belegt) })
   studio.notiz(p.id, 'id' in r ? `Automatisch geplant für ${new Date(r.geplantFuer ?? '').toLocaleString('de-DE')}.` : `Nicht automatisch geplant: ${r.fehler}`)
+}
+
+/**
+ * CAPTION: schreibt die Caption zu einem Video aus Auftrag, Sprechtext, Untertiteln, Szenen und Leitplanken
+ * (ein Modellaufruf, kein Chat). Danach greift „Automatisch planen“, wenn es eingeschaltet ist.
+ */
+const captionLaeuft = new Set<string>()
+async function captionErzeugen(id: string): Promise<{ caption: string } | { fehler: string }> {
+  const p = studio.get(id)
+  if (!p) return { fehler: 'Diese Produktion gibt es nicht.' }
+  if (captionLaeuft.has(id)) return { fehler: 'Die Caption wird gerade geschrieben.' }
+  captionLaeuft.add(id)
+  try {
+    const t = pipeline.byId(p.kette ?? p.id) ?? pipeline.byId(p.id)
+    const prompt = captionPrompt(p, t?.original ?? t?.text ?? '', leitplankenPrompt(leitplanken.get(), 'marketing'))
+    // Nacheinander im System-Prozess, wie systemAsk (ein Lauf zur Zeit).
+    const run = systemQueue.then(() => runStep('system', { role: 'categorizer', model: loadSettings(SETTINGS_FILE).models.executorDefault, system: CAPTION_SYSTEM, prompt, tools: false, stream: false }))
+    systemQueue = run.then(
+      () => undefined,
+      () => undefined
+    )
+    const r = await run
+    const caption = captionAusAntwort(r.text)
+    if (caption.length < 10) return { fehler: 'Die Caption ließ sich nicht schreiben. Versuch es noch einmal.' }
+    studio.captionSetzen(id, caption)
+    studio.notiz(id, 'BaxOS hat die Caption geschrieben. Du kannst sie unter „Posten“ ändern.')
+    if (p.video) void autoPlanen(p.video.karte).catch(() => undefined)
+    return { caption }
+  } catch (e) {
+    return { fehler: `Nicht geschrieben: ${e instanceof Error ? e.message : String(e)}` }
+  } finally {
+    captionLaeuft.delete(id)
+  }
 }
 
 /** STUDIO: Aufgabe, deren video_rendern gerade läuft (der eigene Renderer rendert immer nur ein Video zur Zeit). */
@@ -4463,6 +4500,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('studio:setEinstellungen', (_e, patch: unknown) => studio.setEinstellungen(patch))
   ipcMain.handle('studio:clipFreigabe', (_e, id: unknown, karte: unknown, ok: unknown, grund: unknown) => studio.clipFreigabe(id, karte, ok, grund))
   ipcMain.handle('studio:entfernen', (_e, id: unknown) => studio.entfernen(id))
+  ipcMain.handle('studio:captionErzeugen', (_e, id: unknown) => (typeof id === 'string' ? captionErzeugen(id) : { fehler: 'Ungültig.' }))
   ipcMain.handle('studio:caption', (_e, id: unknown, text: unknown) => {
     const r = studio.captionSetzen(id, text)
     const k = typeof id === 'string' ? studio.get(id)?.video?.karte : undefined
