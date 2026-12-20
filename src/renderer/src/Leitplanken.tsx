@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { Latte, Leitplanken as LP } from '../../shared/leitplanken'
+import { POST_KANAELE, type Latte, type Leitplanken as LP, type PostKanal } from '../../shared/leitplanken'
+
+const KANAL_NAME: Record<PostKanal, string> = { tiktok: 'TikTok', instagram: 'Instagram', youtube: 'YouTube Shorts', facebook: 'Facebook' }
 import { Switch, teamName } from './ui'
 import { IconCross, IconPlus } from './icons'
 import './studio.css'
@@ -111,6 +113,21 @@ export function Leitplanken(): React.JSX.Element {
           <button type="button" className="btn" disabled={!/^\d{2}:\d{2}$/.test(zeit)} onClick={() => void window.bax.leitplankenSet({ posting: { zeiten: [...l.posting.zeiten, zeit] } }).then((x) => (setL(x), setZeit('')))}>
             <IconPlus size={14} aria-hidden="true" /> Zeit
           </button>
+        </div>
+        <div className="stu-row" role="group" aria-label="Standard-Kanäle für Reels">
+          <span className="muted stu-klein">Reels posten auf:</span>
+          {POST_KANAELE.map((k) => (
+            <button
+              key={k}
+              type="button"
+              className="stu-chip"
+              aria-pressed={l.posting.kanaele.includes(k)}
+              onClick={() => void window.bax.leitplankenSet({ posting: { kanaele: l.posting.kanaele.includes(k) ? l.posting.kanaele.filter((x) => x !== k) : [...l.posting.kanaele, k] } }).then(setL)}
+            >
+              {KANAL_NAME[k]}
+            </button>
+          ))}
+          <span className="muted stu-klein">Tutorials gehen auf YouTube.</span>
         </div>
         <Switch checked={l.posting.auto} onChange={(v) => void window.bax.leitplankenSet({ posting: { auto: v } }).then(setL)}>
           Automatisch planen: Erreicht ein fertiges Video die Mindestlatte und hat eine Caption, plant BaxOS es zur nächsten freien Zeit ein

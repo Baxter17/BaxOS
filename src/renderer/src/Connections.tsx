@@ -4,6 +4,7 @@ import { IMAGE_PROVIDERS, TEAMS, type AccountInfo, type CalendarStatus, type Con
 import type { CodingSkillsStand, HealthReport, RoleModels, VoiceRoute, VoiceStatus, VideoStatus } from '../../shared/uiTypes'
 import type { UpdateInfo } from '../../shared/updateTypes'
 import { META_RECHTE, META_RECHTE_IG, type MetaStatus } from '../../shared/meta' // META: Instagram
+import { UP_NAME, UP_PLATTFORMEN, UP_TARIF_HINWEIS, istFreiTarif, type UpStatus } from '../../shared/uploadPost' // POSTING-DIENST
 import { checkNow } from './UpdateButton'
 import { CONNECTOR_HINT, CONNECTOR_WARN, MODEL_ALIASES, validModel } from './labels'
 import { Disclosure, InfoTip, PageHeader, Select, Switch, Tip } from './ui'
@@ -65,6 +66,7 @@ const DESC: Record<string, string> = {
   figma: 'Holt Frames aus Figma-Links und Bauteile aus deinen Kit-Dateien.',
   video: 'Rendert Videos aus den Drehbüchern des Content-Teams, mit Erzähler von ElevenLabs.',
   instagram: 'Postet fertige Videos als Reel auf Instagram, sofort oder zu einer geplanten Zeit.',
+  'upload-post': 'Postet fertige Videos auf TikTok, Instagram, YouTube und Facebook. Geplante Posts gehen auch raus, wenn dein Rechner aus ist.',
   bilder: 'Legt fest, womit Bilder entstehen und wie viele es am Tag höchstens werden.',
   programme: 'Prüft, ob Git und die übrigen Werkzeuge der Teams auf diesem Rechner bereitliegen.',
   cloud: 'Schickt Bilder und Links vom Handy ins Board und zeigt das Board unterwegs.',
@@ -300,6 +302,7 @@ export function Connections({ focus }: { focus?: { id: string; at: number } }): 
                 <BlendkitRow />
                 <VideoRow />
                 <InstagramRow />
+                <UploadPostRow />
                 {img && <ImageSettings img={img} ready={imgReady} onChange={load} onJump={jump} />}
                 <Programs health={health} checking={checking} onRecheck={recheck} />
               </div>
@@ -1701,6 +1704,142 @@ function InstagramRow(): React.JSX.Element {
             </li>
           ))}
         </ol>
+      </Disclosure>
+    </ConnRow>
+  )
+}
+
+/** POSTING-DIENST: Schritte, bis Upload-Post für BaxOS posten kann. */
+const UP_SCHRITTE: [string, string][] = [
+  ['Konto anlegen', 'Auf upload-post.com ein Konto anlegen.'],
+  ['Profil anlegen', 'Unter Manage Users ein Profil anlegen, etwa „baxos“. Ein Profil bündelt deine Konten.'],
+  ['Konten verbinden', 'Im Profil TikTok, Instagram, YouTube und Facebook anklicken und bei jeder Plattform anmelden.'],
+  ['API-Schlüssel erzeugen', 'Unter API Keys einen neuen Schlüssel erzeugen und kopieren.'],
+  ['Einfügen und verbinden', 'Schlüssel hier einfügen. Bei mehreren Profilen wählst du danach eins aus.']
+]
+
+/** POSTING-DIENST: Upload-Post. Der Schlüssel geht nur hinein; BaxOS zeigt Profil und verbundene Konten. */
+function UploadPostRow(): React.JSX.Element {
+  const [st, setSt] = useState<UpStatus | null>(null)
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [sure, setSure] = useState(false)
+  const load = useCallback(() => void window.bax.upStatus().then(setSt), [])
+  useEffect(() => {
+    load()
+    return window.bax.onUpChanged(load)
+  }, [load])
+  const verbinden = (e: React.FormEvent): void => {
+    e.preventDefault()
+    if (!key.trim()) return
+    setBusy(true)
+    setMsg(null)
+    void window.bax
+      .upVerbinden(key)
+      .then((r) => {
+        setSt(r)
+        setMsg(r.fehler ? { ok: r.verbunden, text: r.fehler } : { ok: true, text: 'Verbunden' })
+        if (r.verbunden) setKey('')
+      })
+      .finally(() => setBusy(false))
+  }
+  const profil = (p: string): void => {
+    setMsg(null)
+    void window.bax.upProfil(p).then((r) => {
+      setSt(r)
+      if (r.fehler) setMsg({ ok: false, text: r.fehler })
+    })
+  }
+  const trennen = (): void => {
+    if (!sure) return setSure(true)
+    setBusy(true)
+    void window.bax
+      .upTrennen()
+      .then((r) => {
+        setSt(r)
+        setSure(false)
+        setMsg({ ok: true, text: 'Getrennt. Geplante Posts sind bei Upload-Post abgebrochen.' })
+      })
+      .finally(() => setBusy(false))
+  }
+  const konten = st?.konten ?? {}
+  const anzahl = UP_PLATTFORMEN.filter((p) => konten[p]).length
+  const frei = istFreiTarif(st?.plan)
+  return (
+    <ConnRow
+      id="upload-post"
+      title="Posting-Dienst (Upload-Post)"
+      tip="BaxOS schickt das Video einmal an Upload-Post, der Dienst postet es auf alle gewählten Plattformen. Geplante Posts liegen bei Upload-Post und gehen auch raus, wenn BaxOS aus ist. Gepostet wird nur auf deinen Klick im Studio. Kein Agent kann posten. Der API-Schlüssel bleibt verschlüsselt in BaxOS und geht an keinen Agenten."
+      state={<span className={st?.verbunden && st.profil ? 'chip ok' : 'chip state-wartet'}>{st?.verbunden ? (st.profil ? `${st.profil}, ${anzahl} ${anzahl === 1 ? 'Konto' : 'Konten'}` : 'Profil wählen') : 'nicht verbunden'}</span>}
+      status={
+        st?.fehler && !msg ? (
+          <span className="error-text" role="alert">
+            {st.fehler}
+          </span>
+        ) : st?.verbunden && st.nutzung ? (
+          <span className="muted">
+            {st.nutzung.max === null ? (
+              <>
+                <span className="num">{st.nutzung.genutzt}</span> Uploads, Tarif ohne Grenze
+              </>
+            ) : (
+              <>
+                <span className="num">{st.nutzung.genutzt}</span> von <span className="num">{st.nutzung.max}</span> Uploads in 30 Tagen
+              </>
+            )}
+            {st.plan ? ` · Tarif ${frei ? 'kostenlos' : st.plan}` : ''}
+          </span>
+        ) : undefined
+      }
+    >
+      <form className="secret" onSubmit={verbinden} aria-label="Posting-Dienst verbinden">
+        <span className="field-label with-tip">
+          <label htmlFor="up-key">API-Schlüssel</label>
+          <InfoTip text="Von app.upload-post.com unter API Keys. Ein neuer Schlüssel ersetzt den alten." label="Hinweis zum API-Schlüssel" />
+        </span>
+        <input id="up-key" type="password" className="mono" autoComplete="off" spellCheck={false} placeholder={st?.verbunden ? '••••••••' : 'Schlüssel einfügen'} value={key} onChange={(e) => setKey(e.target.value)} />
+        <button className="btn" type="submit" disabled={busy || !key.trim()}>
+          {busy ? 'Prüft …' : 'Verbinden'}
+        </button>
+        {(st?.verbunden || !!st?.profile?.length) && (
+          <button className="btn" type="button" onClick={trennen} onBlur={() => setSure(false)} disabled={busy}>
+            {sure ? 'Wirklich trennen?' : 'Trennen'}
+          </button>
+        )}
+        {msg && (
+          <span className={msg.ok ? 'muted' : 'error-text full'} role={msg.ok ? 'status' : 'alert'}>
+            {msg.text}
+          </span>
+        )}
+      </form>
+      {st?.verbunden && (st.profile?.length ?? 0) > 1 && (
+        <div className="secret">
+          <span className="field-label">Profil</span>
+          <Select label="Profil bei Upload-Post" value={st.profil ?? ''} placeholder="Profil wählen" onChange={profil} options={(st.profile ?? []).map((p) => ({ value: p, label: p }))} />
+        </div>
+      )}
+      {st?.verbunden && st.profil && (
+        <ul className="rows" aria-label="Verbundene Konten">
+          {UP_PLATTFORMEN.map((p) => (
+            <li key={p} className="prog-row">
+              <span className="prog-name">{UP_NAME[p]}</span>
+              <span className={konten[p] ? 'chip ok' : 'chip'}>{konten[p] ?? 'nicht verbunden'}</span>
+              {p === 'tiktok' && frei && <InfoTip text={UP_TARIF_HINWEIS} label="Hinweis zu TikTok" />}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Disclosure className="guide" summary="So richtest du Upload-Post ein">
+        <ol>
+          {UP_SCHRITTE.map(([t, d]) => (
+            <li key={t}>
+              <strong>{t}</strong>
+              <span>{d}</span>
+            </li>
+          ))}
+        </ol>
+        <p className="muted">{UP_TARIF_HINWEIS} Instagram, YouTube und Facebook gehen auch kostenlos.</p>
       </Disclosure>
     </ConnRow>
   )

@@ -16,8 +16,12 @@ export const ERZAEHLER_REGEL = [
   '- Pausen setzt du mit <break time="0.8s" /> direkt im Text (höchstens 3 s je Zeichen), etwa nach einer Frage oder vor der Pointe. Wünscht Thomas andere Pausen, änderst du genau diese Zeichen und sprichst neu ein. sprache_erzeugen legt neben die MP3 eine Zeitliste (<name>.zeiten.json) mit Start, Ende und Pause nach jedem Satz; an ihr richtest du Schnitte und Einblendungen aus. Den Inhalt des Texts bestimmt das Thema, nie das Bild.',
   '- „Am Stück“ heißt am Stück schreiben, nicht zwingend am Stück einsprechen. Für genaue Pausen an Schnitten sprich lieber je Szene eine Datei ein.',
   '- Die Länge misst du am Platz in Sekunden; den Inhalt nimmst du aus dem Thema und der Kernaussage.',
-  '- Prüfung: Wer nur den Ton hört, ohne Bild, muss das Thema verstehen. Beschreibt der Text vor allem, was zu sehen ist, ist er nicht natürlich.'
+  '- Prüfung: Wer nur den Ton hört, ohne Bild, muss das Thema verstehen. Beschreibt der Text vor allem, was zu sehen ist, ist er nicht natürlich.',
+  '- Im Tutorial (YouTube, 16:9) spricht er je Kapitel am Stück und eine Datei je Kapitel. Er darf sagen, wo man klickt und warum („Tipp oben rechts auf Plus“), und Übergänge wie „Als Nächstes“ sind dort erlaubt. Was sich im Bild bewegt, beschreibt er auch dort nicht, und Kapitel zählt er nicht ab („Schritt 2“).'
 ].join('\n')
+
+/** Format des Videos: Reel (Standard) oder Tutorial für YouTube. Im Tutorial sind Übergänge wie „Als Nächstes“ erlaubt. */
+export type ErzaehlFormat = 'reel' | 'tutorial'
 
 /*
  * PAUSEN: ElevenLabs (eleven_multilingual_v2) versteht Pausen-Zeichen im Text: <break time="0.8s" />, höchstens 3 s.
@@ -45,6 +49,8 @@ export function pausenMaengel(text: string, wo = 'Sprechtext'): string[] {
 
 /** Aufzählungen, die man im Gespräch nie ansagt. */
 const AUFZAEHLUNG = /\b(punkt|schritt|satz|tipp|teil|nummer|nr\.?|regel|fehler|grund)\s*(nummer\s*)?(\d+|eins|zwei|drei|vier|fünf)\b|\b(erstens|zweitens|drittens|viertens|fünftens|als erstes|als zweites|als nächstes|zum ersten|zum zweiten)\b|^\s*\d+[.)]\s/i
+/** TUTORIAL: Wer eine Aufgabe zeigt, sagt natürlich „Als Erstes“ oder „Als Nächstes“. Nur das Abzählen bleibt ein Mangel. */
+const AUFZAEHLUNG_TUTORIAL = /\b(punkt|schritt|satz|tipp|teil|nummer|nr\.?|regel|fehler|grund)\s*(nummer\s*)?(\d+|eins|zwei|drei|vier|fünf)\b|\b(erstens|zweitens|drittens|viertens|fünftens)\b|^\s*\d+[.)]\s/i
 /** Kommentar über das Video statt Erzählung. */
 const SELBSTBEZUG = /\b(wie (du|ihr|man) (hier |oben |unten )?(sehen kannst|siehst|seht|sieht)|in diesem (video|reel|clip)|auf (dem|diesem) bild|hier steht|da steht|im bild (steht|siehst)|wie (oben|unten) (zu sehen|gezeigt)|dieses (video|reel) zeigt|folie)\b/i
 /**
@@ -77,13 +83,13 @@ export const VORLESE_GRENZE = 0.6
 
 /**
  * Mängel eines Sprechtexts. bild: Texte, die zur selben Zeit im Bild stehen (Titel, Zeile 2, Liste). wo: Präfix für
- * die Meldung, etwa „Szene 3“. Leer, wenn der Text erzählt.
+ * die Meldung, etwa „Szene 3“. format: im Tutorial sind „Als Erstes“ und „Als Nächstes“ erlaubt. Leer, wenn der Text erzählt.
  */
-export function erzaehlerMaengel(sprecher: string, bild = '', wo = 'Sprechtext'): string[] {
+export function erzaehlerMaengel(sprecher: string, bild = '', wo = 'Sprechtext', format: ErzaehlFormat = 'reel'): string[] {
   const out: string[] = pausenMaengel(sprecher, wo)
   const t = ohnePausen(sprecher.replace(/<[^>]*>/g, ' '))
   if (!t) return out
-  const a = AUFZAEHLUNG.exec(t)
+  const a = (format === 'tutorial' ? AUFZAEHLUNG_TUTORIAL : AUFZAEHLUNG).exec(t)
   if (a) out.push(`${wo}: „${a[0].trim()}“ sagt eine Aufzählung an. Erzähl den Übergang wie im Gespräch.`)
   const z = SELBSTBEZUG.exec(t)
   if (z) out.push(`${wo}: „${z[0].trim()}“ kommentiert das Video. Erzähl die Sache selbst.`)

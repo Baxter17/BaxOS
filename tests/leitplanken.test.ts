@@ -16,7 +16,7 @@ const ok = (r: Leitplanken | string): Leitplanken => {
 describe('Leitplanken: Prüfen der Eingaben', () => {
   it('Standard: leer, Latte 8/7, Posting 18:00 ohne Automatik', () => {
     const l = leitplankenLesen(undefined)
-    expect(l).toEqual({ regeln: [], hooks: [], latte: LATTE_STANDARD, posting: { zeiten: ['18:00'], auto: false } })
+    expect(l).toEqual({ regeln: [], hooks: [], latte: LATTE_STANDARD, posting: { zeiten: ['18:00'], auto: false, kanaele: ['tiktok', 'instagram'] } })
     expect(leerLeitplanken()).toEqual(l)
   })
 
@@ -60,7 +60,7 @@ describe('Leitplanken: Prüfen der Eingaben', () => {
     expect(latteZahl('viel', 8)).toBe(8)
     const l = leitplankenSetzen(leerLeitplanken(), { latte: { gesamt: '8,5', kriterium: 'x', safeZone: false }, posting: { auto: true } })
     expect(l.latte).toEqual({ gesamt: 8.5, kriterium: 7, safeZone: false, quellen: true })
-    expect(l.posting).toEqual({ zeiten: ['18:00'], auto: true })
+    expect(l.posting).toEqual({ zeiten: ['18:00'], auto: true, kanaele: ['tiktok', 'instagram'] })
   })
 
   it('Posting-Zeiten: HH:MM, ohne Doppelte, sortiert, höchstens 6', () => {
@@ -78,7 +78,7 @@ describe('Leitplanken: Prüfen der Eingaben', () => {
     expect(l.regeln).toEqual([{ id: 'a', text: 'Regel', aktiv: false, at: '' }])
     expect(l.hooks.map((h) => h.von)).toEqual(['du', 'content'])
     expect(l.latte.gesamt).toBe(10)
-    expect(l.posting).toEqual({ zeiten: ['20:00'], auto: false })
+    expect(l.posting).toEqual({ zeiten: ['20:00'], auto: false, kanaele: ['tiktok', 'instagram'] })
   })
 })
 
@@ -194,7 +194,7 @@ describe('Leitplanken: Ablage', () => {
     expect(neu.hooks[0]).toMatchObject({ text: '3 Fehler, die dich 10.000 € kosten', notiz: 'Zahl vorn', von: 'marketing' })
     expect(neu.hooks[0].id).toMatch(/^h-[0-9a-f]{8}$/)
     expect(neu.latte.gesamt).toBe(7.5)
-    expect(neu.posting).toEqual({ zeiten: ['12:00', '19:30'], auto: true })
+    expect(neu.posting).toEqual({ zeiten: ['12:00', '19:30'], auto: true, kanaele: ['tiktok', 'instagram'] })
   })
 
   it('Fehler ändern nichts und melden keine Änderung', () => {
@@ -236,5 +236,14 @@ describe('Leitplanken: Ablage', () => {
     const g = (await handler.get('leit:set')!(haupt, { latte: { kriterium: 6 } })) as Leitplanken
     expect(g.latte.kriterium).toBe(6)
     expect(((await handler.get('leit:get')!(fremd)) as Leitplanken).latte.kriterium).toBe(6)
+  })
+})
+
+describe('Leitplanken 0.93: Kanäle', () => {
+  it('nimmt nur bekannte Kanäle in fester Reihenfolge, sonst bleibt der alte Wert', () => {
+    const l = leitplankenSetzen(leerLeitplanken(), { posting: { kanaele: ['youtube', 'snapchat', 'tiktok'] } })
+    expect(l.posting.kanaele).toEqual(['tiktok', 'youtube'])
+    expect(leitplankenSetzen(l, { posting: { kanaele: 'tiktok' } }).posting.kanaele).toEqual(['tiktok', 'youtube'])
+    expect(leitplankenSetzen(l, { posting: { kanaele: [] } }).posting.kanaele).toEqual([])
   })
 })

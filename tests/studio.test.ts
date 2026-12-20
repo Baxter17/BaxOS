@@ -8,6 +8,8 @@ import {
   aufSchlag,
   ereignisAnhaengen,
   ergebnisAnwenden,
+  istTutorialAuftrag,
+  youtubeLesen,
   CAPTION_SYSTEM,
   captionAusAntwort,
   captionPrompt,
@@ -443,5 +445,22 @@ describe('StudioHub 0.92: gepostet', () => {
     expect(h.get('k1')?.gepostet?.wie).toBe('instagram')
     expect(h.gepostetSetzen('nix', true)).toBe('Ungültig.')
     rmSync(dir, { recursive: true, force: true })
+  })
+})
+
+describe('Studio 0.93: Tutorial und YouTube', () => {
+  it('erkennt Tutorials am Auftrag', () => {
+    expect(istTutorialAuftrag('Mach ein Tutorial: Nebenkostenabrechnung in ImmoMVP')).toBe(true)
+    expect(istTutorialAuftrag('Erklärvideo für YouTube')).toBe(true)
+    expect(istTutorialAuftrag('Reel: Was ist die Kaltmiete?')).toBe(false)
+  })
+  it('prüft YouTube-Angaben', () => {
+    expect(youtubeLesen({ titel: 'x'.repeat(101) })).toMatch(/Titel zu lang/)
+    expect(youtubeLesen({ titel: 'A <b>' })).toMatch(/spitzen Klammern/)
+    const y = youtubeLesen({ titel: '  Nebenkosten   abrechnen ', beschreibung: '00:00 Start', tags: '#immobilien, vermieter, vermieter' })
+    expect(y).toEqual({ titel: 'Nebenkosten abrechnen', beschreibung: '00:00 Start', tags: ['immobilien', 'vermieter'] })
+    // Ohne Angabe bleibt der alte Wert.
+    expect(youtubeLesen({ tags: Array.from({ length: 20 }, (_, i) => `t${i}`) }, { titel: 'Alt', beschreibung: 'B', tags: [] })).toMatchObject({ titel: 'Alt', beschreibung: 'B', tags: expect.arrayContaining(['t0']) })
+    expect((youtubeLesen({ tags: Array.from({ length: 20 }, (_, i) => `t${i}`) }) as { tags: string[] }).tags).toHaveLength(15)
   })
 })

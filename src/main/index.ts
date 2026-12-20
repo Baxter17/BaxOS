@@ -92,10 +92,16 @@ import { StudioHub } from './studio'
 import { CAPTION_SYSTEM, captionAusAntwort, captionPrompt, szeneTitel } from '../shared/studio'
 // LEITPLANKEN: Regeln, Hook-Ideen und Mindestlatte für Videos (leitplanken.ts).
 import { LeitplankenStore, registerLeitplanken } from './leitplanken'
+import { kritikerKontext } from './kritikerKontext'
 // META: Reels auf Instagram posten (meta.ts), nur auf Klick oder zu geplanten Zeiten.
 import { MetaHub, metaTokenAblage } from './meta'
 import { metaMelden, registerMeta } from './metaIpc'
 import { naechsterSlot } from '../shared/meta'
+// POSTING-DIENST: TikTok, Instagram, YouTube und Facebook über Upload-Post (uploadPost.ts).
+import { UploadPostHub, upKeyAblage } from './uploadPost'
+import { ffmpegInfo } from './video'
+import { registerUploadPost, upMelden } from './uploadPostIpc'
+import type { UpPlattform } from '../shared/uploadPost'
 import { latteCheck, leitplankenPrompt } from '../shared/leitplanken'
 import { kannVerbessern, verbessernAuftrag } from '../shared/verbessern'
 import { faktenAusBrief, pruefeQuelle, quellenGrenzen, quellenMarkdown, quellenPrompt, QuellenStore, STATUS_TEXT, type QuelleEintrag } from './quellen'
@@ -119,7 +125,7 @@ import { shootElement } from './canvasShot'
 import { tokenCss } from '../shared/designCheck'
 import { credit, fetchTrack, musikErlaubt, musikZiel } from './openverse'
 import { erzaehlerMaengel, pausenMaengel, satzZeiten, satzZeitenText } from '../shared/erzaehler'
-import { auftragFreiFuerErzaehler, ERZAEHLER, pruefungText, voraussetzungenPruefen, type Pruefung } from './voraussetzungen'
+import { auftragFreiFuerErzaehler, ERZAEHLER, pruefungText, voraussetzungenPruefen, voraussetzungsEingabe, type Pruefung } from './voraussetzungen'
 import { STIMME_ID, StimmenVerlauf, stimmenLaden, stimmenMixMangel, stimmenText, ZeilenStimmen } from './stimmen'
 import { IMMER, MERK_WUNSCH, Merksaetze, merksaetzeBlock, merksaetzeLesen, merksaetzeListe, regelnAusChats, RUECKSCHAU_ERSETZT, RUECKSCHAU_MERKSAETZE, RUECKSCHAU_QUELLE } from './merksaetze' // MERKSÄTZE // STIMMEN: Erzählerstimmen ohne Schlüssel im Agent
 import { Klaenge, klangAssetFile, markenklang } from './klang' // KLANG: Musik und Geräusche von ElevenLabs
@@ -274,7 +280,8 @@ const studio = new StudioHub({
   vorgaenger: (id) => verbesserungFuer(pipeline.byId(id))?.alt,
   // CAPTION: Ohne Caption schreibt BaxOS nach dem Render selbst eine (du änderst sie im Studio).
   nachRender: (p) => {
-    if (!p.caption?.trim() && p.video) void captionErzeugen(p.id).catch(() => undefined)
+    if (!p.caption?.trim() && p.video && p.format !== 'tutorial') void captionErzeugen(p.id).catch(() => undefined)
+    else if (p.video) void autoPlanen(p.video.karte).catch(() => undefined)
   }
 })
 /** LEITPLANKEN: Regeln, Hook-Ideen, Mindestlatte und Posting-Zeiten für Videos (studio/leitplanken.json). */
@@ -283,6 +290,8 @@ const leitplanken = new LeitplankenStore(join(ROOT, 'studio'), () => win?.webCon
 const leitBlock = (team: TeamId): string => (team === 'marketing' || team === 'content' ? leitplankenPrompt(leitplanken.get(), team) : '')
 /** META: Instagram-Posten, angelegt in whenReady. */
 let metaHub: MetaHub | null = null
+/** POSTING-DIENST: Upload-Post, angelegt in whenReady. */
+let upHub: UploadPostHub | null = null
 /** META: Mindestlatte für eine Video-Karte, nach der letzten Bewertung ihrer Produktion im Studio. */
 function latteFuerKarte(karte: string): { ok: boolean; fehlt: string[] } {
   const p = studio.liste().find((x) => x.video?.karte === karte)
@@ -295,10 +304,22 @@ function latteFuerKarte(karte: string): { ok: boolean; fehlt: string[] } {
  */
 async function autoPlanen(karte: string): Promise<void> {
   const l = leitplanken.get()
-  if (!metaHub || !l.posting.auto || !l.posting.zeiten.length) return
+  if (!l.posting.auto || !l.posting.zeiten.length) return
   const p = studio.liste().find((x) => x.video?.karte === karte)
-  if (!p?.caption || !latteFuerKarte(karte).ok) return
-  if (!metaHub.status().verbunden) return
+  if (!p || !latteFuerKarte(karte).ok || p.gepostet) return
+  // POSTING-DIENST zuerst: Reels auf die Standard-Kanäle, Tutorials auf YouTube. Geplant wird beim Dienst (läuft auch bei ausgeschaltetem Rechner).
+  if (upHub?.status().verbunden) {
+    const konten = upHub.status().konten ?? {}
+    const kanaele = (p.format === 'tutorial' ? ['youtube'] : l.posting.kanaele).filter((k) => !!konten[k as UpPlattform]) as UpPlattform[]
+    const tutorial = p.format === 'tutorial'
+    if (!kanaele.length || (tutorial ? !p.youtube?.titel : !p.caption)) return
+    if (upHub.liste().some((x) => x.karte === karte && x.status !== 'fehler' && x.status !== 'abgebrochen')) return
+    const belegtUp = upHub.liste().filter((x) => x.status === 'geplant' && x.geplantFuer).map((x) => x.geplantFuer!)
+    const r = await upHub.posten({ karte, produktion: p.id, plattformen: kanaele, caption: p.caption ?? p.youtube?.beschreibung ?? '', ...(p.youtube?.titel ? { titel: p.youtube.titel, beschreibung: p.youtube.beschreibung, tags: p.youtube.tags } : {}), wann: naechsterSlot(l.posting.zeiten, new Date(), belegtUp) })
+    studio.notiz(p.id, 'id' in r ? `Automatisch geplant für ${new Date(r.geplantFuer ?? '').toLocaleString('de-DE')} (${kanaele.join(', ')}).` : `Nicht automatisch geplant: ${r.fehler}`)
+    return
+  }
+  if (!metaHub || !p.caption || !metaHub.status().verbunden) return
   const belegt = metaHub.liste().filter((x) => x.status === 'geplant' && x.geplantFuer).map((x) => x.geplantFuer!)
   const r = await metaHub.posten({ karte, caption: p.caption, produktion: p.id, wann: naechsterSlot(l.posting.zeiten, new Date(), belegt) })
   studio.notiz(p.id, 'id' in r ? `Automatisch geplant für ${new Date(r.geplantFuer ?? '').toLocaleString('de-DE')}.` : `Nicht automatisch geplant: ${r.fehler}`)
@@ -562,6 +583,12 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     // STUDIO: Content meldet die Szenen einer Remotion-Komposition für die Timeline.
     if (ev.method === 'studio_szenen') return reply(studio.szenen(studioTask, ev.params as Record<string, unknown>, studioProjekt(studioTask, (ev.params as Record<string, unknown>).projekt)))
     if (ev.method === 'studio_caption') return reply(studio.caption(studioTask, (ev.params as Record<string, unknown>).caption))
+    if (ev.method === 'studio_youtube') {
+      reply(studio.youtube(studioTask, ev.params as Record<string, unknown>))
+      const k = studioTask ? studio.liste().find((x) => x.aufgaben.some((a) => a.id === studioTask.id))?.video?.karte : undefined
+      if (k) void autoPlanen(k).catch(() => undefined)
+      return
+    }
     if (ev.method === 'video_drehbuch') return reply(videos.drehbuch(ev.params as Record<string, unknown>))
     // AUFTRAG: Auftrag an ein anderes Team, das Ergebnis kommt zurück (auftraege.ts).
     if (ev.method === 'auftrag_an_team') {
@@ -2603,9 +2630,9 @@ function merksaetzeAusRueckschau(): void {
 
 /** Werkzeug voraussetzungen_pruefen: Weg für ein Video mit Erzähler prüfen, bevor der Brief rausgeht. */
 async function voraussetzungenVomTeam(lane: Lane, p: Record<string, unknown>): Promise<string> {
-  const stimme = typeof p.stimme === 'string' && p.stimme.trim() ? p.stimme.trim() : undefined
+  // TUTORIAL: Grenzen je Format (Reel oder Tutorial) in voraussetzungsEingabe.
   const r = await voraussetzungenPruefen(
-    { ...(stimme ? { stimme } : {}), ...(typeof p.sprechtext === 'string' ? { sprechtext: p.sprechtext.slice(0, 5000) } : {}), ...(typeof p.dauer === 'number' && p.dauer > 0 ? { dauer: Math.min(p.dauer, 600) } : {}), weg: p.weg === 'remotion' ? 'remotion' : 'video_rendern' },
+    voraussetzungsEingabe(p),
     { key: secretOr('ELEVENLABS_API_KEY') || null, standardStimme: videos.status().voice, ffmpeg: !!videos.ffmpeg(), fetch: (u, init) => net.fetch(u, init) }
   )
   const taskId = pipeline.task(lane)?.id
@@ -3036,9 +3063,20 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   const erzaehlerText = sprechtextZu(karte, pipeline.task(lane)?.id)
   // LEITPLANKEN: Regeln und Mindestlatte gehen an den Kritiker.
   const leit = leitplanken.get()
+  // KRITIKER-KONTEXT: Ziel des Videos, gewollter Stil (Skill) und Noten der Vorfassung, damit er fair und gleich misst.
+  const kontext = kritikerKontext({
+    task,
+    byId: (x) => pipeline.byId(x),
+    ...(brief ? { brief: brief.text } : {}),
+    ...(v && modus ? { verbessern: { alt: v.alt, modus } } : {}),
+    ...(stand.letzte && (stand.briefId ?? '') === briefId ? { letzte: { bewertung: stand.letzte, runde: stand.runde, ...(stand.dauer !== undefined ? { dauer: stand.dauer } : {}) } } : {}),
+    produktionen: () => studio.liste(),
+    bewertungText: (id) => { const b = board.card(id)?.herkunft?.bewertung; return b ? briefText(b)?.text : undefined },
+    skills
+  })
   // PARALLEL: keine Grenze für Kritiker, ab dem fünften gleichzeitigen ein Hinweis im Chat.
   if (videos.kritiker() + 1 >= KRITIKER_WARNUNG) say(team, 'note', 'Master', `Achtung: Jetzt laufen ${videos.kritiker() + 1} Video-Kritiker gleichzeitig. Das geht, dauert aber länger und kostet mehr.`, pipeline.task(lane)?.chatId)
-  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}), ...(erzaehlerText ? { erzaehler: erzaehlerText } : {}), leitplanken: leitplankenPrompt(leit, 'kritiker') })
+  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}), ...(erzaehlerText ? { erzaehler: erzaehlerText } : {}), leitplanken: leitplankenPrompt(leit, 'kritiker'), ...kontext })
   // Nur Läufe, die den Kritiker erreicht haben, zählen als Versuch (eine falsche Karten-ID nicht).
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
   if (!r.bewertung) return r.text
@@ -4509,12 +4547,17 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     return r
   })
   // STUDIO: Neues Video direkt aus dem Studio: Auftrag an Marketing in einem eigenen Chat.
-  ipcMain.handle('studio:neu', (_e, text: unknown) => {
+  ipcMain.handle('studio:youtube', (_e, id: unknown, patch: unknown) => studio.youtubeSetzen(id, patch))
+  ipcMain.handle('studio:neu', (_e, text: unknown, format: unknown) => {
     const t = typeof text === 'string' ? text.trim().slice(0, 4000) : ''
     if (t.length < 5) return { fehler: 'Beschreib kurz, worum es im Video gehen soll.' }
-    const titel = `Video: ${t.split('\n')[0].slice(0, 60)}`
+    const tutorial = format === 'tutorial'
+    const titel = `${tutorial ? 'Tutorial' : 'Video'}: ${t.split('\n')[0].slice(0, 60)}`
     const chat = chats.create('marketing', { title: titel })
-    void send('marketing', `Neues Video aus dem Studio. Schreib den Video-Brief und gib ihn an Content. Schreib auch die Caption zum Posten (studio_caption).\n\n${t}`, undefined, {}, 'du', chat.id)
+    const auftrag = tutorial
+      ? `Neues Tutorial für YouTube aus dem Studio. Schreib den Tutorial-Brief (Skill „Tutorial-Brief“) und gib ihn an Content. Speichere Titel, Beschreibung mit Kapitelmarken und Tags mit studio_youtube.\n\n${t}`
+      : `Neues Video aus dem Studio. Schreib den Video-Brief und gib ihn an Content. Schreib auch die Caption zum Posten (studio_caption).\n\n${t}`
+    void send('marketing', auftrag, undefined, {}, 'du', chat.id)
     chatsChanged()
     return { chatId: chat.id, team: 'marketing' }
   })
@@ -5588,6 +5631,36 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   registerMeta(ipcMain, metaHub, () => win)
   metaHub.start()
+  // ── POSTING-DIENST: Upload-Post für TikTok, Instagram, YouTube und Facebook ──
+  const upDir = join(ROOT, 'upload-post')
+  upHub = new UploadPostHub({
+    dir: upDir,
+    // Multipart mit Datei-Blob: das fetch von Node (undici) statt net.fetch, das FormData-Körper nicht sicher überträgt.
+    fetch: (u, init) => fetch(u, init),
+    key: upKeyAblage(upDir, { available: () => safeStorage.isEncryptionAvailable(), encrypt: (t) => safeStorage.encryptString(t), decrypt: (b) => safeStorage.decryptString(b) }),
+    datei: (id) => {
+      const c = board.card(id)
+      return c?.kind === 'video' && c.asset ? { pfad: join(board.assets, c.asset), titel: c.title || 'Video' } : null
+    },
+    probe: async (pfad) => {
+      const ff = videos.ffmpeg()
+      return ff ? ffmpegInfo(ff, pfad) : ''
+    },
+    freigabe: latteFuerKarte,
+    changed: () => {
+      upMelden(() => win)()
+      // GEPOSTET: Ein veröffentlichter Post (auch teilweise) markiert seine Fassung im Studio, mit dem ersten Link.
+      for (const x of upHub?.liste() ?? []) {
+        if ((x.status !== 'veroeffentlicht' && x.status !== 'teilweise') || !x.produktion) continue
+        const p = studio.get(x.produktion)
+        const link = Object.values(x.ergebnisse).find((e) => e?.ok && e.url)?.url
+        if (p && p.gepostet?.wie !== 'dienst') studio.gepostetSetzen(p.id, true, link, 'dienst')
+      }
+    },
+    log: (t) => console.log(t)
+  })
+  registerUploadPost(ipcMain, upHub, () => win)
+  upHub.start()
   // ── Cloud-Eingang (Vercel): Abgleich, Board-Auszug, Einrichtung ──
   cloud = registerCloud({
     root: ROOT,
@@ -5625,4 +5698,5 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => {
   studio.flush()
   metaHub?.stop()
+  upHub?.stop()
 })

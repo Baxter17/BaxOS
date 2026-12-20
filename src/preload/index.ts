@@ -15,6 +15,8 @@ import { remoteApi } from './remote'
 import { studioApi } from './studio'
 // META: Instagram
 import { metaApi } from './meta'
+// POSTING-DIENST: Upload-Post
+import { uploadPostApi } from './uploadPost'
 // LEITPLANKEN
 import { leitplankenApi } from './leitplanken'
 import type { UpdateApi } from '../shared/updateTypes'
@@ -39,6 +41,7 @@ const api: BaxApi = {
   ...cloudApi, // Cloud-Eingang
   ...studioApi, // STUDIO
   ...metaApi, // META: Instagram
+  ...uploadPostApi, // POSTING-DIENST: Upload-Post
   ...leitplankenApi, // LEITPLANKEN
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),

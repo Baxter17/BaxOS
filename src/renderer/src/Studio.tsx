@@ -38,7 +38,7 @@ export interface StudioAktionen {
   onEntfernen: (id: string) => void
   onEinstellungen: (patch: Partial<StudioEinstellungen>) => void
   onOpenCard: (id: string) => void
-  onNeu: (text: string) => Promise<string | null>
+  onNeu: (text: string, format: 'reel' | 'tutorial') => Promise<string | null>
   onCaption: (id: string, text: string) => void
 }
 
@@ -62,8 +62,8 @@ export function Studio({ onOpenCard }: { onOpenCard: (id: string) => void }): Re
     onEntfernen: (id) => void window.bax.studioEntfernen(id).then(laden),
     onEinstellungen: (patch) => void window.bax.setStudioEinstellungen(patch).then(setEinst),
     onOpenCard,
-    onNeu: async (text) => {
-      const r = await window.bax.studioNeu(text)
+    onNeu: async (text, format) => {
+      const r = await window.bax.studioNeu(text, format)
       return 'fehler' in r ? r.fehler : null
     },
     onCaption: (id, text) => void window.bax.studioCaption(id, text)
@@ -130,8 +130,9 @@ export function StudioAnsicht({ liste, einst, ...a }: { liste: StudioProduktion[
   )
 }
 
-function NeuesVideo({ onNeu, offen = false }: { onNeu: (text: string) => Promise<string | null>; offen?: boolean }): React.JSX.Element {
+function NeuesVideo({ onNeu, offen = false }: { onNeu: (text: string, format: 'reel' | 'tutorial') => Promise<string | null>; offen?: boolean }): React.JSX.Element {
   const [auf, setAuf] = useState(offen)
+  const [format, setFormat] = useState<'reel' | 'tutorial'>('reel')
   const [text, setText] = useState('')
   const [meldung, setMeldung] = useState('')
   const [laeuft, setLaeuft] = useState(false)
@@ -143,7 +144,15 @@ function NeuesVideo({ onNeu, offen = false }: { onNeu: (text: string) => Promise
     )
   return (
     <div className="stu-neu-feld">
-      <textarea className="stu-feld stu-gesamt" rows={4} autoFocus value={text} placeholder="Worum geht es? Thema, Zielgruppe, Länge, Stil, was es zeigen soll" aria-label="Neues Video beschreiben" onChange={(e) => setText(e.target.value)} />
+      <div className="stu-row" role="radiogroup" aria-label="Format">
+        <button type="button" role="radio" className="stu-chip" aria-checked={format === 'reel'} aria-pressed={format === 'reel'} onClick={() => setFormat('reel')}>
+          Reel (9:16)
+        </button>
+        <button type="button" role="radio" className="stu-chip" aria-checked={format === 'tutorial'} aria-pressed={format === 'tutorial'} onClick={() => setFormat('tutorial')}>
+          Tutorial für YouTube (16:9)
+        </button>
+      </div>
+      <textarea className="stu-feld stu-gesamt" rows={4} autoFocus value={text} placeholder={format === 'tutorial' ? 'Was sollen die Nutzer danach können? Etwa: Nebenkostenabrechnung in ImmoMVP erstellen' : 'Worum geht es? Thema, Zielgruppe, Länge, Stil, was es zeigen soll'} aria-label="Neues Video beschreiben" onChange={(e) => setText(e.target.value)} />
       {meldung && <p className="stu-klein stu-meldung">{meldung}</p>}
       <div className="stu-row">
         <button
@@ -152,7 +161,7 @@ function NeuesVideo({ onNeu, offen = false }: { onNeu: (text: string) => Promise
           disabled={text.trim().length < 5 || laeuft}
           onClick={async () => {
             setLaeuft(true)
-            const f = await onNeu(text.trim())
+            const f = await onNeu(text.trim(), format)
             setLaeuft(false)
             if (f) setMeldung(f)
             else {
