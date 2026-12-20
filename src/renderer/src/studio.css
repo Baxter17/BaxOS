@@ -169,3 +169,19 @@ button.stu-zeit:hover { background: var(--hover); }
 .stu-yt { display: flex; flex-direction: column; gap: var(--space-2); }
 .stu-yt .stu-feld:not(textarea) { height: var(--control-s); }
 .stu-chip:disabled { opacity: .45; cursor: not-allowed; }
+/* REDAKTIONSPLAN */
+.stu-serie-form { max-width: 760px; }
+.stu-anzahl { width: 64px; }
+.stu-folgen { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.stu-folge { display: grid; grid-template-columns: 28px minmax(0, 1fr) 140px 124px 220px; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-top: 1px solid var(--border); }
+.stu-folge:first-child { border-top: none; }
+.stu-folge-nr { font-size: var(--text-12); color: var(--text-muted); }
+.stu-folge-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stu-folge-thema { font-size: var(--text-13); color: var(--text); }
+.stu-folge.idee .stu-folge-thema { color: var(--text-soft); }
+.stu-folge-termin { font-size: var(--text-12); color: var(--text-soft); }
+.stu-folge-aktion { justify-content: flex-end; }
+@media (max-width: 1100px) { .stu-folge { grid-template-columns: 28px minmax(0, 1fr) auto; } .stu-folge-termin, .stu-folge-aktion { grid-column: 2 / -1; } }
+.stu-folge .state-pill { justify-self: start; }
+.stu-serie-form .stu-feld-label .stu-feld { width: 100%; }
+.stu-serie-ico { display: grid; place-items: center; width: 20px; height: 20px; border-radius: var(--radius-s); background: var(--surface-active); color: var(--text-soft); }
