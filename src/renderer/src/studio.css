@@ -166,3 +166,6 @@ button.stu-zeit:hover { background: var(--hover); }
 .stu-weiter.ok { background: var(--ok-soft); color: var(--ok); }
 .stu-weiter.live { background: var(--accent-soft); color: var(--accent-text); }
 .stu-latte a { color: inherit; text-decoration: underline; }
+.stu-yt { display: flex; flex-direction: column; gap: var(--space-2); }
+.stu-yt .stu-feld:not(textarea) { height: var(--control-s); }
+.stu-chip:disabled { opacity: .45; cursor: not-allowed; }

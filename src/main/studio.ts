@@ -5,6 +5,8 @@ import {
   abschliessen,
   aufgabeMerken,
   fassungErben,
+  istTutorialAuftrag,
+  youtubeLesen,
   musikAusTakt,
   stimmeAusDateien,
   tonAusMeldung,
@@ -96,6 +98,7 @@ export class StudioHub {
     if (!p && start) {
       const w = this.d.task(id) ?? task
       p = neueProduktion(id, w.original ?? w.text, w.team, this.jetzt(), w.chatId)
+      if (istTutorialAuftrag(w.original ?? w.text)) p.format = 'tutorial'
       // FASSUNGEN: Eine Verbessern-Aufgabe gehört zum Video davor und übernimmt dessen Spuren.
       const alt = this.d.vorgaenger?.(id)
       const vor = alt ? [...this.p.values()].find((x) => x.video?.karte === alt || x.fassungen?.some((f) => f.karte === alt)) : undefined
@@ -289,7 +292,7 @@ export class StudioHub {
   }
 
   /** GEPOSTET: markieren (von Hand oder nach einem Post über Instagram) oder die Markierung entfernen. */
-  gepostetSetzen(id: unknown, an: unknown, link?: unknown, wie: 'instagram' | 'manuell' = 'manuell'): string {
+  gepostetSetzen(id: unknown, an: unknown, link?: unknown, wie: 'instagram' | 'dienst' | 'manuell' = 'manuell'): string {
     const p = typeof id === 'string' ? this.p.get(id) : undefined
     if (!p || typeof an !== 'boolean') return 'Ungültig.'
     if (!an) {
@@ -298,8 +301,32 @@ export class StudioHub {
     } else {
       const l = typeof link === 'string' && /^https:\/\/[^\s]{4,300}$/.test(link.trim()) ? link.trim() : undefined
       p.gepostet = { at: this.jetzt(), wie, ...(l ? { link: l } : {}) }
-      ereignisAnhaengen(p, { at: this.jetzt(), team: p.team, text: wie === 'instagram' ? 'Auf Instagram veröffentlicht.' : 'Du hast das Video als gepostet markiert.', art: 'du' })
+      ereignisAnhaengen(p, { at: this.jetzt(), team: p.team, text: wie === 'instagram' ? 'Auf Instagram veröffentlicht.' : wie === 'dienst' ? 'Über den Posting-Dienst veröffentlicht.' : 'Du hast das Video als gepostet markiert.', art: 'du' })
     }
+    this.geaendert(p)
+    return 'Gespeichert.'
+  }
+
+  /** Werkzeug studio_youtube: Titel, Beschreibung mit Kapitelmarken und Tags eines Tutorials. */
+  youtube(task: Task | null | undefined, params: Record<string, unknown>): string {
+    const p = this.von(task, true)
+    if (!p) return 'Nur in einer Aufgabe.'
+    const y = youtubeLesen(params, p.youtube)
+    if (typeof y === 'string') return `Nicht gespeichert: ${y}`
+    if (!y.titel) return 'Nicht gespeichert: titel fehlt.'
+    p.youtube = y
+    p.format = 'tutorial'
+    this.geaendert(p)
+    return 'YouTube-Angaben gespeichert. Thomas sieht und ändert sie im Studio vor dem Posten.'
+  }
+
+  /** YouTube-Angaben aus dem Studio (Thomas). */
+  youtubeSetzen(id: unknown, patch: unknown): string {
+    const p = typeof id === 'string' ? this.p.get(id) : undefined
+    if (!p) return 'Ungültig.'
+    const y = youtubeLesen(patch, p.youtube)
+    if (typeof y === 'string') return y
+    p.youtube = y
     this.geaendert(p)
     return 'Gespeichert.'
   }

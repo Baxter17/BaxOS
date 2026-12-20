@@ -136,8 +136,12 @@ export interface StudioProduktion {
   fassungen?: { karte: string; asset?: string; at: string; gesamt?: number }[]
   /** Text zum Posten (schreibt Marketing mit studio_caption, du änderst ihn im Studio). */
   caption?: string
+  /** FORMAT: Reel (9:16, Standard) oder Tutorial (16:9, YouTube). */
+  format?: 'reel' | 'tutorial'
+  /** YOUTUBE: Titel, Beschreibung (mit Kapitelmarken) und Tags, von Marketing (studio_youtube) oder von dir. */
+  youtube?: { titel: string; beschreibung: string; tags: string[] }
   /** GEPOSTET: über Instagram aus BaxOS oder von dir von Hand markiert (etwa in der Instagram-App gepostet). */
-  gepostet?: { at: string; wie: 'instagram' | 'manuell'; link?: string }
+  gepostet?: { at: string; wie: 'instagram' | 'dienst' | 'manuell'; link?: string }
 }
 
 export interface StudioEinstellungen {
@@ -513,8 +517,10 @@ export interface StudioApi {
   studioGepostet(id: string, gepostet: boolean, link?: string): Promise<string>
   /** Caption von BaxOS schreiben lassen (ein Modellaufruf). */
   studioCaptionErzeugen(id: string): Promise<{ caption: string } | { fehler: string }>
-  /** Neues Video: Auftrag an Marketing in einem eigenen Chat. */
-  studioNeu(text: string): Promise<{ chatId: string; team: string } | { fehler: string }>
+  /** Neues Video: Auftrag an Marketing in einem eigenen Chat, als Reel oder als Tutorial für YouTube. */
+  studioNeu(text: string, format?: 'reel' | 'tutorial'): Promise<{ chatId: string; team: string } | { fehler: string }>
+  /** YouTube-Angaben ändern. */
+  studioYoutube(id: string, patch: { titel?: string; beschreibung?: string; tags?: string[] }): Promise<string>
 }
 
 /** Kurzer Titel einer Drehbuch-Szene für die Timeline. */
@@ -534,6 +540,8 @@ export function szeneTitel(s: Record<string, unknown>): string {
  */
 export function fassungErben(neu: StudioProduktion, alt: StudioProduktion): void {
   neu.kette = alt.kette ?? alt.id
+  if (alt.format) neu.format = alt.format
+  if (alt.youtube) neu.youtube = { ...alt.youtube, tags: [...alt.youtube.tags] }
   neu.fassung = (alt.fassung ?? 1) + 1
   neu.vorgaenger = alt.id
   neu.titel = alt.titel
@@ -640,4 +648,29 @@ export function videosGruppieren(liste: StudioProduktion[]): StudioVideo[] {
   })
   const aktiv = (v: StudioVideo): number => (v.status === 'laeuft' || v.status === 'wartet' ? 0 : 1)
   return videos.sort((a, b) => aktiv(a) - aktiv(b) || b.geaendert.localeCompare(a.geaendert))
+}
+
+// ── Format und YouTube ──
+
+/** Erkennt ein Tutorial am Auftrag (Tutorial, Anleitung, YouTube, Erklärvideo, längeres Video). */
+export const istTutorialAuftrag = (text: string): boolean => /\b(tutorial|anleitung|youtube|erklärvideo|erklaervideo|längeres video)\b/i.test(text)
+
+/** YouTube-Angaben prüfen und kürzen: Titel höchstens 100, Beschreibung 5000, bis 15 Tags (zusammen höchstens 500 Zeichen). */
+export function youtubeLesen(x: unknown, vorher?: StudioProduktion['youtube']): NonNullable<StudioProduktion['youtube']> | string {
+  const o = x && typeof x === 'object' ? (x as Record<string, unknown>) : {}
+  const titel = typeof o.titel === 'string' ? o.titel.replace(/\s+/g, ' ').trim() : (vorher?.titel ?? '')
+  const beschreibung = typeof o.beschreibung === 'string' ? o.beschreibung.trim() : (vorher?.beschreibung ?? '')
+  const tagsRoh = Array.isArray(o.tags) ? o.tags : typeof o.tags === 'string' ? o.tags.split(',') : (vorher?.tags ?? [])
+  if (titel.length > 100) return `Titel zu lang: ${titel.length} Zeichen, YouTube erlaubt 100.`
+  if (beschreibung.length > 5000) return `Beschreibung zu lang: ${beschreibung.length} Zeichen, YouTube erlaubt 5000.`
+  if (/[<>]/.test(titel + beschreibung)) return 'YouTube erlaubt keine spitzen Klammern < > in Titel und Beschreibung.'
+  const tags: string[] = []
+  let laenge = 0
+  for (const t of tagsRoh) {
+    const tag = typeof t === 'string' ? t.replace(/^#/, '').replace(/\s+/g, ' ').trim().slice(0, 60) : ''
+    if (!tag || tags.includes(tag) || tags.length >= 15 || laenge + tag.length > 500) continue
+    tags.push(tag)
+    laenge += tag.length
+  }
+  return { titel, beschreibung, tags }
 }

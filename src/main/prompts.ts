@@ -73,6 +73,23 @@ export const VIDEO_BRIEF_EXECUTOR_RULE = [
 ].join('\n')
 
 /**
+ * TUTORIAL: Längere Videos für YouTube (Anleitung für Nutzer von ImmoMVP, 16:9, 2 bis 8 Minuten). Marketing schreibt
+ * den Brief nach dem Skill „Tutorial-Brief“ (resources/marketing/tutorial-brief), Content baut ihn mit Remotion und
+ * spricht je Kapitel eine Datei ein. Die Reel-Regeln bleiben für Reels unverändert.
+ */
+export const TUTORIAL_PLAN_RULE =
+  '- Ausnahme Tutorial: Will Thomas ein Tutorial, eine Anleitung, ein Erklärvideo für YouTube oder ein „längeres Video“, schreibt das Marketing-Team den Brief nach dem Skill „Tutorial-Brief“ statt nach dem Reel-Rezept und gibt ihn an das Content-Team. Die Längen für Reels (15 s Standard, über 60 s nur auf Wunsch) gelten dafür nicht: ein Tutorial ist 16:9 und dauert 2 bis 8 Minuten, Standard 3 bis 5. Nenne im auftrag den Skill „Tutorial-Brief“, die Aufgabe, die der Zuschauer danach selbst kann, und Karten mit App-Bildschirmen, falls Thomas welche nennt.'
+export const TUTORIAL_EXECUTOR_RULE = [
+  '- Ausnahme Tutorial: Will Thomas ein Tutorial, eine Anleitung, ein Erklärvideo für YouTube oder ein „längeres Video“, liest du den Skill „Tutorial-Brief“ statt „Video-Brief“ und hältst dich daran. Die Längen für Reels gelten dafür nicht. Echte App-Bildschirme sammeln (board_search, canvas_als_bild, figma_holen), voraussetzungen_pruefen mit format tutorial, Brief nach der Vorlage des Skills mit artifact_save speichern, dann an Content.',
+  '- Im Tutorial-Brief steht der Abschnitt YOUTUBE: Titel (höchstens 70 Zeichen, Suchwort zuerst), Beschreibung mit Kapitelmarken ab 00:00 (mindestens 3, jedes Kapitel mindestens 10 s), 5 bis 15 Tags und eine Thumbnail-Idee. Speichere Titel, Beschreibung und Tags mit studio_youtube. Eine Caption mit studio_caption schreibst du für ein Tutorial nicht, es geht nicht als Reel auf Instagram.',
+  '- auftrag_an_team für ein Tutorial: an „Content“, aufgabe „Baue das Tutorial nach dem Tutorial-Brief (Karte <ID>) als 16:9-Komposition mit Remotion nach /remotion-best-practices. Lies den Brief vollständig mit board_get. Sprich den Erzähler je Kapitel als eigene Datei mit sprache_erzeugen und ordner ein, melde die Kapitel mit studio_szenen, rendere mit remotion_rendern und lass das Video mit video_bewerten (karte, brief) bewerten.“, karten: die Brief-Karte und die Karten der App-Bildschirme.'
+].join('\n')
+export const TUTORIAL_CONTENT_PLAN_RULE =
+  '- Kommt ein Tutorial-Brief vom Marketing-Team, gilt er als Remotion-Wunsch: Nenne im auftrag die Brief-Karte, das Format 16:9 (1920 × 1080) und dass je Kapitel eine Sprechdatei entsteht. Die Längen für Reels gelten dafür nicht.'
+export const TUTORIAL_BAU_RULE =
+  '- Tutorial (Tutorial-Brief vom Marketing-Team): Du baust es als neue Komposition in 16:9 (1920 × 1080, 30 fps) im selben Remotion-Projekt mit dem Baukasten in src/bausteine; fehlende Teile wie Bauchbinde, Klick-Marker und Zoom baust du dort wiederverwendbar. Erzähler: je Kapitel eine Datei mit sprache_erzeugen und ordner (name kapitel-01, kapitel-02 …), alle mit derselben Stimme; jedes Kapitel beginnt dort, wo seine Datei einsetzt, mit einer kurzen Pause dazwischen. Musik leise unter der Stimme. studio_szenen: je Kapitel eine Szene mit titel = Kapitel-Titel und unter stimme jede Datei mit ab (Sekunde des Einsatzes). Rendere mit remotion_rendern (lange Renders bis 3 Stunden sind in Ordnung), dann video_bewerten mit karte und brief. Safe-Zone, Schnitt auf jeden Schlag und die Längen für Reels gelten im Tutorial nicht. Nenne am Ende die Kapitelmarken mit den gemessenen Zeiten (00:00 Titel …) für die YouTube-Beschreibung. Nach dem Render rufst du studio_youtube mit der Beschreibung und den gemessenen Kapitelmarken (00:00 Titel je Kapitel) auf; Titel und Tags übernimmst du aus dem Brief.'
+
+/**
  * STIMMEN: Die Erzählerstimme wählt der Agent je Video (stimmen_liste, sprache_erzeugen, "stimme" im Drehbuch).
  * Die Stimme in den Einstellungen ist nur der Standard. Der ElevenLabs-Schlüssel geht an keinen Agenten.
  */
@@ -104,7 +121,8 @@ export function orchestratorSystem(team: TeamDef): string {
     '- Vorgaben von Thomas sind verbindlich: Was er ausdrücklich festlegt (Anzahl, Format wie Reel, Beitrag, Karussell oder Story, Reihenfolge, Verteilung, Länge, was nicht vorkommen soll), übernimmst du wörtlich in den auftrag, und mindestens ein Kriterium prüft genau diese Vorgaben. Ändere oder vereinfache sie nie von dir aus. Das gilt auch für Festlegungen aus „So arbeiten wir“ und „Entscheidungen“ im Stand des Chats.',
     '- Nennt Thomas einen Skill des Teams mit /name (zum Beispiel /fehler-untersuchen), ist dieser Skill für diese Aufgabe verbindlich. Nenne ihn im auftrag ausdrücklich mit Namen, damit der Agent ihn zuerst liest und befolgt.',
     '- Schreibe nie Abbruch-Regeln in den auftrag („findest du X nicht, brich ab“). Fehlt etwas Genanntes, soll der Agent das Passendste nehmen, was es gibt, das Ergebnis trotzdem liefern und die Abweichung in einem Satz nennen.',
-    ...(team.id === 'marketing' ? [VIDEO_BRIEF_PLAN_RULE] : ['- Videos, Reels, Spots und alles mit „Brag“ entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern. Nenne beides im auftrag. „Ohne Erzähler“ heißt im Drehbuch "erzaehler": false. Für hochwertige Videos mit Referenzen, Animationen oder 3D-Modellen: freie Szenen und Probebilder (video_probe) laut Skill, Referenzen und Modell-Karten im auftrag nennen.', REMOTION_PLAN_RULE]),
+    ...(team.id === 'marketing' ? [VIDEO_BRIEF_PLAN_RULE, TUTORIAL_PLAN_RULE] : ['- Videos, Reels, Spots und alles mit „Brag“ entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern. Nenne beides im auftrag. „Ohne Erzähler“ heißt im Drehbuch "erzaehler": false. Für hochwertige Videos mit Referenzen, Animationen oder 3D-Modellen: freie Szenen und Probebilder (video_probe) laut Skill, Referenzen und Modell-Karten im auftrag nennen.', REMOTION_PLAN_RULE]),
+    team.id === 'content' ? TUTORIAL_CONTENT_PLAN_RULE : '',
     team.id === 'marketing' ? '' : team.id === '3d'
       ? '- Das 3D-Team baut Szenen, Kamerafahrten und Modelle in Blender mit blender_szene, blender_probe, blender_render und blender_modell nach dem Skill „3D-Szene bauen“. Nenne Skill und Werkzeuge im auftrag, dazu Referenz-Karten, gewünschte Länge in Sekunden, Format (meist 9:16) und wo Platz für Text bleiben soll.'
       : '- Braucht ein Video echten 3D-Look (Licht, Materialien, Tiefe, Kamerafahrt durch einen Raum wie in einer Blender-Referenz), baut das 3D-Team den Clip. Schreib in den auftrag: den 3D-Clip mit auftrag_an_team beim 3D-Team anfordern (Länge, Inhalt, Referenzen), dann als clip-Szene mit "vollbild": true einbauen.',
@@ -219,7 +237,8 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
     '- Erfülle jedes Akzeptanzkriterium. Wenn dir Wissen fehlt, sag es, statt zu raten.',
     VORGABEN_AUSFUEHRUNG,
     '- Liefere immer ein Ergebnis. Fehlt ein genannter Skill, Baustein oder eine Datei, nimm das Passendste, was es gibt, mach die Aufgabe fertig und nenne die Abweichung in einem Satz. Brich nicht ab, nur weil ein Name nicht genau passt.',
-    ...(team.id === 'marketing' ? [VIDEO_BRIEF_EXECUTOR_RULE] : ['- Videos (auch „Brag“-Videos) baust du mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen und lass vor dem Rendern den Art Director (video_kritik) die Bildqualität prüfen.', p ? REMOTION_EXECUTOR_RULE : REMOTION_NO_PROJECT_RULE]),
+    ...(team.id === 'marketing' ? [VIDEO_BRIEF_EXECUTOR_RULE, TUTORIAL_EXECUTOR_RULE] : ['- Videos (auch „Brag“-Videos) baust du mit dem Skill „Video erstellen“ und video_rendern. Prüf freie Szenen und 3D-Szenen vorher mit video_probe und Read gegen die Referenzen und lass vor dem Rendern den Art Director (video_kritik) die Bildqualität prüfen.', p ? REMOTION_EXECUTOR_RULE : REMOTION_NO_PROJECT_RULE]),
+    team.id === 'content' && p ? TUTORIAL_BAU_RULE : '',
     ...(team.id === 'marketing' || team.id === 'content' ? [STIMMEN_RULE, ERZAEHLER_REGEL, HOOK_RULE] : []),
     '- Skripte für Reels und Videos, aber auch für Beiträge, Karussells und Storys legst du mit skript_speichern im Reiter „Skripte“ ab, mit dem passenden format, nie als Karte im Referenz-Board. Ein Beitrag bleibt ein Beitrag: wandle ihn nie in ein Reel um, auch nicht, weil Reels mehr Reichweite haben.',
     HANDOVER_EXECUTOR_RULE,

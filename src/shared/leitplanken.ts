@@ -38,15 +38,19 @@ export interface Leitplanken {
   regeln: LeitRegel[]
   hooks: LeitHook[]
   latte: Latte
-  posting: { zeiten: string[]; auto: boolean }
+  /** kanaele: Standard-Kanäle für Reels beim Posten über den Posting-Dienst (Tutorials gehen auf YouTube). */
+  posting: { zeiten: string[]; auto: boolean; kanaele: PostKanal[] }
 }
 
 export const LATTE_STANDARD: Latte = { gesamt: 8, kriterium: 7, safeZone: true, quellen: true }
-export const POSTING_STANDARD: Leitplanken['posting'] = { zeiten: ['18:00'], auto: false }
+export type PostKanal = 'tiktok' | 'instagram' | 'youtube' | 'facebook'
+export const POST_KANAELE: PostKanal[] = ['tiktok', 'instagram', 'youtube', 'facebook']
+const kanaeleLesen = (x: unknown, vorher: PostKanal[]): PostKanal[] => (Array.isArray(x) ? POST_KANAELE.filter((k) => x.includes(k)) : vorher)
+export const POSTING_STANDARD: Leitplanken['posting'] = { zeiten: ['18:00'], auto: false, kanaele: ['tiktok', 'instagram'] }
 
 export const LEIT_GRENZEN = { regeln: 60, regelText: 300, hooks: 200, hookText: 200, notiz: 300, zeiten: 6, hooksImPrompt: 15 } as const
 
-export const leerLeitplanken = (): Leitplanken => ({ regeln: [], hooks: [], latte: { ...LATTE_STANDARD }, posting: { zeiten: [...POSTING_STANDARD.zeiten], auto: POSTING_STANDARD.auto } })
+export const leerLeitplanken = (): Leitplanken => ({ regeln: [], hooks: [], latte: { ...LATTE_STANDARD }, posting: { zeiten: [...POSTING_STANDARD.zeiten], auto: POSTING_STANDARD.auto, kanaele: [...POSTING_STANDARD.kanaele] } })
 
 const zeile = (v: unknown, max: number): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '')
 /** Vergleich ohne Groß- und Kleinschreibung, Satzzeichen am Ende und doppelte Leerzeichen. */
@@ -112,7 +116,7 @@ export function leitplankenLesen(v: unknown): Leitplanken {
     regeln: regeln.slice(0, LEIT_GRENZEN.regeln),
     hooks: hooks.slice(0, LEIT_GRENZEN.hooks),
     latte: latteLesen(o.latte),
-    posting: p ? { zeiten: Array.isArray(p.zeiten) ? zeitenLesen(p.zeiten) : [...POSTING_STANDARD.zeiten], auto: p.auto === true } : { ...POSTING_STANDARD, zeiten: [...POSTING_STANDARD.zeiten] }
+    posting: p ? { zeiten: Array.isArray(p.zeiten) ? zeitenLesen(p.zeiten) : [...POSTING_STANDARD.zeiten], auto: p.auto === true, kanaele: kanaeleLesen(p.kanaele, [...POSTING_STANDARD.kanaele]) } : { ...POSTING_STANDARD, zeiten: [...POSTING_STANDARD.zeiten], kanaele: [...POSTING_STANDARD.kanaele] }
   }
 }
 
@@ -123,7 +127,7 @@ export function leitplankenSetzen(l: Leitplanken, patch: unknown): Leitplanken {
   return {
     ...l,
     latte: p.latte && typeof p.latte === 'object' ? latteLesen(p.latte, l.latte) : l.latte,
-    posting: po ? { zeiten: Array.isArray(po.zeiten) ? zeitenLesen(po.zeiten) : l.posting.zeiten, auto: typeof po.auto === 'boolean' ? po.auto : l.posting.auto } : l.posting
+    posting: po ? { zeiten: Array.isArray(po.zeiten) ? zeitenLesen(po.zeiten) : l.posting.zeiten, auto: typeof po.auto === 'boolean' ? po.auto : l.posting.auto, kanaele: kanaeleLesen(po.kanaele, l.posting.kanaele) } : l.posting
   }
 }
 
