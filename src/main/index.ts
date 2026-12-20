@@ -102,6 +102,10 @@ import { UploadPostHub, upKeyAblage } from './uploadPost'
 import { ffmpegInfo } from './video'
 import { registerUploadPost, upMelden } from './uploadPostIpc'
 import type { UpPlattform } from '../shared/uploadPost'
+// REDAKTIONSPLAN: Serien mit Folgen, Produktion mit Vorlauf, Einplanen zum Termin (redaktion.ts).
+import { RedaktionHub, type ProduktionStand } from './redaktion'
+import { folgeAuftrag, vorschlagAuftrag } from '../shared/redaktion'
+import { videosGruppieren } from '../shared/studio'
 import { latteCheck, leitplankenPrompt } from '../shared/leitplanken'
 import { kannVerbessern, verbessernAuftrag } from '../shared/verbessern'
 import { faktenAusBrief, pruefeQuelle, quellenGrenzen, quellenMarkdown, quellenPrompt, QuellenStore, STATUS_TEXT, type QuelleEintrag } from './quellen'
@@ -275,7 +279,10 @@ const studio = new StudioHub({
   wurzel: (id) => obersterAuftraggeber(id, (x) => pipeline.byId(x)) ?? id,
   task: (id) => pipeline.byId(id),
   karte: (id) => board?.card(id),
-  changed: () => win?.webContents.send('studio:changed'),
+  changed: () => {
+    win?.webContents.send('studio:changed')
+    redaktionAnstossen()
+  },
   // FASSUNGEN: Verbessern-Chats bauen eine neue Fassung des Videos auf ihrer alten Karte.
   vorgaenger: (id) => verbesserungFuer(pipeline.byId(id))?.alt,
   // CAPTION: Ohne Caption schreibt BaxOS nach dem Render selbst eine (du änderst sie im Studio).
@@ -292,6 +299,30 @@ const leitBlock = (team: TeamId): string => (team === 'marketing' || team === 'c
 let metaHub: MetaHub | null = null
 /** POSTING-DIENST: Upload-Post, angelegt in whenReady. */
 let upHub: UploadPostHub | null = null
+/** REDAKTIONSPLAN: angelegt in whenReady. */
+let redaktion: RedaktionHub | null = null
+let redaktionTimer: ReturnType<typeof setTimeout> | null = null
+/** Nach Änderungen im Studio den Redaktionsplan bald abgleichen (gebündelt). */
+function redaktionAnstossen(): void {
+  if (!redaktion || redaktionTimer) return
+  redaktionTimer = setTimeout(() => {
+    redaktionTimer = null
+    void redaktion?.tick().catch(() => undefined)
+  }, 5000)
+}
+/** REDAKTIONSPLAN: Stand der neuesten Fassung zu einem Chat einer Folge. */
+function produktionZuChat(chatId: string): ProduktionStand | null {
+  const v = videosGruppieren(studio.liste()).find((x) => x.fassungen.some((f) => f.chatId === chatId || f.aufgaben.some((a) => a.chatId === chatId)))
+  if (!v) return null
+  const p = v.aktuell
+  return {
+    id: p.id,
+    ...(p.video ? { video: p.video.karte } : {}),
+    latte: latteCheck(p.bewertung, leitplanken.get().latte),
+    text: p.format === 'tutorial' ? !!p.youtube?.titel?.trim() : !!p.caption?.trim(),
+    aktiv: v.fassungen.some((f) => f.aufgaben.some((a) => a.aktiv))
+  }
+}
 /** META: Mindestlatte für eine Video-Karte, nach der letzten Bewertung ihrer Produktion im Studio. */
 function latteFuerKarte(karte: string): { ok: boolean; fehlt: string[] } {
   const p = studio.liste().find((x) => x.video?.karte === karte)
@@ -307,6 +338,9 @@ async function autoPlanen(karte: string): Promise<void> {
   if (!l.posting.auto || !l.posting.zeiten.length) return
   const p = studio.liste().find((x) => x.video?.karte === karte)
   if (!p || !latteFuerKarte(karte).ok || p.gepostet) return
+  // REDAKTIONSPLAN: Folgen einer Serie plant der Redaktionsplan zu ihrem Termin, nicht „Automatisch planen“.
+  const kette = p.kette ?? p.id
+  if (studio.liste().some((x) => (x.kette ?? x.id) === kette && (redaktion?.istSerienChat(x.chatId) || x.aufgaben.some((a) => redaktion?.istSerienChat(a.chatId))))) return
   // POSTING-DIENST zuerst: Reels auf die Standard-Kanäle, Tutorials auf YouTube. Geplant wird beim Dienst (läuft auch bei ausgeschaltetem Rechner).
   if (upHub?.status().verbunden) {
     const konten = upHub.status().konten ?? {}
@@ -583,6 +617,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     // STUDIO: Content meldet die Szenen einer Remotion-Komposition für die Timeline.
     if (ev.method === 'studio_szenen') return reply(studio.szenen(studioTask, ev.params as Record<string, unknown>, studioProjekt(studioTask, (ev.params as Record<string, unknown>).projekt)))
     if (ev.method === 'studio_caption') return reply(studio.caption(studioTask, (ev.params as Record<string, unknown>).caption))
+    // REDAKTIONSPLAN: Marketing legt Themenvorschläge für eine Serie ab (Thomas gibt sie frei).
+    if (ev.method === 'serie_themen') return reply(redaktion ? redaktion.themenVomTeam((ev.params as Record<string, unknown>).serie, (ev.params as Record<string, unknown>).themen) : 'Der Redaktionsplan ist noch nicht bereit.')
     if (ev.method === 'studio_youtube') {
       reply(studio.youtube(studioTask, ev.params as Record<string, unknown>))
       const k = studioTask ? studio.liste().find((x) => x.aufgaben.some((a) => a.id === studioTask.id))?.video?.karte : undefined
@@ -5661,6 +5697,55 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   registerUploadPost(ipcMain, upHub, () => win)
   upHub.start()
+  // ── REDAKTIONSPLAN: Serien, Produktion 3 Tage vor dem Termin, höchstens 2 gleichzeitig ──
+  redaktion = new RedaktionHub({
+    dir: join(ROOT, 'studio'),
+    changed: () => win?.webContents.send('redaktion:changed'),
+    starten: (s, f) => {
+      const chat = chats.create('marketing', { title: `${s.name} · Folge ${f.nr}: ${f.thema}`.slice(0, 80) })
+      void send('marketing', folgeAuftrag(s, f), undefined, {}, 'du', chat.id)
+      chatsChanged()
+      return { chatId: chat.id }
+    },
+    vorschlagen: (s, anzahl) => {
+      const chat = chats.create('marketing', { title: `${s.name}: ${anzahl} Themen`.slice(0, 80) })
+      void send('marketing', vorschlagAuftrag(s, anzahl), undefined, {}, 'du', chat.id)
+      chatsChanged()
+      return { chatId: chat.id }
+    },
+    produktion: produktionZuChat,
+    planen: async (s, f, p) => {
+      if (!upHub?.status().verbunden) return { fehler: 'Der Posting-Dienst ist nicht verbunden (Verbindungen › Posting-Dienst).' }
+      const prod = studio.get(p.id)
+      if (!prod || !p.video) return { fehler: 'Das Video ist nicht mehr im Studio.' }
+      const konten = upHub.status().konten ?? {}
+      const kanaele = s.kanaele.filter((k) => !!konten[k as UpPlattform]) as UpPlattform[]
+      if (!kanaele.length) return { fehler: `Keiner der Kanäle (${s.kanaele.join(', ')}) ist beim Posting-Dienst verbunden.` }
+      // Termin zu knapp oder vorbei: gleich posten.
+      const wann = f.termin && Date.parse(f.termin) > Date.now() + 10 * 60_000 ? f.termin : undefined
+      const r = await upHub.posten({ karte: p.video, produktion: p.id, plattformen: kanaele, caption: prod.caption ?? prod.youtube?.beschreibung ?? '', ...(prod.youtube?.titel ? { titel: prod.youtube.titel, beschreibung: prod.youtube.beschreibung, tags: prod.youtube.tags } : {}), ...(wann ? { wann } : {}) })
+      if (!('id' in r)) return { fehler: r.fehler }
+      studio.notiz(p.id, `Redaktionsplan: eingeplant für ${new Date(r.geplantFuer ?? f.termin ?? Date.now()).toLocaleString('de-DE')} (${kanaele.join(', ')}).`)
+      return { postId: r.id }
+    },
+    post: (id) => {
+      const x = upHub?.liste().find((y) => y.id === id)
+      return x ? { status: x.status, ...(x.fehler ? { fehler: x.fehler } : {}) } : null
+    },
+    melden: (titel, text) => {
+      if (Notification.isSupported()) new Notification({ title: `BaxOS · ${titel}`, body: text.slice(0, 180) }).show()
+    }
+  })
+  ipcMain.handle('redaktion:liste', () => redaktion?.liste() ?? [])
+  ipcMain.handle('redaktion:anlegen', (_e, x: unknown) => redaktion?.anlegen(isObject(x) ? x : {}) ?? { fehler: 'Nicht bereit.' })
+  ipcMain.handle('redaktion:aendern', (_e, id: unknown, x: unknown) => redaktion?.aendern(id, isObject(x) ? x : {}) ?? { fehler: 'Nicht bereit.' })
+  ipcMain.handle('redaktion:entfernen', (_e, id: unknown) => redaktion?.entfernen(id))
+  ipcMain.handle('redaktion:folgeHinzu', (_e, id: unknown, thema: unknown, notiz: unknown) => redaktion?.folgeHinzu(id, thema, notiz) ?? { fehler: 'Nicht bereit.' })
+  ipcMain.handle('redaktion:folgeAendern', (_e, id: unknown, folge: unknown, patch: unknown) => redaktion?.folgeAendern(id, folge, isObject(patch) ? patch : {}) ?? { fehler: 'Nicht bereit.' })
+  ipcMain.handle('redaktion:folgeEntfernen', (_e, id: unknown, folge: unknown) => redaktion?.folgeEntfernen(id, folge) ?? { fehler: 'Nicht bereit.' })
+  ipcMain.handle('redaktion:alleFreigeben', (_e, id: unknown) => redaktion?.alleFreigeben(id) ?? { fehler: 'Nicht bereit.' })
+  ipcMain.handle('redaktion:vorschlagen', (_e, id: unknown, anzahl: unknown) => redaktion?.themenVorschlagen(id, anzahl) ?? { fehler: 'Nicht bereit.' })
+  redaktion.start()
   // ── Cloud-Eingang (Vercel): Abgleich, Board-Auszug, Einrichtung ──
   cloud = registerCloud({
     root: ROOT,
@@ -5699,4 +5784,5 @@ app.on('before-quit', () => {
   studio.flush()
   metaHub?.stop()
   upHub?.stop()
+  redaktion?.stop()
 })

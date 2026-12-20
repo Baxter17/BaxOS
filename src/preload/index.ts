@@ -13,6 +13,7 @@ import { cloudApi } from './cloud' // Cloud-Eingang
 import { remoteApi } from './remote'
 // STUDIO
 import { studioApi } from './studio'
+import { redaktionApi } from './redaktion'
 // META: Instagram
 import { metaApi } from './meta'
 // POSTING-DIENST: Upload-Post
@@ -40,6 +41,7 @@ const api: BaxApi = {
   ...watchApi,
   ...cloudApi, // Cloud-Eingang
   ...studioApi, // STUDIO
+  ...redaktionApi, // REDAKTIONSPLAN
   ...metaApi, // META: Instagram
   ...uploadPostApi, // POSTING-DIENST: Upload-Post
   ...leitplankenApi, // LEITPLANKEN
