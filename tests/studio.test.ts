@@ -8,6 +8,8 @@ import {
   aufSchlag,
   ereignisAnhaengen,
   ergebnisAnwenden,
+  HOCHLADEN,
+  hochladenText,
   istTutorialAuftrag,
   youtubeLesen,
   CAPTION_SYSTEM,
@@ -462,5 +464,14 @@ describe('Studio 0.93: Tutorial und YouTube', () => {
     // Ohne Angabe bleibt der alte Wert.
     expect(youtubeLesen({ tags: Array.from({ length: 20 }, (_, i) => `t${i}`) }, { titel: 'Alt', beschreibung: 'B', tags: [] })).toMatchObject({ titel: 'Alt', beschreibung: 'B', tags: expect.arrayContaining(['t0']) })
     expect((youtubeLesen({ tags: Array.from({ length: 20 }, (_, i) => `t${i}`) }) as { tags: string[] }).tags).toHaveLength(15)
+  })
+})
+
+describe('Studio 0.95: selbst hochladen', () => {
+  it('kopiert Caption bzw. YouTube-Titel, Beschreibung und Tags', () => {
+    expect(hochladenText({ caption: ' Hook #reel ' }, 'tiktok')).toBe('Hook #reel')
+    expect(hochladenText({ caption: 'C', youtube: { titel: 'T', beschreibung: '00:00 Start', tags: ['Neben kosten', 'vermieter'] } }, 'youtube')).toBe('T\n\n00:00 Start\n\n#Nebenkosten #vermieter')
+    expect(hochladenText({ youtube: { titel: 'T', beschreibung: 'B', tags: [] } }, 'meta')).toBe('B')
+    expect(HOCHLADEN.tiktok.url).toBe('https://www.tiktok.com/tiktokstudio/upload')
   })
 })

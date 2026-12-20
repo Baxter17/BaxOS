@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import { MAX_FOLGEN, serieFelder, startbereit, terminWarnung, termine, termineVerteilen, themenLesen, type Folge, type Serie, type SerieEingabe } from '../shared/redaktion'
+import { bereitHinweis, MAX_FOLGEN, serieFelder, startbereit, terminWarnung, termine, termineVerteilen, themenLesen, type Folge, type Serie, type SerieEingabe } from '../shared/redaktion'
 
 /*
  * REDAKTIONSPLAN (Main-Prozess): Serien in ~/BaxOS/studio/redaktion.json. Ein Takt (alle 5 Minuten und nach
@@ -18,6 +18,8 @@ export interface ProduktionStand {
   text: boolean
   /** Arbeitet gerade ein Team daran? */
   aktiv: boolean
+  /** Schon gepostet (über BaxOS oder von dir im Studio markiert). */
+  gepostet?: boolean
 }
 
 export interface RedaktionDeps {
@@ -36,6 +38,8 @@ export interface RedaktionDeps {
   post: (postId: string) => { status: string; fehler?: string } | null
   /** Hinweis an Thomas (Benachrichtigung), einmal je Folge und Anlass. */
   melden?: (titel: string, text: string) => void
+  /** Ist der Posting-Dienst verbunden? Ohne ihn lädst du selbst hoch (Status „bereit“). Fehlt = verbunden. */
+  dienst?: () => boolean
 }
 
 const TAKT_MS = 5 * 60_000
@@ -230,10 +234,24 @@ export class RedaktionHub {
         }
         // 2. Laufende Folgen mit dem Studio abgleichen und fertige einplanen.
         for (const f of s.folgen) {
-          if ((f.status === 'in_arbeit' || f.status === 'problem') && f.chatId && !f.postId) {
+          if ((f.status === 'in_arbeit' || f.status === 'problem' || f.status === 'bereit') && f.chatId && !f.postId) {
             const p = this.d.produktion(f.chatId)
             if (!p) continue
-            if (p.video && p.latte.ok && p.text) {
+            if (f.produktion !== p.id) setzen(f, { produktion: p.id })
+            if (p.gepostet) {
+              setzen(f, { status: 'gepostet', hinweis: undefined })
+              continue
+            }
+            if (p.video && p.latte.ok && p.text && this.d.dienst && !this.d.dienst()) {
+              // SELBST HOCHLADEN: fertig über der Latte, du lädst es in TikTok Studio und Meta hoch.
+              const h = bereitHinweis(f, jetzt)
+              if (f.status !== 'bereit' || (f.hinweis !== h && !terminWarnung(f, jetzt))) setzen(f, { status: 'bereit', hinweis: h })
+              const key = `${f.id}:bereit`
+              if (!this.gemeldet.has(key) && Date.parse(f.termin ?? '0') - jetzt.getTime() <= 10 * 86_400_000) {
+                this.gemeldet.add(key)
+                this.d.melden?.(`Redaktionsplan: ${s.name}`, `Folge ${f.nr} „${f.thema}“ ist bereit zum Hochladen.`)
+              }
+            } else if (p.video && p.latte.ok && p.text) {
               if (this.planend.has(f.id)) continue
               this.planend.add(f.id)
               try {

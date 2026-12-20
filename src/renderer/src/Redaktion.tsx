@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PARALLEL, serieStand, VORLAUF_TAGE, WOCHENTAG, type Folge, type FolgeStatus, type Serie } from '../../shared/redaktion'
 import { POST_KANAELE, type PostKanal } from '../../shared/leitplanken'
 import { StatePill, Switch, type PillTone } from './ui'
-import { IconCalendar, IconCheck, IconCross, IconPlus, IconSend, IconSpark, IconTrash } from './icons'
+import { IconCalendar, IconCheck, IconCross, IconExternal, IconPlus, IconSend, IconSpark, IconTrash } from './icons'
+import { HOCHLADEN, type HochladenZiel } from '../../shared/studio'
 import './studio.css'
 
 /*
@@ -15,6 +16,7 @@ const STATUS: Record<FolgeStatus, [PillTone, string]> = {
   idee: ['idle', 'Idee'],
   freigegeben: ['accent', 'freigegeben'],
   in_arbeit: ['live', 'in Arbeit'],
+  bereit: ['wait', 'bereit zum Hochladen'],
   geplant: ['wait', 'eingeplant'],
   gepostet: ['ok', 'gepostet'],
   problem: ['error', 'braucht dich']
@@ -69,8 +71,69 @@ export function Redaktion({ onStudio }: { onStudio?: () => void }): React.JSX.El
           )
         })}
       </nav>
+      <div className="stu-main">
+        {!neu && <JetztHochladen serien={serien} />}
       {neu || !s ? <SerieForm onFertig={(id) => (setNeu(false), id && setWahl(id), laden())} onAbbrechen={serien.length ? () => setNeu(false) : undefined} /> : <SerieAnsicht key={s.id} s={s} onStudio={onStudio} />}
+      </div>
     </div>
+  )
+}
+
+/** Knöpfe zum Selbst-Hochladen: Text kopieren, Datei zeigen, Upload-Seite öffnen, danach als gepostet markieren. */
+function HochladenKnoepfe({ produktion, format, onMeldung }: { produktion: string; format: Serie['format']; onMeldung: (t: string) => void }): React.JSX.Element {
+  const ziele: HochladenZiel[] = format === 'tutorial' ? ['youtube'] : ['tiktok', 'meta']
+  return (
+    <>
+      {ziele.map((z) => (
+        <button
+          key={z}
+          type="button"
+          className="btn"
+          onClick={() =>
+            void window.bax.studioHochladen(produktion, z).then((r) => onMeldung('fehler' in r ? r.fehler : `${r.seite} ist offen, die Datei im Finder markiert${r.kopiert ? ' und der Text kopiert' : ''}. Hochladen, Termin wählen, planen.`))
+          }
+        >
+          <IconExternal size={14} aria-hidden="true" /> {HOCHLADEN[z].name.split(' ')[0]}
+        </button>
+      ))}
+      <button type="button" className="btn ghost" onClick={() => void window.bax.studioGepostet(produktion, true).then(() => onMeldung('Als gepostet markiert.'))}>
+        <IconCheck size={14} aria-hidden="true" /> Gepostet
+      </button>
+    </>
+  )
+}
+
+/** Sammelansicht: alle Folgen, die bereit zum Hochladen sind, nach Termin. */
+function JetztHochladen({ serien }: { serien: Serie[] }): React.JSX.Element | null {
+  const [meldung, setMeldung] = useState('')
+  const liste = serien
+    .flatMap((s) => s.folgen.filter((f) => f.status === 'bereit' && f.produktion).map((f) => ({ s, f })))
+    .sort((a, b) => (a.f.termin ?? '').localeCompare(b.f.termin ?? ''))
+  if (!liste.length) return null
+  return (
+    <section className="stu-card stu-hochladen" aria-label="Jetzt hochladen">
+      <div className="stu-h">
+        <h3>Jetzt hochladen</h3>
+        <span className="muted stu-klein">{liste.length} fertige Videos. TikTok plant bis 10 Tage voraus.</span>
+      </div>
+      {meldung && <p className="stu-klein stu-meldung">{meldung}</p>}
+      <ol className="stu-folgen">
+        {liste.map(({ s, f }) => (
+          <li key={f.id} className="stu-folge bereit">
+            <span className="stu-folge-nr num">{String(f.nr).padStart(2, '0')}</span>
+            <span className="stu-folge-main">
+              <span className="stu-folge-thema">{f.thema}</span>
+              <span className="muted stu-klein">{s.name}</span>
+            </span>
+            <span className="stu-folge-termin num">{termin(f.termin)}</span>
+            <span />
+            <span className="stu-row stu-folge-aktion">
+              <HochladenKnoepfe produktion={f.produktion!} format={s.format} onMeldung={setMeldung} />
+            </span>
+          </li>
+        ))}
+      </ol>
+    </section>
   )
 }
 
@@ -166,7 +229,7 @@ function SerieAnsicht({ s, onStudio }: { s: Serie; onStudio?: () => void }): Rea
               <IconCalendar size={12} aria-hidden="true" /> {s.tage.map((t) => WOCHENTAG[t]).join(', ')} um {s.zeit}
             </span>
             <span className="muted stu-klein">
-              {st.ideen} Ideen · {st.offen} freigegeben · {st.laufend} in Arbeit · {st.geplant} eingeplant · {st.gepostet} gepostet
+              {st.ideen} Ideen · {st.offen} freigegeben · {st.laufend} in Arbeit · {st.bereit} bereit · {st.geplant} eingeplant · {st.gepostet} gepostet
             </span>
           </div>
         </div>
@@ -249,6 +312,7 @@ function FolgeZeile({ s, f, onStudio, onAntwort }: { s: Serie; f: Folge; onStudi
             <IconCheck size={14} aria-hidden="true" /> Freigeben
           </button>
         )}
+        {f.status === 'bereit' && f.produktion && <HochladenKnoepfe produktion={f.produktion} format={s.format} onMeldung={(t) => onAntwort({ fehler: t })} />}
         {(f.status === 'in_arbeit' || f.status === 'problem' || f.status === 'geplant') && onStudio && f.chatId && (
           <button type="button" className="btn ghost" onClick={onStudio}>
             <IconSend size={14} aria-hidden="true" /> Im Studio
