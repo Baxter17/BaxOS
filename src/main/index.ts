@@ -89,7 +89,7 @@ import { ausgabeName, befehlText, KOMPOSITION, remotionFortschritt, remotionProj
 import { clipHolen } from './clipHolen'
 // STUDIO: Live-Sicht auf die Video-Produktion der Teams.
 import { StudioHub } from './studio'
-import { CAPTION_SYSTEM, captionAusAntwort, captionPrompt, szeneTitel } from '../shared/studio'
+import { CAPTION_SYSTEM, captionAusAntwort, captionPrompt, HOCHLADEN, hochladenText, szeneTitel, type HochladenZiel } from '../shared/studio'
 // LEITPLANKEN: Regeln, Hook-Ideen und Mindestlatte für Videos (leitplanken.ts).
 import { LeitplankenStore, registerLeitplanken } from './leitplanken'
 import { kritikerKontext } from './kritikerKontext'
@@ -320,7 +320,8 @@ function produktionZuChat(chatId: string): ProduktionStand | null {
     ...(p.video ? { video: p.video.karte } : {}),
     latte: latteCheck(p.bewertung, leitplanken.get().latte),
     text: p.format === 'tutorial' ? !!p.youtube?.titel?.trim() : !!p.caption?.trim(),
-    aktiv: v.fassungen.some((f) => f.aufgaben.some((a) => a.aktiv))
+    aktiv: v.fassungen.some((f) => f.aufgaben.some((a) => a.aktiv)),
+    gepostet: v.fassungen.some((f) => !!f.gepostet)
   }
 }
 /** META: Mindestlatte für eine Video-Karte, nach der letzten Bewertung ihrer Produktion im Studio. */
@@ -4575,6 +4576,21 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('studio:clipFreigabe', (_e, id: unknown, karte: unknown, ok: unknown, grund: unknown) => studio.clipFreigabe(id, karte, ok, grund))
   ipcMain.handle('studio:entfernen', (_e, id: unknown) => studio.entfernen(id))
   ipcMain.handle('studio:gepostet', (_e, id: unknown, an: unknown, link: unknown) => studio.gepostetSetzen(id, an, link))
+  // HOCHLADEN VON HAND: Text in die Zwischenablage, Videodatei im Finder/Explorer zeigen, Upload-Seite im Browser öffnen.
+  ipcMain.handle('studio:hochladen', async (_e, id: unknown, ziel: unknown) => {
+    const p = typeof id === 'string' ? studio.get(id) : undefined
+    if (!p?.video) return { fehler: 'Es gibt noch keine fertige Fassung.' }
+    if (ziel !== 'tiktok' && ziel !== 'meta' && ziel !== 'youtube') return { fehler: 'Unbekanntes Ziel.' }
+    const c = board.card(p.video.karte)
+    const datei = c?.asset ? join(board.assets, c.asset) : ''
+    if (!datei || !existsSync(datei)) return { fehler: 'Die Videodatei liegt nicht mehr in den Medien.' }
+    const text = hochladenText(p, ziel as HochladenZiel)
+    if (text) clipboard.writeText(text)
+    shell.showItemInFolder(datei)
+    await shell.openExternal(HOCHLADEN[ziel as HochladenZiel].url)
+    studio.notiz(p.id, `Zum Hochladen geöffnet: ${HOCHLADEN[ziel as HochladenZiel].name}${text ? ', Text kopiert' : ''}.`)
+    return { kopiert: !!text, seite: HOCHLADEN[ziel as HochladenZiel].name }
+  })
   ipcMain.handle('studio:captionErzeugen', (_e, id: unknown) => (typeof id === 'string' ? captionErzeugen(id) : { fehler: 'Ungültig.' }))
   ipcMain.handle('studio:caption', (_e, id: unknown, text: unknown) => {
     const r = studio.captionSetzen(id, text)
@@ -5714,6 +5730,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       return { chatId: chat.id }
     },
     produktion: produktionZuChat,
+    // Ohne Posting-Dienst lädst du selbst hoch (TikTok Studio, Meta Business Suite): Folgen werden „bereit“.
+    dienst: () => !!upHub?.status().verbunden,
     planen: async (s, f, p) => {
       if (!upHub?.status().verbunden) return { fehler: 'Der Posting-Dienst ist nicht verbunden (Verbindungen › Posting-Dienst).' }
       const prod = studio.get(p.id)

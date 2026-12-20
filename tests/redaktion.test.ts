@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { folgeAuftrag, serieFelder, startbereit, terminWarnung, termine, termineVerteilen, themenLesen, vorschlagAuftrag, type Serie } from '../src/shared/redaktion'
+import { bereitHinweis, folgeAuftrag, serieFelder, startbereit, terminWarnung, termine, termineVerteilen, themenLesen, vorschlagAuftrag, type Serie } from '../src/shared/redaktion'
 import { RedaktionHub, type ProduktionStand, type RedaktionDeps } from '../src/main/redaktion'
 
 // Montag, 5. Januar 2027, 9:00 Ortszeit.
@@ -170,5 +170,38 @@ describe('RedaktionHub', () => {
     expect(h.folgeAendern(s.id, f.id, { thema: 'B' })).toMatchObject({ fehler: expect.stringMatching(/Produktion/) })
     const neu = new RedaktionHub({ dir, changed: () => {}, starten: () => ({ chatId: 'x' }), vorschlagen: () => ({ chatId: 'y' }), produktion: () => null, planen: async () => ({ postId: 'z' }), post: () => null })
     expect(neu.liste()[0].folgen[0].status).toBe('geplant')
+  })
+})
+
+describe('Redaktionsplan 0.95: selbst hochladen', () => {
+  it('ohne Posting-Dienst: fertig über der Latte → bereit, Erinnerung, gepostet aus dem Studio', async () => {
+    const dir2 = mkdtempSync(join(tmpdir(), 'redaktion2-'))
+    const stand = new Map<string, ProduktionStand>()
+    const melden = vi.fn()
+    const planen = vi.fn(async () => ({ postId: 'x' }))
+    const h = new RedaktionHub({ dir: dir2, changed: () => {}, now: () => new Date(2027, 0, 5, 19), starten: () => ({ chatId: 'c1' }), vorschlagen: () => ({ chatId: 'v' }), produktion: (c) => stand.get(c) ?? null, planen, post: () => null, melden, dienst: () => false })
+    const s = h.anlegen({ name: 'S', tage: [3], zeit: '18:00', start: '2027-01-05' }) as Serie
+    h.folgeHinzu(s.id, 'A')
+    await h.tick()
+    stand.set('c1', { id: 'prod1', video: 'v1', latte: { ok: true, fehlt: [] }, text: true, aktiv: false })
+    await h.tick()
+    let f = h.liste()[0].folgen[0]
+    // Termin morgen 18:00: die Warnung „jetzt hochladen“ steht über dem Bereit-Hinweis.
+    expect(f).toMatchObject({ status: 'bereit', produktion: 'prod1', hinweis: expect.stringMatching(/jetzt hochladen/) })
+    expect(planen).not.toHaveBeenCalled()
+    expect(melden).toHaveBeenCalledWith('Redaktionsplan: S', 'Folge 1 „A“ ist bereit zum Hochladen.')
+    stand.set('c1', { id: 'prod1', video: 'v1', latte: { ok: true, fehlt: [] }, text: true, aktiv: false, gepostet: true })
+    await h.tick()
+    f = h.liste()[0].folgen[0]
+    expect(f.status).toBe('gepostet')
+    rmSync(dir2, { recursive: true, force: true })
+  })
+
+  it('Hinweise für bereite Folgen', () => {
+    const f = { id: 'a', nr: 1, thema: 'A', von: 'du' as const, status: 'bereit' as const, termin: new Date(2027, 0, 20, 18).toISOString() }
+    expect(bereitHinweis(f, MO)).toMatch(/erst ab 10 Tagen vorher/)
+    expect(bereitHinweis(f, new Date(2027, 0, 15))).toMatch(/hochladen und dort einplanen/)
+    expect(terminWarnung(f, new Date(2027, 0, 20, 9))).toMatch(/jetzt hochladen/)
+    expect(terminWarnung(f, new Date(2027, 0, 21))).toMatch(/Termin vorbei/)
   })
 })

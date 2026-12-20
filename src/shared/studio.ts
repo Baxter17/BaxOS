@@ -515,6 +515,8 @@ export interface StudioApi {
   studioCaption(id: string, text: string): Promise<string>
   /** Als gepostet markieren (true, optional mit Link) oder die Markierung entfernen (false). */
   studioGepostet(id: string, gepostet: boolean, link?: string): Promise<string>
+  /** Selbst hochladen: Text kopieren, Datei zeigen, Upload-Seite öffnen. */
+  studioHochladen(id: string, ziel: HochladenZiel): Promise<{ kopiert: boolean; seite: string } | { fehler: string }>
   /** Caption von BaxOS schreiben lassen (ein Modellaufruf). */
   studioCaptionErzeugen(id: string): Promise<{ caption: string } | { fehler: string }>
   /** Neues Video: Auftrag an Marketing in einem eigenen Chat, als Reel oder als Tutorial für YouTube. */
@@ -673,4 +675,20 @@ export function youtubeLesen(x: unknown, vorher?: StudioProduktion['youtube']): 
     laenge += tag.length
   }
   return { titel, beschreibung, tags }
+}
+
+// ── Hochladen von Hand ──
+
+/** Wohin du ein Video selbst hochlädst: TikTok Studio, Meta Business Suite (Instagram und Facebook) oder YouTube Studio. */
+export type HochladenZiel = 'tiktok' | 'meta' | 'youtube'
+export const HOCHLADEN: Record<HochladenZiel, { name: string; url: string }> = {
+  tiktok: { name: 'TikTok Studio', url: 'https://www.tiktok.com/tiktokstudio/upload' },
+  meta: { name: 'Meta Business Suite', url: 'https://business.facebook.com/' },
+  youtube: { name: 'YouTube Studio', url: 'https://studio.youtube.com/' }
+}
+
+/** Text für die Zwischenablage: Caption, bei YouTube Titel und Beschreibung mit Tags. */
+export function hochladenText(p: Pick<StudioProduktion, 'caption' | 'youtube'>, ziel: HochladenZiel): string {
+  if (ziel === 'youtube' && p.youtube?.titel) return [p.youtube.titel, '', p.youtube.beschreibung, ...(p.youtube.tags.length ? ['', p.youtube.tags.map((t) => `#${t.replace(/\s+/g, '')}`).join(' ')] : [])].join('\n').trim()
+  return (p.caption ?? p.youtube?.beschreibung ?? '').trim()
 }

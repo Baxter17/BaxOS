@@ -7,7 +7,8 @@ import type { PostKanal } from './leitplanken'
  * tests/redaktion.test.ts. Main: src/main/redaktion.ts, Ansicht: src/renderer/src/Redaktion.tsx.
  */
 
-export type FolgeStatus = 'idee' | 'freigegeben' | 'in_arbeit' | 'geplant' | 'gepostet' | 'problem'
+/** bereit: fertig über der Mindestlatte, du lädst es selbst hoch (TikTok Studio, Meta Business Suite) und planst es dort. */
+export type FolgeStatus = 'idee' | 'freigegeben' | 'in_arbeit' | 'bereit' | 'geplant' | 'gepostet' | 'problem'
 
 export interface Folge {
   id: string
@@ -23,6 +24,8 @@ export interface Folge {
   gestartet?: string
   /** Geplanter Post beim Posting-Dienst. */
   postId?: string
+  /** Produktion im Studio (neueste Fassung), für die Knöpfe zum Hochladen. */
+  produktion?: string
   /** Was fehlt oder schiefging (bei status problem) oder eine Warnung kurz vor dem Termin. */
   hinweis?: string
 }
@@ -100,7 +103,7 @@ export function termine(s: Pick<Serie, 'tage' | 'zeit' | 'start'>, ab: Date, n: 
 }
 
 /** Hat die Folge einen festen Termin (läuft schon oder ist eingeplant)? */
-const fest = (f: Folge): boolean => f.status === 'in_arbeit' || f.status === 'geplant' || f.status === 'gepostet' || (f.status === 'problem' && !!f.chatId)
+const fest = (f: Folge): boolean => f.status === 'in_arbeit' || f.status === 'bereit' || f.status === 'geplant' || f.status === 'gepostet' || (f.status === 'problem' && !!f.chatId)
 
 /**
  * Freigegebene Folgen bekommen in ihrer Reihenfolge die nächsten freien Termine. Laufende und eingeplante behalten
@@ -129,9 +132,20 @@ export function startbereit(s: Serie, jetzt: Date, vorlauf = VORLAUF_TAGE, paral
 export function terminWarnung(f: Folge, jetzt: Date): string | null {
   if (!f.termin || f.status === 'geplant' || f.status === 'gepostet' || f.status === 'idee') return null
   const rest = Date.parse(f.termin) - jetzt.getTime()
-  if (rest < 0) return 'Termin verpasst: das Video war nicht rechtzeitig fertig.'
-  if (rest < TAG_MS) return `Termin in ${Math.max(1, Math.round(rest / 3_600_000))} Stunden, das Video ist noch nicht eingeplant.`
+  if (rest < 0) return f.status === 'bereit' ? 'Termin vorbei: lade das Video hoch oder verschieb die Folge.' : 'Termin verpasst: das Video war nicht rechtzeitig fertig.'
+  if (rest < TAG_MS) return f.status === 'bereit' ? `Termin in ${Math.max(1, Math.round(rest / 3_600_000))} Stunden: jetzt hochladen und einplanen.` : `Termin in ${Math.max(1, Math.round(rest / 3_600_000))} Stunden, das Video ist noch nicht eingeplant.`
   return null
+}
+
+/** TikTok plant höchstens 10 Tage im Voraus: ab dann lohnt das Hochladen. */
+export const TIKTOK_PLAN_TAGE = 10
+
+/** Hinweis für eine Folge, die bereit zum Hochladen ist. */
+export function bereitHinweis(f: Folge, jetzt: Date): string {
+  if (!f.termin) return 'Bereit: in TikTok Studio und Meta Business Suite hochladen und einplanen.'
+  const tage = (Date.parse(f.termin) - jetzt.getTime()) / TAG_MS
+  const wann = new Date(f.termin).toLocaleString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  return tage > TIKTOK_PLAN_TAGE ? `Bereit für ${wann}. TikTok nimmt Planungen erst ab ${TIKTOK_PLAN_TAGE} Tagen vorher an.` : `Bereit für ${wann}: in TikTok Studio und Meta Business Suite hochladen und dort einplanen, dann als gepostet markieren.`
 }
 
 /** Themenliste aus dem Werkzeug serie_themen (Marketing schlägt vor). */
@@ -172,9 +186,9 @@ export function vorschlagAuftrag(s: Serie, anzahl: number): string {
 }
 
 /** Kurzer Stand der Serie für die Liste. */
-export function serieStand(s: Serie): { ideen: number; offen: number; laufend: number; geplant: number; gepostet: number; probleme: number } {
+export function serieStand(s: Serie): { ideen: number; offen: number; laufend: number; bereit: number; geplant: number; gepostet: number; probleme: number } {
   const n = (st: FolgeStatus): number => s.folgen.filter((f) => f.status === st).length
-  return { ideen: n('idee'), offen: n('freigegeben'), laufend: n('in_arbeit'), geplant: n('geplant'), gepostet: n('gepostet'), probleme: n('problem') }
+  return { ideen: n('idee'), offen: n('freigegeben'), laufend: n('in_arbeit'), bereit: n('bereit'), geplant: n('geplant'), gepostet: n('gepostet'), probleme: n('problem') }
 }
 
 /** Schnittstelle zum Renderer (preload/redaktion.ts). */

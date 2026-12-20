@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { StudioProduktion } from '../../shared/studio'
+import { HOCHLADEN, type HochladenZiel, type StudioProduktion } from '../../shared/studio'
 import { naechsterSlot, type MetaPost, type MetaStatus } from '../../shared/meta'
 import { latteCheck, type Leitplanken } from '../../shared/leitplanken'
 import { UP_NAME, UP_PLATTFORMEN, type UpPlattform, type UpPost, type UpStatus } from '../../shared/uploadPost'
@@ -213,10 +213,29 @@ export function Posten({ p, onCaption, onNachbessern }: { p: StudioProduktion; o
       </span>
       </>)}
       {meldung && <p className="stu-klein stu-meldung">{meldung}</p>}
+      {p.video && !p.gepostet && (
+        <div className="stu-row" role="group" aria-label="Selbst hochladen">
+          <span className="muted stu-klein">Selbst hochladen und dort planen:</span>
+          {(tutorial ? (['youtube'] as HochladenZiel[]) : (['tiktok', 'meta'] as HochladenZiel[])).map((z) => (
+            <button
+              key={z}
+              type="button"
+              className="btn"
+              onClick={async () => {
+                if (caption !== (p.caption ?? '')) onCaption(caption)
+                const r = await window.bax.studioHochladen(p.id, z)
+                setMeldung('fehler' in r ? r.fehler : `${r.seite} ist offen, die Datei im Finder markiert${r.kopiert ? ' und der Text in der Zwischenablage' : ''}. Datei reinziehen, Text einfügen, Zeit wählen, planen. Danach „Als gepostet markieren“.`)
+              }}
+            >
+              <IconExternal size={14} aria-hidden="true" /> {HOCHLADEN[z].name}
+            </button>
+          ))}
+        </div>
+      )}
       {!p.video ? (
         <p className="muted stu-klein">Posten geht, sobald eine fertige Fassung da ist.</p>
       ) : !verbunden ? (
-        <p className="muted stu-klein">Verbinde unter Verbindungen den Posting-Dienst (TikTok, Instagram, YouTube, Facebook) oder Instagram direkt über Meta, dann postest du hier mit einem Klick.</p>
+        <p className="muted stu-klein">Automatisch posten geht nur mit einem verbundenen Kanal (Verbindungen). Ohne ihn lädst du mit den Knöpfen oben selbst hoch.</p>
       ) : (
         <div className="stu-row">
           <button type="button" className="btn primary" disabled={laeuft || !bereit || !latte?.ok} onClick={() => void posten()}>
