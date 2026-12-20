@@ -161,3 +161,8 @@ button.stu-zeit:hover { background: var(--hover); }
 .stu-leit-liste li.aus > span { color: var(--text-muted); }
 .stu-leit-von { font-size: var(--text-11); color: var(--text-muted); min-width: 64px; }
 .stu-latte .btn { margin-left: auto; }
+.stu-weiter { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); background: var(--surface-active); color: var(--text-soft); }
+.stu-weiter.offen { background: var(--warn-soft); color: var(--warn); }
+.stu-weiter.ok { background: var(--ok-soft); color: var(--ok); }
+.stu-weiter.live { background: var(--accent-soft); color: var(--accent-text); }
+.stu-latte a { color: inherit; text-decoration: underline; }

@@ -426,3 +426,22 @@ describe('Studio 0.91: Videos mit Fassungen und Caption', () => {
     expect(CAPTION_SYSTEM).toMatch(/2200 Zeichen/)
   })
 })
+
+describe('StudioHub 0.92: gepostet', () => {
+  it('markiert von Hand mit Link, nimmt zurück und merkt Instagram-Posts', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'studio3-'))
+    const h = new StudioHub({ dir, wurzel: (id) => id, task: () => null, karte: () => null, changed: () => {} })
+    const t = { id: 'k1', team: 'content', text: 'Reel', status: 'ausfuehrung', attempts: 1, tokens: 0, budget: 0, createdAt: AT } as Task
+    h.werkzeug(t, 'remotion_rendern')
+    expect(h.gepostetSetzen('k1', true, 'https://www.instagram.com/reel/abc/')).toBe('Gespeichert.')
+    expect(h.get('k1')?.gepostet).toMatchObject({ wie: 'manuell', link: 'https://www.instagram.com/reel/abc/' })
+    h.gepostetSetzen('k1', true, 'javascript:alert(1)')
+    expect(h.get('k1')?.gepostet?.link).toBeUndefined()
+    h.gepostetSetzen('k1', false)
+    expect(h.get('k1')?.gepostet).toBeUndefined()
+    h.gepostetSetzen('k1', true, 'https://www.instagram.com/reel/xyz/', 'instagram')
+    expect(h.get('k1')?.gepostet?.wie).toBe('instagram')
+    expect(h.gepostetSetzen('nix', true)).toBe('Ungültig.')
+    rmSync(dir, { recursive: true, force: true })
+  })
+})

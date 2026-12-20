@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { captionFehler, META_GRAPH, META_RECHTE, META_UPLOAD, metaFehlerText, videoProbleme, type MetaKonto, type MetaPost, type MetaPostEingabe, type MetaStatus } from '../shared/meta'
+import { captionFehler, istInstagramToken, META_GRAPH, META_IG_GRAPH, META_RECHTE, META_RECHTE_IG, META_UPLOAD, metaFehlerText, videoProbleme, type MetaKonto, type MetaPost, type MetaPostEingabe, type MetaStatus } from '../shared/meta'
 import { isArray, isObject, readJson, writeJson } from './store'
 import { Secrets, type Cipher } from './secrets'
 import { ffmpegInfo } from './video'
@@ -118,13 +118,15 @@ export class MetaHub {
 
   // ── Graph API ──
 
-  private async graph<T>(pfad: string, o: { method?: 'GET' | 'POST'; params?: Record<string, string>; token?: string } = {}): Promise<T> {
+  private async graph<T>(pfad: string, o: { method?: 'GET' | 'POST'; params?: Record<string, string>; token?: string; api?: 'facebook' | 'instagram' } = {}): Promise<T> {
     const token = o.token ?? this.d.token.get()
     if (!token) throw new MetaFehler('Instagram ist nicht verbunden.')
     // GET: Angaben in der Adresse. POST: im Formular-Körper (Bildunterschriften sind lang).
     const qs = new URLSearchParams(o.params ?? {}).toString()
     const post = o.method === 'POST'
-    const url = `${META_GRAPH}/${pfad.replace(/^\//, '')}${qs && !post ? `?${qs}` : ''}`
+    // Instagram Login hat einen eigenen Server; Facebook Login (Seite mit Instagram) läuft über graph.facebook.com.
+    const basis = (o.api ?? this.konto?.api ?? 'facebook') === 'instagram' ? META_IG_GRAPH : META_GRAPH
+    const url = `${basis}/${pfad.replace(/^\//, '')}${qs && !post ? `?${qs}` : ''}`
     let r: Response
     try {
       r = await this.d.fetch(url, post ? { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/x-www-form-urlencoded' }, body: qs } : { method: 'GET', headers: { Authorization: `Bearer ${token}` } })
@@ -178,6 +180,8 @@ export class MetaHub {
     const token = tokenRoh.trim()
     if (!token) return { ...this.status(), fehler: 'Bitte ein Token eingeben.' }
     if (token.length > 4000 || /\s/.test(token)) return { ...this.status(), fehler: 'Das sieht nicht wie ein Token aus.' }
+    // INSTAGRAM LOGIN: Tokens aus dem Anwendungsfall „Instagram API“ (IG…) gehören zu graph.instagram.com.
+    if (istInstagramToken(token)) return this.verbindenInstagram(token)
     let konto: MetaKonto | null = null
     const weitere: string[] = []
     let fehler = ''
@@ -206,6 +210,11 @@ export class MetaHub {
         meFehlt = true
       }
     }
+    if (!konto && fehler && meFehlt) {
+      // Vielleicht doch ein Token aus dem Instagram Login ohne das übliche IG am Anfang.
+      const ig = await this.verbindenInstagram(token, true)
+      if (ig.verbunden) return ig
+    }
     if (!konto) {
       const grund = fehler && meFehlt ? fehler : 'Kein Instagram-Business- oder Creator-Konto gefunden. Verknüpfe es mit einer Facebook-Seite und gib dem Token die Rechte ' + META_RECHTE.join(', ') + '.'
       return { ...this.status(), fehler: grund }
@@ -230,6 +239,31 @@ export class MetaHub {
     this.d.changed()
     const s = this.status()
     return weitere.length ? { ...s, fehler: `Verbunden mit ${konto.username ? `@${konto.username}` : konto.igUserId}. Weitere Konten am Token: ${weitere.join(', ')}.` } : s
+  }
+
+  /** Instagram Login: das Token gehört direkt zum Instagram-Konto (ohne Facebook-Seite). */
+  private async verbindenInstagram(token: string, still = false): Promise<MetaStatus> {
+    let me: { id?: string; user_id?: string; username?: string; account_type?: string }
+    try {
+      me = await this.graph('me', { token, api: 'instagram', params: { fields: 'user_id,username,account_type' } })
+    } catch (e) {
+      return { ...this.status(), ...(still ? {} : { fehler: `Instagram Login: ${(e as Error).message}` }) }
+    }
+    const id = me.user_id ?? me.id
+    if (!id) return { ...this.status(), fehler: 'Instagram hat kein Konto zum Token genannt.' }
+    if (me.account_type && !['BUSINESS', 'MEDIA_CREATOR', 'CREATOR'].includes(me.account_type.toUpperCase()))
+      return { ...this.status(), fehler: `@${me.username ?? id} ist ein privates Konto. Stell es in Instagram auf ein professionelles Konto (Business oder Creator) um.` }
+    const konto: MetaKonto = { igUserId: String(id), api: 'instagram', ...(me.username ? { username: me.username } : {}) }
+    const err = this.d.token.set(token)
+    if (typeof err === 'string' && err) return { ...this.status(), fehler: err }
+    this.konto = konto
+    this.tokenFehler = ''
+    this.limit = undefined
+    this.limitAt = 0
+    writeJson(this.kontoFile, konto)
+    this.log(`verbunden über Instagram Login als ${konto.username ?? konto.igUserId} (Rechte: ${META_RECHTE_IG.join(', ')})`)
+    this.d.changed()
+    return this.status()
   }
 
   trennen(): MetaStatus {

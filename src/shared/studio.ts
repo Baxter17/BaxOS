@@ -136,6 +136,8 @@ export interface StudioProduktion {
   fassungen?: { karte: string; asset?: string; at: string; gesamt?: number }[]
   /** Text zum Posten (schreibt Marketing mit studio_caption, du änderst ihn im Studio). */
   caption?: string
+  /** GEPOSTET: über Instagram aus BaxOS oder von dir von Hand markiert (etwa in der Instagram-App gepostet). */
+  gepostet?: { at: string; wie: 'instagram' | 'manuell'; link?: string }
 }
 
 export interface StudioEinstellungen {
@@ -507,6 +509,8 @@ export interface StudioApi {
   studioEntfernen(id: string): Promise<void>
   /** Caption zum Posten ändern. */
   studioCaption(id: string, text: string): Promise<string>
+  /** Als gepostet markieren (true, optional mit Link) oder die Markierung entfernen (false). */
+  studioGepostet(id: string, gepostet: boolean, link?: string): Promise<string>
   /** Caption von BaxOS schreiben lassen (ein Modellaufruf). */
   studioCaptionErzeugen(id: string): Promise<{ caption: string } | { fehler: string }>
   /** Neues Video: Auftrag an Marketing in einem eigenen Chat. */

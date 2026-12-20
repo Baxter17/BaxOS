@@ -4500,6 +4500,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   ipcMain.handle('studio:setEinstellungen', (_e, patch: unknown) => studio.setEinstellungen(patch))
   ipcMain.handle('studio:clipFreigabe', (_e, id: unknown, karte: unknown, ok: unknown, grund: unknown) => studio.clipFreigabe(id, karte, ok, grund))
   ipcMain.handle('studio:entfernen', (_e, id: unknown) => studio.entfernen(id))
+  ipcMain.handle('studio:gepostet', (_e, id: unknown, an: unknown, link: unknown) => studio.gepostetSetzen(id, an, link))
   ipcMain.handle('studio:captionErzeugen', (_e, id: unknown) => (typeof id === 'string' ? captionErzeugen(id) : { fehler: 'Ungültig.' }))
   ipcMain.handle('studio:caption', (_e, id: unknown, text: unknown) => {
     const r = studio.captionSetzen(id, text)
@@ -5574,7 +5575,15 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     ffmpeg: () => videos.ffmpeg(),
     freigabe: latteFuerKarte,
-    changed: metaMelden(() => win),
+    changed: () => {
+      metaMelden(() => win)()
+      // GEPOSTET: Ein veröffentlichter Post markiert seine Fassung im Studio (mit Link).
+      for (const x of metaHub?.liste() ?? []) {
+        if (x.status !== 'veroeffentlicht' || !x.produktion) continue
+        const p = studio.get(x.produktion)
+        if (p && p.gepostet?.wie !== 'instagram') studio.gepostetSetzen(p.id, true, x.permalink, 'instagram')
+      }
+    },
     log: (t) => console.log(t)
   })
   registerMeta(ipcMain, metaHub, () => win)
