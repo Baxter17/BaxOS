@@ -399,3 +399,50 @@ describe('Instagram Login (Token beginnt mit IG)', () => {
     expect(st.fehler).toMatch(/professionelles Konto/)
   })
 })
+
+describe('Upload-Server lehnt ab (Request processing failed)', () => {
+  const ablehnen = (fake: Fake, mal: number): Fake => {
+    let n = 0
+    const fetch: MetaDeps['fetch'] = async (url, init) => {
+      if (new URL(url).host === 'rupload.facebook.com' && n++ < mal) {
+        fake.calls.push({ url, method: 'POST', headers: (init?.headers ?? {}) as Record<string, string>, body: 0 })
+        return new Response(JSON.stringify({ debug_info: { retriable: false, type: 'ProcessingFailedError', message: '{"success":false,"error":{"message":"Request processing failed"}}' } }), { status: 400 })
+      }
+      return fake.fetch(url, init)
+    }
+    return { ...fake, fetch }
+  }
+
+  it('versucht es erneut und veröffentlicht beim zweiten Versuch, mit umgewandelter Datei', async () => {
+    const fake = ablehnen(fakeMeta(), 1)
+    const { h, dir } = hub({ fake, tokenStart: 'EAAtoken' })
+    await h.verbinden('EAAtoken')
+    const umgewandelt = join(dir, 'reel-fertig.mp4')
+    writeFileSync(umgewandelt, Buffer.alloc(4096, 2))
+    ;(h as unknown as { d: MetaDeps }).d.vorbereiten = async () => umgewandelt
+    const p = await h.posten({ karte: 'karte1', caption: 'Hallo' })
+    if (!('id' in p)) throw new Error(p.fehler)
+    await fertig(h, p.id)
+    expect(h.liste()[0].status).toBe('veroeffentlicht')
+    const uploads = fake.calls.filter((c) => c.url.includes('rupload'))
+    expect(uploads).toHaveLength(2)
+    // Die umgewandelte Datei (4096 Bytes) ging hoch und ist danach weg.
+    expect(uploads[1].headers.file_size).toBe('4096')
+    expect(readdirSync(dir)).not.toContain('reel-fertig.mp4')
+  })
+
+  it('nach drei Versuchen (der letzte in einem neuen Upload) ein Fehler mit der Art', async () => {
+    const fake = ablehnen(fakeMeta(), 5)
+    const { h } = hub({ fake, tokenStart: 'EAAtoken' })
+    await h.verbinden('EAAtoken')
+    const p = await h.posten({ karte: 'karte1', caption: 'Hallo' })
+    if (!('id' in p)) throw new Error(p.fehler)
+    await fertig(h, p.id)
+    const x = h.liste()[0]
+    expect(x.status).toBe('fehler')
+    expect(x.fehler).toMatch(/3 Versuche.*Request processing failed.*ProcessingFailedError/)
+    expect(fake.calls.filter((c) => c.url.includes('rupload'))).toHaveLength(3)
+    expect(fake.calls.filter((c) => c.url.endsWith('/1784/media') && c.method === 'POST')).toHaveLength(2)
+    expect(fake.calls.some((c) => c.url.endsWith('/media_publish'))).toBe(false)
+  })
+})

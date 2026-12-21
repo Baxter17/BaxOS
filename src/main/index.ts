@@ -99,7 +99,7 @@ import { metaMelden, registerMeta } from './metaIpc'
 import { naechsterSlot } from '../shared/meta'
 // POSTING-DIENST: TikTok, Instagram, YouTube und Facebook über Upload-Post (uploadPost.ts).
 import { UploadPostHub, upKeyAblage } from './uploadPost'
-import { ffmpegInfo } from './video'
+import { ffmpegInfo, runFfmpeg } from './video'
 import { registerUploadPost, upMelden } from './uploadPostIpc'
 import type { UpPlattform } from '../shared/uploadPost'
 // REDAKTIONSPLAN: Serien mit Folgen, Produktion mit Vorlauf, Einplanen zum Termin (redaktion.ts).
@@ -5670,6 +5670,15 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     },
     ffmpeg: () => videos.ffmpeg(),
     freigabe: latteFuerKarte,
+    // REEL-FORMAT: vor dem Upload zu Meta in das genaue Reel-Format umwandeln (sonst lehnt der Upload-Server oft ab).
+    vorbereiten: async (quelle, id) => {
+      const ff = videos.ffmpeg()
+      if (!ff) return null
+      const ziel = join(metaDir, 'reel', `${id.replace(/[^\w-]/g, '')}.mp4`)
+      mkdirSync(dirname(ziel), { recursive: true })
+      await runFfmpeg(ff, ['-y', '-i', quelle, '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-profile:v', 'high', '-level', '4.1', '-pix_fmt', 'yuv420p', '-vf', "scale='min(1080,iw)':-2,fps=30", '-crf', '19', '-maxrate', '20M', '-bufsize', '40M', '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2', '-movflags', '+faststart', ziel], 20 * 60_000)
+      return existsSync(ziel) ? ziel : null
+    },
     changed: () => {
       metaMelden(() => win)()
       // GEPOSTET: Ein veröffentlichter Post markiert seine Fassung im Studio (mit Link).

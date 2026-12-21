@@ -191,7 +191,9 @@ export function metaFehlerText(body: unknown, http?: number): string {
   else if (code === 100) satz = 'Instagram lehnt eine Angabe ab.'
   else if (code === 24) satz = 'Instagram findet das Medium nicht mehr.'
   else satz = 'Instagram meldet einen Fehler.'
-  const kennung = [code !== undefined ? `Code ${code}` : '', sub !== undefined ? `${sub}` : ''].filter(Boolean).join('/')
+  // Upload-Server (rupload): debug_info mit type (etwa ProcessingFailedError) und retriable.
+  const art = typeof x.type === 'string' && x.type !== 'OAuthException' ? x.type : ''
+  const kennung = [code !== undefined ? `Code ${code}` : '', sub !== undefined ? `${sub}` : '', art].filter(Boolean).join('/')
   return [satz, kurz && kurz !== satz ? `(${kurz}${kennung ? `, ${kennung}` : ''})` : kennung ? `(${kennung})` : ''].filter(Boolean).join(' ')
 }
 

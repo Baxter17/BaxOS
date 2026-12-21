@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, statSync } from 'node:fs'
+import { mkdirSync, statSync, rmSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { captionFehler, istInstagramToken, META_GRAPH, META_IG_GRAPH, META_RECHTE, META_RECHTE_IG, META_UPLOAD, metaFehlerText, videoProbleme, type MetaKonto, type MetaPost, type MetaPostEingabe, type MetaStatus } from '../shared/meta'
@@ -32,6 +32,11 @@ export interface MetaDeps {
   probe?: (ffmpeg: string, datei: string) => Promise<string>
   /** Warten zwischen zwei Statusabfragen (Tests ersetzen es). */
   pause?: (ms: number) => Promise<void>
+  /**
+   * REEL-FORMAT: wandelt das Video vor dem Hochladen in das genaue Reel-Format um (H.264 High, yuv420p, 30 fps,
+   * AAC 128 kbps, Index am Dateianfang). Liefert den Pfad der neuen Datei oder null (dann geht das Original hoch).
+   */
+  vorbereiten?: (quelle: string, id: string) => Promise<string | null>
 }
 
 /** Gespeicherter Post: dazu, was BaxOS für einen späteren Lauf braucht. */
@@ -383,27 +388,52 @@ export class MetaHub {
       const limit = await this.limitHolen().catch(() => undefined)
       if (limit && limit.genutzt >= limit.max) throw new MetaFehler(`Tageslimit erreicht: ${limit.genutzt} von ${limit.max} Posts in 24 Stunden.`)
 
-      schritt('Hochladen')
-      const c = await this.graph<{ id?: string; uri?: string }>(`${konto.igUserId}/media`, { method: 'POST', token, params: { media_type: 'REELS', upload_type: 'resumable', caption: p.caption, share_to_feed: 'true' } })
-      if (!c.id) throw new MetaFehler('Instagram hat keinen Upload angelegt.')
-      p.container = c.id
-      this.save()
-      const daten = await readFile(f.pfad)
+      schritt('Video vorbereiten')
+      // REEL-FORMAT: Der Upload-Server von Meta lehnt Dateien abseits der Reel-Vorgabe oft mit „Request processing
+      // failed“ ab (etwa Ton über 128 kbps oder Index am Dateiende). Darum erst umwandeln, sonst das Original.
+      const vorbereitet = this.d.vorbereiten ? await this.d.vorbereiten(f.pfad, p.id).catch(() => null) : null
+      const daten = await readFile(vorbereitet ?? f.pfad)
       if (halt()) return
-      let up: Response
-      try {
-        up = await this.d.fetch(c.uri || `${META_UPLOAD}/${c.id}`, { method: 'POST', headers: { Authorization: `OAuth ${token}`, offset: '0', file_size: String(daten.byteLength) }, body: new Uint8Array(daten.buffer, daten.byteOffset, daten.byteLength) as unknown as BodyInit })
-      } catch {
-        throw new MetaFehler('Hochladen abgebrochen. Prüfe das Internet.')
+      schritt('Hochladen')
+      const container = async (): Promise<{ id: string; uri?: string }> => {
+        const c = await this.graph<{ id?: string; uri?: string }>(`${konto.igUserId}/media`, { method: 'POST', token, params: { media_type: 'REELS', upload_type: 'resumable', caption: p.caption, share_to_feed: 'true' } })
+        if (!c.id) throw new MetaFehler('Instagram hat keinen Upload angelegt.')
+        p.container = c.id
+        this.save()
+        return { id: c.id, ...(c.uri ? { uri: c.uri } : {}) }
       }
-      const upText = await up.text().catch(() => '')
-      let upBody: unknown = upText
-      try {
-        upBody = upText ? JSON.parse(upText) : {}
-      } catch {
-        /* Text bleibt */
+      const hochladen = async (c: { id: string; uri?: string }): Promise<string | null> => {
+        let up: Response
+        try {
+          up = await this.d.fetch(c.uri || `${META_UPLOAD}/${c.id}`, { method: 'POST', headers: { Authorization: `OAuth ${token}`, offset: '0', file_size: String(daten.byteLength), 'Content-Type': 'application/octet-stream' }, body: new Uint8Array(daten.buffer, daten.byteOffset, daten.byteLength) as unknown as BodyInit })
+        } catch {
+          return 'Hochladen abgebrochen. Prüfe das Internet.'
+        }
+        const upText = await up.text().catch(() => '')
+        let upBody: unknown = upText
+        try {
+          upBody = upText ? JSON.parse(upText) : {}
+        } catch {
+          /* Text bleibt */
+        }
+        if (up.ok && !(isObject(upBody) && (upBody.success === false || 'error' in upBody || 'debug_info' in upBody))) return null
+        return metaFehlerText(upBody, up.status)
       }
-      if (!up.ok || (isObject(upBody) && (upBody.success === false || 'error' in upBody || 'debug_info' in upBody))) throw new MetaFehler(`Hochladen fehlgeschlagen. ${metaFehlerText(upBody, up.status)}`)
+      // Bis zu drei Versuche: derselbe Upload noch einmal (Aussetzer bei Meta), dann ein neuer Upload.
+      let c = await container()
+      let upFehler = await hochladen(c)
+      for (const [nr, neu] of [[2, false], [3, true]] as const) {
+        if (!upFehler || halt()) break
+        this.log(`Upload-Versuch ${nr - 1} fehlgeschlagen: ${upFehler}`)
+        schritt(`Hochladen (Versuch ${nr})`)
+        await (this.d.pause ?? ((ms) => new Promise((r) => setTimeout(r, ms))))(neu ? 8000 : 3000)
+        if (neu) c = await container()
+        upFehler = await hochladen(c)
+      }
+      // Die umgewandelte Datei wird nach dem Hochladen nicht mehr gebraucht.
+      if (vorbereitet) rmSync(vorbereitet, { force: true })
+      if (halt()) return
+      if (upFehler) throw new MetaFehler(`Hochladen fehlgeschlagen (3 Versuche${vorbereitet ? ', Video im Reel-Format' : ''}). ${upFehler}`)
 
       schritt('Instagram verarbeitet')
       let fertig = false
