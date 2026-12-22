@@ -15,6 +15,7 @@ import { ASSET_NAME, Board, isCategory } from './board'
 import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
 import { assetCors, assetResponse, ownOrigin } from './assetProtocol'
 import { blockBrief, blocksFor, noteBlocksUsed } from './blocks'
+import { stileVorschlagen, stilFrei } from './stilRezepte'
 import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
@@ -158,7 +159,7 @@ const KRITIK_MS = 10 * 60_000
 /** Mitgelieferter Skill des Coding-Teams für „Fehler untersuchen“. */
 /** Fingerabdruck des Skills „Video erstellen“ aus 0.32.0, um ihn unverändert zu aktualisieren. */
 /** 3D: Fassungen des mitgelieferten Skills „3D-Szene bauen“, die beim Start auf den neuen Stand gehoben werden. */
-const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a', 'f97f1b87cf52e4f876e000c446186275add7598b06742d4a3ec7a45eb3d56c06', 'eb88fd66306600f7bfda546fc86de0348aa736c19d9f1e1fabaf63c2055cf745', 'b412fa89af8147f67900be9d12c4be91f60774410290e84c4e41eb109351145f', '2e509c64d19b57676563c0d83788aadd945f152d01068b877dad8ad4bc65ea46']
+const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4757858a80df', '784a85b9e31b3131259d2e85f106bb0a7a0d7b07151f20a70851b5643417fbda', '35eb08c77b7cdae3bde4478cf2f36ae847be6ebb858157bec491207bd0d6084e', 'fae510a58ae40d56934d219926265d2b3a25cfb746f8a3bc78e4fab73838871a', 'f97f1b87cf52e4f876e000c446186275add7598b06742d4a3ec7a45eb3d56c06', 'eb88fd66306600f7bfda546fc86de0348aa736c19d9f1e1fabaf63c2055cf745', 'b412fa89af8147f67900be9d12c4be91f60774410290e84c4e41eb109351145f', '2e509c64d19b57676563c0d83788aadd945f152d01068b877dad8ad4bc65ea46', '998ef18e075b1e1e01bbd0a1c17d9f99bbe3fa2edc428553ee60e1eabf355332']
 
 /** VIDEO-BRIEF: unveränderte Fassungen ab 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
@@ -3672,6 +3673,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     blendkit: (blendkit = new Blendkit({ dir: join(ROOT, 'blendkit'), fetch: (url, init) => net.fetch(url, init), userAgent: `BaxOS/${app.getVersion()} (+https://github.com/Baxter17/BaxOS)`, key: () => secretOr('BLENDKIT_API_KEY') })),
     blendkitDir: join(ROOT, 'blendkit'),
     resDir: join(app.getAppPath(), 'resources', 'blender'),
+    stilFrei: (name) => stilFrei(board.blocks(), name),
     find: () => findBlender(),
     card: (id) => board.cards().find((c) => c.id === id),
     assetPath: (a) => join(board.assets, a),
@@ -3798,6 +3800,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   for (const x of readSeedSkills(join(app.getAppPath(), 'resources', 'blender'))) {
     const cur = skills.list('3d').find((k) => k.slug === x.slug)
     if (cur && DREI_D_SKILL_OLD.includes(createHash('sha256').update(skills.body('3d', x.slug).replace(/\r\n/g, '\n').trim()).digest('hex'))) skills.improve('3d', x.slug, x.body, 'Neue Fassung aus BaxOS.')
+  }
+  // Stil-Rezepte des 3D-Teams (Kino, Comic, Voxel) als Entwürfe mit Bild der Testszene: Thomas gibt sie im Board frei.
+  try {
+    if (stileVorschlagen(join(app.getAppPath(), 'resources', 'blender', 'stile'), join(ROOT, 'stil-rezepte.json'), board).length) boardChanged()
+  } catch (err) {
+    console.error('Stil-Rezepte ließen sich nicht ablegen:', err)
   }
   // Mitgeliefertes Wissen des BaxOS-Teams (resources/baxos-team), vorhandene Skills bleiben unberührt.
   seedBaxosSkills(

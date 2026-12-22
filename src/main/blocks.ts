@@ -9,7 +9,7 @@ import { BLOCK_KINDS, TEAMS, type Block, type BlockKind, type Card, type Task, t
 import { BLOCK_LABEL } from '../shared/boardShared'
 export { BLOCK_LABEL }
 /** Teams, die die Liste der Bausteine bei jeder Aufgabe mitbekommen. */
-export const BLOCK_TEAMS: TeamId[] = ['content', 'marketing', 'design']
+export const BLOCK_TEAMS: TeamId[] = ['content', 'marketing', 'design', '3d']
 export const MAX_BLOCK_CARDS = 24
 /** Höchstzahl Referenzbilder aus Bausteinen je Bildauftrag. */
 export const MAX_BLOCK_REFS = 6
@@ -54,7 +54,7 @@ export function blocksFor(blocks: Block[], team: TeamId): Block[] {
 }
 
 /**
- * Kurze Liste für die Nutzernachricht von Content, Marketing und Design: Name, Art, wofür. Kein Inhalt,
+ * Kurze Liste für die Nutzernachricht von Content, Marketing, Design und 3D: Name, Art, wofür. Kein Inhalt,
  * Einzelheiten holt der Agent mit baustein_get. Leer für andere Teams oder ohne Bausteine.
  */
 export function blockBrief(blocks: Block[], team: TeamId, max = 12): string {

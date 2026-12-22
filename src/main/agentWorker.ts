@@ -55,7 +55,10 @@ function blenderTools(call: (method: string) => (params: Record<string, unknown>
         modelle: z.array(z.string()).max(4).optional().describe('IDs von 3D-Modell-Karten (.glb) für baxos.modell(id)'),
         polyhaven: z.array(z.string()).max(12).optional().describe('IDs von Poly Haven (HDRI, Textur, Modell; CC0) für baxos.hdri, baxos.pbr, baxos.requisite. BaxOS lädt sie vor dem Bau. Suchen mit blender_polyhaven.'),
         blendkit: z.array(z.string()).max(8).optional().describe('IDs von Blendkit (Häuser, Bäume, Autos, Möbel, Materialien) für baxos.blendkit_modell und baxos.blendkit_material. BaxOS lädt sie vor dem Bau. Suchen mit blender_blendkit.'),
-        vorschau: z.number().int().min(0).max(100000).optional().describe('Bildnummer der Vorschau, Standard die Mitte')
+        vorschau: z.number().int().min(0).max(100000).optional().describe('Bildnummer der Vorschau, Standard die Mitte'),
+        schritt: z.number().int().min(1).max(8).optional().describe('Bauschritt: 1 Formen, 2 Grundfarbe, 3 Textur, 4 Oberfläche, 5 Licht, 6 Nebel, 7 Regen, 8 Nachbearbeitung. Das Prüfbild zeigt nur diesen Schritt (1 als graues Tonmodell, bis 4 in neutralem Licht). Pflicht bei neuen Szenen mit einer Welt (Haus, Straße, Raum, Story).'),
+        ausgelassen: z.array(z.number().int().min(3).max(7)).max(3).optional().describe('Schritte, die diese Szene nicht braucht: 3 Textur (Comic, Voxel), 6 Nebel, 7 Regen'),
+        befund: z.string().max(400).optional().describe('Ab Schritt 2 Pflicht: was du am Prüfbild des vorigen Schritts gesehen hast und warum es stimmt. Thomas liest das im Chat.')
       },
       call('blender_szene')
     ),
