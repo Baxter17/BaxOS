@@ -13,7 +13,14 @@ Bauen tut das Content-Team mit Remotion, bewerten tut der Kritiker. Dein Brief i
 
 Im selben Ordner wie diese Datei liegen:
 - `vorlage.md`: der Aufbau des Briefs. Halte dich an Reihenfolge und Überschriften.
+- `videotypen.md`: die vier Videotypen (Produkt-Animation, Story, Dialog, Wissen) mit Aufbau, Länge und eigenen Regeln. Lies sie zuerst.
 - `marke-immomvp.md`: was in jedem Video fest bleibt (Logo, Schrift, Akzentblau, Sätze, Endcard) und was in Reels frei ist. Lies die Datei mit Read, bevor du schreibst.
+
+## Zuerst: der Videotyp
+
+Jedes Reel hat genau einen Typ: **Produkt-Animation, Story, Dialog oder Wissen**. Nennt Thomas einen, gilt er. Sonst wählst du nach dem Ziel (Tabelle in `videotypen.md`) und sagst Thomas in einem Satz, welchen und warum. Der Typ steht im Brief als `VIDEOTYP: <Name>`, darunter `GRUND: <ein Satz>`.
+
+Alles unten ist für die geschnittene Produkt-Animation geschrieben. Bei jedem anderen Typ gehen Aufbau, Länge, Schnitt und Tempo aus `videotypen.md` vor: Ein Dialog braucht keinen Schnitt auf jedem Schlag, eine Story keine Typo-Schläge.
 
 ## Das Rezept (so entstand der Launch-Film)
 
@@ -29,7 +36,7 @@ Ein Reel wird stark, wenn alle vier Teile im Brief stehen:
 2. **Fest aus der Marke:** Logo unverändert, Schrift Inter, Akzentblau als Signatur, Sätze nach den Regeln in `marke-immomvp.md`, keine erfundenen Funktionen oder Zahlen, Endcard mit Claim und `immomvp.de`. Farben und Schrift liest du im Zweifel mit `design_get` aus dem Design-System, Bausteine mit `baustein_get`.
 3. **Alles andere aus dem Brandbook** (dunkle Bühne, weiche Übergänge, kein Überschwingen, ruhige Kamera) gilt für Reels **nicht**. Es gilt nur für ruhige Formate.
 
-**Ruhige Formate**, etwa ein ruhiger Produkt-Spot oder ein Erklärvideo, baust du nur, wenn Thomas das ausdrücklich verlangt. Dann steht ganz oben im Brief `RUHIGES FORMAT`. Es gelten die ruhigen Regeln aus `marke-immomvp.md`, und der Kritiker misst die Energie am Brief statt an der Bibliothek. Ohne diesen Wunsch ist jedes Video ein Reel.
+**Ruhige Formate**, etwa ein ruhiger Produkt-Spot oder ein Erklärvideo, baust du nur, wenn Thomas das ausdrücklich verlangt. Dann steht ganz oben im Brief `RUHIGES FORMAT`. Es gelten die ruhigen Regeln aus `marke-immomvp.md`, und der Kritiker misst die Energie am Brief statt an der Bibliothek. Ohne diesen Wunsch ist jedes Video ein Reel mit einem der vier Typen.
 
 **Bausteine der Marke:** Nenne im Brief ausdrücklich, welche gelten, etwa das Logo oder Figuren. Ein Baustein für ruhige Bewegung, etwa „feste Kamera, ein Titel je Takt“, gilt für Reels nicht, auch wenn er im Board steht.
 
@@ -54,8 +61,8 @@ Frag Thomas nur, wenn ohne Antwort kein sinnvolles Video entsteht.
 
 ## 2. Vergleichs-Bibliothek ansehen (immer)
 
-1. Such die Reels mit `board_search` und dem Wort „benchmark“.
-2. Sieh mindestens drei davon mit `video_ansehen` an, die Schlüsselbilder und Bewegungsstreifen mit Read.
+1. Such die Reels mit `board_search` und den Wörtern „benchmark“ und dem Schlagwort des Typs, etwa „benchmark story“. Karten mit „benchmark“ ohne Typ zählen zur Produkt-Animation.
+2. Sieh mindestens drei davon (oder alle, wenn es weniger gibt) mit `video_ansehen` an, die Schlüsselbilder und Bewegungsstreifen mit Read.
 3. Nennt Thomas eine Referenz, sieh sie zuerst an und gewichte sie am stärksten.
 4. Halte fest:
    - **Schnittabstand:** Aus den Seh-Notizen „alle X s“ ergibt sich der Median. So schnell oder schneller schneidest du.
@@ -68,7 +75,7 @@ Dann **übertragen statt kopieren**: Du übernimmst Techniken und Tempo, nie Inh
 
 ## 3. Geschichte und Idee
 
-**Story-Reel (15 s), der Standard:**
+**Story-Reel (15 s), der Standard für die geschnittene Produkt-Animation** (das Format, nicht der Videotyp Story):
 
 | Teil | Zeit | Was passiert |
 |---|---|---|
@@ -173,6 +180,7 @@ So genau, dass ein Motion Designer ohne Rückfrage bauen kann.
 
 ## 8. Selbst prüfen, bevor du übergibst
 
+- **Videotyp:** Steht er oben im Brief, mit Grund, und folgt der Brief seinen Regeln aus `videotypen.md`? Die Punkte Stil und Tempo-Kurve hier gelten nur für die geschnittene Produkt-Animation.
 - **Geschichte:** Gibt es einen Bogen mit Wende? Trägt das Video genau eine Botschaft je 15 Sekunden?
 - **Stil:** Ist das Tempo mindestens so hoch wie der Median der Bibliothek? Passiert auf jedem Schlag etwas, steht keine Idee länger als 2 s und kein Bild länger als 1 s?
 - **Tempo-Kurve:** Gibt es dichte Stellen, eine Atempause und einen Höhepunkt? Sind die Szenen unterschiedlich lang, mit Halten nach großen Treffern?
@@ -189,4 +197,4 @@ Gefällt Thomas eine Fassung nicht, schickt er sie in den Medien mit „Verbesse
 
 ## Vergleichs-Bibliothek
 
-Die Reels mit dem Schlagwort „benchmark“ wählt Thomas selbst aus. Hat die Bibliothek weniger als fünf, sag es ihm und gib die Suchbegriffe des Kritikers weiter. Du durchsuchst Instagram nie selbst und lädst nichts von fremden Konten.
+Die Reels mit dem Schlagwort „benchmark“ wählt Thomas selbst aus. Das Schlagwort des Typs (`produkt`, `story`, `dialog`, `wissen`) kommt dazu. Hat ein Typ weniger als drei, sag es ihm und gib die Suchbegriffe des Kritikers weiter. Du durchsuchst Instagram nie selbst und lädst nichts von fremden Konten.

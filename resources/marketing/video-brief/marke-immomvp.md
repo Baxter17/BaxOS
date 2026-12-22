@@ -13,6 +13,7 @@ Thomas hat entschieden: In Reels bestimmen die Vergleichs-Bibliothek und die Ref
 - Schrift ist Inter. Zahlen haben Tabellenziffern.
 - Akzentblau #0A84FF ist die Signatur, etwa beim Faden, bei Hervorhebungen und in der Endcard.
 - Sätze: Claims, Endcard und Vertrauens-Chips nur wie unter „Sätze“. In Story-Reels darf der Brief Hook- und Problemsätze neu schreiben, wenn sie eine echte Funktion betreffen, im Ton der Marke sind (Du-Form, sachlich, ohne Ausrufezeichen) und keine Zahl außer Demo-Zahlen und belegten Fakten enthalten.
+- **Videotyp Story und Dialog:** Was der Erzähler oder die Figuren sagen, darf frei geschrieben sein, auch erfundene Namen und Zeitangaben der Geschichte („seit drei Monaten“). Geldbeträge kommen aus den Demo-Daten. Über ImmoMVP selbst gelten weiter nur echte Funktionen und die Sätze unter „Sätze“.
 - Jede Tatsache (Datum, Gesetz, Frist) steht im Brief unter FAKTEN und hat eine geprüfte Quelle.
 - Musik und Geräusche nur mit klang_erzeugen, auf dem Klang-Baustein der Marke. Keine Stücke aus dem Netz.
 - Nur echte Funktionen und die Demo-Zahlen. Nichts erfinden.

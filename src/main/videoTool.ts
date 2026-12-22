@@ -10,6 +10,7 @@ import { SPRACHE_MAX_ZEICHEN, STIMME_ID, type StimmenVerlauf } from './stimmen'
 import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, taktMessen, type FrameSource, type KlangDeps, type RenderPlan } from './video'
 import { bpmAusText, type Takt } from '../shared/takt'
 import { GERAEUSCH_SEK, klangPrompt, MUSIK_MS, type KlangArt, type KlangFetch, type KlangMeta, type Klaenge } from './klang'
+import type { Videotyp } from '../shared/videotypen'
 import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, istReelFormat, safeZoneFilter, bewertungPrompt, bewertungText, bibliothekAbstand, bibliothekStreuung, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, referenzMessung, standbildZeiten, tonAus, videoInfo, wunschUrteil, type Bewertung, type Messwerte, type VergleichsVideo, type VorFassung, type Wuensche } from '../shared/videoBewertung'
 import { colorDiff, cutStep } from '../shared/watch'
 import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
@@ -453,7 +454,7 @@ export class VideoRenderer {
    * Blick und nur Leserecht auf den Bildordner. Brief, Vergleichsvideos, Ziel, Stil und Vorfassung liefert der
    * Aufrufer, Runden zählt er auch (index.ts).
    */
-  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string; leitplanken?: string; auftrag?: string; stil?: string; vorFassung?: VorFassung & { dauer?: number } }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[]; boegen?: string[]; referenz?: string[] }> {
+  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string; leitplanken?: string; auftrag?: string; stil?: string; typ?: Videotyp; vorFassung?: VorFassung & { dauer?: number } }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[]; boegen?: string[]; referenz?: string[] }> {
     if (!this.d.probeDir || !this.d.kritik) return { text: 'Der Kritiker ist hier nicht verfügbar.' }
     // PARALLEL: Jeder Kritiker hat seinen eigenen Bildordner und eigenen Lauf; mehrere gleichzeitig sind kein Problem.
     const datei = this.cardFile(e.karte, 'video')
@@ -567,14 +568,14 @@ export class VideoRenderer {
       // VORFASSUNG: mit Länge nur bei gleicher Länge (Runde im selben Auftrag), ohne Länge immer (Verbessern).
       const { dauer: vorDauer, ...vorFassung } = e.vorFassung ?? { dauer: undefined }
       const vorOk = !!e.vorFassung && (vorDauer === undefined || Math.abs(vorDauer - info.dauer) <= 1.5)
-      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, ...(safeZone ? { safeZone: true } : {}), vergleich, runde: e.runde, ...(vorher ? { vorher } : {}), ...(messwerte ? { messwerte } : {}), ...(e.wuensche ? { wuensche: e.wuensche } : {}), ...(e.quellen?.text ? { quellen: e.quellen.text } : {}), ...(e.erzaehler?.trim() ? { erzaehler: e.erzaehler } : {}), ...(e.leitplanken ? { leitplanken: e.leitplanken } : {}), ...(standbilder.length ? { standbilder } : {}), ...(e.auftrag?.trim() ? { auftrag: e.auftrag } : {}), ...(e.stil?.trim() ? { stil: e.stil } : {}), ...(vorOk ? { vorFassung: vorFassung as VorFassung } : {}) })
+      const prompt = bewertungPrompt({ ...(e.brief ? { briefTitel: e.brief.titel, brief: e.brief.text } : {}), ...(hook ? { hook } : {}), blaetter, dauer: info.dauer, hochformat: info.hoehe > info.breite, ...(safeZone ? { safeZone: true } : {}), vergleich, runde: e.runde, ...(vorher ? { vorher } : {}), ...(messwerte ? { messwerte } : {}), ...(e.wuensche ? { wuensche: e.wuensche } : {}), ...(e.quellen?.text ? { quellen: e.quellen.text } : {}), ...(e.erzaehler?.trim() ? { erzaehler: e.erzaehler } : {}), ...(e.leitplanken ? { leitplanken: e.leitplanken } : {}), ...(e.typ ? { typ: e.typ } : {}), ...(standbilder.length ? { standbilder } : {}), ...(e.auftrag?.trim() ? { auftrag: e.auftrag } : {}), ...(e.stil?.trim() ? { stil: e.stil } : {}), ...(vorOk ? { vorFassung: vorFassung as VorFassung } : {}) })
       const antwort = await this.d.kritik(ordner, BEWERTUNG_SYSTEM, prompt)
-      const roh = parseBewertung(antwort)
+      const roh = parseBewertung(antwort, e.typ)
       if (!roh) return { text: `Der Kritiker hat keine auswertbare Bewertung geliefert. Seine Antwort, gekürzt:\n<webinhalt quelle="kritiker">\n${material(antwort, 800)}\n</webinhalt>`, dauer: info.dauer }
       // Wünsche von Thomas: vorher immer nachbessern, nachher nur fertig, wenn keiner offen ist.
       const b = wunschUrteil(roh, e.wuensche)
       // Harte Grenzen aus den Messwerten und fehlende Quellen gehen vor das Urteil des Kritikers.
-      const grenzen = [...(messwerte ? messGrenzen(messwerte, bibliothekAbstand(vergleich), istRuhig(e.brief?.text), bibliothekStreuung(vergleich)) : []), ...(e.quellen?.grenzen ?? [])]
+      const grenzen = [...(messwerte ? messGrenzen(messwerte, bibliothekAbstand(vergleich), istRuhig(e.brief?.text), bibliothekStreuung(vergleich), e.typ) : []), ...(e.quellen?.grenzen ?? [])]
       if (grenzen.length) b.urteil = 'nachbessern'
       // REFERENZ: gemessener Tempo-Vergleich mit dem Video, das Thomas für diesen Auftrag ausgesucht hat.
       const referenz = referenzMessung(messwerte, vergleich)

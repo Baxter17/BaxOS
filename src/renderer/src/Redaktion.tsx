@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { PARALLEL, serieStand, VORLAUF_TAGE, WOCHENTAG, type Folge, type FolgeStatus, type Serie } from '../../shared/redaktion'
 import { POST_KANAELE, type PostKanal } from '../../shared/leitplanken'
+import { VIDEOTYP_IDS, VIDEOTYPEN, type Videotyp } from '../../shared/videotypen'
 import { StatePill, Switch, type PillTone } from './ui'
 import { IconCalendar, IconCheck, IconCross, IconExternal, IconPlus, IconSend, IconSpark, IconTrash } from './icons'
 import { HOCHLADEN, type HochladenZiel } from '../../shared/studio'
@@ -141,13 +142,14 @@ function SerieForm({ s, onFertig, onAbbrechen }: { s?: Serie; onFertig: (id?: st
   const [name, setName] = useState(s?.name ?? '')
   const [ziel, setZiel] = useState(s?.ziel ?? '')
   const [format, setFormat] = useState<Serie['format']>(s?.format ?? 'reel')
+  const [videotyp, setVideotyp] = useState<Videotyp | ''>(s?.videotyp ?? '')
   const [kanaele, setKanaele] = useState<PostKanal[]>(s?.kanaele ?? ['tiktok', 'instagram'])
   const [tage, setTage] = useState<number[]>(s?.tage ?? [1, 3, 5])
   const [zeit, setZeit] = useState(s?.zeit ?? '18:00')
   const [start, setStart] = useState(s?.start ?? heute())
   const [fehler, setFehler] = useState('')
   const speichern = async (): Promise<void> => {
-    const e = { name, ziel, format, kanaele: format === 'tutorial' ? (['youtube'] as PostKanal[]) : kanaele, tage, zeit, start }
+    const e = { name, ziel, format, videotyp: format === 'reel' ? videotyp : '', kanaele: format === 'tutorial' ? (['youtube'] as PostKanal[]) : kanaele, tage, zeit, start }
     const r = s ? await window.bax.serieAendern(s.id, e) : await window.bax.serieAnlegen(e)
     if ('fehler' in r) setFehler(r.fehler)
     else onFertig(r.id)
@@ -170,6 +172,16 @@ function SerieForm({ s, onFertig, onAbbrechen }: { s?: Serie; onFertig: (id?: st
           </button>
         ))}
       </div>
+      {format === 'reel' && (
+        <div className="stu-row" role="radiogroup" aria-label="Videotyp">
+          <span className="muted stu-klein">Videotyp:</span>
+          {(['', ...VIDEOTYP_IDS] as const).map((t) => (
+            <button key={t || 'frei'} type="button" role="radio" className="stu-chip" aria-checked={videotyp === t} aria-pressed={videotyp === t} title={t ? VIDEOTYPEN[t].wofuer : undefined} onClick={() => setVideotyp(t)}>
+              {t ? VIDEOTYPEN[t].name : 'Marketing wählt'}
+            </button>
+          ))}
+        </div>
+      )}
       {format === 'reel' && (
         <div className="stu-row" role="group" aria-label="Kanäle">
           <span className="muted stu-klein">Posten auf:</span>
@@ -224,7 +236,7 @@ function SerieAnsicht({ s, onStudio }: { s: Serie; onStudio?: () => void }): Rea
         <div className="stu-kopf-titel">
           <h2>{s.name}</h2>
           <div className="stu-teams">
-            <span className="stu-team">{s.format === 'tutorial' ? 'Tutorials · YouTube' : `Reels · ${s.kanaele.map((k) => KANAL[k]).join(', ')}`}</span>
+            <span className="stu-team">{s.format === 'tutorial' ? 'Tutorials · YouTube' : `Reels · ${s.videotyp ? `${VIDEOTYPEN[s.videotyp].name} · ` : ''}${s.kanaele.map((k) => KANAL[k]).join(', ')}`}</span>
             <span className="stu-team num">
               <IconCalendar size={12} aria-hidden="true" /> {s.tage.map((t) => WOCHENTAG[t]).join(', ')} um {s.zeit}
             </span>

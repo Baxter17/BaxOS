@@ -108,6 +108,8 @@ import { RedaktionHub, type ProduktionStand } from './redaktion'
 import { folgeAuftrag, vorschlagAuftrag } from '../shared/redaktion'
 import { videosGruppieren } from '../shared/studio'
 import { latteCheck, leitplankenPrompt } from '../shared/leitplanken'
+// VIDEOTYPEN: Produkt-Animation, Story, Dialog, Wissen mit eigenem Maßstab (shared/videotypen.ts).
+import { MIN_TYP_VERGLEICH, VIDEOTYPEN, videotypBestimmen, videotypZeile, type Videotyp } from '../shared/videotypen'
 import { kannVerbessern, verbessernAuftrag } from '../shared/verbessern'
 import { faktenAusBrief, pruefeQuelle, quellenGrenzen, quellenMarkdown, quellenPrompt, QuellenStore, STATUS_TEXT, type QuelleEintrag } from './quellen'
 import { openFolderIfFound } from './editor'
@@ -163,10 +165,10 @@ const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4
 
 /** VIDEO-BRIEF: unveränderte Fassungen ab 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
-  skill: ['b68cf3bc51f61ae9b1309e97b590778f12c9db8461284df4fbb1b555380c7c97', '229920fa75b1a7270cb39bbf58e617f0429ffdddade4451d96d2ddf4d365e0f1', 'e86b0769773b1ac1290bbaa67c48e62727d74eb2b6251470cc923e4f006f65d3', 'ee6869b3350ec9298fa4c0b650d84c3cd24c0d843f6599effc7b6cb897cbe2ea', '34b4ae256c5076a2ad0f69796d7f5a55953525bf9c87016f75016ade82f9c80a', '839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37', '286c85cd7aca0d341a0652bc49ad397627d1ff3dcfdf973fb16fb2a1e60c64d9'],
+  skill: ['b68cf3bc51f61ae9b1309e97b590778f12c9db8461284df4fbb1b555380c7c97', '229920fa75b1a7270cb39bbf58e617f0429ffdddade4451d96d2ddf4d365e0f1', 'e86b0769773b1ac1290bbaa67c48e62727d74eb2b6251470cc923e4f006f65d3', 'ee6869b3350ec9298fa4c0b650d84c3cd24c0d843f6599effc7b6cb897cbe2ea', '34b4ae256c5076a2ad0f69796d7f5a55953525bf9c87016f75016ade82f9c80a', '839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37', '286c85cd7aca0d341a0652bc49ad397627d1ff3dcfdf973fb16fb2a1e60c64d9', '7c25651c5428eb49b91249f437dd8f8295d37387779a2f4f901fa548cc16ff61'],
   dateien: {
-    'vorlage.md': ['2951114c84287e940927bab54a3127bf1ff59b3a475dc7fa13a8b3c1f1069a8c', 'a34358f5aa46613258b5c9c5198577e9f77e51be2782d98a342f5340c8b2d171', '98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b', '0868f8148727d342893211a47b81ca51aef7b64ee9f9bb250b8a8a9627bfdc64', 'cfffd93244e62652a727a1f951c288cfb51329447ff7155fec8727d45b5499a0'],
-    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5', '43ae5e9c855479d737de67c843f5112fc507b2f2f6342486a14c4bbc8fc8ee13']
+    'vorlage.md': ['2951114c84287e940927bab54a3127bf1ff59b3a475dc7fa13a8b3c1f1069a8c', 'a34358f5aa46613258b5c9c5198577e9f77e51be2782d98a342f5340c8b2d171', '98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b', '0868f8148727d342893211a47b81ca51aef7b64ee9f9bb250b8a8a9627bfdc64', 'cfffd93244e62652a727a1f951c288cfb51329447ff7155fec8727d45b5499a0', '366bf136922445529b7b102deea2aaa5bb5628bbef394eaec7f976c1ce184094'],
+    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5', '43ae5e9c855479d737de67c843f5112fc507b2f2f6342486a14c4bbc8fc8ee13', 'e45c8f9a30952bfe6eccf35de8d71482dbc030fcccb4383d310d9d10ae195a8f']
   }
 }
 /** TUTORIAL: unveränderte frühere Vorlage, die auf die neue Fassung gehoben wird. */
@@ -2636,10 +2638,26 @@ const CONTENT_TEAMS = new Set<string>(['content', 'marketing'])
 
 /** Erzähler und Stimmenmix einer Aufgabe: bei Content und Marketing ein Hinweis, sonst eine Sperre. */
 function videoHinweise(task: Task): string[] {
+  // VIDEOTYP: Im Dialog spricht jede Person mit eigener Stimme, und Figurenrede ist kein Erzähler.
+  const typ = bewertungen.get(task.id)?.typ ?? videotypDerAufgabe(task)
   return [
-    ...erzaehlerGrenze(bewertungen.get(task.id)?.letzte, [...(spracheTexte.get(task.id)?.values() ?? [])]),
-    ...stimmenMixMangel((spracheOrdner.get(task.id) ?? []).map((o) => ({ gruppen: zeilenStimmen.gruppen(o.ordner), name: (d: string) => relative(o.root, d) })), task.original ?? task.text)
+    ...erzaehlerGrenze(bewertungen.get(task.id)?.letzte, [...(spracheTexte.get(task.id)?.values() ?? [])], typ),
+    ...(typ === 'dialog' ? [] : stimmenMixMangel((spracheOrdner.get(task.id) ?? []).map((o) => ({ gruppen: zeilenStimmen.gruppen(o.ordner), name: (d: string) => relative(o.root, d) })), task.original ?? task.text))
   ]
+}
+
+/**
+ * VIDEOTYP einer laufenden Aufgabe: aus dem Auftrag von Thomas (oberste Aufgabe der Kette) und dem Video-Brief, den
+ * Marketing dem Auftrag mitgegeben hat. undefined, wenn kein Typ feststeht.
+ */
+function videotypDerAufgabe(task: Task | null | undefined): Videotyp | undefined {
+  if (!task) return undefined
+  const top = obersterAuftraggeber(task.id, (x) => pipeline.byId(x))
+  const ziel = (top ? pipeline.byId(top) : null) ?? task
+  const von = task.auftragVon
+  const karten = von ? (pipeline.byId(von.taskId)?.auftraege?.find((a) => a.nr === von.nr)?.karten ?? []) : []
+  const brief = karten.map((id) => briefText(id)?.text).find((t) => !!videotypZeile(t))
+  return videotypBestimmen({ auftrag: ziel.original ?? ziel.text, ...(brief ? { brief } : {}) })
 }
 
 /** ERZÄHLER: Sprechtext eines Videos: aus dem Drehbuch (video_rendern) oder den Zeilen aus sprache_erzeugen der Aufgabe. */
@@ -2716,7 +2734,10 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
   }
   // ERZÄHLER: Eine Sprechzeile fürs Video wird erzählt, nicht vorgelesen. Abgelehnt, bevor Guthaben verbraucht wird.
   // ENTSCHLACKT: Erzähl-Mängel sind ein Hinweis, die Zeile wird trotzdem erzeugt. Nur ungültige Pausen-Zeichen halten an.
-  const erzaehlTipps = ziel ? erzaehlerMaengel(text) : []
+  // VIDEOTYP: Im Dialog gehört jede Zeile einer Person. Ohne stimme spräche sie mit der Stimme der anderen.
+  const dialog = !!ziel && videotypDerAufgabe(pipeline.task(lane)) === 'dialog'
+  if (dialog && !stimme) return 'Nicht erzeugt: Das Video ist ein Dialog. Gib bei jeder Zeile stimme an, die Stimmen-ID der Person, die spricht (aus dem Brief oder aus stimmen_liste).'
+  const erzaehlTipps = ziel && !dialog ? erzaehlerMaengel(text) : []
   const pausenFehler = pausenMaengel(text)
   if (pausenFehler.length) return `Nicht erzeugt: ${pausenFehler.join(' ')}`
   // ZEILEN: Ohne stimme spricht eine neue Zeile wie die anderen im Ordner, nicht mit der Standardstimme (kein Mix).
@@ -2752,7 +2773,7 @@ async function spracheErzeugen(lane: Lane, team: TeamId, p: Record<string, unkno
     `Sprache abgelegt: ${relative(root, datei)} (Stimme ${r.voice}${!stimme && imOrdner ? ', wie die anderen Zeilen im Ordner' : ''}).`,
     `In Remotion: <Audio src={staticFile('${name}.mp3')} />, wenn die Datei im public-Ordner liegt.`,
     ...(zeiten.length ? [`Zeitliste ${relative(root, zeitDatei)} (Start, Ende, Pause danach je Satz):\n${satzZeitenText(zeiten)}`, 'Pausen änderst du mit <break time="0.8s" /> im Text (höchstens 3 s) und sprichst neu ein.'] : []),
-    ...(andere.length ? [`Achtung Stimmenmix: Im Ordner sprechen ${andere.flatMap((g) => g.dateien).map((d) => relative(root, d)).join(', ')} mit ${andere.map((g) => g.voice).join(', ')}. Sprich alle Zeilen mit derselben Stimme, sonst nimmt BaxOS das Video nicht als fertig an.`] : []),
+    ...(andere.length && !dialog ? [`Achtung Stimmenmix: Im Ordner sprechen ${andere.flatMap((g) => g.dateien).map((d) => relative(root, d)).join(', ')} mit ${andere.map((g) => g.voice).join(', ')}. Sprich alle Zeilen mit derselben Stimme, sonst nimmt BaxOS das Video nicht als fertig an.`] : []),
     ...(erzaehlTipps.length ? [`Hinweis zum Erzähler (sperrt nicht): ${erzaehlTipps.join(' ')}`] : []),
     'Die Stimme ist je Datei belegt, gehört hat sie noch niemand: Melde Ton als „gemessen, nicht gehört“, bis Thomas ihn angehört hat.'
   ].join('\n')
@@ -3035,7 +3056,7 @@ function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string
 }
 
 /** KRITIKER: Runden (ohne Grenze), Noten je Fassung und letzte Bewertung je Aufgabe. ausfaelle: technische Fehler hintereinander, at: letzte Runde (ms). */
-const bewertungen = new Map<string, { runde: number; ausfaelle: number; at?: number; noten: { gesamt: number; karte: string }[]; letzte?: Bewertung; briefId?: string; dauer?: number; wunschGeprueft?: boolean }>()
+const bewertungen = new Map<string, { runde: number; ausfaelle: number; at?: number; noten: { gesamt: number; karte: string }[]; letzte?: Bewertung; briefId?: string; dauer?: number; wunschGeprueft?: boolean; typ?: Videotyp }>()
 
 /**
  * Werkzeug video_bewerten: Brief aus dem Board, Vergleichsvideos aus der Bibliothek (Karten mit „benchmark“),
@@ -3067,6 +3088,19 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   const fakten = brief ? faktenAusBrief(brief.text) : []
   const belege = fakten.length ? quellen.get(briefId).eintraege : []
   const quellenTeil = fakten.length ? { text: quellenPrompt(fakten, belege, material), grenzen: quellenGrenzen(fakten, belege) } : undefined
+  // KRITIKER-KONTEXT: Ziel des Videos, gewollter Stil (Skill) und Noten der Vorfassung, damit er fair und gleich misst.
+  const kontext = kritikerKontext({
+    task,
+    byId: (x) => pipeline.byId(x),
+    ...(brief ? { brief: brief.text } : {}),
+    ...(v && modus ? { verbessern: { alt: v.alt, modus } } : {}),
+    ...(stand.letzte && (stand.briefId ?? '') === briefId ? { letzte: { bewertung: stand.letzte, runde: stand.runde, ...(stand.dauer !== undefined ? { dauer: stand.dauer } : {}) } } : {}),
+    produktionen: () => studio.liste(),
+    bewertungText: (id) => { const b = board.card(id)?.herkunft?.bewertung; return b ? briefText(b)?.text : undefined },
+    skills
+  })
+  // VIDEOTYP: bestimmt Maßstab, Messgrenzen, Vergleichsvideos und welche Leitplanken gelten.
+  const typ = videotypBestimmen({ ...(kontext.auftrag ? { auftrag: kontext.auftrag } : {}), ...(brief ? { brief: brief.text } : {}) })
   // REFERENZ: Was Thomas diesem Auftrag mitgab, kommt immer zum Kritiker, auch ohne Schlagwort „benchmark“, und steht vorn.
   const altKarte = v ? board.card(v.alt) : null
   const referenz = auftragsReferenzen({
@@ -3076,7 +3110,7 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
     ...(v ? { alt: { referenzen: altKarte?.herkunft?.referenzen ?? [], aufgaben: studio.liste().find((x) => x.video?.karte === v.alt || x.bewertung?.karte === v.alt)?.aufgaben.map((a) => a.id) ?? [] } } : {})
   })
   const referenzIds = referenz.videos.filter((id) => id !== karte && id !== v?.alt)
-  const auswahl = benchmarkAuswahl(board.cards())
+  const auswahl = benchmarkAuswahl(board.cards(), typ)
   const links = auswahl.links
   const ids = [...referenzIds, ...auswahl.videos.filter((id) => !referenzIds.includes(id))].slice(0, MAX_VERGLEICH)
   const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; streifen?: string; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number; streuung?: number }; referenz?: boolean }[] = []
@@ -3112,7 +3146,8 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   ].filter(Boolean)
   const hinweise = [
     ...refHinweise,
-    vergleich.length < MIN_VERGLEICH ? `Die Vergleichs-Bibliothek hat erst ${vergleich.length} fertige Videos, gut sind mindestens ${MIN_VERGLEICH}: Thomas legt starke Reels ins Board und gibt ihnen das Schlagwort „benchmark“.` : '',
+    typ && vergleich.filter((x) => !x.referenz).length < MIN_TYP_VERGLEICH ? `Für den Videotyp ${VIDEOTYPEN[typ].name} hat die Vergleichs-Bibliothek erst ${vergleich.filter((x) => !x.referenz).length} fertige Videos, gut sind ${MIN_TYP_VERGLEICH}: Thomas gibt passenden Videos im Board die Schlagwörter „benchmark“ und „${VIDEOTYPEN[typ].schlagworte[0]}“.` : '',
+    !typ && vergleich.length < MIN_VERGLEICH ? `Die Vergleichs-Bibliothek hat erst ${vergleich.length} fertige Videos, gut sind mindestens ${MIN_VERGLEICH}: Thomas legt starke Reels ins Board und gibt ihnen das Schlagwort „benchmark“.` : '',
     wartet ? `${wartet} Vergleichsvideo${wartet === 1 ? ' wird' : 's werden'} gerade angesehen und ${wartet === 1 ? 'ist' : 'sind'} beim nächsten Mal dabei.` : '',
     links.length ? `${links.length} Link-Karte${links.length === 1 ? '' : 'n'} mit „benchmark“ ${links.length === 1 ? 'ist' : 'sind'} noch nicht geladen: im Board öffnen und das Video holen.` : ''
   ].filter(Boolean)
@@ -3124,20 +3159,9 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   const erzaehlerText = sprechtextZu(karte, pipeline.task(lane)?.id)
   // LEITPLANKEN: Regeln und Mindestlatte gehen an den Kritiker.
   const leit = leitplanken.get()
-  // KRITIKER-KONTEXT: Ziel des Videos, gewollter Stil (Skill) und Noten der Vorfassung, damit er fair und gleich misst.
-  const kontext = kritikerKontext({
-    task,
-    byId: (x) => pipeline.byId(x),
-    ...(brief ? { brief: brief.text } : {}),
-    ...(v && modus ? { verbessern: { alt: v.alt, modus } } : {}),
-    ...(stand.letzte && (stand.briefId ?? '') === briefId ? { letzte: { bewertung: stand.letzte, runde: stand.runde, ...(stand.dauer !== undefined ? { dauer: stand.dauer } : {}) } } : {}),
-    produktionen: () => studio.liste(),
-    bewertungText: (id) => { const b = board.card(id)?.herkunft?.bewertung; return b ? briefText(b)?.text : undefined },
-    skills
-  })
   // PARALLEL: keine Grenze für Kritiker, ab dem fünften gleichzeitigen ein Hinweis im Chat.
   if (videos.kritiker() + 1 >= KRITIKER_WARNUNG) say(team, 'note', 'Master', `Achtung: Jetzt laufen ${videos.kritiker() + 1} Video-Kritiker gleichzeitig. Das geht, dauert aber länger und kostet mehr.`, pipeline.task(lane)?.chatId)
-  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}), ...(erzaehlerText ? { erzaehler: erzaehlerText } : {}), leitplanken: leitplankenPrompt(leit, 'kritiker'), ...kontext })
+  const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}), ...(erzaehlerText ? { erzaehler: erzaehlerText } : {}), leitplanken: leitplankenPrompt(leit, 'kritiker', typ), ...(typ ? { typ } : {}), ...kontext })
   // Bis eine Bewertung da ist, gilt der Lauf als Ausfall (eine falsche Karten-ID nicht).
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, ausfaelle: stand.ausfaelle + 1 })
   if (!r.bewertung) return r.text
@@ -3150,12 +3174,12 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
     const steht = n.urteil === 'fertig' ? '' : stillstandHinweis(noten)
     r.text = steht ? `${n.text}\n${steht}` : n.text
   }
-  bewertungen.set(key, { runde, ausfaelle: 0, at: Date.now(), noten, letzte: r.bewertung, briefId, dauer: r.dauer, ...(modus === 'vorher' || stand.wunschGeprueft ? { wunschGeprueft: true } : {}) })
+  bewertungen.set(key, { runde, ausfaelle: 0, at: Date.now(), noten, letzte: r.bewertung, briefId, dauer: r.dauer, ...(typ ? { typ } : {}), ...(modus === 'vorher' || stand.wunschGeprueft ? { wunschGeprueft: true } : {}) })
   // STUDIO: Noten, Änderungen und Kontaktbögen.
   if (modus !== 'vorher') studio.bewertung(task, { runde: Math.max(1, runde), gesamt: r.bewertung.gesamt, urteil: r.bewertung.urteil, kriterien: r.bewertung.kriterien, aenderungen: r.bewertung.aenderungen, karte }, r.boegen ?? [])
   // META: Über der Mindestlatte mit Caption und eingeschaltetem „Automatisch planen“ kommt das Video in den Posting-Plan.
   if (modus !== 'vorher') void autoPlanen(karte).catch(() => undefined)
-  const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...refHinweise, ...(r.referenz ?? []), ...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise.slice(refHinweise.length)].slice(0, 2 + refHinweise.length + (r.referenz?.length ?? 0)), modus ? { wuensche: modus } : {})
+  const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...refHinweise, ...(r.referenz ?? []), ...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise.slice(refHinweise.length)].slice(0, 2 + refHinweise.length + (r.referenz?.length ?? 0)), { ...(modus ? { wuensche: modus } : {}), ...(typ ? { typ } : {}) })
   say(team, 'note', 'Kritiker', kurz, task?.chatId)
   // Auch im Chat des Auftraggebers (etwa Marketing): das Ergebnis eines Auftrags ist auf 1500 Zeichen gekürzt.
   if (task?.auftragVon?.chatId) say(task.auftragVon.team, 'note', 'Kritiker', kurz, task.auftragVon.chatId)
@@ -3775,7 +3799,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   // Unveränderte frühere Fassung (ab 0.47.0) auf den neuen Stand heben. Vom Team oder Thomas Geändertes bleibt.
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'video-brief'), {
     body: () => skills.body('marketing', 'video-brief'),
-    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: App auf Wunsch als eigene Szene, Nachbessern ohne Rundengrenze.'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: vier Videotypen (Produkt-Animation, Story, Dialog, Wissen) mit eigenen Regeln, App auf Wunsch als eigene Szene, Nachbessern ohne Rundengrenze.'),
     folder: skills.folder('marketing', 'video-brief')
   }, VIDEO_BRIEF_ALT)
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'tutorial-brief'), {

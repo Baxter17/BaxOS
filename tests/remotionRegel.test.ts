@@ -62,7 +62,8 @@ describe('Marketing schreibt den Video-Brief, baut aber nicht selbst', () => {
   it('Plan und Ausführung: Brief nach Skill, Übergabe an Content, keine Renderer-Regel', () => {
     const plan = orchestratorSystem(team('marketing'))
     expect(plan).toContain(VIDEO_BRIEF_PLAN_RULE)
-    expect(VIDEO_BRIEF_PLAN_RULE).toContain('sieht zuerst die Vergleichsvideos im Board an')
+    // VIDEOTYPEN: erst der Typ, dann nur Vergleichsvideos dieses Typs.
+    expect(VIDEO_BRIEF_PLAN_RULE).toContain('legt zuerst den Videotyp fest, sieht dann die Vergleichsvideos dieses Typs im Board an')
     expect(plan).not.toContain('entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern')
     expect(plan).not.toContain(REMOTION_PLAN_RULE)
     const exe = executorSystem(team('marketing'), '/vault', [])

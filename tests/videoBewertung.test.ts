@@ -368,7 +368,7 @@ describe('Skill „Video-Brief“ fürs Marketing-Team', () => {
       folder: (slug) => skills.folder('marketing', slug)
     })
     expect(added).toEqual(['Tutorial-Brief', 'Video-Brief'])
-    expect(readdirSync(join(vault, 'skills', 'marketing', 'video-brief')).sort()).toEqual(['CHANGELOG.md', 'SKILL.md', 'marke-immomvp.md', 'versions', 'vorlage.md'])
+    expect(readdirSync(join(vault, 'skills', 'marketing', 'video-brief')).sort()).toEqual(['CHANGELOG.md', 'SKILL.md', 'marke-immomvp.md', 'versions', 'videotypen.md', 'vorlage.md'])
     expect(skills.indexText('marketing')).toContain('Video-Brief: Drehbuch für ein Motion-Design-Reel')
   })
 
@@ -387,7 +387,7 @@ describe('Skill „Video-Brief“ fürs Marketing-Team', () => {
       folder
     }
     const bekannt = { skill: [h(alt.body)], dateien: { 'vorlage.md': [h(alt.vorlage)], 'marke-immomvp.md': [h('Original 0.47.0\n')] } }
-    expect(upgradeSeedFolder(join(dir, 'video-brief'), deps, bekannt)).toEqual(['SKILL.md', 'vorlage.md'])
+    expect(upgradeSeedFolder(join(dir, 'video-brief'), deps, bekannt)).toEqual(['SKILL.md', 'videotypen.md', 'vorlage.md'])
     expect(skills.list('marketing')[0]).toMatchObject({ version: '1.1.0', description: expect.stringContaining('Motion-Design-Reel') })
     expect(readFileSync(join(folder, 'vorlage.md'), 'utf8')).toContain('STIL AUS DER BIBLIOTHEK')
     // Von Thomas geänderte Markendatei bleibt, ein zweiter Lauf ändert nichts mehr.

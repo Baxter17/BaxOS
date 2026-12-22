@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { VIDEOTYP_IDS, VIDEOTYPEN, type Videotyp } from '../../shared/videotypen'
 import { POST_KANAELE, type Latte, type Leitplanken as LP, type PostKanal } from '../../shared/leitplanken'
 
 const KANAL_NAME: Record<PostKanal, string> = { tiktok: 'TikTok', instagram: 'Instagram', youtube: 'YouTube Shorts', facebook: 'Facebook' }
@@ -23,6 +24,7 @@ export function Leitplanken(): React.JSX.Element {
   }, [])
   if (!l) return <div className="stu-leer muted">Lädt</div>
   const latte = (patch: Partial<Latte>): void => void window.bax.leitplankenSet({ latte: patch }).then(setL)
+  const typen = (id: string, t: Videotyp[]): void => void window.bax.leitRegelUpdate(id, { typen: t }).then(setL)
   const zahl = (k: 'gesamt' | 'kriterium', v: string): void => {
     const n = Math.round(Number(v.replace(',', '.')) * 2) / 2
     if (Number.isFinite(n) && n >= 1 && n <= 10) latte({ [k]: n })
@@ -61,7 +63,19 @@ export function Leitplanken(): React.JSX.Element {
           {l.regeln.map((r) => (
             <li key={r.id} className={r.aktiv ? '' : 'aus'}>
               <Switch checked={r.aktiv} label={`Regel ${r.aktiv ? 'ausschalten' : 'einschalten'}`} onChange={(v) => void window.bax.leitRegelUpdate(r.id, { aktiv: v }).then(setL)} />
-              <span>{r.text}</span>
+              <div className="stu-regel">
+                <span>{r.text}</span>
+                <div className="stu-row" role="group" aria-label="Regel gilt für">
+                  <button type="button" className="stu-chip" aria-pressed={!r.typen?.length} onClick={() => typen(r.id, [])}>
+                    Alle Videos
+                  </button>
+                  {VIDEOTYP_IDS.map((t) => (
+                    <button key={t} type="button" className="stu-chip" aria-pressed={!!r.typen?.includes(t)} title={VIDEOTYPEN[t].wofuer} onClick={() => typen(r.id, r.typen?.includes(t) ? r.typen.filter((x) => x !== t) : [...(r.typen ?? []), t])}>
+                      {VIDEOTYPEN[t].name}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <button type="button" className="icon-btn" aria-label="Regel entfernen" onClick={() => void window.bax.leitRegelRemove(r.id).then(setL)}>
                 <IconCross size={14} />
               </button>
