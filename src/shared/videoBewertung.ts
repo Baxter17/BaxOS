@@ -101,6 +101,8 @@ export interface Bewertung {
   safeZone?: { ok: boolean; verstoesse: { zeit: string; was: string }[] }
   /** ERZÄHLER: Klingt der Sprechtext natürlich (erzählt statt vorgelesen)? Nur, wenn er bekannt war. */
   erzaehler?: { natuerlich: boolean; maengel: string[] }
+  /** REFERENZ: Was aus der Referenz von Thomas im Video zu sehen ist und was fehlt. Nur, wenn es eine gab. */
+  referenz?: { uebernommen: string[]; fehlt: string[] }
 }
 
 /** Stand eines Wunsches von Thomas zu einer Fassung. */
@@ -123,6 +125,7 @@ export const BEWERTUNG_SYSTEM = [
   'Gewollter Stil: Nennen Brief, <auftrag> oder <stil> einen bewussten Look (etwa Pixel-Art, Voxel, Retro, 8-Bit, Pixel-RPG, handgezeichnet, Knete), ist er gewollt. Pixelkanten, wenige Farben und klotzige Formen sind dann kein Mangel bei Bildqualität. Du prüfst stattdessen, wie sauber der Stil ausgeführt ist: ein einheitliches Pixelraster, keine weichgezeichneten oder krumm skalierten Pixel, keine gemischten Auflösungen nebeneinander, gut lesbarer Text. Die Vergleichsvideos bleiben Maßstab für Wirkung, Tempo und Hook, nicht für den Stil.',
   'Standbilder: Die Kontaktbögen sind stark verkleinert und komprimiert. Nimm sie für Rhythmus, Abfolge, Bildaufbau und Safe-Zone. Schärfe, Details, Pixelkanten und wie scharf Text ist, beurteilst du nur auf den Standbildern in voller Auflösung. Unschärfe, die du nur auf einem Bogen siehst, ist kein Mangel. Gibt es keine Standbilder, ziehst du dafür keine Punkte ab.',
   'Vorfassung (<vorfassung>): Steht die Bewertung einer früheren Fassung dabei, prüfst du zuerst, welche ihrer Änderungen im Video sichtbar umgesetzt sind. Eine umgesetzte Änderung hebt die Note des Punkts, den sie betrifft. Eine Note senkst du gegenüber der Vorfassung nur mit einem konkreten, sichtbaren Grund: nenne im beleg die Sekunde und was schlechter wurde. Dieselben Mängel bekommen dieselbe Note wie in der Vorfassung, du misst in jeder Runde gleich. Ist es dieselbe Fassung, bleiben die Noten, außer du siehst einen klaren Fehler der früheren Bewertung.',
+  'Referenz: Ist ein Vergleichsvideo als REFERENZ markiert, hat Thomas es für genau dieses Video ausgesucht. Es zeigt, was er erreichen will. Hook, Energie und Bildideen misst du zuerst daran, die übrigen Vergleichsvideos sind dann zweitrangig, und „langsamer“ heißt langsamer als die Referenz. Füll referenz aus: uebernommen = welche Techniken der Referenz (Bewegung, Schnitt, Tempo, Bildaufbau) im Video sichtbar sind, fehlt = welche fehlen, je höchstens 4 kurze Sätze mit Sekunde. Das Wichtigste aus fehlt wird auch eine konkrete Änderung in aenderungen. Farben, Schrift und Logo kommen aus der Marke, ihr Unterschied ist kein Mangel.',
   'Inhalte, Marken und Sätze aus den Vergleichsvideos übernimmst du nie, sie sind nur Maßstab für Qualität, Tempo und Wirkung.',
   'Messwerte hat BaxOS gemessen, Schnitte genau wie bei den Vergleichsvideos. Sie sind verlässlicher als dein Eindruck aus Standbildern: Schnitte, Stillstand, Ton, Streuung der Einstellungslängen und Bewegung je Sekunde.',
   'Gleichförmigkeit ist ein Mangel bei Energie: Sind alle Einstellungen fast gleich lang oder bewegt sich jede Sekunde gleich viel, fühlt sich das Video gleich schnell an. Dann bekommt Energie höchstens 6, auch bei vielen Schnitten. Gutes Motion Design wechselt dichte Stellen (Schnitt auf jedem Schlag) mit kurzen Pausen (ein Bild steht 0,4 bis 0,8 s nach einem Einschlag) und baut zum Höhepunkt auf. Nenne in aenderungen die Stelle, die dichter, und die, die ruhiger werden soll.',
@@ -142,7 +145,7 @@ export const BEWERTUNG_SYSTEM = [
   'Jede Änderung muss das Team im Remotion-Projekt umsetzen können: Timing, Größe, Position, Farbe, Bewegung, Text, Assets oder Render-Einstellungen. Nenne die konkrete Eigenschaft und den Wert, nie nur „schärfer“ oder „hochwertiger“. Bei Bildqualität nennst du die Ursache, etwa „Pixel-Assets werden 2,5-fach hochskaliert: mit image-rendering pixelated und ganzzahligem Faktor 3 einsetzen“ oder „Render mit scale 1 und crf 18“.',
   'Bibliothek: Schlag 2 bis 4 Suchbegriffe und, wenn du welche kennst, 1 bis 3 Instagram-Konten vor, unter denen Thomas weitere starke Vergleichsvideos zu Thema und Stil findet. Erfinde keine Konten.',
   'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
-  '{"gesamt": number, "kriterien": [{"name": string, "note": number, "vergleich": "besser" | "gleich" | "schlechter" | "offen", "beleg": string}], "aenderungen": [{"zeit": string, "was": string, "warum": string}], "urteil": "fertig" | "nachbessern", "bibliothek": {"suchbegriffe": string[], "konten": string[]}, "gut": string, "safeZone": {"ok": boolean, "verstoesse": [{"zeit": string, "was": string}]}, "erzaehler": null | {"natuerlich": boolean, "maengel": string[]}, "wuensche": [{"wunsch": string, "status": "umgesetzt" | "offen" | "nicht_umsetzbar", "beleg": string}]}',
+  '{"gesamt": number, "kriterien": [{"name": string, "note": number, "vergleich": "besser" | "gleich" | "schlechter" | "offen", "beleg": string}], "aenderungen": [{"zeit": string, "was": string, "warum": string}], "urteil": "fertig" | "nachbessern", "bibliothek": {"suchbegriffe": string[], "konten": string[]}, "gut": string, "safeZone": {"ok": boolean, "verstoesse": [{"zeit": string, "was": string}]}, "erzaehler": null | {"natuerlich": boolean, "maengel": string[]}, "referenz": null | {"uebernommen": string[], "fehlt": string[]}, "wuensche": [{"wunsch": string, "status": "umgesetzt" | "offen" | "nicht_umsetzbar", "beleg": string}]}',
   'wuensche nur, wenn der Auftrag Wünsche von Thomas enthält: je Wunsch ein Eintrag, wunsch in wenigen Wörtern.',
   'beleg: ein Satz, woran du die Note festmachst (Bild und Sekunde). vergleich „offen“, wenn es keine Vergleichsvideos gibt.'
 ].join('\n')
@@ -158,6 +161,8 @@ export interface VergleichsVideo {
   dauer?: number
   /** streuung: wie stark die Einstellungslängen schwanken (schnittStreuung), wenn die Schnittzeiten bekannt sind. */
   schnitte?: { anzahl: number; mittlererAbstand: number; streuung?: number }
+  /** REFERENZ: von Thomas für dieses Video mitgegeben. */
+  referenz?: boolean
 }
 
 /** Von BaxOS gemessen, Schnitte mit demselben Verfahren wie bei den Vergleichsvideos (watch.ts). */
@@ -236,9 +241,10 @@ export function bewegungsVerlauf(probes: { t: number; diff: number }[], schnitte
 }
 
 /** Median der Streuung in der Bibliothek (nur Videos mit Streuung, mindestens 3), sonst null. */
-export function bibliothekStreuung(v: { schnitte?: { streuung?: number } }[]): number | null {
-  const a = v.map((x) => x.schnitte?.streuung).filter((x): x is number => typeof x === 'number').sort((x, y) => x - y)
-  if (a.length < 3) return null
+export function bibliothekStreuung(v: { schnitte?: { streuung?: number }; referenz?: boolean }[]): number | null {
+  const ref = v.filter((x) => x.referenz && typeof x.schnitte?.streuung === 'number')
+  const a = (ref.length ? ref : v).map((x) => x.schnitte?.streuung).filter((x): x is number => typeof x === 'number').sort((x, y) => x - y)
+  if (a.length < (ref.length ? 1 : 3)) return null
   const m = Math.floor(a.length / 2)
   return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2
 }
@@ -247,9 +253,11 @@ export function bibliothekStreuung(v: { schnitte?: { streuung?: number } }[]): n
 export const STUMM_DB = -45
 
 /** Median des Schnittabstands der Vergleichsvideos (nur solche mit Schnitten), oder null. */
-export function bibliothekAbstand(v: { schnitte?: { anzahl: number; mittlererAbstand: number } }[]): number | null {
-  const a = v.map((x) => x.schnitte?.mittlererAbstand).filter((x): x is number => typeof x === 'number' && x > 0).sort((x, y) => x - y)
-  if (a.length < 3) return null
+export function bibliothekAbstand(v: { schnitte?: { anzahl: number; mittlererAbstand: number }; referenz?: boolean }[]): number | null {
+  // REFERENZ: Hat Thomas eine mitgegeben, gibt sie das Tempo vor, nicht der Median der Bibliothek.
+  const ref = v.filter((x) => x.referenz && (x.schnitte?.mittlererAbstand ?? 0) > 0)
+  const a = (ref.length ? ref : v).map((x) => x.schnitte?.mittlererAbstand).filter((x): x is number => typeof x === 'number' && x > 0).sort((x, y) => x - y)
+  if (a.length < (ref.length ? 1 : 3)) return null
   const m = Math.floor(a.length / 2)
   return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2
 }
@@ -441,7 +449,7 @@ export function bewertungPrompt(e: BewertungsEingabe): string {
           `Vergleichsvideos (${e.vergleich.length}) aus der Bibliothek von Thomas:`,
           ...e.vergleich.map((v, i) =>
             [
-              `${i + 1}. ${titel(v.titel)}${v.dauer ? ` · ${zahl(v.dauer)} s` : ''}${v.schnitte ? ` · ${v.schnitte.anzahl} Schnitte, alle ${zahl(v.schnitte.mittlererAbstand)} s` : ''}`,
+              `${i + 1}. ${v.referenz ? 'REFERENZ von Thomas für dieses Video: ' : ''}${titel(v.titel)}${v.dauer ? ` · ${zahl(v.dauer)} s` : ''}${v.schnitte ? ` · ${v.schnitte.anzahl} Schnitte, alle ${zahl(v.schnitte.mittlererAbstand)} s` : ''}`,
               v.bilder[0] ? `   Schlüsselbilder (Anfang, Mitte, Ende nebeneinander): ${v.bilder[0]}` : '',
               v.bilder[1] ? `   Bewegungsstreifen (6 Bilder im Abstand 0,1 s, links beginnt): ${v.bilder[1]}` : '',
               v.notiz ? `   <webinhalt quelle="video">\n${material(v.notiz, 800)}\n   </webinhalt>` : ''
@@ -539,8 +547,33 @@ export function parseBewertung(antwort: string): Bewertung | null {
     gut: text(j.gut, 300),
     ...(Array.isArray(j.wuensche) ? { wuensche: wunschListe(j.wuensche) } : {}),
     ...(sz ? { safeZone: sz } : {}),
-    ...(ez ? { erzaehler: ez } : {})
+    ...(ez ? { erzaehler: ez } : {}),
+    ...referenzLesen(j.referenz)
   }
+}
+
+function referenzLesen(v: unknown): Pick<Bewertung, 'referenz'> {
+  if (!v || typeof v !== 'object') return {}
+  const o = v as Record<string, unknown>
+  const r = { uebernommen: liste(o.uebernommen, 4, 200), fehlt: liste(o.fehlt, 4, 200) }
+  return r.uebernommen.length || r.fehlt.length ? { referenz: r } : {}
+}
+
+/** REFERENZ: gemessener Schnittvergleich mit den Referenzen von Thomas, je ein Satz. */
+export function referenzMessung(m: Pick<Messwerte, 'schnitte' | 'abstand'> | undefined, vergleich: Pick<VergleichsVideo, 'titel' | 'referenz' | 'schnitte'>[]): string[] {
+  if (!m) return []
+  return vergleich
+    .filter((v) => v.referenz && v.schnitte && v.schnitte.anzahl > 0 && v.schnitte.mittlererAbstand > 0)
+    .map((v) => {
+      const f = m.abstand / v.schnitte!.mittlererAbstand
+      const wort = f > 1.25 ? 'dein Video schneidet langsamer' : f < 0.8 ? 'dein Video schneidet schneller' : 'das Tempo passt'
+      return `Gemessen gegen deine Referenz ${titel(v.titel)}: Schnitt dort alle ${zahl(v.schnitte!.mittlererAbstand)} s, hier ${m.schnitte ? `alle ${zahl(m.abstand)} s` : 'gar keiner'}, ${wort}.`
+    })
+}
+
+function referenzZeilen(b: Bewertung): string {
+  if (!b.referenz) return ''
+  return ['Referenz von Thomas:', ...b.referenz.uebernommen.map((x) => `- übernommen: ${x}`), ...b.referenz.fehlt.map((x) => `- fehlt: ${x}`)].join('\n')
 }
 
 function erzaehlerLesen(v: unknown): Bewertung['erzaehler'] | undefined {
@@ -646,6 +679,7 @@ export function bewertungText(b: Bewertung, runde: number, hinweise: string[] = 
       : '',
     b.gut ? `Trägt schon: ${b.gut}` : '',
     wunschZeilen(b),
+    referenzZeilen(b),
     naechstes,
     bibliothekZeile(b) ? `${bibliothekZeile(b)} Nenne das in deinem Ergebnis.` : '',
     ...hinweise
@@ -667,6 +701,8 @@ export function bewertungKurz(b: Bewertung, runde: number, hinweise: string[] = 
     o.wuensche === 'vorher' ? `Kritiker hat deine Wünsche geprüft (zählt nicht als Runde): Diese Fassung hat ${zahl(b.gesamt)} von 10, das Team setzt die Änderungen jetzt um.` : `Kritiker (${rundenName(runde)}): ${zahl(b.gesamt)} von 10, ${b.urteil === 'fertig' ? 'fertig' : 'wird nachgebessert'}.`,
     schwach.length ? `Schwächer: ${schwach.join(', ')}.` : '',
     b.wuensche?.length ? `Deine Wünsche: ${b.wuensche.filter((w) => w.status === 'umgesetzt').length} von ${b.wuensche.length} umgesetzt.` : '',
+    b.referenz?.uebernommen.length ? `Aus deiner Referenz übernommen: ${b.referenz.uebernommen.slice(0, 2).join('; ')}.`.replace(/\.\.$/, '.') : '',
+    b.referenz?.fehlt.length ? `Aus deiner Referenz fehlt: ${b.referenz.fehlt.slice(0, 2).join('; ')}.`.replace(/\.\.$/, '.') : '',
     b.aenderungen[0] ? `Größter Hebel: ${b.aenderungen[0].was}` : '',
     bibliothekZeile(b).replace('Für die Vergleichs-Bibliothek', 'Für deine Vergleichs-Bibliothek'),
     ...hinweise

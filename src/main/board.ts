@@ -374,6 +374,7 @@ export class Board {
       const v = patch[k]
       if (typeof v === 'string' && /^[a-z0-9]{1,40}$/i.test(v)) next[k] = v
     }
+    if (Array.isArray(patch.referenzen)) next.referenzen = [...new Set(patch.referenzen.filter((x) => typeof x === 'string' && /^[a-z0-9]{1,40}$/i.test(x)))].slice(0, 4)
     // Projektordner kommt später in eine Nachricht an das Team: eine Zeile, ohne Steuerzeichen.
     if (typeof patch.projekt === 'string' && /^[^\x00-\x1f\x7f]{1,200}$/.test(patch.projekt.trim())) next.projekt = patch.projekt.trim()
     if (typeof patch.komposition === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(patch.komposition)) next.komposition = patch.komposition

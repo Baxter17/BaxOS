@@ -10,7 +10,7 @@ import { SPRACHE_MAX_ZEICHEN, STIMME_ID, type StimmenVerlauf } from './stimmen'
 import { DEFAULT_VOICE, ffmpegEnv, elevenTts, encodeVideo, findFfmpeg, posterTime, prepareRender, runFfmpeg, ffmpegInfo, taktMessen, type FrameSource, type KlangDeps, type RenderPlan } from './video'
 import { bpmAusText, type Takt } from '../shared/takt'
 import { GERAEUSCH_SEK, klangPrompt, MUSIK_MS, type KlangArt, type KlangFetch, type KlangMeta, type Klaenge } from './klang'
-import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, istReelFormat, safeZoneFilter, bewertungPrompt, bewertungText, bibliothekAbstand, bibliothekStreuung, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, standbildZeiten, tonAus, videoInfo, wunschUrteil, type Bewertung, type Messwerte, type VergleichsVideo, type VorFassung, type Wuensche } from '../shared/videoBewertung'
+import { BEWERTUNG_SYSTEM, HOOK_SEKUNDEN, istReelFormat, safeZoneFilter, bewertungPrompt, bewertungText, bibliothekAbstand, bibliothekStreuung, blattZeiten, istRuhig, material, messGrenzen, messwerteBerechnen, parseBewertung, raster, referenzMessung, standbildZeiten, tonAus, videoInfo, wunschUrteil, type Bewertung, type Messwerte, type VergleichsVideo, type VorFassung, type Wuensche } from '../shared/videoBewertung'
 import { colorDiff, cutStep } from '../shared/watch'
 import { ART_DIRECTOR_SYSTEM, KRITIK_MAX_SZENEN, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer, type KritikBild } from '../shared/artDirector'
 import { aenderung, balken, bewegungJeSzene, bildwechsel, helligkeit, kachel, mittig, palette, stillstaende, verkleinern, verkleinernBild, videoGroesse, wechselAnteil, type Klein, type Probe } from '../shared/videoPruefung'
@@ -138,6 +138,7 @@ export class VideoRenderer {
    * damit das Team sie mit Read ansieht und mit den Referenzen vergleicht, bevor es das ganze Video rendert.
    */
   async probe(p: Record<string, unknown>): Promise<string> {
+    if (typeof p.karte === 'string' && p.karte.trim() && p.drehbuch === undefined) return this.karteVergleich(p.karte.trim(), p)
     const parsed = parseDrehbuch(p.drehbuch)
     if (!parsed.ok) return `Drehbuch nicht angenommen:\n- ${parsed.fehler.join('\n- ')}`
     if (!this.d.probeDir) return 'Probebilder sind hier nicht verfügbar.'
@@ -228,7 +229,15 @@ export class VideoRenderer {
         writeFileSync(f, this.d.jpeg!(k.data, k.w, k.h))
         return `Bewegungsstreifen ${von.toFixed(2)} bis ${bis.toFixed(2)} s (12 Bilder, Zeilen von links nach rechts, je ${((bis - von) / 11).toFixed(3)} s). Sieh ihn mit Read an: ${f}\nPrüfe: Kommt jedes Element mit eigener Bewegung? Steht ein gelandeter Titel still, während etwas anderes läuft? Gibt es einen Sprung zwischen zwei Bildern?`
       }
-      if (p.art === 'vergleich') return await this.vergleich(src, plan, db, refDatei, ff, id, p)
+      if (p.art === 'vergleich') {
+        const s = src
+        const bilder = async (von: number, laenge: number, n: number): Promise<Uint8Array[]> => {
+          const out: Uint8Array[] = []
+          for (let k = 0; k < n; k++) out.push(verkleinernBild(await s.frame(von + (laenge * k) / Math.max(1, n - 1)), w, h, 4))
+          return out
+        }
+        return await this.vergleich({ w, h, dauer, bilder }, refDatei, ff, id, p)
+      }
       const abstand = 0.25
       const proben: Probe[] = []
       let vor = verkleinern(await src.frame(0), w, h, 12)
@@ -263,12 +272,48 @@ export class VideoRenderer {
   }
 
   /**
+   * REFERENZ: Vergleich eines fertigen Videos (Karte, etwa aus Remotion) mit einer Referenz. Reine ffmpeg-Arbeit,
+   * darum ohne Render-Sperre: Renders anderer Teams laufen weiter.
+   */
+  private async karteVergleich(karte: string, p: Record<string, unknown>): Promise<string> {
+    if (p.art !== 'vergleich') return 'Mit karte geht nur art „vergleich“ (dazu referenz). Für Probebilder eines Remotion-Videos nimm npx remotion still.'
+    if (!this.d.probeDir || !this.d.jpeg) return 'Der Vergleich ist hier nicht verfügbar.'
+    const ff = this.ffmpeg()
+    if (!ff) return 'Für den Vergleich fehlt ffmpeg (Thomas: Verbindungen, Video).'
+    const datei = this.cardFile(karte, 'video')
+    if (typeof datei !== 'string') return `karte: ${datei.error}`
+    const ref = this.cardFile(String(p.referenz ?? ''), 'video')
+    if (typeof ref !== 'string') return `referenz: ${ref.error} Gib die ID einer Video-Karte aus dem Board an (board_search, Art video).`
+    const id = `probe-${Date.now().toString(36)}-${karte.replace(/[^a-z0-9]/gi, '').slice(0, 12)}`
+    const dir = join(this.d.root, 'video', id)
+    try {
+      const info = videoInfo(await ffmpegInfo(ff, datei))
+      if (!info) return `ffmpeg kann das Video der Karte ${karte} nicht lesen.`
+      const kw = Math.floor(info.breite / 4), kh = Math.floor(info.hoehe / 4)
+      const bilder = async (von: number, laenge: number, n: number): Promise<Uint8Array[]> => {
+        const roh = join(dir, 'eigen.raw')
+        await runFfmpeg(ff, ['-ss', von.toFixed(3), '-t', laenge.toFixed(3), '-i', datei, '-an', '-vf', `fps=${(n / laenge).toFixed(4)},scale=${kw}:${kh}:flags=area`, '-f', 'rawvideo', '-pix_fmt', 'bgra', roh], 120_000)
+        const daten = readFileSync(roh), gross = kw * kh * 4, out: Uint8Array[] = []
+        for (let o = 0; o + gross <= daten.length && out.length < n; o += gross) out.push(daten.subarray(o, o + gross))
+        // Rundung am Ende: das letzte Bild steht, damit beide Reihen gleich lang sind.
+        while (out.length && out.length < n) out.push(out[out.length - 1])
+        return out
+      }
+      return await this.vergleich({ w: info.breite, h: info.hoehe, dauer: info.dauer, bilder }, ref, ff, id, p)
+    } catch (e) {
+      return `Vergleich fehlgeschlagen: ${e instanceof Error ? e.message : String(e)}`
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
+    }
+  }
+
+  /**
    * Vergleich mit einer Referenz (video_probe, art „vergleich“): derselbe Abschnitt aus Referenz und eigenem Video,
    * je 8 Bilder je Sekunde, gemessen wie in der Bewegungsprüfung. Liefert ein Bild (oben Referenz, unten das eigene
    * Video, gleiche Zeitpunkte) und Zahlen zu Bildwechseln, Bewegung, Farben und Helligkeit.
    */
-  private async vergleich(src: Awaited<ReturnType<VideoDeps['open']>>, plan: RenderPlan, db: Drehbuch, refDatei: string, ff: string, id: string, p: Record<string, unknown>): Promise<string> {
-    const { w, h, dauer } = plan
+  private async vergleich(quelle: { w: number; h: number; dauer: number; bilder: (von: number, laenge: number, n: number) => Promise<Uint8Array[]> }, refDatei: string, ff: string, id: string, p: Record<string, unknown>): Promise<string> {
+    const { w, h, dauer } = quelle
     const zahl = (v: unknown, d: number): number => (typeof v === 'number' && Number.isFinite(v) ? v : d)
     const von = Math.max(0, Math.min(dauer - 0.5, zahl(p.von, 0)))
     const bis = Math.min(dauer, Math.max(von + 0.5, zahl(p.bis, von + 3)), von + 6)
@@ -296,8 +341,8 @@ export class VideoRenderer {
     const refBilder: Uint8Array[] = []
     for (let o = 0; o + gross <= rohDaten.length && refBilder.length < fps * 6 + 1; o += gross) refBilder.push(rohDaten.subarray(o, o + gross))
     if (refBilder.length < 4) return `Aus der Referenz kamen zu wenige Bilder (${refBilder.length}). Liegt ref_von (${refVon} s) hinter dem Ende des Videos?`
-    const eigen: Uint8Array[] = []
-    for (let k = 0; k < refBilder.length; k++) eigen.push(verkleinernBild(await src.frame(von + (laenge * k) / Math.max(1, refBilder.length - 1)), w, h, 4))
+    const eigen = await quelle.bilder(von, laenge, refBilder.length)
+    if (eigen.length < refBilder.length) return 'Aus deinem Video kamen keine Bilder. Prüf von und bis.'
     // Messen auf demselben groben Raster (Faktor 3 auf die Viertelbilder)
     const kr = refBilder.map((b) => verkleinern(b, mw, mh, 3)), ke = eigen.map((b) => verkleinern(b, kw, kh, 3))
     const mess = (k: Klein[], start: number, schritt: number) => {
@@ -408,7 +453,7 @@ export class VideoRenderer {
    * Blick und nur Leserecht auf den Bildordner. Brief, Vergleichsvideos, Ziel, Stil und Vorfassung liefert der
    * Aufrufer, Runden zählt er auch (index.ts).
    */
-  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string; leitplanken?: string; auftrag?: string; stil?: string; vorFassung?: VorFassung & { dauer?: number } }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[]; boegen?: string[] }> {
+  async bewerten(e: { karte: string; brief?: { titel: string; text: string }; vergleich: (Omit<VergleichsVideo, 'bilder'> & { bilder: string[]; streifen?: string })[]; runde: number; vorher?: { aenderungen: Bewertung['aenderungen']; dauer: number }; hinweise?: string[]; wuensche?: Wuensche; quellen?: { text: string; grenzen: string[] }; erzaehler?: string; leitplanken?: string; auftrag?: string; stil?: string; vorFassung?: VorFassung & { dauer?: number } }): Promise<{ text: string; bewertung?: Bewertung; dauer?: number; messwerte?: Messwerte; grenzen?: string[]; boegen?: string[]; referenz?: string[] }> {
     if (!this.d.probeDir || !this.d.kritik) return { text: 'Der Kritiker ist hier nicht verfügbar.' }
     // PARALLEL: Jeder Kritiker hat seinen eigenen Bildordner und eigenen Lauf; mehrere gleichzeitig sind kein Problem.
     const datei = this.cardFile(e.karte, 'video')
@@ -531,11 +576,13 @@ export class VideoRenderer {
       // Harte Grenzen aus den Messwerten und fehlende Quellen gehen vor das Urteil des Kritikers.
       const grenzen = [...(messwerte ? messGrenzen(messwerte, bibliothekAbstand(vergleich), istRuhig(e.brief?.text), bibliothekStreuung(vergleich)) : []), ...(e.quellen?.grenzen ?? [])]
       if (grenzen.length) b.urteil = 'nachbessern'
-      const hinweise = [...grenzen.map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...(e.hinweise ?? [])]
+      // REFERENZ: gemessener Tempo-Vergleich mit dem Video, das Thomas für diesen Auftrag ausgesucht hat.
+      const referenz = referenzMessung(messwerte, vergleich)
+      const hinweise = [...referenz, ...grenzen.map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...(e.hinweise ?? [])]
       const viele = gleichzeitig >= KRITIKER_WARNUNG ? `Hinweis: ${gleichzeitig} Kritiker liefen gleichzeitig. Das geht, kostet aber Rechenzeit und Guthaben.\n\n` : ''
       // STUDIO: Kontaktbögen (volle Pfade), das Studio kopiert sie, bevor sie nach einem Tag gelöscht werden.
       const boegen = [hook, ...blaetter.map((x) => x.datei)].filter(Boolean)
-      return { text: viele + bewertungText(b, e.runde, hinweise, e.wuensche ? { wuensche: e.wuensche.modus } : {}), bewertung: b, dauer: info.dauer, ...(messwerte ? { messwerte } : {}), grenzen, boegen }
+      return { text: viele + bewertungText(b, e.runde, hinweise, e.wuensche ? { wuensche: e.wuensche.modus } : {}), bewertung: b, dauer: info.dauer, ...(messwerte ? { messwerte } : {}), grenzen, boegen, ...(referenz.length ? { referenz } : {}) }
     } catch (err) {
       // Mit Länge: der Lauf zählt als Versuch (index.ts), auch wenn der Kritiker abbrach.
       return { text: `Bewertung fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`, dauer: info.dauer }

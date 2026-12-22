@@ -19,7 +19,7 @@ import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
 import { Blendkit, schluesselOk } from './blendkit'
-import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MIN_VERGLEICH, erzaehlerGrenze, rundenGrenze, SAFE_ZONE_NACHPRUEFUNGEN, safeZoneGrenze, schnittStreuung, unterLatte, type Bewertung } from '../shared/videoBewertung'
+import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MAX_VERGLEICH, MIN_VERGLEICH, erzaehlerGrenze, rundenGrenze, SAFE_ZONE_NACHPRUEFUNGEN, safeZoneGrenze, schnittStreuung, unterLatte, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_GESAMT_MS, WARTEN_KETTE_MS, WARTEN_MAX_MS, wartetAufAuftrag } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
@@ -92,7 +92,7 @@ import { StudioHub } from './studio'
 import { CAPTION_SYSTEM, captionAusAntwort, captionPrompt, HOCHLADEN, hochladenText, szeneTitel, type HochladenZiel } from '../shared/studio'
 // LEITPLANKEN: Regeln, Hook-Ideen und Mindestlatte für Videos (leitplanken.ts).
 import { LeitplankenStore, registerLeitplanken } from './leitplanken'
-import { kritikerKontext } from './kritikerKontext'
+import { auftragsReferenzen, kritikerKontext } from './kritikerKontext'
 // META: Reels auf Instagram posten (meta.ts), nur auf Klick oder zu geplanten Zeiten.
 import { MetaHub, metaTokenAblage } from './meta'
 import { metaMelden, registerMeta } from './metaIpc'
@@ -2019,12 +2019,14 @@ function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: str
   // dort stammen: dann nur als Vorschlag, den Thomas mit einem Klick übernimmt. Sonst gilt er sofort.
   const quelle = task.text.replace(/\s+/g, ' ').slice(0, 120)
   const gemerkt: string[] = []
+  const vorgeschlagen: string[] = []
   // „So arbeiten wir“ galt bisher nur im eigenen Chat. Was Thomas dort als Regel nennt, gilt jetzt im ganzen Team.
   const chatTeil = obj(j.chat)
   const arbeitsweise = Array.isArray(chatTeil?.arbeitsweise) ? chatTeil.arbeitsweise.map((x) => ({ stichwort: IMMER, regel: x })) : []
   for (const m of [...merksaetzeLesen(j.merksaetze), ...merksaetzeLesen(arbeitsweise)]) {
     if (task.webContent === true) {
-      library.suggest({ kind: 'merksatz', title: `Merksatz „${m.stichwort}“`, fromTeam: 'lernen', toTeam: team, why: m.regel, ref: `merksatz/${slugify(m.stichwort)}/${slugify(m.regel).slice(0, 60)}`, payload: { description: m.stichwort, body: m.regel, ...(m.ersetzt ? { slug: m.ersetzt } : {}) } })
+      const neu = library.suggest({ kind: 'merksatz', title: `Merksatz „${m.stichwort}“`, fromTeam: 'lernen', toTeam: team, why: m.regel, ref: `merksatz/${slugify(m.stichwort)}/${slugify(m.regel).slice(0, 60)}`, payload: { description: m.stichwort, body: m.regel, ...(m.ersetzt ? { slug: m.ersetzt } : {}) } })
+      if (neu) vorgeschlagen.push(`${m.stichwort} → ${m.regel}`)
       proposed = true
     } else {
       const neu = merksaetze.merken(team, m, quelle)
@@ -2032,6 +2034,8 @@ function learn(team: TeamId, task: Task, j: Record<string, unknown>, noteId: str
     }
   }
   if (gemerkt.length) say(team, 'note', 'Master', `Gemerkt für das nächste Mal: ${gemerkt.join(' · ')} (änderbar unter „Skills und Lernen“, Merksätze).`, task.chatId)
+  // Video-Aufgaben lernen immer nur auf Vorschlag. Ohne diese Zeile sah Thomas nicht, dass eine Regel auf ihn wartet.
+  if (vorgeschlagen.length) say(team, 'note', 'Master', `Aus deinen Wünschen gelernt, gilt aber erst, wenn du es unter „Skills und Lernen“ übernimmst: ${vorgeschlagen.join(' · ')}`, task.chatId)
   if (proposed) libraryChanged()
   for (const t of Array.isArray(j.fuerTeams) ? j.fuerTeams : []) {
     const o = obj(t)
@@ -2931,7 +2935,8 @@ async function remotionRendernIn(lane: Lane, team: TeamId, task: Task, ws: strin
   }
   studio.renderEnde(task, true, card.id)
   const vorher = verbesserungFuer(task)
-  board.setHerkunft(card.id, { team, projekt: relative(root, dir), komposition, ...(task.workspace?.worktree && task.workspace.branch ? { branch: task.workspace.branch } : {}), ...(vorher ? { vorgaenger: vorher.alt } : {}) })
+  const vorherRefs = vorher ? board.card(vorher.alt)?.herkunft?.referenzen : undefined
+  board.setHerkunft(card.id, { team, projekt: relative(root, dir), ...(vorherRefs ? { referenzen: vorherRefs } : {}), komposition, ...(task.workspace?.worktree && task.workspace.branch ? { branch: task.workspace.branch } : {}), ...(vorher ? { vorgaenger: vorher.alt } : {}) })
   remember(lane, card.id)
   boardChanged()
   return [
@@ -3016,7 +3021,9 @@ function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string
   const wuensche = typeof wunschRoh === 'string' ? wunschRoh.trim().slice(0, 2000) : ''
   if (wuensche.length < 3) return { fehler: 'Schreib kurz, was besser werden soll.' }
   const brief = c.herkunft?.brief && board.cardOrArtifact(c.herkunft.brief) ? c.herkunft.brief : undefined
-  const a = verbessernAuftrag(c, wuensche, brief)
+  // REFERENZ: Die Referenz der alten Fassung geht mit, sonst baut das Team die nächste ohne sie.
+  const refs = (c.herkunft?.referenzen ?? []).filter((id) => { const r = board.card(id); return !!r && !r.archived })
+  const a = verbessernAuftrag(c, wuensche, brief, refs)
   const chat = chats.create(a.team, { title: a.titel })
   verbesserungMerken(chat.id, { alt: c.id, wuensche, ...(brief ? { brief } : {}), at: new Date().toISOString() })
   void send(a.team, a.text, undefined, { cards: a.karten, ...(a.basis ? { basis: a.basis } : {}) }, 'du', chat.id)
@@ -3063,15 +3070,28 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   const fakten = brief ? faktenAusBrief(brief.text) : []
   const belege = fakten.length ? quellen.get(briefId).eintraege : []
   const quellenTeil = fakten.length ? { text: quellenPrompt(fakten, belege, material), grenzen: quellenGrenzen(fakten, belege) } : undefined
-  const { videos: ids, links } = benchmarkAuswahl(board.cards())
-  const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; streifen?: string; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number; streuung?: number } }[] = []
+  // REFERENZ: Was Thomas diesem Auftrag mitgab, kommt immer zum Kritiker, auch ohne Schlagwort „benchmark“, und steht vorn.
+  const altKarte = v ? board.card(v.alt) : null
+  const referenz = auftragsReferenzen({
+    task,
+    byId: (x) => pipeline.byId(x),
+    karten: board.cards(),
+    ...(v ? { alt: { referenzen: altKarte?.herkunft?.referenzen ?? [], aufgaben: studio.liste().find((x) => x.video?.karte === v.alt || x.bewertung?.karte === v.alt)?.aufgaben.map((a) => a.id) ?? [] } } : {})
+  })
+  const referenzIds = referenz.videos.filter((id) => id !== karte && id !== v?.alt)
+  const auswahl = benchmarkAuswahl(board.cards())
+  const links = auswahl.links
+  const ids = [...referenzIds, ...auswahl.videos.filter((id) => !referenzIds.includes(id))].slice(0, MAX_VERGLEICH)
+  const vergleich: { id: string; titel: string; notiz: string; bilder: string[]; streifen?: string; dauer?: number; schnitte?: { anzahl: number; mittlererAbstand: number; streuung?: number }; referenz?: boolean }[] = []
   let wartet = 0
+  const refWartet: string[] = []
   for (const id of ids) {
     const c = board.card(id)
     const f = watcher.frames(id)
     if (!c || !f) {
       // Noch nicht zerlegt: jetzt ansehen lassen, ist bei der nächsten Bewertung dabei.
       if (c && !watcher.start(id, team)) wartet++
+      if (c && referenzIds.includes(id)) refWartet.push(c.title || id)
       continue
     }
     const w = c.watch
@@ -3079,6 +3099,7 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
     vergleich.push({
       id,
       titel: c.title,
+      ...(referenzIds.includes(id) ? { referenz: true } : {}),
       notiz: notiz.slice(0, 1500),
       bilder: dreiBilder(f.frames).map((x) => join(watcher.dir(id), x.file)),
       // Ein Bewegungsstreifen aus der Mitte zeigt Tempo und Bewegung des Reels.
@@ -3087,7 +3108,13 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
       ...(w?.schnitte ? { schnitte: { anzahl: w.schnitte.anzahl, mittlererAbstand: w.schnitte.mittlererAbstand, ...streuungVon(f.schnitte, f.duration) } } : {})
     })
   }
+  // REFERENZ: steht im Chat immer vorn, damit Thomas sieht, wenn der Kritiker seine Referenz nicht hatte.
+  const refHinweise = [
+    refWartet.length ? `Deine Referenz „${refWartet[0]}“ ist noch nicht zerlegt und zählt erst bei der nächsten Bewertung.` : '',
+    referenz.fehlt.length ? `Deine Referenz „${referenz.fehlt[0]}“ ist nicht als Video geladen, der Kritiker sieht sie nicht: im Board öffnen und das Video holen.` : '',
+  ].filter(Boolean)
   const hinweise = [
+    ...refHinweise,
     vergleich.length < MIN_VERGLEICH ? `Die Vergleichs-Bibliothek hat erst ${vergleich.length} fertige Videos, gut sind mindestens ${MIN_VERGLEICH}: Thomas legt starke Reels ins Board und gibt ihnen das Schlagwort „benchmark“.` : '',
     wartet ? `${wartet} Vergleichsvideo${wartet === 1 ? ' wird' : 's werden'} gerade angesehen und ${wartet === 1 ? 'ist' : 'sind'} beim nächsten Mal dabei.` : '',
     links.length ? `${links.length} Link-Karte${links.length === 1 ? '' : 'n'} mit „benchmark“ ${links.length === 1 ? 'ist' : 'sind'} noch nicht geladen: im Board öffnen und das Video holen.` : ''
@@ -3129,7 +3156,7 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   if (modus !== 'vorher') studio.bewertung(task, { runde: Math.max(1, runde), gesamt: r.bewertung.gesamt, urteil: r.bewertung.urteil, kriterien: r.bewertung.kriterien, aenderungen: r.bewertung.aenderungen, karte }, r.boegen ?? [])
   // META: Über der Mindestlatte mit Caption und eingeschaltetem „Automatisch planen“ kommt das Video in den Posting-Plan.
   if (modus !== 'vorher') void autoPlanen(karte).catch(() => undefined)
-  const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise].slice(0, 2), modus ? { wuensche: modus } : {})
+  const kurz = bewertungKurz(r.bewertung, Math.max(1, runde), [...refHinweise, ...(r.referenz ?? []), ...(r.grenzen ?? []).map((g) => (/^Fakt /.test(g) ? g : `Messwert: ${g}`)), ...hinweise.slice(refHinweise.length)].slice(0, 2 + refHinweise.length + (r.referenz?.length ?? 0)), modus ? { wuensche: modus } : {})
   say(team, 'note', 'Kritiker', kurz, task?.chatId)
   // Auch im Chat des Auftraggebers (etwa Marketing): das Ergebnis eines Auftrags ist auf 1500 Zeichen gekürzt.
   if (task?.auftragVon?.chatId) say(task.auftragVon.team, 'note', 'Kritiker', kurz, task.auftragVon.chatId)
@@ -3149,7 +3176,7 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
     if (board.update(karte, { note: neu })) boardChanged()
     // VERBESSERN: Team, Brief und Bewertung an der Video-Karte. Das Team bleibt das, das sie gebaut hat
     // (bewertet Marketing nach den Quellen selbst noch einmal, baut trotzdem Content).
-    board.setHerkunft(karte, { team: c.herkunft?.team ?? team, ...(briefId ? { brief: briefId } : {}), bewertung: bewertungKarte, ...(modus === 'nachher' && v ? { vorgaenger: v.alt } : {}) })
+    board.setHerkunft(karte, { team: c.herkunft?.team ?? team, ...(briefId ? { brief: briefId } : {}), bewertung: bewertungKarte, ...(referenzIds.length ? { referenzen: referenzIds } : {}), ...(modus === 'nachher' && v ? { vorgaenger: v.alt } : {}) })
   }
   return bewertungKarte ? `${r.text}\nDie volle Bewertung liegt als Karte ${bewertungKarte} im Board, die Video-Karte nennt sie.` : r.text
 }

@@ -1,6 +1,7 @@
 import type { SkillInfo, Task, TeamId } from '../shared/types'
 import type { StudioBewertung } from '../shared/studio'
 import { bewertungAusText, type Bewertung, type VorFassung } from '../shared/videoBewertung'
+import { referenzVideos, type ReferenzKarte } from '../shared/referenz'
 import { obersterAuftraggeber } from './auftraege'
 import { slashNames } from './prompts'
 
@@ -79,6 +80,24 @@ export function stilSkills(texte: string[], benutzt: string[], alle: SkillInfo[]
     if (s && stilKopf(s)) nehmen(s)
   }
   return out
+}
+
+/** Höchstens so viele Referenzen je Video. */
+export const MAX_REFERENZEN = 4
+
+/**
+ * REFERENZ: Videos, die Thomas dem Auftrag mitgegeben hat. Nur seine eigene Nachricht zählt (die oberste Aufgabe der
+ * Kette): Marketing hängt an den Auftrag für Content auch Vergleichsvideos, das sind keine Referenzen von Thomas.
+ * Beim Verbessern gelten die Referenzen der alten Fassung weiter.
+ */
+export function auftragsReferenzen(d: { task: Aufgabe | null | undefined; byId: KritikerKontextDeps['byId']; karten: ReferenzKarte[]; alt?: { referenzen?: string[]; aufgaben?: string[] } }): { videos: string[]; fehlt: string[] } {
+  const texte = [d.task, ...(d.alt?.aufgaben ?? []).map((id) => d.byId(id))].map((t) => wurzel(t, d.byId)?.text ?? '')
+  const funde = texte.map((t) => referenzVideos(t, d.karten))
+  const da = new Set(d.karten.filter((c) => c.kind === 'video' && !c.archived).map((c) => c.id))
+  return {
+    videos: [...new Set([...funde.flatMap((f) => f.videos), ...(d.alt?.referenzen ?? []).filter((id) => da.has(id))])].slice(0, MAX_REFERENZEN),
+    fehlt: [...new Set(funde.flatMap((f) => f.fehlt))].slice(0, MAX_REFERENZEN)
+  }
 }
 
 /** VORFASSUNG aus einer gespeicherten Bewertung. */

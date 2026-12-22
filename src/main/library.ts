@@ -146,8 +146,9 @@ export class Library {
       return older
     }
     const day = this.now().toISOString().slice(0, 10)
-    // Das Tageslimit gilt für Vorschläge zwischen Teams, eigene Skill-Vorschläge zählen nicht mit.
-    if (this.s.suggestions.filter((x) => x.at.slice(0, 10) === day && x.fromTeam !== x.toTeam).length >= MAX_SUGGESTIONS_PER_DAY) return null
+    // Das Tageslimit gilt für Vorschläge zwischen Teams, eigene Skill-Vorschläge zählen nicht mit. Merksätze auch nicht:
+    // sie stammen aus Korrekturen von Thomas und fielen sonst ab dem sechsten am Tag still weg.
+    if (item.kind !== 'merksatz' && this.s.suggestions.filter((x) => x.at.slice(0, 10) === day && x.fromTeam !== x.toTeam && x.kind !== 'merksatz').length >= MAX_SUGGESTIONS_PER_DAY) return null
     const full: Suggestion = { ...item, id: this.id(), status: 'offen', at: this.now().toISOString() }
     this.s.suggestions.push(full)
     this.save()
