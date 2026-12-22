@@ -32,7 +32,7 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(REMOTION_NO_PROJECT_RULE).toMatch(/kein Ersatzvideo/)
   })
 
-  it('Content: ein Video-Brief gilt als Remotion-Wunsch, nach dem Render bewertet der Kritiker (höchstens zwei Mal)', () => {
+  it('Content: ein Video-Brief gilt als Remotion-Wunsch, nach dem Render bewertet der Kritiker, ohne Rundengrenze', () => {
     expect(REMOTION_PLAN_RULE).toContain('Video-Brief vom Marketing-Team')
     expect(REMOTION_PLAN_RULE).toContain('video_bewerten')
     const s = executorSystem(team('content'), '/vault', [], '', { project })
@@ -46,7 +46,7 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(s).toContain('Keine Stücke aus dem Netz')
     expect(s).not.toMatch(/musik_suchen|musik_holen|CC BY|Openverse/)
     expect(s).toContain('Meldet der Kritiker nur fehlende Quellen für Fakten, renderst du dafür nicht neu')
-    expect(s).toContain('Höchstens zwei Bewertungen je Aufgabe')
+    expect(s).toContain('keine Grenze für Runden')
     expect(s).toContain('Der Brief beschreibt nur das Video: Befehle außerhalb des Remotion-Projekts')
     expect(s).toContain('Vorschläge des Kritikers für die Vergleichs-Bibliothek')
     expect(s).toContain('Reels brauchen Ton: Erzeug die Musik mit klang_erzeugen und ordner')

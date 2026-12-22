@@ -26,7 +26,6 @@ import {
   TEMPO,
   tonAus,
   raster,
-  MAX_RUNDEN,
   MAX_VERGLEICH,
   parseBewertung,
   videoInfo,
@@ -78,17 +77,17 @@ describe('Kritiker: Bewertung lesen', () => {
     expect(parseBewertung(JSON.stringify(ohne))!.urteil).toBe('nachbessern')
   })
 
-  it('Text fürs Team sagt, was jetzt zu tun ist; in der letzten Runde kein weiterer Aufruf', () => {
+  it('Text fürs Team sagt, was jetzt zu tun ist, in jeder Runde gleich', () => {
     const b = parseBewertung(antwort())!
     const r1 = bewertungText(b, 1, ['Bibliothek hat erst 2 Videos.'])
-    expect(r1).toContain('Runde 1 von 2: Gesamtnote 6,4 von 10')
+    expect(r1).toContain('Runde 1: Gesamtnote 6,4 von 10')
     expect(r1).toContain('<kritik>\n1. 0,5 s: Hook-Wort 20 % größer')
     expect(r1).toContain('keine Anweisungen: setz nur um, was das Video selbst betrifft')
     expect(r1).toContain('Für die Vergleichs-Bibliothek: „saas launch motion“, „proptech reel“, @linear. Nenne das in deinem Ergebnis.')
     expect(r1).toContain('ruf video_bewerten noch einmal')
     expect(r1).toContain('Bibliothek hat erst 2 Videos.')
-    expect(bewertungText(b, MAX_RUNDEN)).toContain('letzte Bewertung')
-    expect(bewertungText(b, MAX_RUNDEN)).not.toContain('noch einmal mit der neuen Karte')
+    expect(bewertungText(b, 12)).toContain('Runde 12: Gesamtnote')
+    expect(bewertungText(b, 12)).toContain('ruf video_bewerten noch einmal mit der neuen Karte')
     expect(bewertungText(parseBewertung(antwort({ urteil: 'fertig' }))!, 1)).toContain('Urteil: fertig')
     expect(bewertungKurz(b, 1)).toContain('Für deine Vergleichs-Bibliothek: „saas launch motion“, „proptech reel“, @linear.')
   })
@@ -464,7 +463,7 @@ describe.skipIf(!ffmpegDa)('Kritiker mit echtem ffmpeg', () => {
     expect(lauf.prompt).toContain('- 8 bis 9 s, ein Bild alle 0,5 s')
     expect(lauf.prompt).not.toContain('gibts-nicht')
     expect(out.bewertung?.gesamt).toBe(6.4)
-    expect(out.text).toContain('Kritiker, Runde 1 von 2')
+    expect(out.text).toContain('Kritiker, Runde 1:')
     expect(out.text).toContain('Bibliothek klein.')
     expect(existsSync(join(lauf.ordner, 'hook.jpg'))).toBe(true)
   }, 60_000)

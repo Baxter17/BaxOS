@@ -15,23 +15,12 @@ export const BENCHMARK_TAG = 'benchmark'
 export const MAX_VERGLEICH = 8
 /** Ab so vielen fertigen Vergleichsvideos gilt die Bibliothek als ausreichend. */
 export const MIN_VERGLEICH = 5
-/** Höchstens so viele Bewertungen je Aufgabe (erste Fassung und eine Nachbesserung). */
-export const MAX_RUNDEN = 2
 /**
- * SAFE-ZONE: Zusätzliche Bewertungen, solange die letzte einen Safe-Zone-Verstoß hatte. Sonst sperrt die Safe-Zone
- * nach Runde 2 mit einer alten Bewertung, die keine Nachbesserung mehr ändern kann.
+ * RUNDEN (Thomas, 2026-12-22): keine Grenze. Das Team bessert nach, bis das Video die Mindestlatte erreicht.
+ * Nur technische Ausfälle des Kritikers hintereinander beenden die Schleife, sonst liefe sie ohne Ergebnis weiter.
  */
-export const SAFE_ZONE_NACHPRUEFUNGEN = 2
-
-/** Höchstzahl der Bewertungen je Aufgabe nach dem Stand der letzten Bewertung. */
-export function rundenGrenze(letzte: Pick<Bewertung, 'safeZone'> | undefined): number {
-  return MAX_RUNDEN + (letzte?.safeZone && !letzte.safeZone.ok ? SAFE_ZONE_NACHPRUEFUNGEN : 0)
-}
-
-/** „Runde 1 von 2“ oder, darüber hinaus, „Safe-Zone-Nachprüfung 1 von 2“. */
-export function rundenName(runde: number): string {
-  return runde > MAX_RUNDEN ? `Safe-Zone-Nachprüfung ${runde - MAX_RUNDEN} von ${SAFE_ZONE_NACHPRUEFUNGEN}` : `Runde ${runde} von ${MAX_RUNDEN}`
-}
+export const MAX_AUSFAELLE = 3
+export const rundenName = (runde: number): string => `Runde ${runde}`
 /** Ab dieser Note in jedem Punkt ist ein Video fertig. */
 export const FERTIG_AB = 7
 /** Länge eines Kontaktbogens in Sekunden (2 Bilder je Sekunde, 4 × 2 Bilder). */
@@ -64,7 +53,7 @@ export function safeZoneFilter(linie = 2): string {
 export function safeZoneGrenze(b: Pick<Bewertung, 'safeZone'> | undefined): string[] {
   if (!b?.safeZone || b.safeZone.ok) return []
   const liste = b.safeZone.verstoesse.map((v) => `${v.zeit ? `${v.zeit}: ` : ''}${v.was}`).join('; ')
-  return [`Safe-Zone: Der Kritiker fand Text oder Widgets außerhalb der Safe-Zone${liste ? ` (${liste})` : ''}. Das Video ist so nicht fertig: verschieben, neu rendern und mit video_bewerten erneut prüfen lassen. Ist keine Bewertung mehr frei, nenne das Thomas, statt „fertig“ zu melden.`]
+  return [`Safe-Zone: Der Kritiker fand Text oder Widgets außerhalb der Safe-Zone${liste ? ` (${liste})` : ''}. Das Video ist so nicht fertig: verschieben, neu rendern und mit video_bewerten erneut prüfen lassen. Fällt der Kritiker aus, nenne das Thomas, statt „fertig“ zu melden.`]
 }
 
 /** Hochformat etwa 9:16 (Reel, Story)? Nur dort gilt die Safe-Zone. */
@@ -120,7 +109,7 @@ export interface Wuensche {
 
 export const BEWERTUNG_SYSTEM = [
   'Du bist der Kritiker in einem Studio für Social-Media-Werbefilme. Du bewertest ein fertiges Video ehrlich und streng, unabhängig von dem Team, das es gebaut hat. Du siehst nur das Video, den Brief und die Vergleichsvideos.',
-  'Es geht um Motion-Design-Reels: Typo, Formen, Partikel, Rhythmus und starke Bildideen. Ein App-Bildschirm ist kein Muss.',
+  'Es geht um Motion-Design-Reels: Typo, Formen, Partikel, Rhythmus und starke Bildideen. Ein App-Bildschirm ist kein Muss und sein Fehlen kein Mangel. Verlangen Auftrag oder Brief die App, ist sie gewollt: dann prüfst du, ob sie gut lesbar, groß genug und lebendig gezeigt ist.',
   'Maßstab für Hook, Energie und Bildideen (Wirkung, Tempo, Überraschung) sind die Vergleichsvideos (10 = so gut wie das beste davon). Bildqualität misst du an der sauberen Ausführung des gewollten Stils, nicht am Look der Vergleichsvideos. Maßstab für Botschaft und Marke ist der Brief. Ruhe ist kein Wert an sich: Ist das Video langsamer oder statischer als die Vergleichsvideos, bekommt Energie höchstens 5, auch wenn der Brief Ruhe verlangt. Kräftige Farben, harte Schnitte und Überschwingen sind erlaubt.',
   'Gewollter Stil: Nennen Brief, <auftrag> oder <stil> einen bewussten Look (etwa Pixel-Art, Voxel, Retro, 8-Bit, Pixel-RPG, handgezeichnet, Knete), ist er gewollt. Pixelkanten, wenige Farben und klotzige Formen sind dann kein Mangel bei Bildqualität. Du prüfst stattdessen, wie sauber der Stil ausgeführt ist: ein einheitliches Pixelraster, keine weichgezeichneten oder krumm skalierten Pixel, keine gemischten Auflösungen nebeneinander, gut lesbarer Text. Die Vergleichsvideos bleiben Maßstab für Wirkung, Tempo und Hook, nicht für den Stil.',
   'Standbilder: Die Kontaktbögen sind stark verkleinert und komprimiert. Nimm sie für Rhythmus, Abfolge, Bildaufbau und Safe-Zone. Schärfe, Details, Pixelkanten und wie scharf Text ist, beurteilst du nur auf den Standbildern in voller Auflösung. Unschärfe, die du nur auf einem Bogen siehst, ist kein Mangel. Gibt es keine Standbilder, ziehst du dafür keine Punkte ab.',
@@ -385,7 +374,7 @@ export function standbildZeiten(dauer: number): number[] {
 export function bewertungAusText(t: string): VorFassung | null {
   const zahlAus = (x: string): number => Number(x.replace(',', '.'))
   const g = /(?:Gesamtnote|Note dieser Fassung) (\d+(?:,\d+)?) von 10/.exec(t)
-  const runde = /Runde (\d+) von/.exec(t)
+  const runde = /Runde (\d+)/.exec(t)
   const kriterien: VorFassung['kriterien'] = []
   for (const k of KRITERIEN) {
     const m = new RegExp(`^- ${k.name}: (\\d+(?:,\\d+)?)`, 'm').exec(t)
@@ -636,36 +625,46 @@ function wunschZeilen(b: Bewertung): string {
 
 export const URTEIL_FERTIG = 'Urteil: fertig. Nachbessern ist nicht nötig. Nenne Thomas die Video-Karte und die Note.'
 
+export const URTEIL_NACHBESSERN = 'Urteil: nachbessern. Setz die Änderungen um, rendere neu (remotion_rendern legt die Karte selbst ins Board, sonst clip_import) und ruf video_bewerten noch einmal mit der neuen Karte auf. Es gibt keine Grenze für Runden: mach weiter, bis die Mindestlatte erreicht ist, statt offene Punkte an Thomas abzugeben.'
+export const URTEIL_NUR_QUELLEN = 'Urteil: Es fehlen nur noch bestätigte Quellen. Dafür renderst du nicht neu und rufst video_bewerten nicht noch einmal auf: das belegt Marketing. Nenne es unter „Offen“.'
+/** Zeile aus latteCheck, wenn nur ein Beleg fehlt. */
+const QUELLE_FEHLT = 'Fakten ohne bestätigte Quelle'
+
 /**
- * LEITPLANKEN: Das Video liegt unter der Mindestlatte von Thomas. Aus „fertig“ wird „nachbessern“, die fehlenden
- * Punkte stehen am Ende. Das ist keine Sperre: Nach der letzten Runde liefert das Team wie sonst und nennt den Rest
- * unter „Offen“. Die Latte gilt erst beim Posten.
+ * LEITPLANKEN: Die Mindestlatte entscheidet, ob das Team weitermacht. Darunter heißt nachbessern, mit den fehlenden
+ * Punkten. Ist sie erreicht und nichts Festes offen (Messwerte, Safe-Zone, Erzähler, Wünsche), ist das Video fertig,
+ * auch wenn der Kritiker noch Ideen hat: sonst hätte die Schleife ohne Rundengrenze kein Ende.
  */
-export function unterLatte(text: string, fehlt: string[], letzte: boolean): string {
-  if (!fehlt.length) return text
-  const satz = letzte
-    ? 'Urteil: nachbessern. Das Video liegt unter der Mindestlatte von Thomas. Das war die letzte Bewertung dieser Aufgabe: setz um, was du sicher schaffst, rendere neu, leg die Fassung ins Board und nenne den Rest unter „Offen“.'
-    : 'Urteil: nachbessern. Das Video liegt unter der Mindestlatte von Thomas: setz die Änderungen um, rendere neu und ruf video_bewerten noch einmal mit der neuen Karte auf.'
-  const neu = text.includes(URTEIL_FERTIG) ? text.replace(URTEIL_FERTIG, satz) : text
-  return `${neu}\nMindestlatte nicht erreicht (vor dem Posten nötig):\n${fehlt.map((f) => `- ${f}`).join('\n')}`
+export function nachLatte(text: string, b: Bewertung, fehlt: string[], grenzen: string[], wuenscheOffen = false): { text: string; urteil: Bewertung['urteil'] } {
+  const hart = grenzen.filter((g) => !/^Fakt /.test(g))
+  const offen = fehlt.filter((f) => f !== QUELLE_FEHLT)
+  const liste = fehlt.length ? `\nMindestlatte nicht erreicht (vor dem Posten nötig):\n${fehlt.map((f) => `- ${f}`).join('\n')}` : ''
+  const mit = (satz: string): string => text.replace(URTEIL_FERTIG, satz).replace(URTEIL_NACHBESSERN, satz) + liste
+  if (offen.length || hart.length || wuenscheOffen || b.safeZone?.ok === false || b.erzaehler?.natuerlich === false) return { text: mit(URTEIL_NACHBESSERN), urteil: 'nachbessern' }
+  if (fehlt.length || grenzen.length) return { text: mit(URTEIL_NUR_QUELLEN), urteil: 'nachbessern' }
+  return { text: mit(URTEIL_FERTIG), urteil: 'fertig' }
+}
+
+/**
+ * RUNDEN: Kommt das Team in zwei Runden nicht über seine beste Note hinaus, bringt dasselbe Feilen nichts mehr.
+ * Dann braucht es eine andere Idee. Kein Abbruch, nur eine Ansage samt der besten Fassung.
+ */
+export function stillstandHinweis(noten: { gesamt: number; karte: string }[]): string {
+  if (noten.length < 3) return ''
+  const vorher = noten.slice(0, -2)
+  const beste = vorher.reduce((a, x) => (x.gesamt > a.gesamt ? x : a))
+  if (noten.slice(-2).some((x) => x.gesamt > beste.gesamt)) return ''
+  return `Seit zwei Runden keine bessere Note. Beste Fassung: Karte ${beste.karte} mit ${zahl(beste.gesamt)}. Geh von ihr aus und bau die schwächste Szene mit einer neuen Bildidee, statt dieselbe Stelle weiter zu feilen.`
 }
 
 /** Antwort für das bauende Team: Noten, Änderungen und was jetzt zu tun ist. */
 export function bewertungText(b: Bewertung, runde: number, hinweise: string[] = [], o: { wuensche?: Wuensche['modus'] } = {}): string {
-  const letzte = runde >= rundenGrenze(b)
-  const szOffen = !!b.safeZone && !b.safeZone.ok
   const naechstes =
     o.wuensche === 'vorher'
       ? 'Urteil: nachbessern nach den Wünschen von Thomas. Setz die Änderungen um, rendere neu (remotion_rendern legt die Karte selbst ins Board) und ruf video_bewerten mit der neuen Karte auf. Der Kritiker prüft dann, ob die Wünsche erfüllt sind.'
       : b.urteil === 'fertig'
         ? URTEIL_FERTIG
-        : letzte && szOffen
-          ? 'Urteil: nachbessern. Das war die letzte Bewertung dieser Aufgabe und die Safe-Zone ist noch verletzt: das Video ist so nicht fertig. Verschieb, was außerhalb liegt, rendere neu, leg die Fassung ins Board und nenne Thomas, dass die Safe-Zone nicht mehr geprüft werden konnte, statt „fertig“ zu melden.'
-          : letzte
-          ? 'Urteil: nachbessern. Das war die letzte Bewertung dieser Aufgabe: setz um, was du sicher schaffst, rendere neu, leg die Fassung ins Board und nenne den Rest unter „Offen“.'
-          : szOffen && runde >= MAX_RUNDEN
-            ? 'Urteil: nachbessern. Die Safe-Zone ist noch verletzt: verschieb, was außerhalb liegt, rendere neu und ruf video_bewerten noch einmal mit der neuen Karte auf. Das ist eine Safe-Zone-Nachprüfung, sie zählt zusätzlich zu den Runden. Andere Punkte setzt du nur um, wenn sie schnell gehen.'
-            : 'Urteil: nachbessern. Setz die Änderungen um, rendere neu (remotion_rendern legt die Karte selbst ins Board, sonst clip_import) und ruf video_bewerten noch einmal mit der neuen Karte auf.'
+        : URTEIL_NACHBESSERN
   return [
     o.wuensche === 'vorher' ? `Kritiker, Wünsche geprüft (zählt nicht als Runde): Note dieser Fassung ${zahl(b.gesamt)} von 10.` : `Kritiker, ${rundenName(runde)}: Gesamtnote ${zahl(b.gesamt)} von 10.`,
     ...b.kriterien.map((k) => `- ${k.name}: ${zahl(k.note)}${k.vergleich !== 'offen' ? ` (${k.vergleich} als die Vergleichsvideos)` : ''}${k.beleg ? `. ${k.beleg}` : ''}`),

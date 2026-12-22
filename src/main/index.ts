@@ -19,7 +19,7 @@ import { blenderArgs, findBlender, insideAssets } from './blender'
 import { BlenderJobs, PROBE_DATEI, probeAsset } from './blenderJobs'
 import { PolyHaven } from './polyhaven'
 import { Blendkit, schluesselOk } from './blendkit'
-import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_RUNDEN, MAX_VERGLEICH, MIN_VERGLEICH, erzaehlerGrenze, rundenGrenze, SAFE_ZONE_NACHPRUEFUNGEN, safeZoneGrenze, schnittStreuung, unterLatte, type Bewertung } from '../shared/videoBewertung'
+import { BENCHMARK_TAG, benchmarkAuswahl, bewertungKurz, dreiBilder, material, MAX_AUSFAELLE, MAX_VERGLEICH, MIN_VERGLEICH, erzaehlerGrenze, nachLatte, safeZoneGrenze, schnittStreuung, stillstandHinweis, type Bewertung } from '../shared/videoBewertung'
 import { abgelaufen, auftragMitKind, auftragPruefen, auftragText, fortsetzungPrompt, kindArbeitet, kindHaelt, MAX_AUFTRAEGE, naechsterSchritt, obersterAuftraggeber, WARTEN_GESAMT_MS, WARTEN_KETTE_MS, WARTEN_MAX_MS, wartetAufAuftrag } from './auftraege'
 import { fetchLinkPreview, MEDIA_MAX } from './media'
 import { COMMUNITY_HINWEIS, exportFigma, isFigmaCommunity, parseFigmaUrl } from './figma'
@@ -162,12 +162,14 @@ const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4
 
 /** VIDEO-BRIEF: unveränderte Fassungen ab 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
-  skill: ['b68cf3bc51f61ae9b1309e97b590778f12c9db8461284df4fbb1b555380c7c97', '229920fa75b1a7270cb39bbf58e617f0429ffdddade4451d96d2ddf4d365e0f1', 'e86b0769773b1ac1290bbaa67c48e62727d74eb2b6251470cc923e4f006f65d3', 'ee6869b3350ec9298fa4c0b650d84c3cd24c0d843f6599effc7b6cb897cbe2ea', '34b4ae256c5076a2ad0f69796d7f5a55953525bf9c87016f75016ade82f9c80a', '839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37'],
+  skill: ['b68cf3bc51f61ae9b1309e97b590778f12c9db8461284df4fbb1b555380c7c97', '229920fa75b1a7270cb39bbf58e617f0429ffdddade4451d96d2ddf4d365e0f1', 'e86b0769773b1ac1290bbaa67c48e62727d74eb2b6251470cc923e4f006f65d3', 'ee6869b3350ec9298fa4c0b650d84c3cd24c0d843f6599effc7b6cb897cbe2ea', '34b4ae256c5076a2ad0f69796d7f5a55953525bf9c87016f75016ade82f9c80a', '839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37', '286c85cd7aca0d341a0652bc49ad397627d1ff3dcfdf973fb16fb2a1e60c64d9'],
   dateien: {
-    'vorlage.md': ['2951114c84287e940927bab54a3127bf1ff59b3a475dc7fa13a8b3c1f1069a8c', 'a34358f5aa46613258b5c9c5198577e9f77e51be2782d98a342f5340c8b2d171', '98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b', '0868f8148727d342893211a47b81ca51aef7b64ee9f9bb250b8a8a9627bfdc64'],
-    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5']
+    'vorlage.md': ['2951114c84287e940927bab54a3127bf1ff59b3a475dc7fa13a8b3c1f1069a8c', 'a34358f5aa46613258b5c9c5198577e9f77e51be2782d98a342f5340c8b2d171', '98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b', '0868f8148727d342893211a47b81ca51aef7b64ee9f9bb250b8a8a9627bfdc64', 'cfffd93244e62652a727a1f951c288cfb51329447ff7155fec8727d45b5499a0'],
+    'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5', '43ae5e9c855479d737de67c843f5112fc507b2f2f6342486a14c4bbc8fc8ee13']
   }
 }
+/** TUTORIAL: unveränderte frühere Vorlage, die auf die neue Fassung gehoben wird. */
+const TUTORIAL_BRIEF_ALT = { skill: [] as string[], dateien: { 'vorlage.md': ['96e2017014ccea4649ae9f372e79bf8db9e33de6969c860f356794761ad98c15'] } }
 const VIDEO_SKILL_OLD = ['e09a0f524696af614fe8fa73f1f5a32da06699120a8f3deabe46323f951d88ef', '3406d507c1754c36411cdddda48ed24db8d9526e66b855102b573aca4db180d7', 'b487cbe042368434d1ea8b0adb01fffb2a4963ca4ee8637e6a29c389c129266f', 'c8a24c7e2be92b60332f9260fc67283812ea2d664ec24ba0971c0eba9d50dd27', '0a808a6ff4bcf727f919bf444cc7b5052e7a86ad153b51509a1e8e53a8113af2', 'bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367', 'eb8a1641d1a11c7eb323d35953afd7737628e18f4903c2ca0d5c17155441dcc7', '55ac00514f45ea92744f38b20bd998d9ca4e321cbd2fcd2a829944a9a0c01134']
 
 const DEBUG_SKILL = [
@@ -3031,8 +3033,8 @@ function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string
   return { chatId: chat.id, team: a.team }
 }
 
-/** KRITIKER: Runden und letzte Bewertung je Aufgabe (höchstens MAX_RUNDEN, bei offenem Safe-Zone-Verstoß mehr: rundenGrenze). */
-const bewertungen = new Map<string, { runde: number; versuche: number; letzte?: Bewertung; briefId?: string; dauer?: number; wunschGeprueft?: boolean }>()
+/** KRITIKER: Runden (ohne Grenze), Noten je Fassung und letzte Bewertung je Aufgabe. ausfaelle: technische Fehler hintereinander, at: letzte Runde (ms). */
+const bewertungen = new Map<string, { runde: number; ausfaelle: number; at?: number; noten: { gesamt: number; karte: string }[]; letzte?: Bewertung; briefId?: string; dauer?: number; wunschGeprueft?: boolean }>()
 
 /**
  * Werkzeug video_bewerten: Brief aus dem Board, Vergleichsvideos aus der Bibliothek (Karten mit „benchmark“),
@@ -3041,15 +3043,9 @@ const bewertungen = new Map<string, { runde: number; versuche: number; letzte?: 
 async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown>): Promise<string> {
   const task = pipeline.task(lane)
   const key = task?.id ?? `spur-${lane}`
-  const stand = bewertungen.get(key) ?? { runde: 0, versuche: 0 }
-  // SAFE-ZONE: Ist die Safe-Zone in der letzten Bewertung verletzt, gibt es Nachprüfungen über MAX_RUNDEN hinaus.
-  // Die Sperre selbst bleibt: fertig ist das Video erst, wenn eine Bewertung die Safe-Zone sauber findet.
-  const grenze = rundenGrenze(stand.letzte)
-  const szOffen = !!stand.letzte?.safeZone && !stand.letzte.safeZone.ok
-  const szSatz = szOffen ? ' Die Safe-Zone ist noch verletzt: melde das Video nicht als fertig, sondern nenne Thomas, dass die Safe-Zone nicht mehr geprüft werden konnte.' : ''
-  if (stand.runde >= grenze) return `Grenze erreicht: höchstens ${MAX_RUNDEN} Bewertungen je Aufgabe${szOffen ? ` und ${SAFE_ZONE_NACHPRUEFUNGEN} Safe-Zone-Nachprüfungen` : ''}. Nenne die offenen Punkte der letzten Bewertung unter „Offen“.${szSatz}`
-  // Auch fehlgeschlagene Läufe kosten: höchstens ein zusätzlicher Versuch über die Runden hinaus.
-  if (stand.versuche >= grenze + 1) return `Grenze erreicht: Der Kritiker ist in dieser Aufgabe schon zu oft gelaufen. Liefere das Video ohne weitere Bewertung und nenne das unter „Offen“.${szSatz}`
+  const stand = bewertungen.get(key) ?? { runde: 0, ausfaelle: 0, noten: [] }
+  // RUNDEN: keine Grenze (Thomas, 2026-12-22). Nur wenn der Kritiker mehrmals hintereinander technisch ausfällt, ist Schluss.
+  if (stand.ausfaelle >= MAX_AUSFAELLE) return `Der Kritiker ist ${MAX_AUSFAELLE} Mal hintereinander ausgefallen. Liefere die Fassung mit der besten Note und sag Thomas, dass die letzte Fassung nicht bewertet werden konnte${stand.letzte?.safeZone?.ok === false ? ' und die Safe-Zone noch verletzt war' : ''}.`
   const karte = typeof p.karte === 'string' ? p.karte.trim() : ''
   if (!karte) return 'karte fehlt: die ID der Video-Karte (von remotion_rendern oder clip_import).'
   // VERBESSERN: In einem Verbessern-Chat sind die Wünsche von Thomas fest; die alte Karte = Wünsche prüfen.
@@ -3141,17 +3137,19 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   // PARALLEL: keine Grenze für Kritiker, ab dem fünften gleichzeitigen ein Hinweis im Chat.
   if (videos.kritiker() + 1 >= KRITIKER_WARNUNG) say(team, 'note', 'Master', `Achtung: Jetzt laufen ${videos.kritiker() + 1} Video-Kritiker gleichzeitig. Das geht, dauert aber länger und kostet mehr.`, pipeline.task(lane)?.chatId)
   const r = await videos.bewerten({ karte, ...(brief ? { brief } : {}), vergleich, runde: Math.max(1, runde), ...(vorher ? { vorher } : {}), hinweise, ...(v && modus ? { wuensche: { text: v.wuensche, modus } } : {}), ...(quellenTeil ? { quellen: quellenTeil } : {}), ...(erzaehlerText ? { erzaehler: erzaehlerText } : {}), leitplanken: leitplankenPrompt(leit, 'kritiker'), ...kontext })
-  // Nur Läufe, die den Kritiker erreicht haben, zählen als Versuch (eine falsche Karten-ID nicht).
-  if (r.dauer !== undefined) bewertungen.set(key, { ...stand, versuche: stand.versuche + 1 })
+  // Bis eine Bewertung da ist, gilt der Lauf als Ausfall (eine falsche Karten-ID nicht).
+  if (r.dauer !== undefined) bewertungen.set(key, { ...stand, ausfaelle: stand.ausfaelle + 1 })
   if (!r.bewertung) return r.text
-  // LEITPLANKEN: Unter der Mindestlatte heißt nachbessern, mit den fehlenden Punkten. Keine Sperre der Aufgabe:
-  // nach der letzten Runde liefert das Team wie sonst, die Latte gilt erst beim Posten.
-  const latte = modus === 'vorher' ? null : latteCheck(r.bewertung, leit.latte, quellenTeil ? !quellenTeil.grenzen.length : undefined)
-  if (latte && !latte.ok) {
-    r.text = unterLatte(r.text, latte.fehlt, Math.max(1, runde) >= rundenGrenze(r.bewertung))
-    r.bewertung = { ...r.bewertung, urteil: 'nachbessern' }
+  // LEITPLANKEN: Die Mindestlatte entscheidet, ob das Team weiter nachbessert. Keine Sperre der Aufgabe.
+  const noten = modus === 'vorher' ? stand.noten : [...stand.noten, { gesamt: r.bewertung.gesamt, karte }]
+  if (modus !== 'vorher') {
+    const latte = latteCheck(r.bewertung, leit.latte, quellenTeil ? !quellenTeil.grenzen.length : undefined)
+    const n = nachLatte(r.text, r.bewertung, latte.fehlt, r.grenzen ?? [], !!v && (!r.bewertung.wuensche?.length || r.bewertung.wuensche.some((x) => x.status === 'offen')))
+    r.bewertung = { ...r.bewertung, urteil: n.urteil }
+    const steht = n.urteil === 'fertig' ? '' : stillstandHinweis(noten)
+    r.text = steht ? `${n.text}\n${steht}` : n.text
   }
-  bewertungen.set(key, { runde, versuche: stand.versuche + 1, letzte: r.bewertung, briefId, dauer: r.dauer, ...(modus === 'vorher' || stand.wunschGeprueft ? { wunschGeprueft: true } : {}) })
+  bewertungen.set(key, { runde, ausfaelle: 0, at: Date.now(), noten, letzte: r.bewertung, briefId, dauer: r.dauer, ...(modus === 'vorher' || stand.wunschGeprueft ? { wunschGeprueft: true } : {}) })
   // STUDIO: Noten, Änderungen und Kontaktbögen.
   if (modus !== 'vorher') studio.bewertung(task, { runde: Math.max(1, runde), gesamt: r.bewertung.gesamt, urteil: r.bewertung.urteil, kriterien: r.bewertung.kriterien, aenderungen: r.bewertung.aenderungen, karte }, r.boegen ?? [])
   // META: Über der Mindestlatte mit Caption und eingeschaltetem „Automatisch planen“ kommt das Video in den Posting-Plan.
@@ -3285,7 +3283,9 @@ function checkWaiting(): void {
     const now = pipeline.byId(t.id)
     const before = now?.auftraege ?? []
     // Kette: Gab das Kind selbst einen Auftrag (3D-Clip), gilt die längere Obergrenze.
-    const grenze = (i: TeamAuftrag): number => (i.taskId && pipeline.byId(i.taskId)?.auftraege?.length ? WARTEN_KETTE_MS : WARTEN_GESAMT_MS)
+    // RUNDEN: Die Obergrenze zählt ab der letzten Kritikerrunde, sonst verliert Marketing ein Video, das noch besser wird.
+    const rundenZeit = (i: TeamAuftrag): number => Math.max(0, ((i.taskId ? bewertungen.get(i.taskId)?.at : undefined) ?? 0) - Date.parse(i.seit))
+    const grenze = (i: TeamAuftrag): number => (i.taskId && pipeline.byId(i.taskId)?.auftraege?.length ? WARTEN_KETTE_MS : WARTEN_GESAMT_MS) + rundenZeit(i)
     const late = now ? abgelaufen(before, Date.now(), (id) => (id ? (pipeline.byId(id)?.status ?? 'unbekannt') : 'noch nicht gestartet'), (i) => auftragAktiv.get(`${t.id}:${i.nr}`), grenze) : null
     if (late) {
       pipeline.setOrders(t.id, late)
@@ -3773,9 +3773,14 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   // Unveränderte frühere Fassung (ab 0.47.0) auf den neuen Stand heben. Vom Team oder Thomas Geändertes bleibt.
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'video-brief'), {
     body: () => skills.body('marketing', 'video-brief'),
-    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Erzähler erklärt das Thema aus einer Kernaussage, statt die Animation zu beschreiben.'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: App auf Wunsch als eigene Szene, Nachbessern ohne Rundengrenze.'),
     folder: skills.folder('marketing', 'video-brief')
   }, VIDEO_BRIEF_ALT)
+  upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'tutorial-brief'), {
+    body: () => skills.body('marketing', 'tutorial-brief'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Nachbessern ohne Rundengrenze.'),
+    folder: skills.folder('marketing', 'tutorial-brief')
+  }, TUTORIAL_BRIEF_ALT)
   // FIGMA-ELEMENTE: mitgelieferter Skill fürs Content- und Design-Team (resources/figma/SKILL.md), vorhandene bleiben unberührt.
   for (const t of FIGMA_TEAMS)
     seedBaxosSkills(
@@ -4150,6 +4155,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       merksaetze: merksaetzeListe(merksaetze.fuer(team))
     }),
     merksaetze: (team) => merksaetzeBlock(merksaetze.fuer(team), true),
+    runden: (task) => bewertungen.get(task.id)?.runde ?? 0,
     learn: (team, task, j, noteId) => learn(team, task, j, noteId),
     artifacts: (task) => taskOutputs(task),
     skillsOf: (team) => skills.list(team).map((x) => ({ slug: x.slug, name: x.name })),

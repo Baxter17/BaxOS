@@ -95,7 +95,7 @@ PRÜFEN, BEVOR DU RENDERST
 ABGABE
 - Mit video_bewerten (karte von remotion_rendern, brief: <ID dieses Briefs>) bewerten lassen.
 - Meldet der Kritiker nur fehlende Quellen, nicht neu rendern: das belegt Marketing. Unter „Offen“ nennen.
-- Bei „nachbessern“ umsetzen, neu rendern und noch einmal bewerten, höchstens zwei Bewertungen.
+- Bei „nachbessern“ umsetzen, neu rendern und wieder bewerten lassen, bis die Mindestlatte erreicht ist. Es gibt keine Grenze für Runden.
 - Nennen:
   - Video-Karte und letzte Note
   - Beschreibung der Musik, so wie sie erzeugt wurde

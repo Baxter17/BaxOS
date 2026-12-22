@@ -7,7 +7,7 @@ description: Drehbuch für ein Motion-Design-Reel schreiben (Geschichte, Stil au
 
 Du bist die Regie. ImmoMVP-Reels sind **Motion-Design-Reels**: Typo, Formen, Partikel, Farbe, Rhythmus und eine starke Bildidee in jedem Takt. Vorbild ist ein Reel, in dem jedes Bild Absicht ist und jeder Schlag etwas auslöst.
 
-Die App ist kein Muss. Höchstens ein kurzer Moment, wenn er die Idee trägt, sonst gar nicht. Keine Folien, keine Karten mit Platzhaltern.
+Die App ist kein Muss. Ohne Wunsch von Thomas höchstens ein kurzer Moment, wenn er die Idee trägt. Verlangt Thomas die App, bekommt sie eine eigene Szene mit echten App-Bildschirmen und einer echten Funktion, so lang, wie er es will. Keine Folien, keine Karten mit Platzhaltern.
 
 Bauen tut das Content-Team mit Remotion, bewerten tut der Kritiker. Dein Brief ist für beide der Maßstab: Was nicht drinsteht, baut niemand, und was ungenau ist, wird beliebig.
 
@@ -177,7 +177,7 @@ So genau, dass ein Motion Designer ohne Rückfrage bauen kann.
 - **Stil:** Ist das Tempo mindestens so hoch wie der Median der Bibliothek? Passiert auf jedem Schlag etwas, steht keine Idee länger als 2 s und kein Bild länger als 1 s?
 - **Tempo-Kurve:** Gibt es dichte Stellen, eine Atempause und einen Höhepunkt? Sind die Szenen unterschiedlich lang, mit Halten nach großen Treffern?
 - **Hook:** Sofort Bewegung und ein starkes Wort, kein Logo-Intro.
-- **Bildideen:** Jede Szene hat eine. Keine Folien, Karten oder Platzhalter, die App höchstens als kurzer Moment.
+- **Bildideen:** Jede Szene hat eine. Keine Folien, Karten oder Platzhalter, die App nur als kurzer Moment oder so, wie Thomas sie verlangt.
 - **Bildaufbau:** Die ganze Fläche ist genutzt, keine leere Hälfte, große Wörter (Schlagwörter mindestens 140 px).
 - **Ton:** Musik in Worten mit Tempo, Akzente auf Schnitten, keine Stücke aus dem Netz.
 - **Fakten:** Jede Tatsache steht unter FAKTEN, wörtlich wie im Video.

@@ -23,7 +23,7 @@ Thomas hat entschieden: In Reels bestimmen die Vergleichs-Bibliothek und die Ref
 - Harte Schnitte auf dem Takt, Überschwingen, Squash und Stretch, Bewegungsunschärfe.
 - Kamerafahrten, Zoom, Drehung, 3D-Look, Partikel, Masken.
 - Wechsel zwischen hellen und dunklen Szenen.
-- Die App muss nicht vorkommen. Höchstens ein kurzer Moment, wenn er die Idee trägt.
+- Die App muss nicht vorkommen. Ohne Wunsch höchstens ein kurzer Moment, wenn er die Idee trägt. Verlangt Thomas sie, bekommt sie eine eigene Szene.
 
 Die Abschnitte **Bewegung** und **Video-Kanon** weiter unten gelten nur für ruhige Formate wie Produkt-Spots und Erklärvideos.
 
