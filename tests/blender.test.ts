@@ -395,8 +395,10 @@ print(json.dumps([rahmen_finden(fenster()), rahmen_finden(app), rahmen_finden(he
   it('jedes Beispiel im 3D-Skill besteht die Prüfung', () => {
     const skill = readFileSync(join(process.cwd(), 'resources', 'blender', 'SKILL.md'), 'utf8')
     const beispiele = [...skill.matchAll(/```python\n([\s\S]*?)```/g)].map((m) => m[1])
-    expect(beispiele.length).toBeGreaterThanOrEqual(2)
-    for (const b of beispiele) expect(b).toContain('baxos.handy(')
+    expect(beispiele.length).toBeGreaterThanOrEqual(3)
+    // Produkt mit Handy oder Welt mit Stil-Rezept.
+    for (const b of beispiele) expect(b).toMatch(/baxos\.(handy|stil)\(/)
+    expect(beispiele.some((b) => b.includes('baxos.handy('))).toBe(true)
     expect(beispiele.some((b) => b.includes('baxos.schreibtisch('))).toBe(true)
     expect(pruefe(beispiele)).toEqual(beispiele.map(() => []))
   })
@@ -692,5 +694,98 @@ describe.skipIf(!bpyPython)('Blender: Blendkit-Schutz in echtem Blender', () => 
     expect(r.ansicht_gemischt.bilder).toBe(0)
     expect((r.ansicht_gemischt.hinweise as string[]).join(' ')).toMatch(/Bauteile von Blendkit fehlen/)
     expect(r.ansicht_nur_blendkit.fehler).toMatch(/nur etwas von Blendkit/)
+  })
+})
+
+describe('Blender: Bauschritte', () => {
+  const ctx = { team: '3d' as const, lane: '3d' }
+  const befund = 'Haus steht gerade, Tür und Fenster sind klar zu erkennen.'
+  const mit = (fehlt: () => string[] = () => []) => harness((a) => {
+    const r = SZENE_OK(a)
+    return a.schritt ? { ...r, info: { ...r.info, schritt_fehlt: fehlt() } } : r
+  }, undefined, undefined, { ffmpeg: () => null })
+  const auftraege = (h: ReturnType<typeof harness>): Record<string, unknown>[] => h.calls.map((c) => JSON.parse(readFileSync(c.args[c.args.length - 1], 'utf8')))
+  const idVon = (r: string): string => /Szene (s[a-z0-9]+)/.exec(r)![1]
+
+  it('geht der Reihe nach, verlangt je Schritt einen Befund und rendert erst nach dem letzten', async () => {
+    const h = mit()
+    const gesagt: string[] = []
+    const c = { ...ctx, progress: (t: string) => gesagt.push(t) }
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', schritt: 3 }, c)).toContain('Erst kommt Schritt 1 (Formen)')
+    const r1 = await h.jobs.tool('blender_szene', { skript: 'x', schritt: 1 }, c)
+    expect(r1).toContain('Dann Schritt 2 (Grundfarbe)')
+    const szene = idVon(r1)
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 2 }, c)).toContain('Sag unter befund')
+    expect(h.calls).toHaveLength(1)
+    await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 2, befund }, c)
+    expect(gesagt.join('\n')).toContain(`Schritt 1 geprüft (Formen): ${befund}`)
+    // Licht lässt sich nicht weglassen, Textur schon.
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 6, ausgelassen: [3, 4, 5], befund }, c)).toContain('Erst kommt Schritt 4')
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 4, ausgelassen: [3], befund }, c)).toContain('Dann Schritt 5')
+    expect(await h.jobs.tool('blender_render', { szene }, c)).toContain('erst bei Schritt 4 von 8')
+    // Ausgelassene Schritte merkt sich die Szene; einer davor darf jederzeit noch einmal.
+    await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 5, befund }, c)
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 8, ausgelassen: [3, 6, 7], befund }, c)).toContain('Dann blender_probe')
+    expect(await h.jobs.tool('blender_render', { szene }, c)).toContain('fehlt ffmpeg')
+    await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 1 }, c)
+    expect(await h.jobs.tool('blender_render', { szene }, c)).toContain('noch einmal mit schritt 8')
+    await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 8 }, c)
+    expect(await h.jobs.tool('blender_render', { szene }, c)).toContain('fehlt ffmpeg')
+    expect(auftraege(h).map((a) => a.schritt)).toEqual([1, 2, 4, 5, 8, 1, 8])
+  })
+  it('zählt einen Schritt erst, wenn Blender ihn als gebaut meldet', async () => {
+    let fehlt = ['Kein Licht in der Szene.']
+    const h = mit(() => fehlt)
+    const r = await h.jobs.tool('blender_szene', { skript: 'x', schritt: 1 }, ctx)
+    expect(r).toContain('noch nicht fertig')
+    expect(r).toContain('Kein Licht in der Szene.')
+    const szene = idVon(r)
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 2, befund }, ctx)).toContain('Erst kommt Schritt 1')
+    fehlt = []
+    expect(await h.jobs.tool('blender_szene', { skript: 'x', szene, schritt: 1 }, ctx)).toContain('Dann Schritt 2')
+  })
+  it('Szenen ohne Schritte bleiben möglich', async () => {
+    const h = mit()
+    const r = await h.jobs.tool('blender_szene', { skript: 'x' }, ctx)
+    expect(r).toContain('Weiter: blender_probe')
+    expect(auftraege(h)[0].schritt).toBeUndefined()
+    expect(await h.jobs.tool('blender_render', { szene: idVon(r) }, ctx)).toContain('fehlt ffmpeg')
+  })
+  it('sagt Bescheid, wenn Thomas den Stil noch nicht freigegeben hat', async () => {
+    const antwort = (a: Record<string, unknown>) => ({ ...SZENE_OK(a), info: { ...SZENE_OK(a).info, stil: 'kino' } })
+    const zu = harness(antwort, undefined, undefined, { stilFrei: () => false })
+    expect(await zu.jobs.tool('blender_szene', { skript: 'x' }, ctx)).toContain('noch nicht freigegeben')
+    const frei = harness(antwort, undefined, undefined, { stilFrei: (n) => n === 'kino' })
+    expect(await frei.jobs.tool('blender_szene', { skript: 'x' }, ctx)).not.toContain('noch nicht freigegeben')
+  })
+})
+
+describe.skipIf(!bpyPython)('Blender: Bauschritte und Stile in echtem Blender', () => {
+  type Fall = { ok?: boolean; fehler?: string[]; warnungen?: string[]; fehlt?: string[]; stil?: string; glb?: string[]; versteckt?: string[]; pruefreste?: string[]; nachbearbeitung?: boolean; konturen?: number; ausnahme?: string }
+  let r: Record<string, Fall> = {}
+  it('baut die Testszene in allen drei Stilen und in einzelnen Schritten', () => {
+    const aus = execFileSync(bpyPython!, ['-I', join(process.cwd(), 'tests', 'fixtures', 'blender', 'stile_schritte.py'), join(process.cwd(), 'resources', 'blender')], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 280_000, maxBuffer: 64 * 1024 * 1024 })
+    const zeile = aus.split('\n').find((z) => z.startsWith('ERGEBNIS '))
+    if (!zeile) throw new Error(`Kein Ergebnis von stile_schritte.py:\n${aus.slice(-2000)}`)
+    r = JSON.parse(zeile.slice('ERGEBNIS '.length)) as typeof r
+    for (const s of ['kino', 'comic', 'voxel']) {
+      expect(r[s], s).toMatchObject({ ok: true, fehler: [], fehlt: [], stil: s, nachbearbeitung: true, pruefreste: [] })
+      expect(r[s].konturen! > 0, s).toBe(s === 'comic')
+    }
+  }, 300_000)
+  it('die Prüfansicht steht nur im Bild, nicht in der gespeicherten Szene', () => {
+    for (const n of [1, 4, 5]) expect(r[`kino_${n}`], String(n)).toMatchObject({ ok: true, fehlt: [], versteckt: [], pruefreste: [] })
+  })
+  it('meldet, was einem Schritt fehlt', () => {
+    expect(r.fehlt_2.fehlt!.join()).toContain('Ohne Farbe')
+    expect(r.fehlt_5.fehlt!.join()).toContain('Kein Licht')
+    expect(r.fehlt_6.fehlt!.join()).toContain('Kein Nebel')
+    expect(r.fehlt_7.fehlt!.join()).toContain('Kein Regen')
+    expect(r.fehlt_8.fehlt!.join()).toContain('Keine Nachbearbeitung')
+    expect(r.unbekannt.ok).toBe(false)
+  })
+  it('Regen und Nebel kommen nicht in die 3D-Ansicht fürs Board', () => {
+    expect(r.kino.glb!.length).toBeGreaterThan(5)
+    expect(r.kino.glb!.filter((n) => /regen|nebel|spritzer/i.test(n))).toEqual([])
   })
 })

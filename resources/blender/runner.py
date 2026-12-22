@@ -30,15 +30,15 @@ import bmesh  # noqa: E402
 import mathutils  # noqa: E402
 
 import schutz  # noqa: E402
+import stile  # noqa: E402
 from bildrand import display_abbildung, linear_zu_srgb, rahmen_finden  # noqa: E402
+from werkzeug import BLENDKIT, KULISSE, abgerundet, fcurves_von, hex_linear, mix_aus, mix_ein, mix_farbe, platte, setze_eingang, zylinder  # noqa: E402
+from wetter import Wetter  # noqa: E402
 
 MIN_VERSION = (4, 2, 0)
-# Eigenschaft für Kulisse (Hohlkehle, Wand, Boden): nicht im .glb und nicht in der 3D-Ansicht im Board.
-KULISSE = 'baxos_kulisse'
 NUR_EINGEBETTET = 'Nur Modelle, die ihre Texturen eingebettet mitbringen (.glb).'
 # Marke für alles, was von Blendkit kam (Objekte, Netze, Materialien, Bilder …): Die Lizenz erlaubt es nur in Bildern
-# und Videos, darum kommt es nie in eine .glb (3D-Ansicht im Board, Export).
-BLENDKIT = 'baxos_blendkit'
+# und Videos, darum kommt es nie in eine .glb (3D-Ansicht im Board, Export). Name der Marke: BLENDKIT in werkzeug.py.
 BK_MARKIEREN = ('objects', 'meshes', 'curves', 'materials', 'images', 'node_groups', 'collections', 'textures', 'fonts')
 BK_DATEN = tuple(sorted(set(BK_MARKIEREN) | {'sounds', 'movieclips', 'cache_files', 'volumes'}))
 # Screens fürs Handy-Display: Anteil der Display-Höhe im Video (etwa 70 % der Bildhöhe), den der Screen an Pixeln
@@ -158,34 +158,6 @@ def grundszene():
 
 # ── Hilfen für die Skripte (Name im Skript: baxos) ───────────────────────────
 
-def hex_linear(farbe):
-    """'#RRGGBB' oder (r, g, b) in 0..1 (sRGB) → lineares RGBA, wie Blender es in Materialien erwartet."""
-    if isinstance(farbe, str):
-        h = farbe.strip().lstrip('#')
-        if len(h) == 3:
-            h = ''.join(c * 2 for c in h)
-        if len(h) not in (6, 8):
-            raise ValueError('Farbe „%s“ ist kein Hex-Wert wie #F4E9FF.' % farbe)
-        werte = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
-        alpha = int(h[6:8], 16) / 255 if len(h) == 8 else 1.0
-    else:
-        werte = [float(x) for x in list(farbe)[:3]]
-        alpha = float(list(farbe)[3]) if len(list(farbe)) > 3 else 1.0
-
-    def lin(c):
-        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-    return (lin(werte[0]), lin(werte[1]), lin(werte[2]), alpha)
-
-
-def setze_eingang(knoten, namen, wert):
-    for n in namen:
-        if n in knoten.inputs:
-            knoten.inputs[n].default_value = wert
-            return True
-    return False
-
-
 MATERIAL_ARTEN = {
     # rauheit, metall, glanzschicht, durchlässig
     'plastik': (0.42, 0.0, 0.0, 0.0),
@@ -199,28 +171,6 @@ MATERIAL_ARTEN = {
     'milchglas': (0.35, 0.0, 0.0, 1.0),
     'leuchten': (0.5, 0.0, 0.0, 0.0),
 }
-
-
-def mix_farbe(nt, art='MIX'):
-    """Farb-Mischknoten (Blender 4 und 5: ShaderNodeMix mit RGBA)."""
-    m = nt.nodes.new('ShaderNodeMix')
-    m.data_type = 'RGBA'
-    m.blend_type = art
-    return m
-
-
-def mix_ein(m, ab):
-    for s in m.inputs:
-        if s.identifier == ab + '_Color':
-            return s
-    raise RuntimeError('Mischknoten ohne Farbeingang %s.' % ab)
-
-
-def mix_aus(m):
-    for s in m.outputs:
-        if s.identifier == 'Result_Color':
-            return s
-    raise RuntimeError('Mischknoten ohne Farbausgang.')
 
 
 def ph_ordner(a, wurzel):
@@ -246,41 +196,6 @@ def ph_dateien(polyhaven, wurzel):
                 if not os.path.islink(pfad) and os.path.isfile(pfad):
                     out.append(pfad)
     return out
-
-
-def fcurves_von(id_daten):
-    """F-Kurven eines Datenblocks, für Blender 4.x (action.fcurves) und 5.x (Slots und Ebenen)."""
-    ad = getattr(id_daten, 'animation_data', None)
-    if not ad or not ad.action:
-        return []
-    a = ad.action
-    if hasattr(a, 'fcurves'):
-        try:
-            return list(a.fcurves)
-        except Exception:
-            pass
-    try:
-        from bpy_extras import anim_utils
-        cb = anim_utils.action_get_channelbag_for_slot(a, ad.action_slot)
-        return list(cb.fcurves) if cb else []
-    except Exception:
-        kurven = []
-        for ebene in getattr(a, 'layers', []):
-            for streifen in ebene.strips:
-                for cb in getattr(streifen, 'channelbags', []):
-                    kurven.extend(cb.fcurves)
-        return kurven
-
-
-def abgerundet(breite, hoehe, radius, n=14):
-    """Umriss eines Rechtecks mit runden Ecken (x, z), gegen den Uhrzeigersinn."""
-    r = max(0.0, min(radius, breite / 2 - 1e-4, hoehe / 2 - 1e-4))
-    punkte = []
-    for cx, cz, a0 in ((breite / 2 - r, hoehe / 2 - r, 0), (-breite / 2 + r, hoehe / 2 - r, 90), (-breite / 2 + r, -hoehe / 2 + r, 180), (breite / 2 - r, -hoehe / 2 + r, 270)):
-        for i in range(n + 1):
-            a = math.radians(a0 + 90 * i / n)
-            punkte.append((cx + r * math.cos(a), cz + r * math.sin(a)))
-    return punkte
 
 
 def bild_array(bild):
@@ -312,38 +227,6 @@ def bildfarbe_oben(bild):
         return (0.0, 0.0, 0.0, 1.0)
 
 
-def platte(name, breite, hoehe, tiefe, radius, fase=0.0, segmente=4):
-    """Flache Platte mit runden Ecken (Vorderseite zeigt nach -Y), Kanten weich gefast, glatt schattiert."""
-    me = bpy.data.meshes.new(name)
-    bm = bmesh.new()
-    umriss = abgerundet(breite, hoehe, radius)
-    vorn = [bm.verts.new((x, -tiefe / 2, z)) for x, z in umriss]
-    hinten = [bm.verts.new((x, tiefe / 2, z)) for x, z in umriss]
-    bm.faces.new(vorn)
-    bm.faces.new(list(reversed(hinten)))
-    n = len(umriss)
-    for i in range(n):
-        j = (i + 1) % n
-        bm.faces.new((vorn[i], vorn[j], hinten[j], hinten[i]))
-    bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
-    bm.to_mesh(me)
-    bm.free()
-    for poly in me.polygons:
-        poly.use_smooth = True
-    ob = bpy.data.objects.new(name, me)
-    bpy.context.scene.collection.objects.link(ob)
-    if fase > 0:
-        md = ob.modifiers.new('Fase', 'BEVEL')
-        md.width = fase
-        md.segments = segmente
-        md.limit_method = 'ANGLE'
-        md.angle_limit = math.radians(45)
-        md.harden_normals = False
-    wn = ob.modifiers.new('Normalen', 'WEIGHTED_NORMAL')
-    wn.keep_sharp = True
-    return ob
-
-
 def flaeche_uv(name, breite, hoehe, radius):
     """Fläche mit runden Ecken (Blick nach -Y) und UV von 0 bis 1 über Breite und Höhe (fürs Display)."""
     me = bpy.data.meshes.new(name)
@@ -363,26 +246,7 @@ def flaeche_uv(name, breite, hoehe, radius):
     return ob
 
 
-def zylinder(name, radius, tiefe, n=48):
-    """Zylinder entlang Y (Linsen, Ringe), glatt schattiert, Kanten leicht gefast."""
-    me = bpy.data.meshes.new(name)
-    bm = bmesh.new()
-    bmesh.ops.create_cone(bm, cap_ends=True, cap_tris=False, segments=n, radius1=radius, radius2=radius, depth=tiefe, matrix=mathutils.Matrix.Rotation(math.radians(90), 4, 'X'))
-    bm.to_mesh(me)
-    bm.free()
-    for poly in me.polygons:
-        poly.use_smooth = True
-    ob = bpy.data.objects.new(name, me)
-    bpy.context.scene.collection.objects.link(ob)
-    md = ob.modifiers.new('Fase', 'BEVEL')
-    md.width = min(radius, tiefe) * 0.2
-    md.segments = 3
-    md.limit_method = 'ANGLE'
-    ob.modifiers.new('Normalen', 'WEIGHTED_NORMAL').keep_sharp = True
-    return ob
-
-
-class Helfer:
+class Helfer(Wetter, stile.Stile):
     """Was ein Skript über „baxos“ bekommt. Interna liegen in Attributen mit Unterstrich (für Skripte gesperrt)."""
 
     def __init__(self, job):
@@ -2223,7 +2087,7 @@ FORMEN = ('MESH', 'CURVE', 'FONT', 'SURFACE', 'META')
 KULISSE_ANFANG = ('boden', 'wand', 'hintergrund', 'hohlkehle', 'himmel', 'rückwand')
 KULISSE_WORT = ('floor', 'ground', 'wall', 'backdrop', 'sky', 'background')
 # Kulisse, die im durchsichtigen Clip nicht als Fläche stört (Lichtstaub, Dunst).
-KULISSE_LUFT = ('staub', 'dunst')
+KULISSE_LUFT = ('staub', 'dunst', 'nebel', 'regen', 'spritzer')
 
 
 def kulisse_name(name):
@@ -2300,7 +2164,7 @@ def motiv_hoehen(sc, ecken_fn):
     return werte
 
 
-def warnungen_fuer(sc, hauptmotiv=None):
+def warnungen_fuer(sc, hauptmotiv=None, licht=True):
     """Hinweise zur fertigen Szene. hauptmotiv: Funktion, die die Eckpunkte des Hauptmotivs im aktuellen Bild liefert."""
     w = []
     lichter = [o for o in sc.objects if o.type == 'LIGHT']
@@ -2310,7 +2174,7 @@ def warnungen_fuer(sc, hauptmotiv=None):
         if hg:
             c = hg.inputs[0].default_value
             welt_hell = (c[0] + c[1] + c[2]) * hg.inputs[1].default_value > 0.3
-    if not lichter and not welt_hell:
+    if licht and not lichter and not welt_hell:
         w.append('Kein Licht und eine dunkle Welt: das Bild wird fast schwarz. Licht setzen oder baxos.studio() nutzen.')
     if sc.render.film_transparent:
         w.append('Transparenter Hintergrund: blender_render liefert ein WebM mit Alpha, das Content in Remotion über Motion-Design legt. Nur wenn ffmpeg kein WebM schreiben kann, wird es ein MP4 mit schwarzem Hintergrund.')
@@ -2403,6 +2267,18 @@ def art_szene():
         ergebnis['fehler'] = ['Das Skript ist mit einem Fehler abgebrochen:'] + skriptfehler(sys.exc_info())
         return
     sc = bpy.context.scene
+    schritt = auftrag.get('schritt') if auftrag.get('schritt') in range(1, 9) else None
+    # Stil auf die fertige Szene anwenden (Umrisse, Klötze, Nachbearbeitung), vor der Nachprüfung.
+    try:
+        helfer._stil_abschluss(schritt or 8)
+    except ValueError as e:
+        ergebnis['fehler'] = [str(e)]
+        return
+    if schritt:
+        ergebnis['info']['schritt_fehlt'] = stile.schritt_fehlt(sc, schritt)
+    if helfer._stilwert('name'):
+        ergebnis['info']['stil'] = helfer._stilwert('name')
+        helfer._hinweise += helfer._stil_hinweise(sc)
     erlaubt = {norm(p) for p in list(helfer._bilder.values()) + list(helfer._schriften.values()) + ph_dateien(helfer._polyhaven, auftrag.get('polyhaven_dir'))}
     fehler = nachpruefen(erlaubt, eingepackt=frozenset(helfer._eingepackt)) + grenzen_pruefen(sc)
     if fehler:
@@ -2419,7 +2295,7 @@ def art_szene():
     bpy.ops.file.pack_all()
     bpy.ops.wm.save_as_mainfile(filepath=auftrag['blend'], compress=True)
     ergebnis['info'].update(szene_info(sc))
-    ergebnis['warnungen'] = warnungen_fuer(sc, helfer._hauptmotiv) + list(helfer._hinweise)
+    ergebnis['warnungen'] = warnungen_fuer(sc, helfer._hauptmotiv, licht=not schritt or schritt >= 5) + list(helfer._hinweise)
     if helfer._quellen:
         ergebnis['info']['polyhaven'] = sorted(helfer._quellen)
     if helfer._bk_quellen:
@@ -2428,7 +2304,13 @@ def art_szene():
     if not isinstance(bild, int) or bild < sc.frame_start or bild > sc.frame_end:
         bild = (sc.frame_start + sc.frame_end) // 2
     ziel = os.path.join(auftrag['ordner'], 'vorschau.png')
-    dauer = rendere_bild(sc, ziel, bild, int(round(float(auftrag.get('skala', 0.4)) * 100)))
+    # Bauschritt: Prüfansicht nur fürs Bild, die .blend ist schon gespeichert.
+    herstellen = stile.pruefansicht(sc, schritt) if schritt and schritt < 8 else None
+    try:
+        dauer = rendere_bild(sc, ziel, bild, int(round(float(auftrag.get('skala', 0.4)) * 100)))
+    finally:
+        if herstellen:
+            herstellen()
     ergebnis['bilder'] = [ziel]
     ergebnis['info']['vorschau_bild'] = bild
     ergebnis['info']['vorschau_sekunden'] = round(dauer, 1)
@@ -2602,6 +2484,7 @@ def glb_schreiben(sc, ziel):
     markierte Wände und Böden) ist meist viel größer als das Motiv und würde es in der Ansicht winzig machen.
     Gibt Hinweise zurück.
     """
+    stile.fuer_glb(sc)
     offen = texte_als_netz(sc)
     bk = [o for o in sc.objects if von_blendkit(o)]
     frei = [o for o in sc.objects if o.type not in ('CAMERA', 'LIGHT') and o not in bk]

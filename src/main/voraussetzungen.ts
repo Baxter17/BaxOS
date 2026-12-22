@@ -1,4 +1,5 @@
 import { erzaehlerFluss, erzaehlerMaengel, type ErzaehlFormat } from '../shared/erzaehler'
+import { istVideotyp, type Videotyp } from '../shared/videotypen'
 import { STIMME_ID, stimmenLaden, type Stimme } from './stimmen'
 
 /*
@@ -41,6 +42,10 @@ export interface VoraussetzungsEingabe {
   weg?: 'video_rendern' | 'remotion'
   /** reel (Standard) oder tutorial (YouTube, 16:9, Kapitel durch Leerzeilen getrennt). */
   format?: VideoFormat
+  /** VIDEOTYP: Im Dialog gelten die Regeln für den Erzähler nicht, und jede Person braucht eine eigene Stimme. */
+  typ?: Videotyp
+  /** Weitere Stimmen neben stimme (Dialog: je Person eine). */
+  weitereStimmen?: string[]
 }
 
 /** Eingabe aus den Parametern des Werkzeugs, auf die Grenzen des Formats gekürzt. */
@@ -54,7 +59,9 @@ export function voraussetzungsEingabe(p: Record<string, unknown>): Voraussetzung
     ...(typeof p.sprechtext === 'string' ? { sprechtext: p.sprechtext.slice(0, g.zeichen) } : {}),
     ...(typeof p.dauer === 'number' && p.dauer > 0 ? { dauer: Math.min(p.dauer, g.dauer) } : {}),
     weg,
-    format
+    format,
+    ...(format === 'reel' && istVideotyp(p.videotyp) ? { typ: p.videotyp } : {}),
+    ...(Array.isArray(p.weitere_stimmen) ? { weitereStimmen: [...new Set(p.weitere_stimmen.filter((x): x is string => typeof x === 'string').map((x) => x.trim()).filter((x) => x && x !== stimme))].slice(0, 4) } : {})
   }
 }
 
@@ -119,21 +126,29 @@ export async function voraussetzungenPruefen(e: VoraussetzungsEingabe, d: Voraus
   else punkte.push({ punkt: 'Schlüssel', ok: true, text: 'ElevenLabs-Schlüssel ist in BaxOS eingetragen. Er wirkt nur über die Werkzeuge von BaxOS, nicht in eigenen Skripten.' })
 
   // Stimme im Konto
+  let konto: Stimme[] | null = null
   const stimme = e.stimme?.trim() || d.standardStimme
   if (!STIMME_ID.test(stimme)) punkte.push({ punkt: 'Stimme', ok: false, text: `„${stimme}“ ist keine Stimmen-ID.` })
   else if (d.key) {
-    let liste: Stimme[] | null = null
     let fehler = ''
     try {
-      liste = await stimmenLaden(d.key, d.fetch)
+      konto = await stimmenLaden(d.key, d.fetch)
     } catch (err) {
       fehler = err instanceof Error ? err.message : String(err)
     }
+    const liste: Stimme[] | null = konto
     const s = liste?.find((x) => x.id === stimme)
     if (liste && s) punkte.push({ punkt: 'Stimme', ok: true, text: `${s.name} (${stimme})${s.merkmale.length ? `, ${s.merkmale.slice(0, 3).join(', ')}` : ''} ist im Konto.${e.stimme ? '' : ' Das ist die Standardstimme: leg sie im Brief ausdrücklich fest.'}` })
     else if (liste) punkte.push({ punkt: 'Stimme', ok: false, text: `${stimme} ist nicht im ElevenLabs-Konto. Wähl eine aus stimmen_liste.` })
     else punkte.push({ punkt: 'Stimme', ok: false, text: `Stimmen nicht abrufbar: ${fehler}` })
   } else punkte.push({ punkt: 'Stimme', ok: false, text: `${stimme} lässt sich ohne Schlüssel nicht prüfen.` })
+
+  // DIALOG: je Person eine eigene Stimme, jede im Konto.
+  const weitere = e.weitereStimmen ?? []
+  if (weitere.length && d.key) {
+    const fehlt = konto ? weitere.filter((x) => !konto!.some((k) => k.id === x)) : null
+    punkte.push({ punkt: 'Weitere Stimmen', ok: fehlt ? fehlt.length === 0 : false, text: !fehlt ? 'Nicht prüfbar, die Stimmen sind nicht abrufbar.' : fehlt.length ? `${fehlt.join(', ')} ${fehlt.length === 1 ? 'ist' : 'sind'} nicht im ElevenLabs-Konto. Wähl aus stimmen_liste.` : `${weitere.map((x) => `${konto!.find((k) => k.id === x)!.name} (${x})`).join(', ')} ${weitere.length === 1 ? 'ist' : 'sind'} im Konto.` })
+  } else if (e.typ === 'dialog' && !weitere.length) punkte.push({ punkt: 'Weitere Stimmen', ok: null, text: 'Nur eine Stimme genannt. Im gesprochenen Dialog hat jede Person ihre eigene: nenn die anderen unter weitere_stimmen.' })
 
   // Guthaben
   if (d.key) {
@@ -183,7 +198,8 @@ export async function voraussetzungenPruefen(e: VoraussetzungsEingabe, d: Voraus
   }
 
   // ERZÄHLER: Der geplante Text erzählt, er liest nicht vor und zählt nicht auf.
-  if (text) {
+  // DIALOG: Was Figuren sagen, ist keine Erzählung; das beurteilt der Kritiker.
+  if (text && e.typ !== 'dialog') {
     const teile = kapitel.length ? kapitel : [text]
     const m = [...teile.flatMap((k, i) => erzaehlerMaengel(k, '', kapitel.length > 1 ? `Kapitel ${i + 1}` : 'Sprechtext', format)), ...erzaehlerFluss(text.split(/(?<=[.!?])\s+/))]
     punkte.push({ punkt: 'Erzählweise', ok: m.length === 0, text: m.length ? m.join(' ') : 'Erzählt statt vorgelesen (Prüfung auf Aufzählung, Zitate und Kommentare zum Video).' })

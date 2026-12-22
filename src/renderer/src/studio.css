@@ -158,7 +158,8 @@ button.stu-zeit:hover { background: var(--hover); }
 .stu-leit-liste { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-1); }
 .stu-leit-liste li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); align-items: center; padding: var(--space-2) 0; border-top: 1px solid var(--border); font-size: var(--text-13); color: var(--text); }
 .stu-leit-liste li:first-child { border-top: none; }
-.stu-leit-liste li.aus > span { color: var(--text-muted); }
+.stu-leit-liste li.aus > span, .stu-leit-liste li.aus .stu-regel > span { color: var(--text-muted); }
+.stu-regel { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .stu-leit-von { font-size: var(--text-11); color: var(--text-muted); min-width: 64px; }
 .stu-latte .btn { margin-left: auto; }
 .stu-weiter { margin: 0; padding: var(--space-2) var(--space-3); border-radius: var(--radius-m); background: var(--surface-active); color: var(--text-soft); }

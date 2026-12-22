@@ -1,12 +1,14 @@
 # Vorlage: Video-Brief für ein Motion-Design-Reel
 
-Ersetze alles in <spitzen Klammern>. Überschriften und Reihenfolge bleiben. Die Länge richtest du nach dem Kanon in `marke-immomvp.md`: Story-Reel 15 s (Standard), Bumper 6 s, Master 30 s, Film 60 s nur auf ausdrücklichen Wunsch.
+Ersetze alles in <spitzen Klammern>. Der Videotyp bestimmt Aufbau, Länge und Tempo (`videotypen.md`): Zeilen zu Takt, Tempo-Kurve, Schlägen und höchstens 2 s je Bildidee gelten für die geschnittene Produkt-Animation. Bei anderen Typen ersetzt du sie durch die Regeln des Typs und lässt nichts stehen, was ihm widerspricht. Überschriften und Reihenfolge bleiben. Die Länge richtest du nach dem Kanon in `marke-immomvp.md`: Story-Reel 15 s (Standard), Bumper 6 s, Master 30 s, Film 60 s nur auf ausdrücklichen Wunsch.
 
 ---
 
 /remotion-best-practices
 
 VIDEO-BRIEF · <THEMA>
+VIDEOTYP: <Produkt-Animation | Story | Dialog | Wissen>
+GRUND: <ein Satz, warum dieser Typ>
 <Diese Zeile löschen. Nur wenn Thomas ausdrücklich ein ruhiges Format verlangt hat, steht hier die Markierung für ruhige Formate aus dem Skill.>
 
 AUFTRAG
@@ -19,7 +21,7 @@ ZIEL UND GEFÜHL
 - Kernaussage: <ein Satz>
 - Gefühl: <zwei bis drei Wörter>
 
-GESCHICHTE (Story-Reel 15 s; bei anderen Formaten die Teile sinngemäß)
+GESCHICHTE (Story-Reel 15 s; bei Story, Dialog und Wissen der Aufbau aus videotypen.md)
 - Hook, 0–2 s: <Wort oder Bild, das sofort packt>
 - Problem, 2–6 s: <das Problem des Vermieters in einem Bild>
 - Wende, 6–11 s: <wie ImmoMVP es löst, eine echte Funktion>
@@ -65,6 +67,11 @@ Kernaussage: <ein Satz: was weiß oder tut der Vermieter nach dem Reel? Etwa: Wa
 <„ohne“, oder: Stimme (ID aus stimmen_liste) und der ganze Sprechtext am Stück, aus der Kernaussage geschrieben, bevor es Szenen gibt. Er erklärt das Thema wie ein Freund, der sich auskennt: was es bedeutet, warum es wichtig ist, was man tun soll. Themenwörter wie Kaltmiete sind erwünscht. Nie beschreiben, was sich im Bild bewegt („der Ball rollt rein“), keine Bildzeile Wort für Wort nachsprechen. Alltagssprache, Du-Form, kurze Sätze. Kein „Punkt 1“, „erstens“ oder „Schritt 2“, keine Anführungszeichen, kein „wie du hier siehst“. Test: Wer nur den Ton hört, versteht das Thema.>
 Verteilung: <S1: „erster Satz …“ · S2: … – erst nach dem Text oben aufteilen>
 
+DIALOG
+<Nur beim Videotyp Dialog, sonst „ohne“. Form: Chatverlauf | Telefonat | Figuren. Personen: je Name, Seite im Bild, Farbe, was sie will, Stimmen-ID (bei Chatverlauf „ohne Stimme“).>
+1. <Name>: <Satz wörtlich> · <Frame von–bis> · <Reaktion oder Pause danach>
+2. …
+
 SZENEN
 S1 · Frame <von>–<bis> · Hook
 <Bildidee in einem Satz. Texte wörtlich mit Größe. Was auf welchem Schlag (Frame) passiert. Schnitt.>
@@ -95,7 +102,7 @@ PRÜFEN, BEVOR DU RENDERST
 ABGABE
 - Mit video_bewerten (karte von remotion_rendern, brief: <ID dieses Briefs>) bewerten lassen.
 - Meldet der Kritiker nur fehlende Quellen, nicht neu rendern: das belegt Marketing. Unter „Offen“ nennen.
-- Bei „nachbessern“ umsetzen, neu rendern und noch einmal bewerten, höchstens zwei Bewertungen.
+- Bei „nachbessern“ umsetzen, neu rendern und wieder bewerten lassen, bis die Mindestlatte erreicht ist. Es gibt keine Grenze für Runden.
 - Nennen:
   - Video-Karte und letzte Note
   - Beschreibung der Musik, so wie sie erzeugt wurde

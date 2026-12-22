@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { hookHinzu, LATTE_STANDARD, latteCheck, latteZahl, leerLeitplanken, leitplankenLesen, leitplankenPrompt, leitplankenSetzen, regelAendern, regelHinzu, zeitenLesen, type Leitplanken } from '../src/shared/leitplanken'
 import { LeitplankenStore, registerLeitplanken } from '../src/main/leitplanken'
-import { bewertungPrompt, unterLatte, URTEIL_FERTIG } from '../src/shared/videoBewertung'
+import { bewertungPrompt, URTEIL_FERTIG } from '../src/shared/videoBewertung'
 import { executorSystem, HOOK_RULE } from '../src/main/prompts'
 import { TEAMS } from '../src/shared/types'
 
@@ -106,19 +106,6 @@ describe('Leitplanken: Mindestlatte', () => {
     expect(latteCheck(b(9, gut), LATTE_STANDARD, false).fehlt).toEqual(['Fakten ohne bestätigte Quelle'])
     expect(latteCheck(b(9, gut), LATTE_STANDARD, true).ok).toBe(true)
     expect(latteCheck(b(9, gut), { ...LATTE_STANDARD, quellen: false }, false).ok).toBe(true)
-  })
-
-  it('unter der Latte: aus „fertig“ wird „nachbessern“, die Punkte stehen dabei, nie eine Sperre', () => {
-    const text = `Kritiker, Runde 1: Gesamtnote 7,5 von 10.\n${URTEIL_FERTIG}`
-    const neu = unterLatte(text, ['Gesamt 7,5 statt mindestens 8'], false)
-    expect(neu).not.toContain(URTEIL_FERTIG)
-    expect(neu).toContain('Urteil: nachbessern. Das Video liegt unter der Mindestlatte')
-    expect(neu).toContain('video_bewerten noch einmal')
-    expect(neu).toMatch(/Mindestlatte nicht erreicht \(vor dem Posten nötig\):\n- Gesamt 7,5 statt mindestens 8$/)
-    const letzte = unterLatte(text, ['Gesamt 7,5 statt mindestens 8'], true)
-    expect(letzte).toContain('letzte Bewertung')
-    expect(letzte).toContain('„Offen“')
-    expect(unterLatte(text, [], true)).toBe(text)
   })
 })
 

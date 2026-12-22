@@ -104,6 +104,8 @@ export interface PipelineDeps {
   learnContext(team: TeamId): { skills: string; otherTeams: string; merksaetze?: string }
   /** MERKSÄTZE: Block für den Planer (merksaetze.ts merksaetzeBlock), leer ohne Merksätze. */
   merksaetze?(team: TeamId): string
+  /** RUNDEN: bisherige Bewertungen des Video-Kritikers in dieser Aufgabe (Fortschritt für die Fortsetzung). */
+  runden?(task: Task): number
   /** Skill-Vorschläge und Hinweise für andere Teams aus der Pflege. */
   learn(team: TeamId, task: Task, result: Record<string, unknown>, noteId: string | null): void
   /** VORGABEN: Eine Änderung hat die Aufgabe kurz angehalten. Der Aufrufer reiht das Fortsetzen in ihrer Spur ein. */
@@ -801,7 +803,12 @@ export class Pipeline {
     let r = await this.step(task, req)
     // Fragen sind kurz gedacht: höchstens eine Fortsetzung.
     const max = task.plan?.art === 'frage' ? 1 : MAX_TURN_CONTINUES
+    // RUNDEN: Lief seit der letzten Fortsetzung eine neue Kritikerrunde, ist das Fortschritt und die Zählung beginnt neu.
+    let runde = this.d.runden?.(task) ?? 0
     for (let n = 1; r.stopped === 'turns'; n++) {
+      const jetzt = this.d.runden?.(task) ?? 0
+      if (jetzt > runde) n = 1
+      runde = jetzt
       if (n > max) throw new Error(`Die Aufgabe brauchte auch nach ${max} Fortsetzung${max === 1 ? '' : 'en'} noch mehr Schritte. Teile sie in kleinere Aufträge auf oder versuch es erneut.`)
       if (r.sessionId) this.update(task, { sessionId: r.sessionId })
       await this.tokenPruefen(task)

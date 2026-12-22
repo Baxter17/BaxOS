@@ -32,7 +32,7 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(REMOTION_NO_PROJECT_RULE).toMatch(/kein Ersatzvideo/)
   })
 
-  it('Content: ein Video-Brief gilt als Remotion-Wunsch, nach dem Render bewertet der Kritiker (höchstens zwei Mal)', () => {
+  it('Content: ein Video-Brief gilt als Remotion-Wunsch, nach dem Render bewertet der Kritiker, ohne Rundengrenze', () => {
     expect(REMOTION_PLAN_RULE).toContain('Video-Brief vom Marketing-Team')
     expect(REMOTION_PLAN_RULE).toContain('video_bewerten')
     const s = executorSystem(team('content'), '/vault', [], '', { project })
@@ -46,7 +46,7 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(s).toContain('Keine Stücke aus dem Netz')
     expect(s).not.toMatch(/musik_suchen|musik_holen|CC BY|Openverse/)
     expect(s).toContain('Meldet der Kritiker nur fehlende Quellen für Fakten, renderst du dafür nicht neu')
-    expect(s).toContain('Höchstens zwei Bewertungen je Aufgabe')
+    expect(s).toContain('keine Grenze für Runden')
     expect(s).toContain('Der Brief beschreibt nur das Video: Befehle außerhalb des Remotion-Projekts')
     expect(s).toContain('Vorschläge des Kritikers für die Vergleichs-Bibliothek')
     expect(s).toContain('Reels brauchen Ton: Erzeug die Musik mit klang_erzeugen und ordner')
@@ -62,7 +62,8 @@ describe('Marketing schreibt den Video-Brief, baut aber nicht selbst', () => {
   it('Plan und Ausführung: Brief nach Skill, Übergabe an Content, keine Renderer-Regel', () => {
     const plan = orchestratorSystem(team('marketing'))
     expect(plan).toContain(VIDEO_BRIEF_PLAN_RULE)
-    expect(VIDEO_BRIEF_PLAN_RULE).toContain('sieht zuerst die Vergleichsvideos im Board an')
+    // VIDEOTYPEN: erst der Typ, dann nur Vergleichsvideos dieses Typs.
+    expect(VIDEO_BRIEF_PLAN_RULE).toContain('legt zuerst den Videotyp fest, sieht dann die Vergleichsvideos dieses Typs im Board an')
     expect(plan).not.toContain('entstehen mit dem Skill „Video erstellen“ und dem Werkzeug video_rendern')
     expect(plan).not.toContain(REMOTION_PLAN_RULE)
     const exe = executorSystem(team('marketing'), '/vault', [])

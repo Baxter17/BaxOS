@@ -1,4 +1,5 @@
 import type { PostKanal } from './leitplanken'
+import { istVideotyp, VIDEOTYPEN, type Videotyp } from './videotypen'
 
 /*
  * REDAKTIONSPLAN: Serien mit Folgen (Themen von dir oder Vorschläge von Marketing). Jede freigegebene Folge bekommt
@@ -36,6 +37,8 @@ export interface Serie {
   /** Worum es in der Serie geht: Zielgruppe, Ton, Stil (geht in jeden Auftrag). */
   ziel: string
   format: 'reel' | 'tutorial'
+  /** VIDEOTYP der Folgen (nur Reels). Fehlt er, wählt Marketing je Folge. */
+  videotyp?: Videotyp
   kanaele: PostKanal[]
   /** Wochentage (0 = Sonntag … 6 = Samstag) und Uhrzeit HH:MM. */
   tage: number[]
@@ -57,6 +60,8 @@ export interface SerieEingabe {
   name?: unknown
   ziel?: unknown
   format?: unknown
+  /** Typ der Folgen; leer = Marketing wählt je Folge. */
+  videotyp?: unknown
   kanaele?: unknown
   tage?: unknown
   zeit?: unknown
@@ -83,7 +88,9 @@ export function serieFelder(e: SerieEingabe, vorher?: Serie): Omit<Serie, 'id' |
   if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || Number.isNaN(Date.parse(`${start}T00:00:00`))) return 'Startdatum als JJJJ-MM-TT.'
   const ziel = e.ziel === undefined && vorher ? vorher.ziel : txt(e.ziel, 1500)
   const status = e.status === 'pausiert' || e.status === 'aktiv' ? e.status : (vorher?.status ?? 'aktiv')
-  return { name, ziel, format, kanaele, tage, zeit, start, status }
+  // Eine Änderung ohne videotyp lässt ihn, wie er ist; '' nimmt ihn weg.
+  const typ = e.videotyp === undefined ? vorher?.videotyp : e.videotyp
+  return { name, ziel, format, videotyp: format === 'reel' && istVideotyp(typ) ? typ : undefined, kanaele, tage, zeit, start, status }
 }
 
 /** Die nächsten n Termine der Serie ab einem Zeitpunkt (Ortszeit), ohne die belegten. */
@@ -164,6 +171,7 @@ export function folgeAuftrag(s: Serie, f: Folge): string {
   const tutorial = s.format === 'tutorial'
   return [
     `Redaktionsplan: Folge ${f.nr} der Serie „${s.name}“. Thema: ${f.thema}${f.notiz ? ` (${f.notiz})` : ''}.`,
+    s.videotyp && !tutorial ? `Videotyp: ${VIDEOTYPEN[s.videotyp].name}` : '',
     s.ziel ? `Worum es in der Serie geht: ${s.ziel}` : '',
     `Format: ${tutorial ? 'Tutorial für YouTube (16:9). Schreib den Tutorial-Brief (Skill „Tutorial-Brief“), speichere Titel, Beschreibung mit Kapitelmarken und Tags mit studio_youtube.' : 'Reel (9:16). Schreib den Video-Brief und die Caption (studio_caption).'}`,
     `Gepostet wird am ${wann} auf ${s.kanaele.join(', ')}. BaxOS plant es selbst ein, sobald das Video die Mindestlatte erreicht: gib den Brief an Content und sorg dafür, dass das Video vorher fertig ist. Poste nie selbst.`
@@ -178,6 +186,7 @@ export function vorschlagAuftrag(s: Serie, anzahl: number): string {
   return [
     `Redaktionsplan: Schlag ${anzahl} Themen für die Serie „${s.name}“ (${s.format === 'tutorial' ? 'Tutorials für YouTube' : 'Reels'}) vor.`,
     s.ziel ? `Worum es in der Serie geht: ${s.ziel}` : '',
+    s.videotyp && s.format === 'reel' ? `Jede Folge ist vom Videotyp ${VIDEOTYPEN[s.videotyp].name} (${VIDEOTYPEN[s.videotyp].wofuer}): Schlag nur Themen vor, die so erzählt stark sind.` : '',
     schon ? `Diese Themen gibt es schon (nichts doppelt):\n${schon}` : '',
     `Nutz die Hook-Ideen und Regeln aus den Leitplanken. Jedes Thema ist ein kurzer Satz, dazu in notiz der Hook oder der Kern. Speichere die Liste mit serie_themen (serie „${s.id}“). Baue noch kein Video, Thomas gibt die Themen erst frei.`
   ]

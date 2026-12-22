@@ -362,6 +362,8 @@ export interface VideoHerkunft {
   bewertung?: string
   /** Video-Karte der Fassung davor. */
   vorgaenger?: string
+  /** REFERENZ: Video-Karten, die Thomas dem Auftrag als Referenz mitgab. Sie gelten auch für die nächsten Fassungen. */
+  referenzen?: string[]
   /** Arbeits-Branch der Aufgabe, in der das Video entstand (nur mit eigener Arbeitskopie). */
   branch?: string
   /** 3D-Clip: Blender-Szene, aus der er gerendert wurde. */

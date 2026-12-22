@@ -1,4 +1,5 @@
 import { TEAMS, type TeamId } from './types'
+import { VIDEOTYP_IDS, VIDEOTYPEN, videotypenLesen, type Videotyp } from './videotypen'
 
 /*
  * LEITPLANKEN: eine zentrale Stelle für Videos. Regeln von Thomas („Hook in der ersten Sekunde mit Zahl“),
@@ -13,6 +14,8 @@ export interface LeitRegel {
   text: string
   aktiv: boolean
   at: string
+  /** VIDEOTYP: Die Regel gilt nur für diese Typen. Fehlt es, gilt sie für alle Videos. */
+  typen?: Videotyp[]
 }
 
 export interface LeitHook {
@@ -77,6 +80,11 @@ export function zeitenLesen(v: unknown): string[] {
   return [...out].sort().slice(0, LEIT_GRENZEN.zeiten)
 }
 
+const typenFeld = (v: unknown): { typen?: Videotyp[] } => {
+  const t = videotypenLesen(v)
+  return t.length ? { typen: t } : {}
+}
+
 function latteLesen(v: unknown, alt: Latte = LATTE_STANDARD): Latte {
   const o = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
   return {
@@ -98,7 +106,7 @@ export function leitplankenLesen(v: unknown): Leitplanken {
     const text = zeile(x.text, LEIT_GRENZEN.regelText)
     if (typeof x.id !== 'string' || !text || gesehen.has(norm(text))) continue
     gesehen.add(norm(text))
-    regeln.push({ id: x.id, text, aktiv: x.aktiv !== false, at: typeof x.at === 'string' ? x.at : '' })
+    regeln.push({ id: x.id, text, aktiv: x.aktiv !== false, at: typeof x.at === 'string' ? x.at : '', ...typenFeld(x.typen) })
   }
   const hooks: LeitHook[] = []
   gesehen.clear()
@@ -147,7 +155,8 @@ export function regelAendern(l: Leitplanken, id: string, patch: unknown): Leitpl
   const text = p.text === undefined ? r.text : zeile(p.text, LEIT_GRENZEN.regelText)
   if (!text) return 'Die Regel ist leer.'
   if (l.regeln.some((x) => x.id !== id && norm(x.text) === norm(text))) return 'Diese Regel gibt es schon.'
-  return { ...l, regeln: l.regeln.map((x) => (x.id === id ? { ...x, text, aktiv: typeof p.aktiv === 'boolean' ? p.aktiv : x.aktiv } : x)) }
+  const { typen: alt, ...ohne } = r
+  return { ...l, regeln: l.regeln.map((x) => (x.id === id ? { ...ohne, text, aktiv: typeof p.aktiv === 'boolean' ? p.aktiv : x.aktiv, ...typenFeld(p.typen === undefined ? alt : p.typen) } : x)) }
 }
 
 export function regelWeg(l: Leitplanken, id: string): Leitplanken {
@@ -192,9 +201,12 @@ export function latteSatz(latte: Latte): string {
 /**
  * Block für die Prompts. Marketing und Content: aktive Regeln, bis zu 15 neueste Hook-Ideen und die Latte.
  * Kritiker: Regeln und Latte, keine Hooks. Ohne Regeln und Hooks steht nur die Latte darin.
+ * VIDEOTYP: Mit typ fallen Regeln anderer Typen weg. Ohne typ steht an jeder begrenzten Regel, für welche Typen sie gilt.
  */
-export function leitplankenPrompt(l: Leitplanken, fuer: 'marketing' | 'content' | 'kritiker'): string {
-  const regeln = l.regeln.filter((r) => r.aktiv && r.text.trim())
+export function leitplankenPrompt(l: Leitplanken, fuer: 'marketing' | 'content' | 'kritiker', typ?: Videotyp): string {
+  const regeln = l.regeln
+    .filter((r) => r.aktiv && r.text.trim() && (!typ || !r.typen?.length || r.typen.includes(typ)))
+    .map((r) => (r.typen?.length && !typ ? { ...r, text: `Nur bei Videotyp ${VIDEOTYP_IDS.filter((t) => r.typen!.includes(t)).map((t) => VIDEOTYPEN[t].name).join(' oder ')}: ${r.text}` } : r))
   const hooks = fuer === 'kritiker' ? [] : [...l.hooks].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, LEIT_GRENZEN.hooksImPrompt)
   const latte = latteSatz(l.latte)
   if (fuer === 'kritiker') {
@@ -219,7 +231,7 @@ export interface LeitplankenApi {
   leitplanken(): Promise<Leitplanken>
   leitplankenSet(patch: { latte?: Partial<Latte>; posting?: Partial<Leitplanken['posting']> }): Promise<Leitplanken>
   leitRegelAdd(text: string): Promise<Leitplanken>
-  leitRegelUpdate(id: string, patch: { text?: string; aktiv?: boolean }): Promise<Leitplanken>
+  leitRegelUpdate(id: string, patch: { text?: string; aktiv?: boolean; typen?: Videotyp[] }): Promise<Leitplanken>
   leitRegelRemove(id: string): Promise<Leitplanken>
   leitHookAdd(text: string, notiz?: string): Promise<Leitplanken>
   leitHookRemove(id: string): Promise<Leitplanken>

@@ -5,6 +5,7 @@ import type { BlenderScene, Card, TeamId } from '../shared/types'
 import { runFfmpeg } from './video'
 import { sekText } from '../shared/clipInfo'
 import { PH_ID, PH_QUELLE, type PhArt, type PhAsset, type PolyHaven } from './polyhaven'
+import { AUSLASSBAR, BAUSCHRITTE, naechsterSchritt, SCHRITTE_ANZAHL, schrittPruefen } from './bauschritte'
 import { BK_ID, BK_QUELLE, MAX_FLAECHEN, type BkArt, type BkAsset, type Blendkit } from './blendkit'
 
 /*
@@ -73,6 +74,8 @@ export interface BlenderDeps {
   /** Blendkit (Häuser, Bäume, Möbel, Materialien): lädt vor dem Blender-Lauf in den eigenen Zwischenspeicher. */
   blendkit?: Pick<Blendkit, 'holen' | 'suchen' | 'vorschau' | 'nurFrei'>
   blendkitDir?: string
+  /** Hat Thomas dieses Stil-Rezept freigegeben (bestätigter Baustein)? Ohne Angabe gilt jeder als frei. */
+  stilFrei?(name: string): boolean
   /** Für Tests: eigener Prozessstart und eigene Versionsabfrage. */
   spawnBlender?: typeof spawn
   versionText?: (path: string) => Promise<string>
@@ -114,6 +117,11 @@ interface Meta {
   polyhaven?: string[]
   /** Blendkit-Bauteile der letzten Fassung: Quelle in den Karten, kein Export als eigene 3D-Datei. */
   blendkit?: string[]
+  /** Letzter fertig gebauter Bauschritt (1 bis 8, 0 = keiner) und die, die diese Szene nicht braucht. */
+  schritt?: number
+  ausgelassen?: number[]
+  /** Schritt der gespeicherten Fassung: Nachbearbeitung und Prüfung kommen erst mit dem letzten. */
+  stand?: number
 }
 
 /** Quellenangabe für die Notiz einer Karte, wenn die Szene Poly Haven oder Blendkit nutzt. */
@@ -487,6 +495,15 @@ export class BlenderJobs {
     const bilder = this.karten(ids(p.bilder, MAX_BILDER), 'image')
     const modelle = this.karten(ids(p.modelle, MAX_MODELLE), 'model')
     if (bilder.fehler.length || modelle.fehler.length) return `Nicht gebaut:\n- ${[...bilder.fehler, ...modelle.fehler].join('\n- ')}`
+    // Bauschritt: vor dem Lauf prüfen, ob er dran ist.
+    const schritt = typeof p.schritt === 'number' && Number.isInteger(p.schritt) && p.schritt >= 1 && p.schritt <= SCHRITTE_ANZAHL ? p.schritt : undefined
+    const ausgelassen = Array.isArray(p.ausgelassen) ? [...new Set(p.ausgelassen.filter((x): x is number => AUSLASSBAR.includes(x as number)))].sort() : (meta?.ausgelassen ?? [])
+    const befund = str(p.befund, 400)
+    if (schritt) {
+      const grund = schrittPruefen(schritt, meta ? (meta.schritt ?? null) : 0, ausgelassen, befund)
+      if (grund) return grund
+      if (befund && meta?.schritt) ctx.progress?.(`Schritt ${meta.schritt} geprüft (${BAUSCHRITTE[meta.schritt - 1].name}): ${befund}`)
+    }
     // Poly Haven: vor dem Lauf laden (Blender selbst läuft ohne Netz), Dateien nur aus dem Zwischenspeicher.
     const phRoh: unknown[] = Array.isArray(p.polyhaven) ? p.polyhaven : []
     const phFalsch = phRoh.filter((x) => typeof x !== 'string' || !PH_ID.test(x))
@@ -543,7 +560,7 @@ export class BlenderJobs {
     const blend = join(ordner, 'szene.blend')
     const vorschau = typeof p.vorschau === 'number' && Number.isInteger(p.vorschau) ? p.vorschau : undefined
     const glb = join(ordner, 'szene.glb')
-    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), polyhaven, ...(this.d.polyhavenDir ? { polyhaven_dir: this.d.polyhavenDir } : {}), blendkit, ...(this.d.blendkitDir ? { blendkit_dir: this.d.blendkitDir } : {}), skala: 1, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}) }, ZEIT.szene)
+    const r = await this.run(blender, ctx, token, { art: 'szene', ordner, skript: skriptDatei, blend, breite, hoehe, bilder: bilder.map, modelle: modelle.map, schriften: this.schriften(), polyhaven, ...(this.d.polyhavenDir ? { polyhaven_dir: this.d.polyhavenDir } : {}), blendkit, ...(this.d.blendkitDir ? { blendkit_dir: this.d.blendkitDir } : {}), skala: 1, ...(this.d.sceneCard ? { glb } : {}), ...(vorschau !== undefined ? { vorschau } : {}), ...(schritt ? { schritt } : {}) }, ZEIT.szene)
     if (!r.ergebnis?.ok || !existsSync(blend)) {
       // Eine neue Szene, die nie gebaut wurde, hinterlässt keinen Ordner.
       if (!vorhanden) rmSync(dir, { recursive: true, force: true })
@@ -562,11 +579,17 @@ export class BlenderJobs {
     const bkGenutzt = Array.isArray(r.ergebnis.info.blendkit) ? (r.ergebnis.info.blendkit as unknown[]).filter((x): x is string => typeof x === 'string' && BK_ID.test(x)) : []
     const bkInSzene = [...new Set([...bkGenutzt, ...bkIds])]
     Object.assign(meta, { titel: str(p.titel, 120) || meta.titel, format, bilder: Object.keys(bilder.map), modelle: Object.keys(modelle.map), geaendert: now, info: r.ergebnis.info, fassung, polyhaven: phGenutzt, blendkit: bkInSzene, ...(ctx.chatId ? { chatId: ctx.chatId } : {}) })
+    const fehlt = Array.isArray(r.ergebnis.info.schritt_fehlt) ? (r.ergebnis.info.schritt_fehlt as unknown[]).map(String) : []
+    if (schritt) Object.assign(meta, { schritt: fehlt.length ? (meta.schritt ?? 0) : Math.max(meta.schritt ?? 0, schritt), ausgelassen, stand: fehlt.length ? 0 : schritt })
+    else if (meta.schritt !== undefined) meta.stand = SCHRITTE_ANZAHL
     this.saveMeta(meta)
+    const stufe = schritt ? `Schritt ${schritt} von ${SCHRITTE_ANZAHL}: ${BAUSCHRITTE[schritt - 1].name}` : ''
     const [bild] = this.zeigen(meta.id, job, r.ergebnis.bilder)
-    if (bild) ctx.images?.({ art: 'vorschau', szene: meta.id, titel: meta.titel, text: `Vorschau · ${meta.titel} · Fassung ${fassung}`, bilder: [{ file: bild, label: `Bild ${r.ergebnis.info.vorschau_bild}` }] })
+    if (bild) ctx.images?.({ art: 'vorschau', szene: meta.id, titel: meta.titel, text: `${stufe || 'Vorschau'} · ${meta.titel} · Fassung ${fassung}`, bilder: [{ file: bild, label: stufe || `Bild ${r.ergebnis.info.vorschau_bild}` }] })
     // Ansicht im Board (Reiter 3D): eine Karte je Szene, die neue Fassung ersetzt die alte.
     const w = [...(r.ergebnis.warnungen ?? [])]
+    const stil = typeof r.ergebnis.info.stil === 'string' ? r.ergebnis.info.stil : ''
+    if (stil && this.d.stilFrei && !this.d.stilFrei(stil)) w.push(`Thomas hat den Stil „${stil}“ noch nicht freigegeben (Board, Bausteine). Nimm ihn nur für die Testszene oder wenn der Auftrag ihn ausdrücklich verlangt, und sag das im Ergebnis.`)
     if (this.d.sceneCard && r.ergebnis.modell && existsSync(glb) && !token.cancelled) {
       try {
         const poster = r.ergebnis.bilder[0] ? (this.d.jpeg?.(r.ergebnis.bilder[0]) ?? undefined) : undefined
@@ -588,10 +611,20 @@ export class BlenderJobs {
       phGenutzt.length ? `Quelle: ${PH_QUELLE} – ${phGenutzt.join(', ')}. Nenne Thomas die Quelle im Bericht.` : '',
       bkInSzene.length ? `Bauteile von ${BK_QUELLE}: ${bkInSzene.map((id) => (blendkit[id] ? `${blendkit[id].name} (${id})` : id)).join(', ')}. Nenne sie Thomas im Bericht. Die Szene lässt sich deshalb nicht als .glb ausgeben (Lizenz).` : '',
       'Thomas sieht Vorschau und Probebilder direkt im Chat und die Szene im Board unter 3D. Nenne ihm keine Dateipfade.',
-      'Weiter: blender_probe für mehrere Bilder der Bewegung, dann blender_render für den Clip.'
+      this.weiter(schritt, fehlt, ausgelassen)
     ]
       .filter(Boolean)
       .join('\n')
+  }
+
+  /** Was nach einer gebauten Szene kommt: Prüffrage zum Schritt oder Probe und Render. */
+  private weiter(schritt: number | undefined, fehlt: string[], ausgelassen: number[]): string {
+    if (!schritt) return 'Weiter: blender_probe für mehrere Bilder der Bewegung, dann blender_render für den Clip.'
+    const s = BAUSCHRITTE[schritt - 1]
+    if (fehlt.length) return `Schritt ${schritt} (${s.name}) ist noch nicht fertig:\n- ${fehlt.join('\n- ')}\nBessere nach und bau denselben Schritt noch einmal.`
+    const k = naechsterSchritt(schritt, ausgelassen)
+    const dann = k > SCHRITTE_ANZAHL ? 'Dann blender_probe für die Bewegung und blender_render für den Clip.' : `Dann Schritt ${k} (${BAUSCHRITTE[k - 1].name}) mit befund = was du an diesem Bild gesehen hast.`
+    return `Prüf das Bild: ${s.frage} Stimmt etwas nicht, bau Schritt ${schritt} noch einmal. ${dann}`
   }
 
   /** Suche bei Poly Haven: HDRIs (Licht), Texturen (Material), Modelle (Requisiten). */
@@ -709,6 +742,12 @@ export class BlenderJobs {
   private async render(blender: string, p: Record<string, unknown>, ctx: BlenderCtx, token: Token): Promise<string> {
     const meta = this.szeneOderFehler(p)
     if (typeof meta === 'string') return meta
+    // In Schritten gebaut: der Clip kommt erst, wenn alle durch sind.
+    if (meta.schritt !== undefined && meta.schritt < SCHRITTE_ANZAHL) {
+      const k = naechsterSchritt(meta.schritt, meta.ausgelassen)
+      return `Nicht gerendert: Die Szene ist erst bei Schritt ${meta.schritt} von ${SCHRITTE_ANZAHL}. Als Nächstes kommt Schritt ${k} (${BAUSCHRITTE[k - 1].name}) mit blender_szene.`
+    }
+    if (meta.schritt !== undefined && (meta.stand ?? SCHRITTE_ANZAHL) < SCHRITTE_ANZAHL) return `Nicht gerendert: Die letzte Fassung ist mit einem früheren Schritt gebaut, ihr fehlt die Nachbearbeitung. Bau die Szene noch einmal mit schritt ${SCHRITTE_ANZAHL}.`
     const ff = this.d.ffmpeg()
     if (!ff) return 'Für den Clip fehlt ffmpeg. Sag Thomas: unter Verbindungen, Video, den Pfad zu ffmpeg eintragen.'
     const job = this.nr()

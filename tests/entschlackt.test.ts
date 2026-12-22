@@ -43,7 +43,7 @@ describe('Kritiker parallel', () => {
   it('keine Grenze, Hinweis ab 5', () => {
     expect(KRITIKER_WARNUNG).toBe(5)
   })
-  it('Content dreht wegen weicher Punkte keine Extrarunde', () => {
-    expect(REMOTION_EXECUTOR_RULE).toContain('Muss sein ist nur die Safe-Zone')
+  it('Content bessert selbst nach, bis die Mindestlatte erreicht ist (Thomas, 2026-12-22)', () => {
+    expect(REMOTION_EXECUTOR_RULE).toContain('bis die Mindestlatte erreicht ist')
   })
 })

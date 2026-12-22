@@ -35,7 +35,7 @@ export function verbessernTeam(c: Pick<Card, 'team' | 'note' | 'tags' | 'herkunf
 export const zeile = (t: string, max: number): string => t.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/[„“"]/g, '').trim().slice(0, max)
 
 /** Auftrag an das Team. brief nur, wenn die Karte im Board noch existiert. */
-export function verbessernAuftrag(c: Pick<Card, 'id' | 'title' | 'note' | 'tags' | 'team' | 'herkunft'>, wuensche: string, brief?: string): { team: TeamId; titel: string; text: string; karten: string[]; basis?: string; art: '3d' | 'video' } {
+export function verbessernAuftrag(c: Pick<Card, 'id' | 'title' | 'note' | 'tags' | 'team' | 'herkunft'>, wuensche: string, brief?: string, referenzen: string[] = []): { team: TeamId; titel: string; text: string; karten: string[]; basis?: string; art: '3d' | 'video' } {
   const h = c.herkunft ?? {}
   const team = verbessernTeam(c)
   const name = zeile(c.title, 80) || 'Video'
@@ -64,7 +64,7 @@ export function verbessernAuftrag(c: Pick<Card, 'id' | 'title' | 'note' | 'tags'
     team,
     titel,
     art: 'video',
-    karten: [c.id, ...(brief ? [brief] : [])],
+    karten: [c.id, ...(brief ? [brief] : []), ...referenzen],
     ...(h.branch ? { basis: h.branch } : {}),
     text: [
       `Verbessern: Video „${name}“ (Karte ${c.id}). Diese Fassung gefällt mir so nicht.`,
@@ -73,6 +73,7 @@ export function verbessernAuftrag(c: Pick<Card, 'id' | 'title' | 'note' | 'tags'
       `1. Ruf video_bewerten mit karte ${c.id}${brief ? ` und brief ${brief}` : ''} auf. Der Kritiker prüft meine Wünsche gegen Brief, Marke und Bibliothek und macht daraus konkrete Änderungen. Das zählt nicht als Bewertungsrunde.`,
       `2. Setz die Änderungen ${wo} um. Ändere nur, was die Wünsche und die Liste des Kritikers verlangen.`,
       `3. Rendere mit remotion_rendern und ruf video_bewerten mit der neuen Karte${brief ? ` und brief ${brief}` : ''} auf. Der Kritiker prüft dann, ob meine Wünsche erfüllt sind.`,
+      ...(referenzen.length ? [`Meine Referenz gilt weiter: Karte ${referenzen.join(', ')}. Tempo, Schnitt und Bewegung kommen von dort, das Design aus der Marke.`] : []),
       '4. Nenne mir die neue Video-Karte und je Wunsch: umgesetzt oder nicht, mit Grund.'
     ].join('\n')
   }

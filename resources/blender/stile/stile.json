@@ -1,0 +1,61 @@
+{
+  "kino": {
+    "titel": "Kino-realistisch",
+    "wofuer": "Storys und Szenen, die wie ein Film wirken sollen: Haus bei Nacht, Regen, Treppenhaus, echte Materialien.",
+    "licht": "Zwei Lichtfarben: warm (Laterne, Lampe) gegen kühl (Fenster, Himmel). Der Rest bleibt dunkel, Licht ist im Nebel sichtbar.",
+    "material": "Echte Oberflächen mit Struktur, Schmutz und Nässe. Keine glatte Fläche ohne Relief.",
+    "kamera": "Tief (0,8 bis 1,6 m), 28 bis 50 mm, Unschärfe f/2,8, langsam heran.",
+    "bewegung": "Weich und ruhig, Bewegungsunschärfe an. Eine Handlung je Einstellung.",
+    "verbote": ["einfarbige Flächen ohne Struktur", "gleichmäßig helles Licht", "Neonfarben", "schnelle Kameraschwenks", "Kunststoff-Glanz auf Wänden und Boden"],
+    "werte": {
+      "textur": true, "samples": 64, "spiegelungen": true,
+      "ansicht": "AgX",
+      "welt": { "nacht": ["#101B30", 0.6], "abend": ["#4A5A7A", 0.45], "tag": ["#AFC4DE", 0.9] },
+      "brennweite": [28, 50], "blende": 2.8,
+      "schrittweite": 1, "unschaerfe": true,
+      "nebel": 1.0, "fensterkraft": 1.7,
+      "nachbearbeitung": { "leuchten": 0.4, "kontrast": "hoch", "vignette": 0.35, "korn": 0.3, "belichtung": 0.35 }
+    }
+  },
+  "comic": {
+    "titel": "Comic-3D",
+    "wofuer": "Lustige oder überspitzte Mieter- und Vermieter-Storys, klare Aussagen, starke Farben.",
+    "licht": "Licht in drei harten Stufen (Schatten, Mitte, hell). Schatten sind violettblau, nie schwarz.",
+    "material": "Glatte Farbflächen ohne Textur, dunkle Umrisslinien um jede Form.",
+    "kamera": "24 bis 40 mm, nah dran, gern leicht von unten. Alles scharf, keine Unschärfe.",
+    "bewegung": "Auf jedem zweiten Bild (wie gezeichnet), mit Schwung und Nachfedern. Keine Bewegungsunschärfe. Die Kamera bleibt flüssig.",
+    "verbote": ["Fototexturen", "Filmkorn", "weiche Verläufe auf Flächen", "Blendkit- und Poly-Haven-Material", "graue Schatten"],
+    "werte": {
+      "textur": false, "samples": 32, "spiegelungen": true,
+      "ansicht": "Standard",
+      "welt": { "nacht": ["#232A63", 0.55], "abend": ["#7B4A8C", 0.7], "tag": ["#8FD0F5", 1.0] },
+      "brennweite": [24, 40], "blende": 0,
+      "schrittweite": 2, "unschaerfe": false,
+      "nebel": 0.25, "fensterkraft": 0.95,
+      "schatten": "#474A9C", "mitte": "#A6A2DC", "stufen": [0.045, 0.22], "lichtfarbe": 0.5,
+      "linie": 0.003, "linienfarbe": "#141226",
+      "tropfen_menge": 0.35, "tropfen_dicke": 0.006, "tropfen_laenge": 0.55, "tropfen_farbe": "#BFD6FF", "tropfen_deckung": 0.75, "tropfen_leuchten": 0.6,
+      "nachbearbeitung": { "leuchten": 0.12, "kontrast": "normal", "vignette": 0.0, "korn": 0.0, "belichtung": 0.0 }
+    }
+  },
+  "voxel": {
+    "titel": "Voxel",
+    "wofuer": "Erklär- und Wissensvideos mit Augenzwinkern: Häuser, Städte und Abläufe als Klötzchenwelt.",
+    "licht": "Klares Licht mit harten Kanten, warme Fenster als Blickfang.",
+    "material": "Alles aus gleich großen Klötzen (Standard 16 cm), eine Farbe je Klotz mit kleinen Unterschieden, matt.",
+    "kamera": "35 bis 60 mm, leicht von oben oder auf Augenhöhe, alles scharf.",
+    "bewegung": "Auf jedem dritten Bild, Dinge springen oder bauen sich Klotz für Klotz auf. Die Kamera bleibt flüssig.",
+    "verbote": ["runde Formen neben Klötzen", "verschieden große Klötze", "Fototexturen", "Filmkorn", "Blendkit- und Poly-Haven-Modelle"],
+    "werte": {
+      "textur": false, "samples": 32, "spiegelungen": true,
+      "ansicht": "AgX",
+      "welt": { "nacht": ["#22356B", 0.9], "abend": ["#8A5A78", 0.7], "tag": ["#A9D4F2", 1.0] },
+      "brennweite": [35, 60], "blende": 0,
+      "schrittweite": 3, "unschaerfe": false,
+      "nebel": 0.35, "fensterkraft": 1.1,
+      "voxel": 0.16, "farbspiel": 0.3,
+      "tropfen_menge": 0.3, "tropfen_dicke": 0.012, "tropfen_laenge": 0.24, "tropfen_farbe": "#9CC4FF", "tropfen_deckung": 0.85, "tropfen_leuchten": 0.35,
+      "nachbearbeitung": { "leuchten": 0.18, "kontrast": "hoch", "vignette": 0.12, "korn": 0.0, "belichtung": 0.5 }
+    }
+  }
+}
