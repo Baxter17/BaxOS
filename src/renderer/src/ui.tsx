@@ -1,7 +1,7 @@
 import { cloneElement, forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type FocusEvent as ReactFocusEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type RefObject, type SyntheticEvent, type TextareaHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
 import { type LucideIcon } from 'lucide-react'
-import { IconAlert, IconCheck, IconChevronDown, IconChevronRight, IconCircleDashed, IconCode, IconCross, IconCube, IconDocument, IconInfo, IconMegaphone, IconNib, IconSpark, IconTick, IconWarning, IconWindow } from './icons'
+import { IconAlert, IconCheck, IconChevronDown, IconChevronRight, IconCircleDashed, IconCode, IconCross, IconCube, IconDocument, IconGamepad, IconInfo, IconMegaphone, IconNib, IconSpark, IconTick, IconWarning, IconWindow } from './icons'
 import { useExit, useExitOf } from './bewegung'
 import { TEAMS, type Card, type TaskStatus, type TeamId } from '../../shared/types'
 import { placePop, placeTip, TIP_DELAY, type Placement, type Side } from './tooltip'
@@ -220,7 +220,7 @@ export const fmt = new Intl.NumberFormat('de-DE')
 /* ── Bausteine der Richtung „Werkstatt bei Abendlicht“ (0.16, docs/DESIGN.md) ───────────────────────── */
 
 /** Symbol je Team auf seiner Kachel. Coding und Content teilen den Anfangsbuchstaben, deshalb Symbole. */
-export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: IconCode, design: IconNib, marketing: IconMegaphone, content: IconDocument, assistenz: IconCheck, baxos: IconWindow, '3d': IconCube }
+export const TEAM_ICON: Record<TeamId, LucideIcon> = { coding: IconCode, design: IconNib, marketing: IconMegaphone, content: IconDocument, assistenz: IconCheck, baxos: IconWindow, '3d': IconCube, roblox: IconGamepad }
 
 /**
  * Teamkachel: abgerundetes Quadrat in der pastellenen Teamfarbe mit dunklem Symbol (wie die Buchstaben-Kacheln bei

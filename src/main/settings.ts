@@ -17,6 +17,8 @@ export interface ConnectorConfig {
   hint: string
   /** Selbst angelegt (Einstellungen › Erweitert › Eigene Verbindung). Nur solche lassen sich wieder entfernen. */
   custom?: boolean
+  /** Fest: Teams, Server und Lese-Liste kommen immer aus der App, nur An/Aus aus der Datei. Ohne Rückfrage läuft nur autoAllow, die allgemeine Lese-Regel (mcpReadOnly) gilt nicht. */
+  fest?: boolean
 }
 
 export interface Settings {
@@ -55,6 +57,9 @@ export const BUDGET_FACTOR: Record<BudgetLevel, number> = { knapp: 0.5, normal: 
 export const budgetLevel = (v: unknown): BudgetLevel => (v === 'knapp' || v === 'gross' ? v : 'normal')
 
 const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|insights?)([_A-Z-]|$)|_(get|list|search|read|insights)($|_)'
+
+/** Roblox Studio: nur diese Werkzeuge lesen sicher (Skripte, Spielbaum, Konsole, Screenshots). Neue oder unklare fragen nach. */
+export const ROBLOX_LESEN = '^(script_read|script_search|script_grep|search_game_tree|inspect_instance|get_studio_state|get_console_output|screen_capture|list_place|list_roblox_studios)$'
 
 export const DEFAULT_SETTINGS: Settings = {
   models: { orchestrator: 'fable', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku', critic: 'sonnet' },
@@ -111,6 +116,17 @@ export const DEFAULT_SETTINGS: Settings = {
       mcp: { type: 'http', url: 'https://api.githubcopilot.com/mcp/', headers: { Authorization: 'Bearer $GITHUB_TOKEN' } },
       autoAllow: READ_ONLY,
       hint: 'Zusätzlich zum Projekt-Klon: Issues, Pull Requests und Reviews über den MCP-Server von GitHub. Nutzt dasselbe Token wie die Projekte. Die Adresse ist nicht gegen den echten Dienst geprüft.'
+    },
+    // Eingebauter MCP-Server von Roblox Studio (create.roblox.com/docs/studio/mcp), lokal über stdio. %LOCALAPPDATA% setzt cmd.exe ein.
+    'roblox-studio': {
+      label: 'Roblox Studio',
+      enabled: false,
+      teams: ['roblox'],
+      kind: 'mcp',
+      mcp: { command: 'cmd.exe', args: ['/c', '%LOCALAPPDATA%\\Roblox\\mcp.bat'] },
+      autoAllow: ROBLOX_LESEN,
+      fest: true,
+      hint: 'Eingebauter MCP-Server von Roblox Studio, läuft auf diesem Rechner (Windows). Nur für das Roblox-Team. Studio öffnen und den MCP-Server dort einschalten, dann die Verbindung anschalten. Lesen und Screenshots laufen ohne Rückfrage, Änderungen und alles andere fragen vorher im Master nach.'
     }
   }
 }
@@ -132,7 +148,11 @@ export function loadSettings(file: string): Settings {
   const figma = figmaBibliothekenOf(stored.figmaBibliotheken)
   if (figma.length) merged.figmaBibliotheken = figma
   // Hinweistexte kommen immer aus der App, damit sie nach einem Update stimmen.
-  for (const [id, c] of Object.entries(stored.connectors ?? {})) merged.connectors[id] = { ...DEFAULT_SETTINGS.connectors[id], ...c, ...(DEFAULT_SETTINGS.connectors[id] ? { hint: DEFAULT_SETTINGS.connectors[id].hint } : {}) }
+  for (const [id, c] of Object.entries(stored.connectors ?? {})) {
+    const d = DEFAULT_SETTINGS.connectors[id]
+    // Feste Verbindungen: aus der Datei zählt nur An/Aus, Team und Werkzeug-Regeln lassen sich dort nicht umbiegen.
+    merged.connectors[id] = d?.fest ? { ...d, enabled: c?.enabled === true } : { ...d, ...c, ...(d ? { hint: d.hint } : {}) }
+  }
   // Neue Standardwerte (z. B. neue Verbindungen) in die Datei nachtragen, eigene Einträge bleiben.
   const text = JSON.stringify(merged, null, 2)
   if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeJson(file, merged)
@@ -158,6 +178,8 @@ export interface ResolvedConnectors {
   autoAllow: string
   /** Lese-Liste je MCP-Server. Ein Muster gilt nur für die eigene Verbindung. */
   autoAllowBy: Record<string, string>
+  /** Server fester Verbindungen: dort gilt nur autoAllowBy, nicht die allgemeine Lese-Regel. */
+  nurListe: string[]
   /** Lese-Liste der Chrome-Erweiterung, leer wenn sie für das Team aus ist. */
   chromeAllow: string
   /** Aktivierte Verbindungen, denen eine Umgebungsvariable fehlt. Sie werden übersprungen. */
@@ -166,7 +188,7 @@ export interface ResolvedConnectors {
 
 /** Übersetzt die aktivierten Verbindungen eines Teams in Optionen für den Agent-Lauf. */
 export function connectorsFor(settings: Settings, team: TeamId, env: NodeJS.ProcessEnv): ResolvedConnectors {
-  const out: ResolvedConnectors = { labels: [], mcpServers: {}, extraArgs: {}, autoAllow: '', autoAllowBy: {}, chromeAllow: '', skipped: [] }
+  const out: ResolvedConnectors = { labels: [], mcpServers: {}, extraArgs: {}, autoAllow: '', autoAllowBy: {}, nurListe: [], chromeAllow: '', skipped: [] }
   const patterns: string[] = []
   for (const [id, c] of Object.entries(settings.connectors)) {
     if (!c.enabled || (c.teams !== 'alle' && !c.teams.includes(team))) continue
@@ -182,6 +204,7 @@ export function connectorsFor(settings: Settings, team: TeamId, env: NodeJS.Proc
       }
       out.mcpServers[id] = mcp
       if (c.autoAllow) out.autoAllowBy[id] = c.autoAllow
+      if (c.fest) out.nurListe.push(id)
     } else continue
     out.labels.push(c.label)
     if (c.autoAllow) patterns.push(`(?:${c.autoAllow})`)

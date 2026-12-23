@@ -46,7 +46,8 @@ import { DEFAULT_TITLE } from '../shared/chats'
 import { Ledger, SessionTotals, usageCost, type SessionUsage } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
-import { BAXOS_REPO, BAXOS_TEAM, baxosProject, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders, upgradeSeedFolder } from './baxosTeam'
+import { liefertSelbst, ROBLOX_REPO, ROBLOX_TEAM } from './robloxTeam'
+import { BAXOS_REPO, BAXOS_TEAM, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders, upgradeSeedFolder } from './baxosTeam'
 import { Secrets } from './secrets'
 import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
 import { autoApplySkill, Skills, slugify } from './skills'
@@ -971,6 +972,7 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         mcpServers: c.mcpServers,
         extraArgs: c.extraArgs,
         autoAllow: c.autoAllowBy,
+        nurListe: c.nurListe,
         chromeAllow: c.chromeAllow || undefined,
         boardTools: true,
         // 3D: Blender-Werkzeuge nur für das 3D-Team.
@@ -1121,6 +1123,23 @@ async function pullRequestFor(task: Task | null, o: { oeffnen?: boolean } = {}):
   const url = pipeline.byId(task.id)?.shipped?.prUrl ?? vorhanden
   if (url && o.oeffnen !== false && /^https:\/\/github\.com\//.test(url)) void shell.openExternal(url)
   return ''
+}
+
+/**
+ * Roblox liefert nach bestandener Prüfung selbst aus: Push und Pull Request, nur in sein Repo (robloxTeam.ts).
+ * true = BaxOS übernimmt, kein „Ergebnis prüfen“. Geht es ohne Halt nicht (etwa ohne Token), kommt der Eintrag doch.
+ */
+function robloxLiefern(task: Task): boolean {
+  if (!liefertSelbst(task.team, projectOf(task))) return false
+  // Nach dem Gedächtnis-Pfleger, wie bei der Umsetzung im Canvas: approve() läuft erst zu Ende.
+  setTimeout(() => {
+    void ausliefern(task.id, 'pr').then((r) => {
+      if (!r.grund || r.halt) return
+      say(task.team, 'error', '', r.grund, task.chatId)
+      attention.add({ team: task.team, taskId: task.id, ...(task.chatId ? { chatId: task.chatId } : {}), kind: 'ergebnis', title: 'Ergebnis prüfen', detail: `„${task.text.split('\n')[0].slice(0, 120)}“\nBaxOS konnte nicht selbst ausliefern: ${r.grund}`, actions: ergebnisAktionen(task.team) })
+    })
+  }, 2000)
+  return true
 }
 
 // ── LIEFERN: Branch je Chat und Ausliefern (liefern.ts) ─────────────────────
@@ -2256,21 +2275,26 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
   else if (origin === 'queue') say(team, 'note', 'Master', `Aus der Warteschlange gestartet: „${text.slice(0, 80)}${text.length > 80 ? '…' : ''}“`, chatIdResolved)
   try {
     // Das BaxOS-Team braucht seinen Klon. Fehlt er, sagt der Chat in einem Satz, was fehlt.
-    if (team === BAXOS_TEAM) {
-      if (!baxosProject(loadSettings(SETTINGS_FILE).projects)) say(team, 'note', 'Master', `BaxOS holt den Quelltext von ${BAXOS_REPO}, das dauert einen Moment.`, chatIdResolved)
+    // Roblox ebenso mit seinem festen Repo (robloxTeam.ts).
+    if (team === BAXOS_TEAM || team === ROBLOX_TEAM) {
+      const ziel = team === ROBLOX_TEAM ? { team, repo: ROBLOX_REPO, name: 'Roblox' } : { team, repo: BAXOS_REPO, name: 'BaxOS' }
+      if (!loadSettings(SETTINGS_FILE).projects.some((p) => p.teams.includes(team))) say(team, 'note', 'Master', `BaxOS holt den Quelltext von ${ziel.repo}, das dauert einen Moment.`, chatIdResolved)
       // PARALLEL: zwei erste Aufgaben zugleich holen den Klon nicht doppelt, die zweite findet den fertigen vor.
-      const missing = await baxosSetup.run('klon', () =>
-        ensureBaxosProject({
-          projects: () => loadSettings(SETTINGS_FILE).projects,
-          save: (list) => saveSettings(SETTINGS_FILE, { ...loadSettings(SETTINGS_FILE), projects: list }),
-          exists: (path) => existsSync(path),
-          clone: (repo) => projects.connectRepo(repo, githubToken()),
-          hasToken: !!githubToken()
-        })
+      const missing = await baxosSetup.run(`klon:${team}`, () =>
+        ensureBaxosProject(
+          {
+            projects: () => loadSettings(SETTINGS_FILE).projects,
+            save: (list) => saveSettings(SETTINGS_FILE, { ...loadSettings(SETTINGS_FILE), projects: list }),
+            exists: (path) => existsSync(path),
+            clone: (repo) => projects.connectRepo(repo, githubToken()),
+            hasToken: !!githubToken()
+          },
+          ziel
+        )
       )
       if (missing) {
         say(team, 'note', 'Master', missing, chatIdResolved)
-        attention.add({ team, chatId: chatIdResolved, kind: 'rueckfrage', title: 'BaxOS-Projekt fehlt', detail: missing, actions: [{ id: 'open-connections', label: 'Zu Verbindungen', primary: true }, { id: 'ok', label: 'Später' }] })
+        attention.add({ team, chatId: chatIdResolved, kind: 'rueckfrage', title: `${ziel.name}-Projekt fehlt`, detail: missing, actions: [{ id: 'open-connections', label: 'Zu Verbindungen', primary: true }, { id: 'ok', label: 'Später' }] })
         return
       }
     }
@@ -4098,7 +4122,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     gate: async (task) => (CONTENT_TEAMS.has(task.team) ? safeZoneGrenze(bewertungen.get(task.id)?.letzte) : [...(await implementer.gate(task)), ...safeZoneGrenze(bewertungen.get(task.id)?.letzte), ...videoHinweise(task)]),
     nurSperren: (task) => CONTENT_TEAMS.has(task.team),
     hinweise: async (task) => (CONTENT_TEAMS.has(task.team) ? videoHinweise(task) : []),
-    handOff: (task) => implementer.handOff(task),
+    handOff: (task) => implementer.handOff(task) || robloxLiefern(task),
     hasChanges: async (task) => {
       const p = projectOf(task)
       const dir = p ? workPath(task, p) : null
@@ -5110,6 +5134,8 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const p = patch as { enabled?: unknown; teams?: unknown } | null
     if (!c || !p) return
     if (typeof p.enabled === 'boolean') c.enabled = p.enabled
+    // Feste Verbindungen (Roblox Studio) bleiben bei ihrem Team.
+    if (c.fest) return saveSettings(SETTINGS_FILE, st)
     if (p.teams === 'alle') c.teams = 'alle'
     else if (Array.isArray(p.teams)) c.teams = p.teams.filter(isTeam)
     saveSettings(SETTINGS_FILE, st)
