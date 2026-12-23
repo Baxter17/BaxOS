@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type LucideIcon } from 'lucide-react'
-import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
+import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type StudioAntwort, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { acceptFiles, MAX_ATTACHMENTS, ownText, parseAttachmentSection, tooMany, type OutgoingFile } from '../../shared/attachments'
 import { referenceSection } from '../../shared/referenz'
 import { FileChip, readChatFile, SentFiles, type ChatFile } from './ChatFiles'
@@ -22,7 +22,7 @@ import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote
 import { frageMoeglich } from '../../shared/zwischenfrage'
 import { anhaltbar, fortsetzbar, HALT_ORT } from '../../shared/anhalten'
 import type { TeamProjektSkills } from '../../shared/projektwissenTypes'
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBot, IconBranch, IconBubbleText, IconBug, IconCamera, IconChip, IconCircleDot, IconCross, IconDocument, IconDots, IconFilm, IconGlobe, IconGrid, IconLink, IconListChecks, IconMegaphone, IconMotion, IconNote, IconPanelRight, IconPause, IconPencil, IconPicture, IconPlay, IconPlug, IconPlus, IconPuzzle, IconReceipt, IconSearch, IconShieldAlert, IconShieldCheck, IconSpark, IconStop, IconTick, IconUpload } from './icons'
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBot, IconBranch, IconBubbleText, IconBug, IconCamera, IconChip, IconCircleDot, IconCross, IconDocument, IconDots, IconFilm, IconGamepad, IconGlobe, IconGrid, IconLink, IconListChecks, IconMegaphone, IconMotion, IconNote, IconPanelRight, IconPause, IconPencil, IconPicture, IconPlay, IconPlug, IconPlus, IconPuzzle, IconReceipt, IconSearch, IconShieldAlert, IconShieldCheck, IconSpark, IconStop, IconTick, IconUpload } from './icons'
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -185,6 +185,13 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     setWhereState(w)
   }
   const [error, setError] = useState('')
+  // Roblox: Antwort auf „In Roblox Studio öffnen“, je Chat.
+  const [studio, setStudio] = useState<StudioAntwort | null>(null)
+  useEffect(() => setStudio(null), [chatId, team.id])
+  const openStudio = (trotzdem = false): void => {
+    setStudio(null)
+    void window.bax.openRobloxStudio(chatId, trotzdem).then(setStudio, () => setStudio({ art: 'fehler', text: 'Das hat nicht geklappt. Versuch es noch einmal.' }))
+  }
   const [flowAsk, setFlowAsk] = useState<{ flow: Workflow; values: Record<string, string> } | null>(null)
   // Ohne eigene Wahl bleibt die Leiste schlank; in schmalen Fenstern immer, bis du sie öffnest.
   const [narrowOpen, setNarrowOpen] = useState(false)
@@ -384,6 +391,14 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   return (
     <>
       <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'} lead={<TeamTile team={team.id} travel />}>
+        {team.id === 'roblox' && (
+          <Tip text="Öffnet die Spieldatei dieses Chats zum Testen">
+            <button type="button" className="btn compact with-icon" onClick={() => openStudio()}>
+              <IconGamepad size={14} strokeWidth={1.75} aria-hidden="true" />
+              In Roblox Studio öffnen
+            </button>
+          </Tip>
+        )}
         {renaming && chat && <RenameField chat={chat} className="rename-form header-rename" onDone={() => setRenaming(false)} />}
         <TodoChip
           n={chat?.todos}
@@ -533,6 +548,33 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
             </section>
           )}
           <ChatApprovals team={team.id} chatId={chatId} />
+          {studio && (
+            <section className="queue" aria-label="Roblox Studio">
+              <div className="notice" role={studio.art === 'fehler' ? 'alert' : 'status'}>
+                <span className="grow">{studio.text}</span>
+                {(studio.art === 'alt' || studio.art === 'fehlt') && (
+                  <button
+                    type="button"
+                    className="btn primary compact"
+                    onClick={() => {
+                      // Nur vorschlagen: gesendet wird erst mit Enter.
+                      setDraft([draft.trim(), STUDIO_BAUEN].filter(Boolean).join('\n'))
+                      setStudio(null)
+                      input.current?.focus()
+                    }}
+                  >
+                    Neu bauen lassen
+                  </button>
+                )}
+                {studio.art === 'alt' && (
+                  <button type="button" className="btn compact" onClick={() => openStudio(true)}>
+                    Trotzdem öffnen
+                  </button>
+                )}
+                <IconButton icon={IconCross} label="Hinweis schließen" onClick={() => setStudio(null)} />
+              </div>
+            </section>
+          )}
           <Composer
             team={team}
             inputRef={input}
@@ -714,6 +756,9 @@ function MasterChat({ chat }: { chat: ChatView }): React.JSX.Element {
     </>
   )
 }
+
+/** Auftrag hinter „Neu bauen lassen“. Er ändert nichts am Spiel. */
+const STUDIO_BAUEN = 'Bau die Spieldatei neu, wie in der CLAUDE.md beschrieben. Ändere sonst nichts.'
 
 /** Beispiele je Team für den leeren Chat: ein Klick setzt den Text ins Eingabefeld, gesendet wird erst mit Enter. */
 const EXAMPLES: Record<TeamId, string[]> = {

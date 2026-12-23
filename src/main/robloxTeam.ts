@@ -16,6 +16,7 @@ const gleich = (a?: string, b?: string): boolean => !!a && !!b && a.toLowerCase(
 export const ROBLOX_EXECUTOR_RULES = [
   '- Du arbeitest am Roblox-Spiel (Luau). Ist die Verbindung „Roblox Studio“ an, liest du dort Skripte, Spielbaum, Konsole und Screenshots, öffnest und schließt Places und startest und steuerst das Testspiel ohne Rückfrage. Änderungen in Studio (multi_edit, execute_luau, Assets einfügen, Generieren) können Thomas fragen; veröffentlichen tust du nie ohne seine Freigabe.',
   '- Vor close_place speicherst du mit save_place, wenn es ungespeicherte Änderungen gibt (auch von Hand in Studio). Im Zweifel speicherst du.',
+  '- Hast du am Spiel etwas geändert, baust du zum Schluss die Spieldatei neu, auf dem Weg aus der CLAUDE.md des Projekts (bau/….rbxl). Thomas öffnet genau diese Datei mit „In Roblox Studio öffnen“ und testet damit. Ist sie jünger als dein letzter Bau, hat er sie in Studio gespeichert: Leg vorher eine Kopie daneben und sag es ihm. Klappt der Bau nicht, sagst du auch das.',
   '- Was im Repo liegen soll, schreibst du als Datei im Arbeitsordner und committest es. Änderungen nur in Studio gehen nicht nach GitHub.'
 ].join('\n')
 

@@ -219,6 +219,7 @@ const api: BaxApi = {
   editorStatus: () => ipcRenderer.invoke('editor:status'),
   openProjectInEditor: (id) => ipcRenderer.invoke('editor:openProject', id),
   openTaskInEditor: (team, file, line, taskId) => ipcRenderer.invoke('editor:openTask', team, file, line, taskId),
+  openRobloxStudio: (chatId, trotzdem) => ipcRenderer.invoke('roblox:openStudio', chatId, trotzdem),
   removeWorktree: (team, confirmed, taskId) => ipcRenderer.invoke('task:removeWorktree', team, confirmed, taskId),
   teamProject: (team) => ipcRenderer.invoke('projects:teamProject', team),
   // LIEFERN: alte Arbeitskopien aufräumen

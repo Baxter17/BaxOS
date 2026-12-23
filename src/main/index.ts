@@ -47,6 +47,7 @@ import { Ledger, SessionTotals, usageCost, type SessionUsage } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
 import { liefertSelbst, ROBLOX_REPO, ROBLOX_TEAM } from './robloxTeam'
+import { oeffneInStudio } from './robloxStudio'
 import { BAXOS_REPO, BAXOS_TEAM, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders, upgradeSeedFolder } from './baxosTeam'
 import { Secrets } from './secrets'
 import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
@@ -5658,6 +5659,13 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     const dir = workPath(task, projectOf(task))
     if (!dir) return 'Zu dieser Aufgabe gehört kein Projekt.'
     return openIn(() => (typeof file === 'string' && file ? openFileCommand(bin, dir, file, typeof line === 'number' ? line : 1) : openFolderCommand(bin, dir)))
+  })
+  // Roblox: Spieldatei dieses Chats in Studio öffnen. Ist die Arbeitskopie nach dem Zusammenführen weg, gilt der Projektordner.
+  ipcMain.handle('roblox:openStudio', (_e, chatId: unknown, trotzdem: unknown) => {
+    const task = isChatId(chatId) ? pipeline.byChat(chatId) : null
+    const p = activeProject(ROBLOX_TEAM)
+    const kopie = task?.team === ROBLOX_TEAM ? task.workspace?.path : undefined
+    return oeffneInStudio(kopie && existsSync(kopie) ? kopie : (p?.path ?? null), trotzdem === true, (pfad) => shell.openPath(pfad))
   })
   ipcMain.handle('task:removeWorktree', async (_e, team: unknown, confirmed: unknown, taskId: unknown) => {
     const task = isTeam(team) ? taskFor(team, taskId) : null

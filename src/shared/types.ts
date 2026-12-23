@@ -518,6 +518,12 @@ export interface ConnectorInfo {
   url?: string
 }
 
+/** Ergebnis von „In Roblox Studio öffnen“: alt = Code neuer als die Spieldatei, fehlt = noch nicht gebaut. */
+export interface StudioAntwort {
+  art: 'offen' | 'alt' | 'fehlt' | 'fehler'
+  text: string
+}
+
 export interface Project {
   id: string
   name: string
@@ -960,6 +966,8 @@ export interface BaxApi extends UiApi, HandoverApi, ImplementApi, CanvasApi, Upd
   editorStatus(): Promise<{ found: boolean }>
   openProjectInEditor(id: string): Promise<string>
   openTaskInEditor(team: TeamId, file?: string, line?: number, taskId?: string): Promise<string>
+  /** Roblox: gebaute Spieldatei aus dem Arbeitsordner des Chats in Roblox Studio öffnen (robloxStudio.ts). */
+  openRobloxStudio(chatId: string | undefined, trotzdem: boolean): Promise<StudioAntwort>
   removeWorktree(team: TeamId, confirmed: boolean, taskId?: string): Promise<string>
   teamProject(team: TeamId): Promise<{ name: string; mode: 'chat' | 'worktree' | 'direkt' } | null>
   /** LIEFERN: alte, schon zusammengeführte Arbeitskopien und Branches baxos/… entfernen. Gibt einen Satz zurück. */
