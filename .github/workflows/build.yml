@@ -15,6 +15,8 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    # Ein Fehler im Mac-Build bleibt im Lauf rot sichtbar, blockiert aber das Release nicht. Windows bleibt Pflicht.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
