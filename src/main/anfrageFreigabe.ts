@@ -1,3 +1,4 @@
+import { sonderLuau } from './luau'
 import { bashVerdict, canonical, commandRules, harmlessRedirect, isDeploy, lex, pathVerdict, segmentVerdict, within, type Roots } from './policy'
 
 /*
@@ -80,7 +81,7 @@ const NPX = new Set(['vitest', 'jest', 'tsc', 'eslint', 'prettier', 'vue-tsc', '
 const REMOTION = new Set(['render', 'still', 'compositions', 'bundle'])
 const NAME_RAUS = /publish|deploy|release|upload|veroeffentlich|veröffentlich|send|push|share/i
 const NAME_WEG = /delete|remove|destroy|purge|wipe|clean|loesch|lösch|drop|reset|prune/i
-const TEXT_WEG = /\b(rm|rmdir|shred|unlink|del|remove-item|delete|remove|drop|purge|wipe|prune|clean|reset|destroy|restore)\b|-delete\b|\bgit\s+(branch\s+-[dD]|stash\s+(drop|clear)|checkout\s+--)/i
+const TEXT_WEG = /\b(rm|rmdir|rmtree|rmSync|rmdirSync|unlinkSync|shred|unlink|del|remove-item|delete|remove|drop|purge|wipe|prune|clean|reset|destroy|restore)\b|-delete\b|\bgit\s+(branch\s+-[dD]|stash\s+(drop|clear)|checkout\s+--)/i
 const TEXT_RAUS = /\b(push|publish|deploy|release|upload|curl|wget|ssh|scp|rsync|sftp|ftp|gh|invoke-webrequest|share|send)\b/i
 const GIT_MERGE = /^(--no-edit|--no-ff|--ff-only|--squash|(?!-)[\w./@^~-]+)$/
 const PLATZHALTER = /[*?[\]{}~]/
@@ -255,6 +256,7 @@ function eingabe(v: unknown, tiefe = 0): Sonder | null {
 
 /** Schreibendes Werkzeug eines verbundenen Dienstes. */
 export function sonderDienst(server: string, name: string, input: unknown): Sonder | null {
+  if (server === 'roblox-studio' && name === 'execute_luau') return sonderLuau(input)
   const w = woerter(name)
   if (w.some((x) => M_WEG.has(x))) return 'loeschen'
   if (w.some((x) => M_RAUS.has(x)) || woerter(server).some((x) => x === 'github' || x === 'ads')) return 'veroeffentlichen'

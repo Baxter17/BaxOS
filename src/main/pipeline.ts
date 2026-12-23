@@ -495,10 +495,10 @@ export class Pipeline {
    * Startet eine Aufgabe. Mit fertigem Plan (Workflow) entfällt der Planungsschritt.
    * choice.modell ist die Wahl von Thomas im Eingabefeld und geht der Entscheidung des Plans vor.
    */
-  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean; auftragVon?: Task['auftragVon']; basis?: string; original?: string } = {}, chatId?: string, lane: Lane = team): Promise<void> {
+  async start(team: TeamId, text: string, preset?: { plan: Plan; workflowId: string; name: string; implement?: Task['implement'] }, choice: { modell?: Plan['modell']; cloud?: boolean; auftragVon?: Task['auftragVon']; uebergabe?: Task['uebergabe']; basis?: string; original?: string } = {}, chatId?: string, lane: Lane = team): Promise<void> {
     // REMOTE: „Cloud“ im Eingabefeld. Nur mit eingerichtetem Server, sonst läuft die Aufgabe lokal (Hinweis unten).
     const cloud = !!choice.cloud && !!this.d.remoteReady?.()
-    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}), ...(choice.auftragVon ? { auftragVon: choice.auftragVon } : {}), ...(choice.basis ? { basis: choice.basis } : {}), ...(choice.original?.trim() && choice.original.trim() !== text.trim() ? { original: choice.original.trim() } : {}) }
+    const task: Task = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, team, text, status: 'planung', attempts: 0, tokens: 0, budget: BUDGET.M, costUsd: 0, budgetUsd: BUDGET_USD.M, createdAt: new Date().toISOString(), ...(lane !== team ? { lane } : {}), ...(chatId ? { chatId } : {}), ...(preset?.implement ? { implement: preset.implement } : {}), ...(cloud ? { remote: { state: 'gewaehlt' as const } } : {}), ...(choice.auftragVon ? { auftragVon: choice.auftragVon } : {}), ...(choice.uebergabe ? { uebergabe: choice.uebergabe } : {}), ...(choice.basis ? { basis: choice.basis } : {}), ...(choice.original?.trim() && choice.original.trim() !== text.trim() ? { original: choice.original.trim() } : {}) }
     const previous = this.task(lane)
     this.tasks.set(task.id, task)
     this.current.set(lane, task.id)
@@ -529,7 +529,7 @@ export class Pipeline {
     const m = this.d.models()
     this.update(task, { status: 'planung', failedStep: undefined })
     // SCHNELLWEG: Eine kurze Frage ohne Arbeitsauftrag geht ohne Planer direkt an das Team, eine Antwort, keine Prüfung.
-    if (!task.aenderungen?.length && !task.auftragVon && !task.workflowId && istSchnellFrage(task.text)) {
+    if (!task.aenderungen?.length && !task.auftragVon && !task.uebergabe && !task.workflowId && istSchnellFrage(task.text)) {
       const plan: Plan = { art: 'frage', komplexitaet: 'S', modell: choice.modell ?? 'standard', kriterien: [], auftrag: task.text }
       this.update(task, { plan, model: plan.modell === 'stark' ? m.executorHeavy : m.executorDefault, budget: BUDGET.S, budgetUsd: this.sized(task, 'S') })
       this.update(task, this.planned(task, plan))

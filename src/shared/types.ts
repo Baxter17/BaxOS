@@ -180,6 +180,8 @@ export interface Task {
   auftragWarten?: { seit: string }
   /** Diese Aufgabe ist ein Auftrag einer anderen Aufgabe (gibt höchstens einen 3D-Clip beim 3D-Team weiter, auftraege.ts). */
   auftragVon?: { taskId: string; nr: string; team: TeamId; chatId?: string }
+  /** Diese Aufgabe ist eine Übergabe (Todo todoId ihres Chats) aus dem Chat chatId. Ergebnis und Fehlschlag gehen dorthin (handover.ts). */
+  uebergabe?: { todoId: string; team?: TeamId; chatId?: string }
   /** VERBESSERN: Startpunkt der Arbeitskopie (Branch des Videos, das verbessert wird). */
   basis?: string
   /** Wer das Ergebnis freigegeben hat: nur die Prüfung oder Thomas selbst (Klick im Master oder Push). */
@@ -793,6 +795,8 @@ export interface SendOptions {
   where?: 'lokal' | 'cloud'
   /** AUFTRAG: nur BaxOS selbst setzt das (auftrag_an_team), nie die Oberfläche (parseSendOptions lässt es weg). */
   auftragVon?: Task['auftragVon']
+  /** Übergabe aus einem anderen Chat. Nur BaxOS selbst setzt das, nie die Oberfläche. */
+  uebergabe?: Task['uebergabe']
   /** VERBESSERN: Arbeitskopie vom Branch des Videos statt vom Standard-Branch. Nur BaxOS selbst setzt das. */
   basis?: string
 }

@@ -1,3 +1,4 @@
+import type { TeamId } from '../shared/types'
 import type { Sonder } from './anfrageFreigabe'
 
 /*
@@ -57,12 +58,24 @@ export function gitLokal(befehl: string): boolean {
 /** So viele Zeichen sieht die Prüfung höchstens. Längeres (etwa ein großes Skript) kommt als Karte. */
 export const PRUEF_MAX = 12_000
 
-/** Was der Auto-Modus mit einem Schritt macht, den policy.ts nachfragen würde. */
-export function autoSchritt(sonder: Sonder | null, art: Art, befehl = ''): AutoSchritt {
+const INTERN_TEAMS: ReadonlySet<TeamId> = new Set<TeamId>(['3d', 'roblox'])
+
+/**
+ * 3D und Roblox (Entscheidung von Thomas, 2026-12-23): sicher erkannte interne Schritte laufen ohne Karte, auch ohne
+ * Auto-Modus: Befehle im Arbeitsordner und Roblox Studio. Blender und Probebilder sind BaxOS-Werkzeuge und fragen nie.
+ */
+export const internerSchritt = (team: TeamId, art: Art, tool: string, sonder: Sonder | null): boolean =>
+  sonder === null && INTERN_TEAMS.has(team) && (art === 'bash' || (team === 'roblox' && tool.startsWith('mcp__roblox-studio__')))
+
+/** Löschen fragt immer selbst: bei 3D und Roblox und in Chats, die ein anderes Team gestartet hat (Thomas schaut dort nicht zu). */
+export const loeschenFragt = (team: TeamId, vonTeam: boolean): boolean => vonTeam || INTERN_TEAMS.has(team)
+
+/** Was der Auto-Modus mit einem Schritt macht, den policy.ts nachfragen würde. streng: siehe loeschenFragt. */
+export function autoSchritt(sonder: Sonder | null, art: Art, befehl = '', streng = false): AutoSchritt {
   if (sonder === null || sonder === 'token') return 'frei'
   const pruefen = befehl.length > PRUEF_MAX ? 'fragen' : 'pruefen'
   if (sonder === 'unklar') return art === 'bash' && gitLokal(befehl) ? 'frei' : pruefen
-  if (sonder === 'loeschen') return art === 'bash' ? pruefen : 'fragen'
+  if (sonder === 'loeschen') return art === 'bash' && !streng ? pruefen : 'fragen'
   return art === 'bash' && nurLaden(befehl) ? pruefen : 'fragen'
 }
 
