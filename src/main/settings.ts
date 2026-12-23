@@ -58,8 +58,12 @@ export const budgetLevel = (v: unknown): BudgetLevel => (v === 'knapp' || v === 
 
 const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|insights?)([_A-Z-]|$)|_(get|list|search|read|insights)($|_)'
 
-/** Roblox Studio: nur diese Werkzeuge lesen sicher (Skripte, Spielbaum, Konsole, Screenshots). Neue oder unklare fragen nach. */
-export const ROBLOX_LESEN = '^(script_read|script_search|script_grep|search_game_tree|inspect_instance|get_studio_state|get_console_output|screen_capture|list_place|list_roblox_studios)$'
+/**
+ * Roblox Studio ohne Rückfrage: lesen (Skripte, Spielbaum, Konsole, Screenshots), Place öffnen und schließen, Testspiel
+ * starten und steuern (Wunsch von Thomas, 2026-12-23). close_place erst nach save_place (robloxTeam.ts). Neue oder unklare fragen nach.
+ */
+export const ROBLOX_OHNE_RUECKFRAGE =
+  '^(script_read|script_search|script_grep|search_game_tree|inspect_instance|get_studio_state|get_console_output|screen_capture|list_place|list_roblox_studios|open_place|close_place|start_stop_play|character_navigation|user_keyboard_input|user_mouse_input)$'
 
 export const DEFAULT_SETTINGS: Settings = {
   models: { orchestrator: 'opus', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku', critic: 'sonnet' },
@@ -124,9 +128,9 @@ export const DEFAULT_SETTINGS: Settings = {
       teams: ['roblox'],
       kind: 'mcp',
       mcp: { command: 'cmd.exe', args: ['/c', '%LOCALAPPDATA%\\Roblox\\mcp.bat'] },
-      autoAllow: ROBLOX_LESEN,
+      autoAllow: ROBLOX_OHNE_RUECKFRAGE,
       fest: true,
-      hint: 'Eingebauter MCP-Server von Roblox Studio, läuft auf diesem Rechner (Windows). Nur für das Roblox-Team. Studio öffnen und den MCP-Server dort einschalten, dann die Verbindung anschalten. Lesen und Screenshots laufen ohne Rückfrage, Änderungen und alles andere fragen vorher im Master nach.'
+      hint: 'Eingebauter MCP-Server von Roblox Studio, läuft auf diesem Rechner (Windows). Nur für das Roblox-Team. Studio öffnen und den MCP-Server dort einschalten, dann die Verbindung anschalten. Lesen, Screenshots, Place öffnen und schließen und das Testspiel laufen ohne Rückfrage, Änderungen und alles andere fragen vorher im Master nach.'
     }
   }
 }

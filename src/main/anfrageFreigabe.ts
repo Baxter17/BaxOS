@@ -16,6 +16,14 @@ export const SONDER_LABEL: Record<Sonder, string> = {
   unklar: 'nicht sicher einzuordnen'
 }
 
+/**
+ * „Für diese Aufgabe erlauben“ bei verbundenen Diensten (Wunsch von Thomas, 2026-12-23): Schlüssel der Freigabe für
+ * dieses Werkzeug oder null, wenn es den Knopf nicht gibt. Nur für Unklares, nie für Veröffentlichen und Löschen; die
+ * Freigabe greift auch später nur, solange der Aufruf wieder als unklar gilt.
+ */
+export const werkzeugFuerAufgabe = (sonder: Sonder | null, kind: 'bash' | 'mcp' | 'chrome', tool: string): string | null =>
+  sonder === 'unklar' && kind !== 'bash' ? `werkzeug:${tool}` : null
+
 export const ANFRAGE_HINWEIS = 'Danach arbeitet das Team alle weiteren Schritte dieser Anfrage ohne Rückfrage durch. Veröffentlichen, Löschen und sehr token-intensive Aufgaben fragen weiter einzeln.'
 
 /** Freigegebene Anfragen. Ein Auftrag an ein anderes Team gehört zur Anfrage der Aufgabe, die ihn gab. Nur im Speicher. */

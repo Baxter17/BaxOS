@@ -31,7 +31,7 @@ import { findCode, openFileCommand, openFolderCommand, startDetached } from './e
 import { fetchImage, fetchVideo } from './imports'
 import { internerBefehl, internesWerkzeug } from './interneFreigaben'
 import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants } from './policy'
-import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, type TokenStand } from './anfrageFreigabe'
+import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, werkzeugFuerAufgabe, type TokenStand } from './anfrageFreigabe'
 import { autoSchritt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher, urteilSchluessel } from './autoFreigabe'
 import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
@@ -275,7 +275,7 @@ const laneOfChat = (team: TeamId, chatId: string): Lane | undefined => busy.of(t
 /** Läuft diese Aufgabe gerade in einer Spur? */
 const taskRuns = (taskId: string): boolean => [...busy].some((l) => pipeline.task(l)?.id === taskId)
 /** Offene Werkzeug-Freigaben: Master-Eintrag → Antwort an den Agent-Prozess. */
-const permissions = new Map<string, { team: Lane; permId: string; taskId?: string }>()
+const permissions = new Map<string, { team: Lane; permId: string; taskId?: string; fuerAufgabe?: { team: TeamId; key: string } }>()
 /** Eine Freigabe pro Anfrage: gilt für alle weiteren Schritte der Aufgabe und ihrer Aufträge (anfrageFreigabe.ts). */
 // Eine freigegebene Anfrage gilt für die ganze Auftragskette (Marketing → Content → 3D).
 const anfragen = new AnfrageFreigaben((id) => obersterAuftraggeber(id, (x) => pipeline.byId(x)))
@@ -835,6 +835,12 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     const sonder = bash ? sonderBefehl(befehl, roots) : ev.sonder === undefined ? 'unklar' : ev.sonder
     const was = bash ? ev.input : `${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`
     const chatId = pipeline.task(lane)?.chatId
+    // „Für diese Aufgabe erlauben“: dasselbe Werkzeug eines Dienstes fragt bis zum Ende der Aufgabe nicht mehr, solange es unklar bleibt.
+    const fuerAufgabe = werkzeugFuerAufgabe(sonder, ev.kind, ev.tool)
+    if (fuerAufgabe && grants.has(team, taskId, fuerAufgabe)) {
+      say(team, 'note', 'Master', `Für diese Aufgabe erlaubt: ${was.replace(/\s+/g, ' ').slice(0, 200)}`, chatId)
+      return reply(true)
+    }
     const karte = (pruefung?: string): void => {
       const item = attention.add({
         team,
@@ -842,10 +848,11 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
         ...(chatId ? { chatId } : {}),
         kind: 'freigabe',
         title: sonder ? `Eigene Freigabe: ${SONDER_LABEL[sonder]}` : 'Freigabe für diese Anfrage',
-        detail: `Das ${name}-Team möchte ${bash ? 'im Projekt ausführen:\n' : ''}${was}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}${pruefung ? `\n\nAutomatische Prüfung: ${pruefung}` : ''}${sonder ? '' : `\n\n${ANFRAGE_HINWEIS}`}`,
+        detail: `Das ${name}-Team möchte ${bash ? 'im Projekt ausführen:\n' : ''}${was.length > 4000 ? `${was.slice(0, 4000)} …` : was}${ev.reason ? `\n\nGrund der Nachfrage: ${ev.reason}` : ''}${pruefung ? `\n\nAutomatische Prüfung: ${pruefung}` : ''}${sonder ? '' : `\n\n${ANFRAGE_HINWEIS}`}`,
         actions: sonder
           ? [
               { id: 'allow', label: 'Freigeben', primary: true },
+              ...(fuerAufgabe ? [{ id: 'allow-task', label: 'Für diese Aufgabe erlauben' }] : []),
               { id: 'deny', label: 'Ablehnen' }
             ]
           : [
@@ -854,7 +861,7 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
               { id: 'deny', label: 'Ablehnen' }
             ]
       })
-      permissions.set(item.id, { team: lane, permId: ev.permId, taskId })
+      permissions.set(item.id, { team: lane, permId: ev.permId, taskId, ...(fuerAufgabe ? { fuerAufgabe: { team, key: fuerAufgabe } } : {}) })
       pipeline.pause(lane, 'Wartet auf deine Freigabe im Master.')
     }
     // AUTO-MODUS (Standard): Routine läuft, Unklares prüft ein Modell, nur Heikles kommt als Karte.
@@ -4533,7 +4540,9 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       if (p) {
         // Die Freigabe der Anfrage gilt nur, solange dieselbe Aufgabe läuft.
         if (action === 'allow-request' && pipeline.task(p.team)?.id === p.taskId) anfragen.erteilen(p.taskId)
-        const allow = action === 'allow' || (action === 'allow-request' && item.actions.some((a) => a.id === 'allow-request'))
+        // Gilt nur, solange dieselbe Aufgabe läuft (TaskGrants vergisst sie mit dem Ende).
+        if (action === 'allow-task' && p.fuerAufgabe) grants.grant(p.fuerAufgabe.team, p.taskId, p.fuerAufgabe.key)
+        const allow = action === 'allow' || (action === 'allow-request' && item.actions.some((a) => a.id === 'allow-request')) || (action === 'allow-task' && !!p.fuerAufgabe)
         workers.get(p.team)?.postMessage({ type: 'permission-reply', permId: p.permId, allow } satisfies WorkerRequest)
       }
       // Gibt es keine weitere offene Freigabe des Teams, läuft die Aufgabe sichtbar weiter.
