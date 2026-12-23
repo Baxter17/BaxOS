@@ -104,7 +104,7 @@ describe('Chrome im Auto-Modus', () => {
     u.set('t1', urteilSchluessel(a), false)
     expect(u.get('t1', urteilSchluessel(a))).toBe(false)
     expect(u.get('t1', urteilSchluessel(b))).toBeUndefined()
-    expect(urteilSchluessel({ kind: 'mcp', key: 'mcp:x', input: 'egal' })).toBe('mcp:x')
+    expect(urteilSchluessel({ kind: 'bash', key: 'bash:npm test', input: 'npm test' })).toBe('bash:npm test')
   })
 })
 

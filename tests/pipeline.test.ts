@@ -147,7 +147,7 @@ describe('Pipeline', () => {
     await s.p.start(team, 'Mach eine Kampagne')
     expect(s.calls).toHaveLength(1)
     expect(s.items[0]).toMatchObject({ kind: 'rueckfrage', detail: 'Für welche Zielgruppe?' })
-    expect(s.said).toContain('assistant:Fable:Für welche Zielgruppe?')
+    expect(s.said).toContain('assistant:Planer:Für welche Zielgruppe?')
     await s.p.start(team, 'Private Vermieter')
     expect(s.calls[1].prompt).toContain('Für welche Zielgruppe?')
     expect(s.p.task(team)!.status).toBe('freigegeben')

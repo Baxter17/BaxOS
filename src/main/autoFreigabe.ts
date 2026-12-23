@@ -54,12 +54,16 @@ export function gitLokal(befehl: string): boolean {
   }
 }
 
+/** So viele Zeichen sieht die Prüfung höchstens. Längeres (etwa ein großes Skript) kommt als Karte. */
+export const PRUEF_MAX = 12_000
+
 /** Was der Auto-Modus mit einem Schritt macht, den policy.ts nachfragen würde. */
 export function autoSchritt(sonder: Sonder | null, art: Art, befehl = ''): AutoSchritt {
   if (sonder === null || sonder === 'token') return 'frei'
-  if (sonder === 'unklar') return art === 'bash' && gitLokal(befehl) ? 'frei' : 'pruefen'
-  if (sonder === 'loeschen') return art === 'bash' ? 'pruefen' : 'fragen'
-  return art === 'bash' && nurLaden(befehl) ? 'pruefen' : 'fragen'
+  const pruefen = befehl.length > PRUEF_MAX ? 'fragen' : 'pruefen'
+  if (sonder === 'unklar') return art === 'bash' && gitLokal(befehl) ? 'frei' : pruefen
+  if (sonder === 'loeschen') return art === 'bash' ? pruefen : 'fragen'
+  return art === 'bash' && nurLaden(befehl) ? pruefen : 'fragen'
 }
 
 export const URTEIL_SYSTEM = [
@@ -86,7 +90,8 @@ export function urteilPrompt(o: { aufgabe: string; team: string; art: Art; schri
     `Art: ${ART_TEXT[o.art]}`,
     o.hinweis ? `Einordnung von BaxOS: ${o.hinweis}` : '',
     `<aufgabe>\n${sauber(o.aufgabe || '(keine)', 1500)}\n</aufgabe>`,
-    `<schritt>\n${sauber(o.schritt, 3000)}\n</schritt>`
+    // Plus Platz für den Werkzeugnamen davor: die Eingabe selbst ist höchstens PRUEF_MAX lang (autoSchritt).
+    `<schritt>\n${sauber(o.schritt, PRUEF_MAX + 500)}\n</schritt>`
   ]
     .filter(Boolean)
     .join('\n')
@@ -107,12 +112,12 @@ export function urteilLesen(raw: string): { frei: boolean; grund: string } {
 }
 
 /**
- * Schlüssel, unter dem ein Urteil gemerkt wird. Chrome-Aktionen teilen sich einen Freigabe-Schlüssel (chrome:<server>),
- * das Urteil gilt aber nur für genau diese Aktion: Sonst machte ein „heikel“ jeden weiteren Klick der Aufgabe zur Karte
- * und ein „frei“ gäbe alle weiteren unklaren Klicks frei.
+ * Schlüssel, unter dem ein Urteil gemerkt wird. Chrome-Aktionen (chrome:<server>) und Werkzeuge verbundener Dienste
+ * (mcp:<werkzeug>) teilen sich einen Freigabe-Schlüssel, das Urteil gilt aber nur für genau diese, vollständige Eingabe:
+ * Sonst gäbe ein harmloses execute_luau alle weiteren Skripte der Aufgabe frei. Bei Shell-Befehlen ist der Befehl der Schlüssel.
  */
 export function urteilSchluessel(ev: { kind: string; key: string; input: string }): string {
-  return ev.kind === 'chrome' ? `${ev.key}\n${ev.input}` : ev.key
+  return ev.kind === 'bash' ? ev.key : `${ev.key}\n${ev.input}`
 }
 
 /** Merkt Urteile je Aufgabe und Schritt, damit derselbe Befehl nicht zweimal geprüft wird. */

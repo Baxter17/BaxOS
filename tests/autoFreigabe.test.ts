@@ -110,7 +110,7 @@ describe('Urteil', () => {
     expect(p.match(/<\/schritt>/g)).toHaveLength(1)
     expect(p).toContain('Arbeitsordner: /p')
     expect(p).toContain('Einordnung von BaxOS: unklar')
-    expect(urteilPrompt({ aufgabe: 'x'.repeat(5000), team: 'Dev', art: 'mcp', schritt: 'y'.repeat(9000) }).length).toBeLessThan(5000)
+    expect(urteilPrompt({ aufgabe: 'x'.repeat(5000), team: 'Dev', art: 'mcp', schritt: 'y'.repeat(30000) }).length).toBeLessThan(15000)
   })
   it('System verlangt JSON und nennt die heiklen Fälle', () => {
     expect(URTEIL_SYSTEM).toContain('{"urteil":"frei"}')

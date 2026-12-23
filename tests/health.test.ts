@@ -100,6 +100,8 @@ describe('Alltagssprache', () => {
     expect(roleName('note', 'Master')).toBe('Master')
     expect(roleName('assistant', '')).toBe('Ausführung')
     expect(roleName('assistant', 'Fable')).toBe('Plan')
+    expect(roleName('note', 'Planer')).toBe('Plan')
+    expect(roleName('assistant', 'Planer')).toBe('Plan')
     expect(roleName('error')).toBe('Fehler')
     expect(roleName('user')).toBe('Du')
   })

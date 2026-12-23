@@ -6,7 +6,7 @@ import type { Category, Task, TeamId } from '../../shared/types'
  */
 
 /** Sichtbarer Absender einer Chat-Meldung. */
-export const ROLE_NAME: Record<string, string> = { Fable: 'Plan', Haiku: 'Prüfung', Kritik: 'Kritik', Master: 'Master', Analyzer: 'Prüfung', Sonnet: 'Ausführung', Opus: 'Ausführung' }
+export const ROLE_NAME: Record<string, string> = { Planer: 'Plan', Fable: 'Plan', Haiku: 'Prüfung', Kritik: 'Kritik', Master: 'Master', Analyzer: 'Prüfung', Sonnet: 'Ausführung', Opus: 'Ausführung' }
 
 export function roleName(role: 'user' | 'assistant' | 'error' | 'note', who?: string): string {
   if (role === 'user') return 'Du'

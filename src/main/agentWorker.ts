@@ -8,6 +8,7 @@ import { mdPaths, skillRead, toolText } from '../shared/facts'
 import { werkzeugHinweis } from '../shared/zwischenfrage'
 import { chatTools } from './chatTools'
 import { fremdesWerkzeug, projektSdkOptions, skillAufruf, type HookUrteil } from './projektwissen' // PROJEKTWISSEN
+import { RobloxSpeicherstand } from './robloxTeam'
 
 // Läuft als Electron-utilityProcess, getrennt von Fenster und Main-Prozess.
 const port = (process as unknown as { parentPort: { on(e: 'message', cb: (m: { data: WorkerRequest }) => void): void; postMessage(m: WorkerEvent): void } }).parentPort
@@ -196,6 +197,8 @@ async function run(req: RunRequest): Promise<void> {
   const roots: Roots = { cwd: req.cwd, read: req.roots?.read ?? [req.cwd, req.vaultDir], write: req.roots?.write ?? [] }
   // PROJEKTWISSEN: Werkzeuge außerhalb von policy.ts (Skill, Subagenten, MCP) entscheidet BaxOS selbst, im Hook und in canUseTool.
   const fremd = (toolName: string, input: Record<string, unknown>): HookUrteil => fremdesWerkzeug(toolName, input, { tools: req.tools, chromeAllow, byServer, nurListe: req.nurListe, readOnly: mcpReadOnly })
+  // Roblox Studio: close_place erst nach save_place, wenn der Lauf etwas geändert hat.
+  const studio = new RobloxSpeicherstand()
   try {
     // ANHALTEN: Fehlt die Sitzung im Arbeitsordner (gelöscht, anderer Ordner), läuft der Lauf frisch mit dem Ersatz-Prompt.
     let resume = req.sessionId
@@ -242,7 +245,10 @@ async function run(req: RunRequest): Promise<void> {
                 // PROJEKTWISSEN: auch alle anderen Werkzeuge bekommen hier ein Urteil, damit keine Erlaubnis-Regel
                 // des Projekts an BaxOS vorbeiführt. „ask“ landet in canUseTool und damit im Master.
                 if (!BUILTIN.has(input.tool_name)) {
+                  const ungespeichert = studio.vorher(input.tool_name)
+                  if (ungespeichert) return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `BaxOS: ${ungespeichert}` } }
                   const f = fremd(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>)
+                  if (f.verdict === 'allow') studio.laeuft(input.tool_name)
                   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: f.verdict, ...(f.reason ? { permissionDecisionReason: f.verdict === 'deny' ? `BaxOS: ${f.reason}` : f.reason } : {}), ...(f.updatedInput ? { updatedInput: f.updatedInput } : {}) } }
                 }
                 const d = toolVerdict(input.tool_name, (input.tool_input ?? {}) as Record<string, unknown>, roots)
@@ -282,13 +288,15 @@ async function run(req: RunRequest): Promise<void> {
         // Chrome: nur die Lese-Liste läuft durch. Alles andere kann für die Aufgabe freigegeben werden.
         if (server.toLowerCase().includes('chrome')) {
           if (chromeAllow?.test(name)) return allowed
-          const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'chrome', key: `chrome:${server}`, sonder: sonderBrowser(name, input) })
+          const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input), kind: 'chrome', key: `chrome:${server}`, sonder: sonderBrowser(name, input) })
           return ok ? allowed : denied('Von Thomas abgelehnt.')
         }
         // Dieselbe Regel wie im Hook (fremdesWerkzeug): Liste des Servers, sonst Lese-Aufrufe (get_, list_ …, mcpReadOnly),
         // außer bei festen Verbindungen (nurListe): dort fragt alles außerhalb der Liste nach.
         if (f.verdict === 'allow') return allowed
-        const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'mcp', key: `mcp:${toolName}`, sonder: sonderDienst(server, name, input) })
+        // Volle Eingabe: das gemerkte Urteil gilt nur für genau diese (autoFreigabe.ts urteilSchluessel).
+        const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input), kind: 'mcp', key: `mcp:${toolName}`, sonder: sonderDienst(server, name, input) })
+        if (ok) studio.laeuft(toolName)
         return ok ? allowed : denied('Von Thomas abgelehnt.')
       }
     }
