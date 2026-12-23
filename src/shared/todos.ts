@@ -181,8 +181,6 @@ export const CHAT_MARGIN = 2
 /** Ein Team passt deutlich ab dieser Punktzahl und mit diesem Abstand zum nächstbesten. */
 export const TEAM_CLEAR = 3
 export const TEAM_MARGIN = 1
-/** Innerhalb des gewählten Teams genügt einem Chat diese Punktzahl, sonst entsteht ein neuer. */
-export const CHAT_WEAK = 2
 
 /** Gewichte: Titel und Thema eines Chats vor seinem Stand. */
 export const CHAT_WEIGHTS = { title: 3, worum: 2, skills: 2, stand: 1 } as const
@@ -210,8 +208,8 @@ export interface TeamCandidate {
 }
 
 export type Target =
-  | { kind: 'chat'; chatId: string; team: string; score: number; reason: string }
-  | { kind: 'neu'; team: string; score: number; reason: string }
+  | { kind: 'chat'; chatId: string; team: string; reason: string }
+  | { kind: 'neu'; team: string; reason: string }
   | { kind: 'keins'; reason: string }
 
 const chatFields = (c: ChatCandidate): Field[] => [
@@ -247,37 +245,27 @@ function rankTeams(query: string, teams: TeamCandidate[]): { team: TeamCandidate
 const clear = (list: { score: number }[], min: number, margin: number): boolean => list.length > 0 && list[0].score >= min && list[0].score - (list[1]?.score ?? 0) >= margin
 
 /**
- * Ziel eines Todos. an: vom Modell genanntes Team oder Chat (optional). Reihenfolge:
- * 1. an nennt einen Chat (Titel) → dieser Chat. an nennt ein Team → dieses Team (weiter bei 3).
- * 2. Ohne an: ein anderer Chat passt deutlich (CHAT_CLEAR, CHAT_MARGIN) → dieser Chat. Sonst ein anderes Team
- *    passt deutlich (TEAM_CLEAR, TEAM_MARGIN).
- * 3. Im Team: der passendste Chat mit mindestens CHAT_WEAK (bei Gleichstand der zuletzt benutzte), sonst ein neuer.
- * Nichts deutlich: keins. Der eigene Chat ist nie Ziel, das eigene Team nur über einen anderen, passenden Chat.
+ * Ziel eines Todos. an: vom Modell genanntes Team oder Chat (optional). Ein anderes Team bekommt immer einen neuen Chat,
+ * nie einen bestehenden (Entscheidung von Thomas, 2026-12-23); vorhandene Chats zeigen nur, welches Team gemeint ist:
+ * 1. an nennt ein Team oder den Chat eines anderen Teams → dieses Team.
+ * 2. Ohne an: das Team des deutlich passenden Chats (CHAT_CLEAR, CHAT_MARGIN), sonst das deutlich passende Team.
+ * Ein bestehender Chat ist nur Ziel, wenn an einen anderen Chat des eigenen Teams nennt. Nichts deutlich: keins.
  */
 export function pickTarget(text: string, an: string | undefined, from: { chatId?: string; team?: string }, chats: ChatCandidate[], teams: TeamCandidate[]): Target {
   const others = chats.filter((c) => c.id !== from.chatId && !c.archived)
-  const wanted = fold(an ?? '').replace(/^(team|chat)\s+/, '').replace(/[„“"']/g, '').trim()
-  const inTeam = (team: TeamCandidate, why: string): Target => {
-    const own = rankChats(text, others.filter((c) => c.team === team.team))
-    const best = own[0]
-    if (best && best.score >= CHAT_WEAK) return { kind: 'chat', chatId: best.chat.id, team: team.team, score: best.score, reason: `${why}, Chat „${best.chat.title}“ passt` }
-    if (team.team === from.team) return { kind: 'keins', reason: 'Das gehört zum eigenen Team, kein anderer Chat dort passt.' }
-    return { kind: 'neu', team: team.team, score: 0, reason: `${why}, neuer Chat` }
-  }
+  const wanted = fold(an ?? '').replace(/[„“"']/g, '').trim().replace(/^(team|chat)\s+/, '').replace(/[-\s]+team$/, '').trim()
+  const inTeam = (team: string, why: string): Target => (team === from.team ? { kind: 'keins', reason: 'Das gehört zum eigenen Team.' } : { kind: 'neu', team, reason: `${why}, neuer Chat` })
   if (wanted) {
-    const chat = others.find((c) => fold(c.title) === wanted) ?? others.find((c) => wanted.length >= 4 && fold(c.title).includes(wanted))
-    if (chat) return { kind: 'chat', chatId: chat.id, team: chat.team, score: 0, reason: `Chat „${chat.title}“ genannt` }
     const team = teams.find((t) => fold(t.team) === wanted || fold(t.name) === wanted)
-    if (team) return inTeam(team, `Team ${team.name} genannt`)
+    if (team) return inTeam(team.team, `Team ${team.name} genannt`)
+    const chat = others.find((c) => fold(c.title) === wanted) ?? others.find((c) => wanted.length >= 4 && fold(c.title).includes(wanted))
+    if (chat) return chat.team === from.team ? { kind: 'chat', chatId: chat.id, team: chat.team, reason: `Chat „${chat.title}“ genannt` } : inTeam(chat.team, `Chat „${chat.title}“ genannt`)
   }
   const ranked = rankChats(text, others)
-  if (clear(ranked, CHAT_CLEAR, CHAT_MARGIN)) {
-    const best = ranked[0]
-    return { kind: 'chat', chatId: best.chat.id, team: best.chat.team, score: best.score, reason: `Chat „${best.chat.title}“ passt (${best.words.slice(0, 4).join(', ')})` }
-  }
+  if (clear(ranked, CHAT_CLEAR, CHAT_MARGIN)) return inTeam(ranked[0].chat.team, `Passt zum Team des Chats „${ranked[0].chat.title}“`)
   const teamRank = rankTeams(text, teams.filter((t) => t.team !== from.team))
-  if (clear(teamRank, TEAM_CLEAR, TEAM_MARGIN)) return inTeam(teamRank[0].team, `Team ${teamRank[0].team.name} passt`)
-  return { kind: 'keins', reason: 'Kein anderer Chat und kein anderes Team passt deutlich.' }
+  if (clear(teamRank, TEAM_CLEAR, TEAM_MARGIN)) return inTeam(teamRank[0].team.team, `Team ${teamRank[0].team.name} passt`)
+  return { kind: 'keins', reason: 'Kein anderes Team passt deutlich.' }
 }
 
 // ── Material aus anderen Chats ──────────────────────────────────────────────

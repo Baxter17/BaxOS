@@ -32,7 +32,7 @@ import { fetchImage, fetchVideo } from './imports'
 import { internerBefehl, internesWerkzeug } from './interneFreigaben'
 import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants } from './policy'
 import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, werkzeugFuerAufgabe, type TokenStand } from './anfrageFreigabe'
-import { autoSchritt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher, urteilSchluessel } from './autoFreigabe'
+import { autoSchritt, internerSchritt, loeschenFragt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher, urteilSchluessel } from './autoFreigabe'
 import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
 import { createCanvasHub, type CanvasHub } from './canvasHub'
 import { CANVAS_METHODS } from './canvasTools'
@@ -71,7 +71,8 @@ import { Aktivitaeten, ANTWORT_MS, FRAGE_MAX, FRAGE_SYSTEM, fragePrompt, lagebil
 import { aenderungMitWortlaut } from '../shared/vorgaben'
 import { fortsetzbar } from '../shared/anhalten'
 import { route, ruleRoute, type Route, type TeamProfile } from './router'
-import { Handover } from './handover'
+import { Handover, vonAnderemTeam } from './handover'
+import { neuerAuftrag, type AuftragStart } from './neuerAuftrag'
 import { isStandKey } from '../shared/chatStand'
 import { Implementer } from './implement'
 import { Updater, UPDATE_REPO } from './updater'
@@ -791,7 +792,7 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     if (/^(chat|todo)_/.test(ev.method)) {
       const t = pipeline.task(lane)
       try {
-        reply(handover ? handover.tool(ev.method, ev.params, { team, chatId: t?.chatId, taskId: t?.id }) : 'Nicht verfügbar.')
+        reply(handover ? handover.tool(ev.method, ev.params, { team, chatId: t?.chatId, taskId: t?.id, vonTeam: vonAnderemTeam(t) }) : 'Nicht verfügbar.')
       } catch (err) {
         reply(`Fehler: ${err instanceof Error ? err.message : String(err)}`)
       }
@@ -833,6 +834,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     // Eine Freigabe pro Anfrage: alles Weitere läuft, außer Veröffentlichen, Löschen, Token-Intensives und Unklares.
     const befehl = ev.key.startsWith('bash:') ? ev.key.slice(5) : ev.input
     const sonder = bash ? sonderBefehl(befehl, roots) : ev.sonder === undefined ? 'unklar' : ev.sonder
+    // 3D und Roblox: interne Schritte laufen immer ohne Karte.
+    if (internerSchritt(team, ev.kind, ev.tool, sonder)) return reply(true)
     const was = bash ? ev.input : `${ev.tool.replace(/^mcp__/, '').replace(/__/g, ' → ')} ausführen.\n${ev.input}`
     const chatId = pipeline.task(lane)?.chatId
     // „Für diese Aufgabe erlauben“: dasselbe Werkzeug eines Dienstes fragt bis zum Ende der Aufgabe nicht mehr, solange es unklar bleibt.
@@ -867,7 +870,7 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     // AUTO-MODUS (Standard): Routine läuft, Unklares prüft ein Modell, nur Heikles kommt als Karte.
     if (loadSettings(SETTINGS_FILE).freigabe !== 'anfrage') {
       const art = bash ? 'bash' : ev.kind === 'chrome' ? 'chrome' : 'mcp'
-      const schritt = autoSchritt(sonder, art, befehl)
+      const schritt = autoSchritt(sonder, art, befehl, loeschenFragt(team, vonAnderemTeam(pipeline.task(lane))))
       const kurz = was.replace(/\s+/g, ' ').slice(0, 200)
       if (schritt === 'frei') {
         if (sonder === 'token') say(team, 'note', 'Master', `Automatisch freigegeben (Erzeugung): ${kurz}`, chatId)
@@ -2208,7 +2211,8 @@ const attachmentRoot = (): string => join(board.assets, 'anhaenge')
 async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['start']>[2], options: SendOptions = {}, origin: 'du' | 'queue' | 'move' | 'auftrag' = 'du', chatId?: string): Promise<void> {
   const chatIdResolved = chats.resolve(team, chatId).id
   // AUFTRAG: Nachrichten anderer Teams stehen als Notiz mit Absender im Chat, nicht als Nachricht von Thomas.
-  const fromTeam = options.auftragVon ? `${teamDef(options.auftragVon.team).name}-Team` : ''
+  const absender = options.auftragVon?.team ?? options.uebergabe?.team
+  const fromTeam = absender ? `${teamDef(absender).name}-Team` : ''
   const sayIncoming = (body: string): void => void (origin === 'auftrag' ? say(team, 'note', fromTeam || 'Auftrag', body, chatIdResolved) : say(team, 'user', '', body, chatIdResolved))
   // AUFTRAG: Wartet niemand mehr auf diesen Auftrag (Auftraggeber fertig oder verworfen, Zeit abgelaufen), startet er nicht.
   if (options.auftragVon && !auftragWartet(options.auftragVon)) {
@@ -2310,10 +2314,11 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
     const task = taskText(text, cards, skills.list(team), [blockBrief(board.blocks(), team), canvasHub.teamBrief(team)].filter(Boolean).join('\n\n'), options.files, projektwissen?.taskExtras(team) /* PROJEKTWISSEN */)
     // Skills anderer Teams, die deutlich passen: Frage in der Leiste, die Aufgabe wartet nicht darauf.
     if (!preset && askForTask(cross(), team, text).length) libraryChanged()
-    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.basis ? { basis: options.basis } : {}), original: text }, chatIdResolved, lane)
+    await pipeline.start(team, task, preset, { modell: options.model, cloud: options.where === 'cloud' /* REMOTE */, ...(options.auftragVon ? { auftragVon: options.auftragVon } : {}), ...(options.uebergabe ? { uebergabe: options.uebergabe } : {}), ...(options.basis ? { basis: options.basis } : {}), original: text }, chatIdResolved, lane)
   } finally {
     // AUFTRAG: Kam keine Aufgabe zustande (BaxOS-Projekt fehlt, Fehler vor dem Start), wartet der Auftraggeber nicht umsonst.
     if (options.auftragVon && !auftragItem(options.auftragVon)?.item.taskId) auftragOhneErgebnis(options.auftragVon, 'Der Auftrag konnte im anderen Team nicht starten.')
+    if (options.uebergabe && !pipeline.byChat(chatIdResolved)) handover?.uebergabeGescheitert(chatIdResolved, options.uebergabe, 'Die Aufgabe konnte nicht starten.')
     release(lane)
   }
 }
@@ -3235,6 +3240,12 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   return bewertungKarte ? `${r.text}\nDie volle Bewertung liegt als Karte ${bewertungKarte} im Board, die Video-Karte nennt sie.` : r.text
 }
 
+/** Arbeit an ein anderes Team: neuer Chat und sofort los (neuerAuftrag.ts), für auftrag_an_team und Übergaben. */
+const auftragStart: AuftragStart = {
+  create: (team, title) => chats.create(team, { title }),
+  send: (team, text, options, chatId) => void send(team, text, undefined, options, 'auftrag', chatId)
+}
+
 /** Werkzeug auftrag_an_team: Auftrag anlegen und im anderen Team sofort starten. */
 function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const parent = pipeline.task(lane)
@@ -3252,20 +3263,19 @@ function auftragAnTeam(lane: Lane, p: Record<string, unknown>): string {
   const haltHinweis = halt ? halt.replace(/^Nicht übergeben: /, 'Hinweis von BaxOS: ').replace(/ Dann den Auftrag noch einmal geben\./, '') : ''
   const zusammenhang = [ok.zusammenhang, ok.ziel.id === 'content' && pruefung && ERZAEHLER.test(auftragsText) ? pruefungText(pruefung) : '', haltHinweis].filter(Boolean).join('\n\n') || undefined
   const vonChat = (task.chatId && chats.get(task.chatId)?.title) || teamDef(task.team).name
-  // Kette: Der Chat eines Auftrags heißt schon „Aufträge von …“; der neue trägt den Namen des ursprünglichen Chats und das
-  // Team dazwischen. So teilt er sich keinen Chat (und keine Warteschlange) mit Aufträgen direkt aus dem ursprünglichen Chat.
-  const ursprung = /^Aufträge von „(.*)“$/s.exec(vonChat)?.[1]
-  const title = (ursprung ? `Aufträge von „${ursprung}“ über ${teamDef(task.team).name}` : `Aufträge von „${vonChat}“`).slice(0, 80)
-  const chat = chats.all().find((c) => c.team === ok.ziel.id && c.title === title && !c.archived) ?? chats.create(ok.ziel.id, { title })
   const nr = `A${(task.auftraege?.length ?? 0) + 1}`
-  const item: TeamAuftrag = { nr, team: ok.ziel.id, chatId: chat.id, aufgabe: ok.aufgabe, ...(zusammenhang ? { zusammenhang } : {}), ...(karten.length ? { karten } : {}), state: 'laeuft', seit: new Date().toISOString() }
-  pipeline.setOrders(task.id, [...(task.auftraege ?? []), item])
-  say(task.team, 'note', 'Master', `Auftrag ${nr} an das ${ok.ziel.name}-Team: ${ok.aufgabe}`, task.chatId)
-  if (task.chatId) pipeline.useChat(task.id, chat.id)
-  const text = auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: zusammenhang ?? '' })
-  void send(ok.ziel.id, text, undefined, { cards: karten, auftragVon: { taskId: task.id, nr, team: task.team, ...(task.chatId ? { chatId: task.chatId } : {}) } }, 'auftrag', chat.id)
+  const chat = neuerAuftrag(auftragStart, ok.ziel.id, ok.aufgabe, (c) => {
+    const item: TeamAuftrag = { nr, team: ok.ziel.id, chatId: c.id, aufgabe: ok.aufgabe, ...(zusammenhang ? { zusammenhang } : {}), ...(karten.length ? { karten } : {}), state: 'laeuft', seit: new Date().toISOString() }
+    pipeline.setOrders(task.id, [...(task.auftraege ?? []), item])
+    say(task.team, 'note', 'Master', `Auftrag ${nr} an das ${ok.ziel.name}-Team: ${ok.aufgabe}`, task.chatId)
+    if (task.chatId) pipeline.useChat(task.id, c.id)
+    return {
+      text: auftragText({ von: teamDef(task.team), an: ok.ziel, vonChat, nr, aufgabe: ok.aufgabe, zusammenhang: zusammenhang ?? '' }),
+      options: { cards: karten, auftragVon: { taskId: task.id, nr, team: task.team, ...(task.chatId ? { chatId: task.chatId } : {}) } }
+    }
+  })
   chatsChanged()
-  return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.${ok.hinweis ? `\n${ok.hinweis}` : ''}`
+  return `Auftrag ${nr} läuft beim ${ok.ziel.name}-Team (Chat „${chat.title}“). Arbeite weiter an allem, was nicht davon abhängt. Beende dann deinen Lauf mit einem kurzen Zwischenstand: was fertig ist und was vom Auftrag abhängt. BaxOS setzt dich mit dem Ergebnis in dieser Sitzung fort, danach machst du den Auftrag fertig.${ok.hinweis ? `\n${ok.hinweis}` : ''}`
 }
 
 /** Stand eines Auftrags nachziehen, wenn sich die Aufgabe im anderen Team ändert; ist alles da, geht es weiter. */
@@ -3990,7 +4000,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     vaultDir: VAULT_DIR,
     chats: () => chats.all(),
     say: (chatId, who, text) => void sayTo(chatId, 'note', who, text),
-    create: (team, title) => chats.create(team, { title }),
+    start: auftragStart,
     teams: () => TEAMS.map((t) => ({ team: t.id, name: t.name, focus: t.focus, skills: skills.list(t.id).map((x) => ({ name: x.name, description: x.description })) })),
     teamName: (team) => (isTeam(team) ? teamDef(team).name : team),
     used: (taskId, chatId) => pipeline.useChat(taskId, chatId),

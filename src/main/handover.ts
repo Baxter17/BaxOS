@@ -34,7 +34,8 @@ import { nextTodoId, parseTodos, pickTarget, quoteMaterial, rankChats, serialize
 import type { HandoverView, TodoView } from '../shared/handover'
 import { readJson, renameWithRetry, writeFileAtomic, writeJson } from './store'
 import { ownText } from './chats'
-import { PLAN_HANDOFFS_MAX } from './handoverPrompts'
+import { PLAN_HANDOFFS_MAX, uebergabeText } from './handoverPrompts'
+import { neuerAuftrag, type AuftragStart } from './neuerAuftrag'
 
 /*
  * Stand-Datei und Todo-Datei je Chat im Gedächtnis-Ordner (chats/<ordner>/README.md, TODO.md, VERLAUF.md) und
@@ -68,8 +69,8 @@ export interface HandoverDeps {
   chats(): ChatInfo[]
   /** Kurze Zeile im Verlauf eines Chats. who erscheint fett davor. */
   say(chatId: string, who: string, text: string): void
-  /** Neuer Chat im Team, für ein Todo, zu dem kein vorhandener Chat passt. */
-  create(team: TeamId, title: string): ChatInfo
+  /** Übergabe an ein anderes Team: neuer Chat, startet sofort (neuerAuftrag.ts). */
+  start: AuftragStart
   teams(): TeamCandidate[]
   teamName(team: string): string
   /** Ein anderer Chat wurde in dieser Aufgabe benutzt (für „Benutzt“). */
@@ -85,7 +86,12 @@ export interface ToolContext {
   team: TeamId
   chatId?: string
   taskId?: string
+  /** Die Aufgabe kam selbst von einem anderen Team: sie gibt keine Todos weiter. */
+  vonTeam?: boolean
 }
+
+/** Kam die Aufgabe von einem anderen Team? Dann startet sie keine weiteren Übergaben (sonst entstehen Ketten ohne Ende). */
+export const vonAnderemTeam = (task: Pick<Task, 'auftragVon' | 'uebergabe'> | null | undefined): boolean => !!task?.auftragVon || !!task?.uebergabe
 
 interface Side {
   hashes: Partial<Record<StandKey, string>>
@@ -114,6 +120,8 @@ export class Handover {
   private writes = new Map<string, number>()
   /** Übergaben aus dem Plan, die kein Ziel fanden: der Ausführer macht sie selbst oder fragt. */
   private unplaced = new Map<string, string[]>()
+  /** Ziele, an die der Plan einer Aufgabe schon übergab: ein neuer Plan (Änderung von Thomas) startet sie nicht doppelt. */
+  private geplant = new Map<string, Set<string>>()
 
   constructor(private readonly d: HandoverDeps) {}
 
@@ -331,32 +339,59 @@ export class Handover {
   }
 
   /**
-   * Legt ein Todo an. an: Team oder Chat, wenn der Absender es weiß. Ohne deutlich passendes Ziel wird nichts
+   * Legt ein Todo an. an: Team oder Chat, wenn der Absender es weiß. Ein anderes Team bekommt einen neuen Chat, der
+   * sofort startet; ein genannter Chat des eigenen Teams bekommt nur das Todo. Ohne deutlich passendes Ziel wird nichts
    * angelegt, sondern der Grund zurückgegeben. Beide Chats bekommen eine Zeile im Verlauf.
    */
-  addTodo(fromChatId: string | undefined, text: string, context = '', an?: string): { ok: true; chatId: string; id: string; title: string; created: boolean } | { ok: false; reason: string } {
+  addTodo(fromChatId: string | undefined, text: string, context = '', an?: string, vonTeam = false): { ok: true; chatId: string; id: string; title: string; created: boolean } | { ok: false; reason: string } {
     const t = text.replace(/\s+/g, ' ').trim().slice(0, TODO_TEXT_MAX)
     if (!t) return { ok: false, reason: 'Das Todo braucht einen Text.' }
     const from = this.chat(fromChatId)
     const target = pickTarget(`${t} ${context}`, an, { chatId: from?.id, team: from?.team }, this.candidates(), this.d.teams())
     if (target.kind === 'keins') return { ok: false, reason: target.reason }
-    let chat = target.kind === 'chat' ? this.chat(target.chatId) : null
-    let created = false
-    if (!chat) {
-      chat = this.d.create(target.team as TeamId, t)
-      created = true
-    }
+    const created = target.kind === 'neu'
+    if (created && vonTeam) return { ok: false, reason: 'Diese Aufgabe kam selbst von einem anderen Team, Weitergeben geht nicht.' }
+    const kontext = context.replace(/\s+/g, ' ').trim().slice(0, TODO_CONTEXT_MAX)
     let id = ''
-    this.editTodos(chat.id, (list) => {
-      id = nextTodoId(list)
-      list.push({ id, text: t, state: 'offen', from: from ? { chatId: from.id, title: from.title } : { title: 'du' }, date: this.today(), ...(context.trim() ? { context: context.replace(/\s+/g, ' ').trim().slice(0, TODO_CONTEXT_MAX) } : {}) })
-    })
-    this.d.say(chat.id, from ? `Von „${from.title}“` : 'Übergabe', `Neues Todo ${id}: ${t}`)
+    const anlegen = (c: ChatInfo): void =>
+      void this.editTodos(c.id, (list) => {
+        id = nextTodoId(list)
+        list.push({ id, text: t, state: created ? 'in Arbeit' : 'offen', from: from ? { chatId: from.id, title: from.title } : { title: 'du' }, date: this.today(), ...(kontext ? { context: kontext } : {}) })
+      })
+    let chat: ChatInfo
+    if (target.kind === 'chat') {
+      chat = this.chat(target.chatId)!
+      anlegen(chat)
+      this.d.say(chat.id, from ? `Von „${from.title}“` : 'Übergabe', `Neues Todo ${id}: ${t}`)
+    } else {
+      chat = neuerAuftrag(this.d.start, target.team as TeamId, t, (c) => {
+        anlegen(c)
+        return {
+          text: uebergabeText({ team: from?.team ? this.d.teamName(from.team) : '', chat: from?.title ?? '', aufgabe: t, zusammenhang: kontext }),
+          options: { uebergabe: { todoId: id, ...(from?.team ? { team: from.team } : {}), ...(from ? { chatId: from.id } : {}) } }
+        }
+      })
+    }
     if (from) {
-      this.d.say(from.id, 'Übergabe', `Todo an „${chat.title}“${created ? ` (neuer Chat bei ${this.d.teamName(chat.team ?? '')})` : ''}: ${t}`)
+      this.d.say(from.id, 'Übergabe', created ? `Läuft jetzt beim ${this.d.teamName(chat.team ?? '')}-Team, neuer Chat „${chat.title}“: ${t}` : `Todo an „${chat.title}“: ${t}`)
       this.refreshHandoffs(from.id)
     }
     return { ok: true, chatId: chat.id, id, title: chat.title, created }
+  }
+
+  /** Eine Übergabe kam nicht zu einem Ergebnis: im Chat des Absenders sagen, sonst wartet Thomas umsonst darauf. */
+  uebergabeGescheitert(chatId: string, u: NonNullable<Task['uebergabe']>, grund: string): void {
+    let text = ''
+    this.editTodos(chatId, (list) => {
+      const t = list.find((x) => x.id === u.todoId)
+      if (!t) return
+      text = t.text
+      if (t.state === 'in Arbeit') t.state = 'offen'
+    })
+    const chat = this.chat(chatId)
+    if (!chat || !this.chat(u.chatId)) return
+    this.d.say(u.chatId!, this.d.teamName(chat.team ?? '') || chat.title, `hat nicht erledigt: „${shortText(text || chat.title, 120)}“. ${grund} Chat „${chat.title}“.`)
+    this.refreshHandoffs(u.chatId!)
   }
 
   /** „Offen“ des Absenders neu berechnen (nur die Übergabe-Zeilen). */
@@ -450,7 +485,8 @@ export class Handover {
     const s = task.chatId ? this.stand(task.chatId) : null
     if (!s) return verlauf
     const stand = standForPlan(s.doc)
-    const open = this.todos(task.chatId!).filter((t) => t.state !== 'erledigt')
+    // Das Todo einer Übergabe ist die Aufgabe selbst, es steht schon in der Nachricht.
+    const open = this.todos(task.chatId!).filter((t) => t.state !== 'erledigt' && t.id !== task.uebergabe?.todoId)
     const todos = open.slice(0, PLAN_TODOS).map((t) => `- ${t.id} (${t.state}, von ${t.from.title}): ${quoteInline(t.text)}${t.context ? `\n  Zusammenhang: ${quoteInline(t.context.slice(0, 300))}` : ''}`)
     return [
       `Stand dieses Chats (Datei, die BaxOS nach jeder Aufgabe pflegt; „Notizen von dir“ und „So arbeiten wir“ stammen von Thomas):\n${stand || '(noch leer, erste Aufgabe in diesem Chat)'}`,
@@ -523,14 +559,23 @@ export class Handover {
   }
 
   /**
-   * Nach dem Plan: Übergaben aus dem Plan als Todos verteilen, Todos dieses Chats auf „in Arbeit“ setzen
-   * (alle offenen, wenn Thomas sie abarbeiten lässt, sonst die im Auftrag genannten).
+   * Nach dem Plan: Übergaben aus dem Plan starten (je ein neuer Chat im anderen Team), Todos dieses Chats auf
+   * „in Arbeit“ setzen (alle offenen, wenn Thomas sie abarbeiten lässt, sonst die im Auftrag genannten).
    */
   planned(task: Task, plan: Plan): void {
+    const vorher = this.geplant.get(task.id) ?? new Set<string>()
+    const ziele = new Set(vorher)
     for (const h of (plan.uebergaben ?? []).slice(0, PLAN_HANDOFFS_MAX)) {
+      const ziel = (h.an ?? h.aufgabe).toLowerCase()
+      if (vorher.has(ziel)) {
+        if (task.chatId) this.d.say(task.chatId, 'Übergabe', `Nicht noch einmal übergeben, der erste Auftrag läuft schon: „${shortText(h.aufgabe, 100)}“.`)
+        continue
+      }
       if (!this.canWrite(task.id)) break
-      const r = this.addTodo(task.chatId, h.aufgabe, h.zusammenhang, h.an)
+      const r = this.addTodo(task.chatId, h.aufgabe, h.zusammenhang, h.an, vonAnderemTeam(task))
       if (r.ok) {
+        ziele.add(ziel)
+        this.geplant.set(task.id, ziele)
         this.countWrite(task.id)
         this.d.used?.(task.id, r.chatId)
         continue
@@ -564,11 +609,13 @@ export class Handover {
     const passed = task.status === 'freigegeben'
     this.editTodos(chat.id, (list) => {
       for (const t of list) {
-        if (t.state !== 'in Arbeit' || t.taskId !== task.id) continue
+        // Das Todo einer Übergabe gehört fest zu ihrer Aufgabe, auch nach „Erneut versuchen“ (dann steht es wieder auf offen).
+        const uebergabe = t.id === task.uebergabe?.todoId && t.state !== 'erledigt'
+        if (!uebergabe && (t.state !== 'in Arbeit' || t.taskId !== task.id)) continue
         // Wartet die Aufgabe auf Thomas, bleiben ihre Todos in Arbeit.
         if (task.status === 'eskaliert' || task.status === 'wartet') continue
         const mention = new RegExp(`\\b${t.id}\\b`)
-        if (passed && !summary.open.some((o) => mention.test(o))) {
+        if (passed && (uebergabe || !summary.open.some((o) => mention.test(o)))) {
           t.state = 'erledigt'
           const line = summary.done.find((x) => mention.test(x)) ?? summary.done[0] ?? shortText(task.result ?? '', 160)
           t.result = shortText(line.replace(/^\s*T\d{1,4}\s*[:·–-]\s*/, ''), TODO_RESULT_MAX)
@@ -580,6 +627,8 @@ export class Handover {
       }
     })
     for (const t of done) this.notifyDone(chat.id, t)
+    if (task.uebergabe && !passed) this.uebergabeGescheitert(chat.id, task.uebergabe, task.status === 'eskaliert' ? 'Prüfung nicht bestanden, die Entscheidung steht im Master.' : task.status === 'verworfen' ? 'Die Aufgabe wurde verworfen.' : 'Fehler, im Master erneut versuchen oder verwerfen.')
+    this.geplant.delete(task.id)
     this.unplaced.delete(task.id)
     this.writes.delete(task.id)
     if (task.status === 'verworfen') return
@@ -687,13 +736,13 @@ export class Handover {
     }
     if (method === 'todo_add') {
       if (!this.canWrite(ctx.taskId)) return `Grenze erreicht: höchstens ${MAX_CROSS_WRITES} Nachrichten oder Todos an andere Chats je Aufgabe.`
-      const r = this.addTodo(ctx.chatId, str(params.text, TODO_TEXT_MAX), str(params.zusammenhang, TODO_CONTEXT_MAX), str(params.an, 80) || undefined)
+      const r = this.addTodo(ctx.chatId, str(params.text, TODO_TEXT_MAX), str(params.zusammenhang, TODO_CONTEXT_MAX), str(params.an, 80) || undefined, ctx.vonTeam)
       if (!r.ok) {
         return `Nicht übergeben. ${r.reason} Mach es selbst, wenn es zum Auftrag gehört, oder nenne es unter „Offen:“.`
       }
       this.countWrite(ctx.taskId)
       if (ctx.taskId) this.d.used?.(ctx.taskId, r.chatId)
-      return `Todo ${r.id} liegt bei „${r.title}“${r.created ? ' (neuer Chat)' : ''}. Es startet erst, wenn Thomas es dort abarbeiten lässt.`
+      return r.created ? `Läuft jetzt beim anderen Team im neuen Chat „${r.title}“. Warte nicht darauf: das Ergebnis meldet BaxOS Thomas in diesem Chat.` : `Todo ${r.id} liegt bei „${r.title}“. Es startet erst, wenn Thomas es dort abarbeiten lässt.`
     }
     if (method === 'todo_list') {
       if (!ctx.chatId) return 'Diese Aufgabe gehört zu keinem Chat.'

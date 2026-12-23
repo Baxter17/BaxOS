@@ -181,7 +181,7 @@ describe('Verdrahtung', () => {
     const auto = index.indexOf("if (loadSettings(SETTINGS_FILE).freigabe !== 'anfrage') {")
     expect(auto).toBeGreaterThan(0)
     expect(auto).toBeLessThan(index.indexOf('if (!sonder && anfragen.gilt(taskId))'))
-    expect(index).toContain('const schritt = autoSchritt(sonder, art, befehl)')
+    expect(index).toContain('const schritt = autoSchritt(sonder, art, befehl, loeschenFragt(')
     expect(index).toContain('urteile.beenden(task.id)')
   })
   it('das Urteil läuft ohne Werkzeuge, mit Frist, und ein Fehler heißt fragen', () => {

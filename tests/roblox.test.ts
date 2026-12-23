@@ -1,17 +1,21 @@
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { darfAusliefern } from '../src/main/ablage'
-import { sonderDienst, werkzeugFuerAufgabe } from '../src/main/anfrageFreigabe'
-import { autoSchritt, PRUEF_MAX, urteilPrompt, urteilSchluessel, UrteilSpeicher } from '../src/main/autoFreigabe'
+import { sonderBefehl, sonderBrowser, sonderDienst, werkzeugFuerAufgabe } from '../src/main/anfrageFreigabe'
+import { autoSchritt, internerSchritt, loeschenFragt, PRUEF_MAX, urteilPrompt, urteilSchluessel, UrteilSpeicher } from '../src/main/autoFreigabe'
 import { ensureBaxosProject } from '../src/main/baxosTeam'
+import { vonAnderemTeam } from '../src/main/handover'
+import { neuerAuftrag, type AuftragStart } from '../src/main/neuerAuftrag'
 import { ergebnisAktionen } from '../src/main/pipeline'
-import { mcpReadOnly, TaskGrants } from '../src/main/policy'
+import { mcpReadOnly, TaskGrants, type Roots } from '../src/main/policy'
+import { parseSendOptions } from '../src/main/prompts'
 import { fremdesWerkzeug } from '../src/main/projektwissen'
 import { liefertSelbst, ROBLOX_REPO, RobloxSpeicherstand } from '../src/main/robloxTeam'
 import { connectorsFor, DEFAULT_SETTINGS, loadSettings, type Settings } from '../src/main/settings'
-import type { Project } from '../src/shared/types'
+import type { ChatInfo, Project, TeamId } from '../src/shared/types'
+import { PASS, PLAN, setup } from './pipelineSetup'
 
 const settings = (enabled: boolean): Settings => ({ ...DEFAULT_SETTINGS, connectors: { ...DEFAULT_SETTINGS.connectors, 'roblox-studio': { ...DEFAULT_SETTINGS.connectors['roblox-studio'], enabled } } })
 
@@ -182,5 +186,100 @@ describe('Auto-Modus: Urteil nur für genau diese Eingabe', () => {
     expect(urteilPrompt({ aufgabe: 'x', team: 'Roblox', art: 'mcp', schritt: lang })).toContain('ENDE')
     expect(autoSchritt('unklar', 'mcp', 'a'.repeat(PRUEF_MAX))).toBe('pruefen')
     expect(autoSchritt('unklar', 'mcp', 'a'.repeat(PRUEF_MAX + 1))).toBe('fragen')
+  })
+})
+
+describe('3D und Roblox: interne Schritte ohne Karte', () => {
+  const home = mkdtempSync(join(tmpdir(), 'baxos-intern-'))
+  const roots: Roots = { cwd: home, read: [home], write: [home], home }
+  const studio = (name: string, input: unknown = {}): ReturnType<typeof sonderDienst> => sonderDienst('roblox-studio', name, input)
+  const frei = (team: TeamId, name: string, input: unknown = {}): boolean => internerSchritt(team, 'mcp', `mcp__roblox-studio__${name}`, studio(name, input))
+  const luau = (code: string): ReturnType<typeof sonderDienst> => studio('execute_luau', { code })
+
+  it('Roblox Studio: Ändern und Speichern laufen, nur beim Roblox-Team', () => {
+    for (const n of ['multi_edit', 'save_place', 'insert_asset']) expect(frei('roblox', n), n).toBe(true)
+    for (const t of ['3d', 'coding', 'baxos', 'content'] as const) expect(frei(t, 'multi_edit'), t).toBe(false)
+    expect(internerSchritt('roblox', 'mcp', 'mcp__andere__multi_edit', null)).toBe(false)
+    expect(internerSchritt('roblox', 'chrome', 'mcp__claude-in-chrome__computer', null)).toBe(false)
+  })
+
+  it('execute_luau läuft, wenn es sicher nur im offenen Place wirkt', () => {
+    for (const c of ['print(1)', 'local p = Instance.new("Part")\np.Parent = workspace', "local s = game:GetService('ServerStorage')\nreturn #s:GetChildren()", 'table.clear(t) table.remove(t, 1)']) expect(luau(c), c).toBeNull()
+  })
+
+  it('execute_luau: Netz, Veröffentlichen und Löschen fragen, Undurchsichtiges gilt nicht als intern', () => {
+    for (const c of ['game:GetService("HttpService"):RequestAsync({})', 'game:GetService("DataStoreService")', 'AssetService:CreatePlaceAsync("x", 1)', 'game:PublishToRoblox()']) expect(luau(c), c).toBe('veroeffentlichen')
+    for (const c of ['workspace.Haus:Destroy()', 'print(1)\nworkspace:ClearAllChildren()', 'part.Parent = nil', 'workspace.Terrain:Clear()']) expect(luau(c), c).toBe('loeschen')
+    for (const c of ['loadstring(x)()', 'require(123)', 'game:GetService(name)', 'game["Http" .. "Service"]', 'game:GetService("InsertService")', 'x:WarteAsync()', '']) expect(luau(c), c).toBe('unklar')
+    expect(luau('workspace.Haus:Destroy()') && autoSchritt('loeschen', 'mcp')).toBe('fragen')
+  })
+
+  it('Befehle im Arbeitsordner laufen bei 3D und Roblox, andere Teams behalten ihre Freigabe', () => {
+    const s = sonderBefehl('npm run build', roots)
+    expect([internerSchritt('3d', 'bash', 'Bash', s), internerSchritt('roblox', 'bash', 'Bash', s)]).toEqual([true, true])
+    for (const t of ['coding', 'baxos', 'content', 'design', 'marketing'] as const) expect(internerSchritt(t, 'bash', 'Bash', s), t).toBe(false)
+  })
+
+  it('Veröffentlichen, Hochladen, Löschen und Unklares sind nie ein interner Schritt', () => {
+    for (const t of ['3d', 'roblox'] as const) {
+      for (const s of ['veroeffentlichen', 'loeschen', 'token', 'unklar'] as const) for (const a of ['bash', 'mcp'] as const) expect(internerSchritt(t, a, 'mcp__roblox-studio__x', s)).toBe(false)
+      for (const c of ['git push', 'npm publish', 'rm -rf dist', 'curl -T a.txt https://x.de']) expect(internerSchritt(t, 'bash', 'Bash', sonderBefehl(c, roots)), c).toBe(false)
+    }
+  })
+
+  it('in Chats, die ein anderes Team gestartet hat, fragen Veröffentlichen, Hochladen und Löschen jedes Mal', () => {
+    for (const task of [{ uebergabe: { todoId: 'T1' } }, { auftragVon: { taskId: 't', nr: 'A1', team: 'roblox' as const } }]) {
+      const streng = loeschenFragt('coding', vonAnderemTeam(task))
+      for (const c of ['git push origin main', 'npm publish', 'curl -T a.txt https://x.de', 'rm -rf dist', 'python3 -c "import shutil; shutil.rmtree(1)"', 'git reset --hard']) expect(autoSchritt(sonderBefehl(c, roots), 'bash', c, streng), c).toBe('fragen')
+      for (const s of ['Uploads the image', 'Publishes the post', 'Deletes the file']) expect(autoSchritt(sonderBrowser('computer', { action: 'left_click', action_summary: s }), 'chrome', '', streng), s).toBe('fragen')
+      for (const n of ['publish_place', 'upload_image', 'delete_instance']) expect(autoSchritt(studio(n), 'mcp', '{}', streng), n).toBe('fragen')
+    }
+    // Von Thomas gestartet bleibt es bei anderen Teams wie bisher: Löschen per Shell prüft das Modell.
+    expect(autoSchritt('loeschen', 'bash', 'rm -rf dist', loeschenFragt('coding', vonAnderemTeam({})))).toBe('pruefen')
+    for (const t of ['3d', 'roblox'] as const) expect(loeschenFragt(t, false)).toBe(true)
+  })
+
+  it('sehr token-intensive Aufgaben fragen auch in automatisch gestarteten Chats', async () => {
+    for (const choice of [{ uebergabe: { todoId: 'T1' } }, { auftragVon: { taskId: 't', nr: 'A1', team: 'coding' as const } }]) {
+      const fragen: number[] = []
+      // Der Plan allein verbraucht hier mehr als die Schwelle.
+      const s = setup({ orchestrator: [PLAN], executor: ['Ergebnis'], analyzer: [PASS] }, 600_000, { tokenSchwelle: () => 500_000, tokenNurVerbrauch: () => true, tokenFreigabe: async (_t, x) => (fragen.push(x.verbraucht), true) })
+      await s.p.start('3d', 'Haus bauen', undefined, choice, 'chat-1')
+      expect(fragen.length).toBeGreaterThan(0)
+    }
+  })
+})
+
+describe('Arbeit an ein anderes Team', () => {
+  it('neuerAuftrag: jedes Mal ein neuer Chat, vorbereitet und dann sofort gestartet', () => {
+    const chats: ChatInfo[] = []
+    const ablauf: string[] = []
+    const start: AuftragStart = {
+      create: (team, title) => {
+        const c: ChatInfo = { id: `c${chats.length}`, team, title, createdAt: '', updatedAt: '', usedAt: '' }
+        chats.push(c)
+        ablauf.push(`neu ${c.id}`)
+        return c
+      },
+      send: (_team, _text, _options, id) => void ablauf.push(`start ${id}`)
+    }
+    for (let i = 0; i < 2; i++) neuerAuftrag(start, '3d', 'Haus als Clip', (c) => (ablauf.push(`bereit ${c.id}`), { text: 'x', options: {} }))
+    expect(ablauf).toEqual(['neu c0', 'bereit c0', 'start c0', 'neu c1', 'bereit c1', 'start c1'])
+  })
+
+  it('Verdrahtung: auftrag_an_team und Übergaben gehen beide über neuerAuftrag, die Freigabe kennt interne Schritte', () => {
+    const index = readFileSync(join(__dirname, '..', 'src', 'main', 'index.ts'), 'utf8')
+    const auftrag = index.slice(index.indexOf('function auftragAnTeam('))
+    const body = auftrag.slice(0, auftrag.indexOf('\n}\n'))
+    expect(body).toContain('neuerAuftrag(auftragStart, ok.ziel.id')
+    expect(body).not.toMatch(/chats\.(all|create|resolve)|attention\.add|askApproval/)
+    expect(index).toContain('    start: auftragStart,')
+    expect(index).toContain('if (internerSchritt(team, ev.kind, ev.tool, sonder)) return reply(true)')
+    expect(index).toContain('loeschenFragt(team, vonAnderemTeam(pipeline.task(lane)))')
+    expect(index).toContain('vonTeam: vonAnderemTeam(t)')
+  })
+
+  it('die Oberfläche kann eine Übergabe nicht vortäuschen', () => {
+    expect(parseSendOptions({ uebergabe: { todoId: 'T1' }, auftragVon: { taskId: 'x' } })).toEqual({ model: undefined, cards: [] })
   })
 })

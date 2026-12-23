@@ -130,7 +130,7 @@ export const DEFAULT_SETTINGS: Settings = {
       mcp: { command: 'cmd.exe', args: ['/c', '%LOCALAPPDATA%\\Roblox\\mcp.bat'] },
       autoAllow: ROBLOX_OHNE_RUECKFRAGE,
       fest: true,
-      hint: 'Eingebauter MCP-Server von Roblox Studio, läuft auf diesem Rechner (Windows). Nur für das Roblox-Team. Studio öffnen und den MCP-Server dort einschalten, dann die Verbindung anschalten. Lesen, Screenshots, Place öffnen und schließen und das Testspiel laufen ohne Rückfrage, Änderungen und alles andere fragen vorher im Master nach.'
+      hint: 'Eingebauter MCP-Server von Roblox Studio, läuft auf diesem Rechner (Windows). Nur für das Roblox-Team. Studio öffnen und den MCP-Server dort einschalten, dann die Verbindung anschalten. Lesen, Testspiel und Änderungen im Place laufen ohne Rückfrage. Veröffentlichen, Hochladen und Löschen fragen immer im Master nach.'
     }
   }
 }

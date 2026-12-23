@@ -24,7 +24,7 @@ function welt(): { h: Handover; vault: string; messages: ChatMessage[]; said: st
     vaultDir: vault,
     chats: () => chats,
     say: (_c, who, text) => void said.push(`${who}: ${text}`),
-    create: () => chats[0],
+    start: { create: () => chats[0], send: () => undefined },
     teams: () => [],
     teamName: (t) => t,
     today: () => '2026-12-14',
