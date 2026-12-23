@@ -62,7 +62,7 @@ const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|in
 export const ROBLOX_LESEN = '^(script_read|script_search|script_grep|search_game_tree|inspect_instance|get_studio_state|get_console_output|screen_capture|list_place|list_roblox_studios)$'
 
 export const DEFAULT_SETTINGS: Settings = {
-  models: { orchestrator: 'fable', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku', critic: 'sonnet' },
+  models: { orchestrator: 'opus', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku', critic: 'sonnet' },
   images: { provider: 'chatgpt', openaiModel: 'gpt-image-2', geminiModel: 'gemini-3.1-flash-image', dailyLimit: 40, agentsMayGenerate: true },
   projects: [],
   accounts: {

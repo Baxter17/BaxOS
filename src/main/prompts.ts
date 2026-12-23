@@ -113,7 +113,7 @@ export const STIMMEN_RULE =
 
 export function orchestratorSystem(team: TeamDef): string {
   return [
-    `Du bist Fable, der Orchestrator des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt des Teams: ${team.focus}.`,
+    `Du bist der Planer, der Orchestrator des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt des Teams: ${team.focus}.`,
     'Du führst nichts selbst aus. Du planst die Aufgabe für einen ausführenden Agenten und legst fest, woran ein Analyzer das Ergebnis prüft.',
     'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
     '{"rueckfrage": string | null, "art": "frage" | "aufgabe", "komplexitaet": "S" | "M" | "L", "modell": "standard" | "stark", "kriterien": string[], "auftrag": string, "kritiker": {"blickwinkel": string}[] | null}',

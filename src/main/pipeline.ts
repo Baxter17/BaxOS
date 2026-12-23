@@ -289,7 +289,7 @@ export function namedSkills(texts: string[], skills: { slug: string; name: strin
 }
 
 /**
- * Ablauf einer Aufgabe: Plan (Fable) → Ausführung (Sonnet/Opus) → Prüfung (Haiku) und Kritik → Freigabe.
+ * Ablauf einer Aufgabe: Plan (Planer) → Ausführung (Sonnet/Opus) → Prüfung (Haiku) und Kritik → Freigabe.
  * Scheitert die Prüfung oder hat die Kritik einen schweren Einwand, wird höchstens zweimal
  * nachgebessert. Danach, bei zweimal gleichem Mangel oder bei knappem Budget geht die Aufgabe über
  * den Master an Thomas.
@@ -556,11 +556,11 @@ export class Pipeline {
     const parsed = parsePlan(planned.text, task.text, team)
     const plan = parsed.rueckfrage || !choice.modell ? parsed : { ...parsed, modell: choice.modell }
     if (plan.rueckfrage) {
-      this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
-      this.askedBack.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 500)}\nFable fragte zurück: ${plan.rueckfrage}`)
+      this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 500)}\nDer Planer fragte zurück: ${plan.rueckfrage}`)
+      this.askedBack.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 500)}\nDer Planer fragte zurück: ${plan.rueckfrage}`)
       this.update(task, { plan, status: 'wartet' })
-      this.note(task, 'assistant', 'Fable', plan.rueckfrage)
-      this.ask(task, { team, taskId: task.id, kind: 'rueckfrage', title: 'Rückfrage von Fable', detail: plan.rueckfrage, actions: [{ id: 'ok', label: 'Gelesen', primary: true }] })
+      this.note(task, 'assistant', 'Planer', plan.rueckfrage)
+      this.ask(task, { team, taskId: task.id, kind: 'rueckfrage', title: 'Rückfrage vom Planer', detail: plan.rueckfrage, actions: [{ id: 'ok', label: 'Gelesen', primary: true }] })
       return
     }
     const model = plan.modell === 'stark' ? m.executorHeavy : m.executorDefault
@@ -573,7 +573,7 @@ export class Pipeline {
     }
     const c = criticsFor(plan, team)
     const critics = c.combined ? '' : `\nKritik: ${c.angles.map((a) => `„${a}“`).join(', ')}.`
-    this.note(task, 'note', 'Fable', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${choice.modell ? ', von dir gewählt' : ''}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}${critics}`)
+    this.note(task, 'note', 'Planer', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${choice.modell ? ', von dir gewählt' : ''}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}${critics}`)
     await this.loop(task)
   }
 

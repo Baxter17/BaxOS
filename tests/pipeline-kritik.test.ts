@@ -85,7 +85,7 @@ describe('Kritiker in der Pipeline', () => {
     expect(s.p.task(team)?.agents?.filter((a) => a.role === 'kritik').map((a) => a.angle)).toEqual(['Sicherheit · Nutzen'])
     expect(s.said.some((x) => x.startsWith('note:Kritik:Blickwinkel „Sicherheit“') && x.includes('mittel: Rate-Limit fehlt'))).toBe(true)
     expect(s.said.some((x) => x.startsWith('note:Kritik:Blickwinkel „Nutzen“'))).toBe(false)
-    expect(s.said.some((x) => x.startsWith('note:Fable:') && x.includes('Kritik: „Sicherheit“, „Nutzen“.'))).toBe(true)
+    expect(s.said.some((x) => x.startsWith('note:Planer:') && x.includes('Kritik: „Sicherheit“, „Nutzen“.'))).toBe(true)
     expect(s.p.task(team)?.critiques).toHaveLength(2)
   })
   it('hohe Kritik löst eine Nachbesserung aus und landet im Auftrag', async () => {
@@ -341,6 +341,12 @@ describe('Einstellungen', () => {
     expect(st.models).toMatchObject({ orchestrator: 'claude-fable-5-2', critic: 'sonnet' })
     expect(JSON.parse(readFileSync(file, 'utf8')).models.orchestrator).toBe('claude-fable-5-2')
     const fresh = loadSettings(join(mkdtempSync(join(tmpdir(), 'baxos-st-')), 'settings.json'))
-    expect(fresh.models.orchestrator).toBe('fable')
+    expect(fresh.models.orchestrator).toBe('opus')
+  })
+  it('eigene Einstellung fable für den Plan bleibt beim Laden fable', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'baxos-st-')), 'settings.json')
+    writeFileSync(file, JSON.stringify({ models: { orchestrator: 'fable', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku', critic: 'sonnet' } }))
+    expect(loadSettings(file).models.orchestrator).toBe('fable')
+    expect(JSON.parse(readFileSync(file, 'utf8')).models.orchestrator).toBe('fable')
   })
 })
