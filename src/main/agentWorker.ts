@@ -195,7 +195,7 @@ async function run(req: RunRequest): Promise<void> {
   // Ohne Angaben darf ein Lauf nur in seinem Arbeitsordner und im Vault lesen.
   const roots: Roots = { cwd: req.cwd, read: req.roots?.read ?? [req.cwd, req.vaultDir], write: req.roots?.write ?? [] }
   // PROJEKTWISSEN: Werkzeuge außerhalb von policy.ts (Skill, Subagenten, MCP) entscheidet BaxOS selbst, im Hook und in canUseTool.
-  const fremd = (toolName: string, input: Record<string, unknown>): HookUrteil => fremdesWerkzeug(toolName, input, { tools: req.tools, chromeAllow, byServer, readOnly: mcpReadOnly })
+  const fremd = (toolName: string, input: Record<string, unknown>): HookUrteil => fremdesWerkzeug(toolName, input, { tools: req.tools, chromeAllow, byServer, nurListe: req.nurListe, readOnly: mcpReadOnly })
   try {
     // ANHALTEN: Fehlt die Sitzung im Arbeitsordner (gelöscht, anderer Ordner), läuft der Lauf frisch mit dem Ersatz-Prompt.
     let resume = req.sessionId
@@ -285,9 +285,9 @@ async function run(req: RunRequest): Promise<void> {
           const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'chrome', key: `chrome:${server}`, sonder: sonderBrowser(name, input) })
           return ok ? allowed : denied('Von Thomas abgelehnt.')
         }
-        if (byServer[server]?.test(name)) return allowed
-        // Lese-Aufrufe (get_, list_, show_ …) brauchen keine Freigabe, siehe mcpReadOnly in policy.ts.
-        if (mcpReadOnly(name)) return allowed
+        // Dieselbe Regel wie im Hook (fremdesWerkzeug): Liste des Servers, sonst Lese-Aufrufe (get_, list_ …, mcpReadOnly),
+        // außer bei festen Verbindungen (nurListe): dort fragt alles außerhalb der Liste nach.
+        if (f.verdict === 'allow') return allowed
         const ok = await askMain(runId, { tool: toolName, input: JSON.stringify(input).slice(0, 600), kind: 'mcp', key: `mcp:${toolName}`, sonder: sonderDienst(server, name, input) })
         return ok ? allowed : denied('Von Thomas abgelehnt.')
       }

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import type { Project, TeamId } from '../shared/types'
+import { repoErlaubt } from './robloxTeam'
 
 /*
  * ABLAGE: Arbeitsordner eines Teams, das keinen Code für ein Produkt schreibt (Content: Remotion-Projekt, Skripte,
@@ -12,14 +13,14 @@ import type { Project, TeamId } from '../shared/types'
  */
 
 /** Teams, deren Arbeit als Pull Request in ein Repo gehen darf. Alle anderen liefern nie nach GitHub aus. */
-export const CODE_TEAMS: readonly TeamId[] = ['coding', 'baxos']
+export const CODE_TEAMS: readonly TeamId[] = ['coding', 'baxos', 'roblox']
 
 /** Teams, die eine eigene Ablage bekommen. */
 export const ABLAGE_TEAMS: readonly TeamId[] = ['content']
 
-/** Darf das Ergebnis dieser Aufgabe nach GitHub (Push, Pull Request, Zusammenführen)? */
-export function darfAusliefern(team: TeamId, p: Pick<Project, 'ablage'> | null | undefined): boolean {
-  return CODE_TEAMS.includes(team) && !p?.ablage
+/** Darf das Ergebnis dieser Aufgabe nach GitHub (Push, Pull Request, Zusammenführen)? Roblox nur in sein eigenes Repo. */
+export function darfAusliefern(team: TeamId, p: Pick<Project, 'ablage' | 'repo'> | null | undefined): boolean {
+  return CODE_TEAMS.includes(team) && !p?.ablage && repoErlaubt(team, p?.repo)
 }
 
 /** Branch je Chat (Arbeit direkt im Projektordner) nur für Code-Teams. Andere Teams nehmen eine Arbeitskopie je Aufgabe. */

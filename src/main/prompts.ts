@@ -1,4 +1,5 @@
 import { BAXOS_EXECUTOR_RULES, BAXOS_PLAN_RULE } from './baxosTeam'
+import { ROBLOX_EXECUTOR_RULES } from './robloxTeam'
 import { CODE_TEAMS } from './ablage'
 import { MAX_SEND_CARDS, type Account, type Plan, type SendOptions, type Task, type TeamDef } from '../shared/types'
 import { KURZ_RULE, SUMMARY_RULE } from '../shared/facts'
@@ -202,7 +203,9 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
           `- Du arbeitest im Projekt ${p.name}${p.repo ? ` (GitHub ${p.repo})` : ''} unter ${p.path}. Das ist dein Arbeitsordner. Dateien änderst du mit Edit und Write, nur in diesem Ordner.`,
           // LIEFERN: Branch je Chat. Frühere Commits dieses Chats liegen schon auf dem Branch, Folgeaufgaben bauen darauf auf.
           '- Du arbeitest auf dem Arbeits-Branch dieses Chats in dem Ordner, den dir der Auftrag nennt. Frühere Commits des Chats liegen schon darauf: bau darauf auf, statt neu anzufangen. Wechsle den Branch nicht und schreib keine Geschichte um (checkout, switch, rebase, reset --hard, commit --amend werden nachgefragt). Ist es eine eigene Arbeitskopie, fehlen dort eventuell Abhängigkeiten (node_modules, .dart_tool): hol sie mit npm install oder flutter pub get, das wird nachgefragt.',
-          CODE_TEAMS.includes(team.id)
+          team.id === 'roblox'
+            ? '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nicht selbst: nach bestandener Prüfung holt BaxOS den neuesten Stand, pusht und legt den Pull Request an, ohne weitere Freigabe.'
+            : CODE_TEAMS.includes(team.id)
             ? '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie: nach der Freigabe durch Thomas holt BaxOS den neuesten Stand, führt zusammen, pusht und legt den Pull Request an.'
             : '- Committe in kleinen Schritten mit kurzer deutscher Nachricht (git add, git commit -m "…"). Pushe nie: die Arbeit dieses Teams geht nicht nach GitHub, sie bleibt auf dem Branch dieser Aufgabe.',
           '- Lass Tests und Analyse laufen, bevor du fertig meldest (zum Beispiel npm test oder flutter analyze und flutter test). Solche Befehle fragt BaxOS bei Thomas nach, warte die Antwort ab.',
@@ -235,7 +238,7 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
         ? `- Termine liest du mit calendar_list (Datum JJJJ-MM-TT).${extras.calendar.write ? ' Anlegen, Ändern und Löschen gehen mit calendar_create, calendar_update und calendar_delete. Löschen legt BaxOS Thomas immer im Master zur Freigabe vor, Anlegen und Ändern nur, solange er die Anfrage noch nicht freigegeben hat. Nenne in der Antwort, was du geändert hast.' : ' Schreiben ist nicht verbunden: schlag Änderungen vor und sag, dass Thomas dafür unter Verbindungen Google Kalender anmelden muss.'}`
         : '- Kein Kalender verbunden. Sag Thomas, dass er unter Verbindungen Google Kalender einrichten muss.'
       : '',
-    team.id === 'baxos' ? BAXOS_EXECUTOR_RULES : '',
+    team.id === 'baxos' ? BAXOS_EXECUTOR_RULES : team.id === 'roblox' ? ROBLOX_EXECUTOR_RULES : '',
     team.id === '3d' ? DREI_D_RULES : '- 3D-Szenen, Kamerafahrten und 3D-Modelle baut das 3D-Team in Blender. Brauchst du so etwas, gib es mit auftrag_an_team an das 3D-Team; du bekommst die Karten-ID zurück.',
     canvasRule(team.id),
     FIGMA_TEAMS.includes(team.id) ? FIGMA_EXECUTOR_RULE : '',

@@ -20,7 +20,7 @@ import { aenderungPrompt, mitAenderung, textMitAenderungen, vorgabenBlock } from
  * an der App selbst, die Thomas auf GitHub ansieht.
  */
 export function ergebnisAktionen(team: TeamId): { id: string; label: string; primary?: boolean }[] {
-  const pr = team === 'baxos'
+  const pr = team === 'baxos' || team === 'roblox'
   return [
     { id: 'open', label: 'Änderungen ansehen' },
     { id: 'approve-merge', label: 'Freigeben und zusammenführen', primary: !pr },

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { slugify, type Project } from '../shared/types'
+import { slugify, type Project, type TeamId } from '../shared/types'
 
 /*
  * Das Team „BaxOS“ entwickelt BaxOS selbst weiter. Es arbeitet über die vorhandene Projekt-Anbindung
@@ -41,29 +41,33 @@ export const isBaxosRepo = (repo?: string): boolean => !!repo && repo.toLowerCas
  * sonst einen Satz, was fehlt. Ein vorhandener Klon von Baxter17/baxos wird dem Team zugeordnet,
  * fehlt er, klont BaxOS ihn (mit Token, falls vorhanden; öffentliche Repos gehen auch ohne).
  */
-export async function ensureBaxosProject(d: {
-  projects(): Project[]
-  save(projects: Project[]): void
-  exists(path: string): boolean
-  clone(repo: string): Promise<Project>
-  hasToken: boolean
-}): Promise<string> {
+export async function ensureBaxosProject(
+  d: {
+    projects(): Project[]
+    save(projects: Project[]): void
+    exists(path: string): boolean
+    clone(repo: string): Promise<Project>
+    hasToken: boolean
+  },
+  // Auch für andere Teams mit festem Repo (Roblox, robloxTeam.ts).
+  ziel: { team: TeamId; repo: string; name: string } = { team: BAXOS_TEAM, repo: BAXOS_REPO, name: 'BaxOS' }
+): Promise<string> {
   const list = d.projects()
-  const own = baxosProject(list)
-  if (own) return d.exists(own.path) ? '' : `Der Ordner des BaxOS-Projekts fehlt (${own.path}). Verbinde ${BAXOS_REPO} unter Verbindungen neu.`
-  const clone = list.find((p) => isBaxosRepo(p.repo))
+  const own = list.find((p) => p.teams.includes(ziel.team))
+  if (own) return d.exists(own.path) ? '' : `Der Ordner des ${ziel.name}-Projekts fehlt (${own.path}). Verbinde ${ziel.repo} unter Verbindungen neu.`
+  const clone = list.find((p) => !!p.repo && p.repo.toLowerCase() === ziel.repo.toLowerCase())
   if (clone && d.exists(clone.path)) {
-    d.save(list.map((p) => (p.id === clone.id ? { ...p, teams: [...new Set([...p.teams, BAXOS_TEAM])] } : p)))
+    d.save(list.map((p) => (p.id === clone.id ? { ...p, teams: [...new Set([...p.teams, ziel.team])] } : p)))
     return ''
   }
   try {
-    const p = await d.clone(BAXOS_REPO)
-    d.save([...d.projects(), { ...p, teams: [BAXOS_TEAM] }])
+    const p = await d.clone(ziel.repo)
+    d.save([...d.projects(), { ...p, teams: [ziel.team] }])
     return ''
   } catch {
     return d.hasToken
-      ? `Das Repo ${BAXOS_REPO} ließ sich nicht klonen. Prüf unter Verbindungen, ob dein GitHub-Token Zugriff darauf hat.`
-      : `Für das BaxOS-Team fehlt die GitHub-Verbindung: trag unter Verbindungen dein GitHub-Token ein, dann klont BaxOS ${BAXOS_REPO} von selbst.`
+      ? `Das Repo ${ziel.repo} ließ sich nicht klonen. Prüf unter Verbindungen, ob dein GitHub-Token Zugriff darauf hat.`
+      : `Für das ${ziel.name}-Team fehlt die GitHub-Verbindung: trag unter Verbindungen dein GitHub-Token ein, dann klont BaxOS ${ziel.repo} von selbst.`
   }
 }
 

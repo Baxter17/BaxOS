@@ -723,7 +723,8 @@ const EXAMPLES: Record<TeamId, string[]> = {
   content: ['Newsletter für Bestandskunden im Januar', 'Blogartikel: Nebenkostenabrechnung in fünf Schritten', 'Redaktionsplan Dezember für Instagram'],
   assistenz: ['Plane meine Woche mit drei Besichtigungen', 'Fasse die offenen Mieteranfragen zusammen', 'Recherchiere den Mietspiegel meiner Stadt'],
   baxos: ['Ein Kürzel für die Befehlspalette ergänzen', 'Leeren Zustand im Board verbessern', 'Tests für die Übersicht ergänzen'],
-  '3d': ['Kamerafahrt über einen Schreibtisch mit Handy, 6 Sekunden', 'Das ImmoMVP-Logo als 3D-Objekt, langsam drehend', 'Pastellraum mit schwebenden Rechnungen als Clip']
+  '3d': ['Kamerafahrt über einen Schreibtisch mit Handy, 6 Sekunden', 'Das ImmoMVP-Logo als 3D-Objekt, langsam drehend', 'Pastellraum mit schwebenden Rechnungen als Clip'],
+  roblox: ['Zeig mir per Screenshot den Stand in Studio', 'Einen Fehler aus der Konsole finden und beheben', 'Eine neue Putz-Aufgabe im Hotel als Skript bauen']
 }
 
 /** Leerer Chat: Teamkachel, was das Team kann, Beispiele als Chips und echte Einstiege (Workflows, Skills, Fehler untersuchen). */

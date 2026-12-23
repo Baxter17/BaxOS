@@ -332,7 +332,7 @@ export const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
  * Urteil für alle Werkzeuge, die nicht policy.ts prüft (Skill, Subagenten, MCP). Läuft im PreToolUse-Hook, damit
  * keine Erlaubnis-Regel des Projekts eine Freigabe von BaxOS überspringt. „ask“ heißt: canUseTool fragt im Master.
  */
-export function fremdesWerkzeug(tool: string, input: Record<string, unknown>, ctx: { tools: string[]; chromeAllow?: RegExp | null; byServer?: Record<string, RegExp>; readOnly: (name: string) => boolean }): HookUrteil {
+export function fremdesWerkzeug(tool: string, input: Record<string, unknown>, ctx: { tools: string[]; chromeAllow?: RegExp | null; byServer?: Record<string, RegExp>; nurListe?: string[]; readOnly: (name: string) => boolean }): HookUrteil {
   if (tool.startsWith('mcp__baxos__')) return { verdict: 'allow' }
   // Lädt nur Schemas weiterer Werkzeuge, führt nichts aus.
   if (tool === 'ToolSearch') return { verdict: 'allow' }
@@ -348,7 +348,7 @@ export function fremdesWerkzeug(tool: string, input: Record<string, unknown>, ct
   const [, server = '', ...more] = tool.split('__')
   const name = more.join('__')
   if (server.toLowerCase().includes('chrome')) return ctx.chromeAllow?.test(name) ? { verdict: 'allow' } : { verdict: 'ask', reason: 'Browser-Aktion' }
-  if (ctx.byServer?.[server]?.test(name) || ctx.readOnly(name)) return { verdict: 'allow' }
+  if (ctx.byServer?.[server]?.test(name) || (!ctx.nurListe?.includes(server) && ctx.readOnly(name))) return { verdict: 'allow' }
   return { verdict: 'ask', reason: 'Schreibende Aktion eines Dienstes' }
 }
 

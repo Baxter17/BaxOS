@@ -18,7 +18,7 @@ import type { RedaktionApi } from './redaktion' // REDAKTIONSPLAN
 import type { LeitplankenApi } from './leitplanken' // LEITPLANKEN
 import type { OutgoingFile, SavedFile } from './attachments'
 
-export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos' | '3d'
+export type TeamId = 'coding' | 'design' | 'marketing' | 'content' | 'assistenz' | 'baxos' | '3d' | 'roblox'
 /**
  * PARALLEL: Spur eines Teams. Ein Team kann mehrere Aufgaben gleichzeitig bearbeiten, jede in einer eigenen
  * Spur mit eigenem Agent-Prozess: die erste heißt wie das Team („design“), weitere „design~2“, „design~3“ …
@@ -42,7 +42,9 @@ export const TEAMS: TeamDef[] = [
   { id: 'assistenz', name: 'Assistenz', colorVar: '--team-assistenz', focus: 'Termine, Planung, Organisation, Recherche' },
   { id: 'baxos', name: 'BaxOS', colorVar: '--team-baxos', focus: 'BaxOS selbst weiterentwickeln: Quelltext, Tests, Oberfläche' },
   // 3D: baut Szenen, Modelle und Kamerafahrten in Blender (blenderJobs.ts), meist im Auftrag anderer Teams.
-  { id: '3d', name: '3D', colorVar: '--team-3d', focus: '3D-Szenen, Modelle, Kamerafahrten und Clips in Blender' }
+  { id: '3d', name: '3D', colorVar: '--team-3d', focus: '3D-Szenen, Modelle, Kamerafahrten und Clips in Blender' },
+  // Roblox: Code-Team für das Spiel in Baxter17/Clean-a-Haunted-Hotel (robloxTeam.ts), mit Roblox Studio als Verbindung.
+  { id: 'roblox', name: 'Roblox', colorVar: '--team-roblox', focus: 'Roblox-Spiel: Luau-Skripte, Studio, Tests' }
 ]
 
 export interface ChatMessage {
@@ -987,6 +989,8 @@ export interface RunRequest {
   extraArgs?: Record<string, string | null>
   /** Regex-Quelle je MCP-Server: Werkzeuge mit passendem Namen laufen ohne Rückfrage. */
   autoAllow?: Record<string, string>
+  /** MCP-Server, bei denen nur autoAllow ohne Rückfrage läuft (feste Verbindungen wie Roblox Studio). */
+  nurListe?: string[]
   /** Lese-Liste der Chrome-Erweiterung (Regex-Quelle). Alles andere dort braucht eine Freigabe. */
   chromeAllow?: string
   /** Rechte für eingebaute Werkzeuge (Read, Glob, Grep, Edit, Write, Bash). */
