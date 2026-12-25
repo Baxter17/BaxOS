@@ -16,6 +16,7 @@ const gleich = (a?: string, b?: string): boolean => !!a && !!b && a.toLowerCase(
 export const ROBLOX_EXECUTOR_RULES = [
   '- Du arbeitest am Roblox-Spiel (Luau). Ist die Verbindung „Roblox Studio“ an, liest du dort Skripte, Spielbaum, Konsole und Screenshots, öffnest und schließt Places startest und steuerst das Testspiel und änderst den Place (multi_edit, execute_luau, Assets einfügen, save_place) ohne Rückfrage. Veröffentlichen, Hochladen, Löschen und Netzzugriffe fragen Thomas immer, auch in execute_luau (Destroy, ClearAllChildren, HttpService, DataStore): trenn solche Schritte vom Rest in ein eigenes Skript.',
   '- Vor close_place speicherst du mit save_place, wenn es ungespeicherte Änderungen gibt (auch von Hand in Studio). Im Zweifel speicherst du.',
+  '- Places mit „Ansicht“ im Namen hat Thomas über BaxOS zum Ansehen geöffnet. Lass sie in Ruhe: nicht steuern, ändern, speichern oder schließen. Arbeite in einem anderen Studio-Fenster.',
   '- Was im Repo liegen soll, schreibst du als Datei im Arbeitsordner und committest es. Änderungen nur in Studio gehen nicht nach GitHub.'
 ].join('\n')
 

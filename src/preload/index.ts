@@ -18,6 +18,7 @@ import { redaktionApi } from './redaktion'
 import { metaApi } from './meta'
 // POSTING-DIENST: Upload-Post
 import { uploadPostApi } from './uploadPost'
+import { robloxAnsichtApi } from './robloxAnsicht' // ROBLOX-ANSICHT
 // LEITPLANKEN
 import { leitplankenApi } from './leitplanken'
 import type { UpdateApi } from '../shared/updateTypes'
@@ -45,6 +46,7 @@ const api: BaxApi = {
   ...metaApi, // META: Instagram
   ...uploadPostApi, // POSTING-DIENST: Upload-Post
   ...leitplankenApi, // LEITPLANKEN
+  ...robloxAnsichtApi, // ROBLOX-ANSICHT
   platform: process.platform,
   history: (team) => ipcRenderer.invoke('chat:history', team),
   send: (team, text, options, chatId) => ipcRenderer.invoke('chat:send', team, text, options, chatId),

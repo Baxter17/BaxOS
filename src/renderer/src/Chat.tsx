@@ -16,6 +16,7 @@ import { Facts } from './Facts'
 import { RenameField } from './Chats'
 import { TodoChip } from './Handover'
 import { BlenderShots } from './BlenderShots'
+import { StudioKnopf, StudioStand, standSichtbar, useRobloxAnsicht } from './RobloxAnsicht' // ROBLOX-ANSICHT
 import { TODO_WORK_TEXT } from '../../shared/todos'
 // REMOTE: Cloud-Coding (Umschalter, Stand im Verlauf)
 import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote'
@@ -157,6 +158,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     localStorage.setItem(RAIL_KEY, v ? 'offen' : 'schlank')
     setChoiceState(v)
   }
+  // ROBLOX-ANSICHT: „In Studio öffnen“ in den Chats des Roblox-Teams.
+  const ansicht = useRobloxAnsicht(team.id === 'roblox')
   const [project, setProject] = useState<{ name: string; mode: string } | null>(null)
   const [debug, setDebug] = useState(false)
   const [skills, setSkills] = useState<SkillInfo[]>([])
@@ -383,7 +386,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const empty = messages?.length === 0 && !live && !running
   return (
     <>
-      <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'} lead={<TeamTile team={team.id} travel />}>
+      <PageHeader crumb={`Teams / ${team.name}`} title={chat?.title ?? 'Neuer Chat'} lead={<TeamTile team={team.id} travel />} bar={team.id === 'roblox' && standSichtbar(ansicht) ? <StudioStand z={ansicht} /> : undefined}>
+        {team.id === 'roblox' && <StudioKnopf z={ansicht} />}
         {renaming && chat && <RenameField chat={chat} className="rename-form header-rename" onDone={() => setRenaming(false)} />}
         <TodoChip
           n={chat?.todos}

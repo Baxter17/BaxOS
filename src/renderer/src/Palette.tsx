@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { type LucideIcon } from 'lucide-react'
-import { IconArrowLeft, IconBubble, IconCalendar, IconDashboard, IconDocument, IconEnter, IconFilm, IconGallery, IconGraph, IconGrid, IconMic, IconMortarboard, IconMotion, IconPanelLeft, IconPicture, IconPin, IconPlay, IconPlus, IconSearch, IconSend, IconSliders, IconTray } from './icons'
+import { IconArrowLeft, IconBubble, IconCalendar, IconDashboard, IconDocument, IconEnter, IconFilm, IconGallery, IconGamepad, IconGraph, IconGrid, IconMic, IconMortarboard, IconMotion, IconPanelLeft, IconPicture, IconPin, IconPlay, IconPlus, IconSearch, IconSend, IconSliders, IconTray } from './icons'
 import { useExit } from './bewegung'
 import { TEAMS, type Card, type ChatView, type NoteMeta, type TeamId, type Workflow } from '../../shared/types'
 import { LAMP_LABEL } from '../../shared/chats'
@@ -104,6 +104,8 @@ export function Palette({ busy, chats, onClose, onGo, onSent }: Props): React.JS
       { id: 'new-chat', group: 'Aufgabe', label: 'Neuer Chat', icon: IconPlus, hint: window.bax.platform === 'darwin' ? '⌘N' : 'Strg+N', keywords: 'chat anlegen master team', run: go({ kind: 'new-chat' }) },
       ...TEAMS.map((t) => ({ id: `task-${t.id}`, group: 'Aufgabe', label: `Aufgabe an ${t.name}`, icon: IconSend, team: t.id, hint: busy[t.id] ? 'arbeitet gerade' : undefined, keywords: 'senden auftrag', run: () => setMode({ kind: 'task', team: t.id }) })),
       ...flows.map((f) => ({ id: `flow-${f.id}`, group: 'Workflow starten', label: f.name, icon: IconPlay, team: f.team, hint: teamName(f.team), keywords: `workflow ${f.auftrag}`, run: () => setMode({ kind: 'flow', flow: f }) })),
+      // ROBLOX-ANSICHT: öffnet auch den Chat des Teams, dort steht der Fortschritt.
+      { id: 'roblox-ansicht', group: 'Roblox', label: 'Aktuelle Version in Roblox Studio öffnen', icon: IconGamepad, keywords: 'roblox spiel ansehen testen main place', run: () => (void window.bax.robloxAnsichtOeffnen(), onGo({ kind: 'team', team: 'roblox' })) },
       { id: 'sidebar', group: 'Darstellung', label: 'Seitenleiste ein- oder ausblenden', icon: IconPanelLeft, keywords: 'navigation', run: go({ kind: 'sidebar' }) },
       // Diktat im sichtbaren Eingabefeld (Chat oder Schnellfeld der Übersicht).
       { id: 'dictate', group: 'Diktat', label: 'Diktat starten oder beenden', icon: IconMic, hint: MIC_KEY_LABEL, keywords: 'mikrofon sprechen sprache aufnahme', run: () => (onClose(), setTimeout(() => window.dispatchEvent(new Event(DICTATE_EVENT)), 60)) }

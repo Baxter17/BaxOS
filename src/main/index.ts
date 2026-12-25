@@ -46,7 +46,8 @@ import { DEFAULT_TITLE } from '../shared/chats'
 import { Ledger, SessionTotals, usageCost, type SessionUsage } from './ledger'
 import { reconcile, TaskQueue, TaskStore } from './tasks'
 import { artifactDigest, type RunOutput } from './critic'
-import { liefertSelbst, ROBLOX_REPO, ROBLOX_TEAM } from './robloxTeam'
+import { liefertSelbst, repoErlaubt, ROBLOX_REPO, ROBLOX_TEAM } from './robloxTeam'
+import { RobloxAnsicht } from './robloxAnsicht' // ROBLOX-ANSICHT
 import { BAXOS_REPO, BAXOS_TEAM, ensureBaxosProject, readSeedSkills, seedBaxosSkills, seedSkillFolders, upgradeSeedFolder } from './baxosTeam'
 import { Secrets } from './secrets'
 import { GENERALIZE_SYSTEM, Library, motionBrief } from './library'
@@ -2291,18 +2292,7 @@ async function send(team: TeamId, text: string, preset?: Parameters<Pipeline['st
       const ziel = team === ROBLOX_TEAM ? { team, repo: ROBLOX_REPO, name: 'Roblox' } : { team, repo: BAXOS_REPO, name: 'BaxOS' }
       if (!loadSettings(SETTINGS_FILE).projects.some((p) => p.teams.includes(team))) say(team, 'note', 'Master', `BaxOS holt den Quelltext von ${ziel.repo}, das dauert einen Moment.`, chatIdResolved)
       // PARALLEL: zwei erste Aufgaben zugleich holen den Klon nicht doppelt, die zweite findet den fertigen vor.
-      const missing = await baxosSetup.run(`klon:${team}`, () =>
-        ensureBaxosProject(
-          {
-            projects: () => loadSettings(SETTINGS_FILE).projects,
-            save: (list) => saveSettings(SETTINGS_FILE, { ...loadSettings(SETTINGS_FILE), projects: list }),
-            exists: (path) => existsSync(path),
-            clone: (repo) => projects.connectRepo(repo, githubToken()),
-            hasToken: !!githubToken()
-          },
-          ziel
-        )
-      )
+      const missing = await teamKlon(ziel)
       if (missing) {
         say(team, 'note', 'Master', missing, chatIdResolved)
         attention.add({ team, chatId: chatIdResolved, kind: 'rueckfrage', title: `${ziel.name}-Projekt fehlt`, detail: missing, actions: [{ id: 'open-connections', label: 'Zu Verbindungen', primary: true }, { id: 'ok', label: 'Später' }] })
@@ -3367,6 +3357,47 @@ function checkWaiting(): void {
 let remoteHub: RemoteHub | null = null
 /** PARALLEL: Einrichtung des BaxOS-Klons, immer nur einmal zur Zeit. */
 const baxosSetup = new Serial()
+
+/** Klon eines Teams mit festem Repo (BaxOS, Roblox) sicherstellen. '' oder ein Satz, was fehlt. */
+const teamKlon = (ziel: { team: TeamId; repo: string; name: string }): Promise<string> =>
+  baxosSetup.run(`klon:${ziel.team}`, () =>
+    ensureBaxosProject(
+      {
+        projects: () => loadSettings(SETTINGS_FILE).projects,
+        save: (list) => saveSettings(SETTINGS_FILE, { ...loadSettings(SETTINGS_FILE), projects: list }),
+        exists: (path) => existsSync(path),
+        clone: (repo) => projects.connectRepo(repo, githubToken()),
+        hasToken: !!githubToken()
+      },
+      ziel
+    )
+  )
+
+/** ROBLOX-ANSICHT: „In Studio öffnen“ im Roblox-Team. Nur main aus dem festen Repo, die Bauskripte laufen auf diesem Rechner. */
+const robloxAnsicht = new RobloxAnsicht({
+  dir: join(ROOT, 'roblox'),
+  platform: process.platform,
+  arch: process.arch,
+  fetch: (u, init) => net.fetch(u, init),
+  projekt: async () => {
+    const fehlt = await teamKlon({ team: ROBLOX_TEAM, repo: ROBLOX_REPO, name: 'Roblox' })
+    if (fehlt) return fehlt
+    const p = activeProject(ROBLOX_TEAM)
+    await repoNachtragen(p)
+    if (!p || !repoErlaubt(ROBLOX_TEAM, p.repo)) return `Das Roblox-Team arbeitet nicht in ${ROBLOX_REPO}. Verbinde das Repo unter Verbindungen.`
+    const abw = await repoAbweichung(p)
+    return abw || { path: p.path, name: ROBLOX_REPO.split('/')[1], branch: p.defaultBranch }
+  },
+  holen: async (path, branch) => {
+    await projects.fetchTarget(path, branch, githubToken())
+    return projects.stand(path, branch)
+  },
+  archiv: (path, sha, ziel) => projects.archiv(path, sha, ziel),
+  exec: execCheck,
+  env: () => checkEnv(agentEnv(process.env)),
+  oeffnen: (datei) => shell.openPath(datei),
+  geaendert: (z) => win?.webContents.send('roblox:ansichtGeaendert', z)
+})
 
 /** Profile der Teams für die Verteilung: Schwerpunkt, Skills, Titel der jüngsten Chats. */
 function teamProfiles(): TeamProfile[] {
@@ -5684,6 +5715,10 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       return err instanceof Error ? err.message : String(err)
     }
   })
+  // ROBLOX-ANSICHT: aktuellen Stand von main in Roblox Studio öffnen.
+  ipcMain.handle('roblox:ansicht', () => robloxAnsicht.zustand())
+  ipcMain.handle('roblox:ansichtOeffnen', () => robloxAnsicht.oeffnen())
+  ipcMain.handle('roblox:ansichtSchliessen', () => robloxAnsicht.schliessen())
   ipcMain.handle('projects:teamProject', (_e, team: unknown) => {
     const p = isTeam(team) ? activeProject(team) : null
     return p ? { name: p.name, mode: p.mode ?? 'chat' } : null
