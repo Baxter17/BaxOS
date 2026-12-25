@@ -475,6 +475,20 @@ export class Projects {
     }
   }
 
+  /** ROBLOX-ANSICHT: letzter Commit von origin/<ziel>. Beim Zusammenführen steht der Titel des Pull Requests in der zweiten Zeile. */
+  async stand(path: string, target: string): Promise<{ sha: string; titel: string; at: string }> {
+    if (!TARGET_BRANCH.test(target)) throw new Error('Ungültiger Zielzweig.')
+    const [sha, at, betreff, ...rest] = (await this.must(['log', '-1', '--format=%H%n%cI%n%s%n%b', `refs/remotes/origin/${target}`], path)).split('\n')
+    const inhalt = /^Merge pull request #\d+/.test(betreff) ? rest.find((l) => l.trim()) : undefined
+    return { sha, at, titel: (inhalt ?? betreff).trim() }
+  }
+
+  /** ROBLOX-ANSICHT: Quelltext eines Commits als ZIP. Ordner, Branch und Arbeitskopien bleiben, wie sie sind. */
+  async archiv(path: string, sha: string, ziel: string): Promise<void> {
+    if (!/^[0-9a-f]{40,64}$/.test(sha)) throw new Error('Ungültiger Commit.')
+    await this.must(['archive', '--format=zip', '-o', ziel, sha], path)
+  }
+
   /**
    * Lässt sich HEAD ohne Konflikt in origin/<ziel> zusammenführen? Rechnet nur (git merge-tree), ändert
    * weder Arbeitsstand noch Branch. Gibt die Dateien mit Konflikt zurück, leer = sauber.
