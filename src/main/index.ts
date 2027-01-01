@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { APP_ID, fensterIcon, logoPfad, taskleiste } from './logo'
+import { fensterRettung } from './fensterRettung'
 import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -30,7 +31,7 @@ import { authUrl, checkInput, describe as describeEvent, exchangeCode, fetchIcs,
 import { findCode, openFileCommand, openFolderCommand, startDetached } from './editor'
 import { fetchImage, fetchVideo } from './imports'
 import { internerBefehl, internesWerkzeug } from './interneFreigaben'
-import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants } from './policy'
+import { agentEnv, autoApproves, commandRules, isDeploy, projectAllows, ruleEntry, TaskGrants, WEB_TOOLS } from './policy'
 import { AnfrageFreigaben, ANFRAGE_HINWEIS, SONDER_LABEL, sonderBefehl, tokenSchwelle, werkzeugFuerAufgabe, type TokenStand } from './anfrageFreigabe'
 import { autoSchritt, internerSchritt, loeschenFragt, URTEIL_SYSTEM, urteilLesen, urteilPrompt, UrteilSpeicher, urteilSchluessel } from './autoFreigabe'
 import { entferneSkill, mitgelieferteSkills } from './skillEntfernen'
@@ -56,7 +57,7 @@ import { ergebnisAktionen, extractJson, Pipeline, type StepRequest, type StepRes
 import { CATEGORIZER_SYSTEM, executorSystem, FIGMA_TEAMS, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
 import { accountInfos, accountsFor, addCustomConnector, allowedSecrets, removeCustomConnector, browserImageBlocker, connectorInfos, BUDGET_FACTOR, budgetLevel, connectorsFor, figmaBibliothekenOf, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
-import { fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
+import { appendJsonl, fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
 import { compactDue, compactTeam, type CompactState } from './compact'
 import { parseGeneralized } from '../shared/placeholders'
 import { importLoginPath } from './health'
@@ -65,8 +66,10 @@ import { registerCloud, type CloudHandle } from './cloudIpc' // Cloud-Eingang
 import { askAfterSkillChange, askForTask, type CrossDeps } from './crossSkills'
 import { connectionNames, connectorName, neededConnections } from '../shared/facts'
 import { ChatStore, migrateTasks, ownText, planMove } from './chats'
+import { textMitAenderungen } from '../shared/vorgaben'
 import { insideAttachments, parseAttachments, saveAttachments } from './attachments'
-import { attachmentSection } from '../shared/attachments'
+import { attachmentSection, fileKind, parseAttachmentSection } from '../shared/attachments'
+import { ABNAHME_BILDER, ABNAHME_REFERENZEN, ABNAHME_TEAMS, abnahmeBilder, abnahmeUrteil, abnahmeVideo, BILD_ABNAHME_SYSTEM, bildAbnahmePrompt, parseBildAbnahme, referenzKartenIds, type Abnahme, type Fassung } from '../shared/abnahme'
 import { chatViews, isChatId } from '../shared/chats'
 import { Aktivitaeten, ANTWORT_MS, FRAGE_MAX, FRAGE_SYSTEM, fragePrompt, lagebild, masterUrteil, statusZeile } from '../shared/zwischenfrage'
 import { aenderungMitWortlaut } from '../shared/vorgaben'
@@ -156,8 +159,11 @@ const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin'
 // ART DIRECTOR: 'artdirektor' prüft Standbilder eines Videos (video_kritik), ebenso nur mit Read auf den Bildordner.
 // ZWISCHENFRAGE: 'frage' beantwortet Fragen an den Master in eigenem Prozess, damit sie nicht hinter Hintergrundjobs warten.
 // AUTO-MODUS: 'urteil' prüft unklare Schritte in eigenem Prozess, damit es nicht hinter anderen Läufen wartet.
-type WorkerKey = Lane | 'system' | 'watch' | 'artdirektor' | 'frage' | 'urteil'
-const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && k !== 'artdirektor' && k !== 'frage' && k !== 'urteil'
+// Mehrere Kritiker gleichzeitig: jeder in eigenem Prozess (artdirektor, artdirektor~2 …), sonst verdrängt der zweite Lauf den ersten.
+type KritikKey = 'artdirektor' | `artdirektor~${number}`
+type WorkerKey = Lane | 'system' | 'watch' | KritikKey | 'frage' | 'urteil'
+const isKritikKey = (k: WorkerKey): k is KritikKey => k.split('~')[0] === 'artdirektor'
+const isTeamKey = (k: WorkerKey): k is Lane => k !== 'system' && k !== 'watch' && !isKritikKey(k) && k !== 'frage' && k !== 'urteil'
 /** Höchstdauer einer Kritik des Art Directors. */
 const KRITIK_MS = 10 * 60_000
 
@@ -168,15 +174,16 @@ const DREI_D_SKILL_OLD = ['411472096a06807d805b3d82a36ff7420d259742e0c4251a793b4
 
 /** VIDEO-BRIEF: unveränderte Fassungen ab 0.47.0 (Anleitung und Datendateien), die auf die neue Fassung gehoben werden. */
 const VIDEO_BRIEF_ALT = {
-  skill: ['b68cf3bc51f61ae9b1309e97b590778f12c9db8461284df4fbb1b555380c7c97', '229920fa75b1a7270cb39bbf58e617f0429ffdddade4451d96d2ddf4d365e0f1', 'e86b0769773b1ac1290bbaa67c48e62727d74eb2b6251470cc923e4f006f65d3', 'ee6869b3350ec9298fa4c0b650d84c3cd24c0d843f6599effc7b6cb897cbe2ea', '34b4ae256c5076a2ad0f69796d7f5a55953525bf9c87016f75016ade82f9c80a', '839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37', '286c85cd7aca0d341a0652bc49ad397627d1ff3dcfdf973fb16fb2a1e60c64d9', '7c25651c5428eb49b91249f437dd8f8295d37387779a2f4f901fa548cc16ff61'],
+  skill: ['b68cf3bc51f61ae9b1309e97b590778f12c9db8461284df4fbb1b555380c7c97', '229920fa75b1a7270cb39bbf58e617f0429ffdddade4451d96d2ddf4d365e0f1', 'e86b0769773b1ac1290bbaa67c48e62727d74eb2b6251470cc923e4f006f65d3', 'ee6869b3350ec9298fa4c0b650d84c3cd24c0d843f6599effc7b6cb897cbe2ea', '34b4ae256c5076a2ad0f69796d7f5a55953525bf9c87016f75016ade82f9c80a', '839d354b660df7f7dbfdcd44a0e53696e0e8eb6d0bc5c8cca9a8667cdea97089', '966da2061d06f344686170ab46a1584a5ef4fbb5344048aba0d336c1a3eaff2c', '02a3697c49573cb39bee93442ce9245c50f83a880172f4af854c9f3094c7b33d', '0cc6a3057e7aa007d204bc2404ca029022ddb5001d2378268b80763ce12e6609', '72145b3a41145ab7b4ffdfd043691140ffa2f6674121092cd20b222cc8078304', 'e0f7fc03ace3487726f88367fb263c9d7a24d1500946d0e9e8f4d65d7fcddd37', '286c85cd7aca0d341a0652bc49ad397627d1ff3dcfdf973fb16fb2a1e60c64d9', '7c25651c5428eb49b91249f437dd8f8295d37387779a2f4f901fa548cc16ff61', '343dba3767dfde27f2b34155b962825bc59ec83da3a29368e0275752c5bfd6b6', '85202781cba434e343b3aadaa112795190482a19d51d0897a04c282af94a903b', '2317ded334e70a58f76247b8cd08f643a10f355f41efc4d4d1e74ff8c08edf3d'],
   dateien: {
     'vorlage.md': ['2951114c84287e940927bab54a3127bf1ff59b3a475dc7fa13a8b3c1f1069a8c', 'a34358f5aa46613258b5c9c5198577e9f77e51be2782d98a342f5340c8b2d171', '98054d81034de0c677938409a6ae55d8d382c83cae030de9f9c82fa8a25caa41', '9e7cfd053bf4b35cd60e0d2cb604ca784426524e1969c952f39d0df74f90a8bb', '6ef08d230b7df16b975a69d178ea93de34d0d7772c82893bf7c83d07d7edb85d', '5d434adab71f17161c90d16408b34f801709f1a7fc25dfed2dddd2c13cce122d', 'c44ee963bd0f42c3e670e4d56ace8ee06c7369506245c7b11978c4e5d21d944b', '0868f8148727d342893211a47b81ca51aef7b64ee9f9bb250b8a8a9627bfdc64', 'cfffd93244e62652a727a1f951c288cfb51329447ff7155fec8727d45b5499a0', '366bf136922445529b7b102deea2aaa5bb5628bbef394eaec7f976c1ce184094'],
     'marke-immomvp.md': ['1acf56c08e21ce085352fa949f38f5e6af27dab6bde7eb6d86b067313faccd28', '2353c6ee87ed8d7ced1a1f2097531e539f4e779a447862fd53fbde81a7f79951', 'd7036d77d45156a0c6860f88a775bff3b9245dd210839afff56aca3f89b3e53e', '09e7921165fb87218e46584c82aba65a98def5e03a9db8392b17f141c8b8b9b5', '43ae5e9c855479d737de67c843f5112fc507b2f2f6342486a14c4bbc8fc8ee13', 'e45c8f9a30952bfe6eccf35de8d71482dbc030fcccb4383d310d9d10ae195a8f']
   }
 }
 /** TUTORIAL: unveränderte frühere Vorlage, die auf die neue Fassung gehoben wird. */
-const TUTORIAL_BRIEF_ALT = { skill: [] as string[], dateien: { 'vorlage.md': ['96e2017014ccea4649ae9f372e79bf8db9e33de6969c860f356794761ad98c15'] } }
-const VIDEO_SKILL_OLD = ['e09a0f524696af614fe8fa73f1f5a32da06699120a8f3deabe46323f951d88ef', '3406d507c1754c36411cdddda48ed24db8d9526e66b855102b573aca4db180d7', 'b487cbe042368434d1ea8b0adb01fffb2a4963ca4ee8637e6a29c389c129266f', 'c8a24c7e2be92b60332f9260fc67283812ea2d664ec24ba0971c0eba9d50dd27', '0a808a6ff4bcf727f919bf444cc7b5052e7a86ad153b51509a1e8e53a8113af2', 'bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367', 'eb8a1641d1a11c7eb323d35953afd7737628e18f4903c2ca0d5c17155441dcc7', '55ac00514f45ea92744f38b20bd998d9ca4e321cbd2fcd2a829944a9a0c01134']
+const TUTORIAL_BRIEF_ALT = { skill: ['bf1d94dc71f3095e1687f17507ee51194791ff48d5c8977ad2812e89d5f9d7c4'], dateien: { 'vorlage.md': ['96e2017014ccea4649ae9f372e79bf8db9e33de6969c860f356794761ad98c15'] } }
+/** VIDEO: unveränderte frühere Fassungen von „Video erstellen“ (bis 0.101 eine einzige lange Datei). */
+const VIDEO_SKILL_OLD = { skill: ['e09a0f524696af614fe8fa73f1f5a32da06699120a8f3deabe46323f951d88ef', '3406d507c1754c36411cdddda48ed24db8d9526e66b855102b573aca4db180d7', 'b487cbe042368434d1ea8b0adb01fffb2a4963ca4ee8637e6a29c389c129266f', 'c8a24c7e2be92b60332f9260fc67283812ea2d664ec24ba0971c0eba9d50dd27', '0a808a6ff4bcf727f919bf444cc7b5052e7a86ad153b51509a1e8e53a8113af2', 'bba2c431f2f102ac4f9a513bf8bf6b4c2400ae5340eb989dc7ea8f9767b644ac', 'f6592a356a6a61e8d92bcdab87204086ab14f09686d53271f917163a6faa989f', 'fd16ed78e7dc46fa5bf46a045164d331a34b28b5984bb5db959a5922d98aa664', 'f4b05f47e1b61c9bbc632a88f8359ff8b444143b9fa3212b4b62f6827ab21924', '7e39e1d354d6210ab4498ab09fe054e68c9ebfffdc81eab5214a3c992f7ed0e2', 'abd636669490ffda8569cc47560f582f386c5c23b31ef045299333690a8aa1c7', '605db5184a7139d0ac381bfbf42950aa3233110c1f45530ce2538c46ef371f87', '926cced0bd73de4f0d9833967a66c5cea6bd68ef85ed5d81f7c8cb42c84f92f9', '63ad73b04741f0aff67de448a0f2f9e0960242034ed2f14b3ec3ff584717988a', '50b5f2c8ef6f40bb44ba16a3b574ef6d07835394d34654566c75fe4915701dc6', '3c78d9489f7521beba902c0bdcde0b081219d6ff4d082f91e5c52e71b6ef3d48', 'ca947a06b11c25ed9348b23d0543fe6ed889ad426237bc487957cd06ac48edb2', '8a0fad8eda78010b3f788cc93cce9897bcdb377c0b815d29dafbf569746a415a', '61280f0d94b4695f069e33c0b8f568747f005d9cb4823f226e2542ce4e42235b', '5acd40ba95e88e0e3cf9fa3fa87009a80efbcad76dbf019463f845b29a3d1d7a', '0acb0cbd9d1531e8f5c6884f1480dc6b75e24dbbcb3211bfb8b02465fc3db27e', '9ea95562da6bba7fccd37a2f09c7dbd0747d2782eab29f2822a24a422d4e4367', 'eb8a1641d1a11c7eb323d35953afd7737628e18f4903c2ca0d5c17155441dcc7', '55ac00514f45ea92744f38b20bd998d9ca4e321cbd2fcd2a829944a9a0c01134', 'b458942aee94340ecdeb44a1e3bce67c882654fe1b393773423fc5f4f4cb60e6', 'a5028f1a5c70d236048271a6990d30a22f5943b96f79c16db1e74ff898755b69'], dateien: {} }
 
 const DEBUG_SKILL = [
   '1. Fehlermeldung und Stacktrace genau lesen: Datei, Zeile, Art des Fehlers.',
@@ -221,6 +228,8 @@ interface ActiveRun {
   stream: boolean
   /** Sitzung, die dieser Lauf fortsetzt. */
   resume?: string
+  /** GESPRÄCH: resume gehört zur vorigen Nachricht des Chats. */
+  gespraech?: boolean
   resolve(r: StepResult): void
   reject(e: Error): void
 }
@@ -263,6 +272,42 @@ function hasCodex(): boolean {
 }
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
+/** ABNAHME: je Spur, in der gerade abgenommen wird, der Weg hinaus (Stopp, Anhalten, Änderung). */
+const abnahmeStopps = new Map<Lane, () => void>()
+/** Prozesse, die BaxOS nach „Stopp“ selbst beendet hat: ihr Ende ist ein Abbruch, kein Fehler. */
+const beendet = new WeakSet<UtilityProcess>()
+/** So lange darf ein Agent-Prozess nach „Stopp“ brauchen. Danach gilt er als eingefroren. */
+const STOPP_MS = 10_000
+
+/** Lauf einer Spur abbrechen. Reagiert der Prozess nicht, wird er beendet, sonst bliebe die Aufgabe für immer auf „arbeitet“. */
+function laufAbbrechen(lane: Lane): void {
+  // ABNAHME: Der Kritiker läuft nicht in der Spur. Die Aufgabe wartet nicht weiter auf ihn.
+  abnahmeStopps.get(lane)?.()
+  const w = workers.get(lane)
+  const runId = runs.get(lane)?.runId
+  w?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  if (!w || !runId) return
+  setTimeout(() => {
+    if (workers.get(lane) !== w || runs.get(lane)?.runId !== runId || !w.pid) return
+    beendet.add(w)
+    absturzProtokoll('agent-eingefroren', { team: lane })
+    try {
+      // Nicht w.kill(): das bittet unter macOS und Linux nur, ein eingefrorener Prozess hört das nicht.
+      process.kill(w.pid, 'SIGKILL')
+    } catch {
+      // schon weg
+    }
+  }, STOPP_MS)
+}
+
+/** Abstürze und Hänger mit Zeit und Grund, damit sich die Ursache hinterher finden lässt. */
+function absturzProtokoll(art: string, angaben: Record<string, unknown>): void {
+  try {
+    appendJsonl(join(ROOT, 'abstuerze.jsonl'), { at: new Date().toISOString(), version: app.getVersion(), art, ...angaben })
+  } catch {
+    // Das Protokoll darf nie selbst stören.
+  }
+}
 /** ZWISCHENFRAGE: letzte Werkzeuge und Texte je Aufgabe, nur im Speicher. */
 const aktivitaet = new Aktivitaeten()
 /** PARALLEL: belegte Spuren (Team oder Team~n). Ohne Begrenzung: jede Aufgabe hat Agent-Prozess und Arbeitskopie für sich. */
@@ -536,7 +581,7 @@ function worker(team: WorkerKey): UtilityProcess {
     const run = runs.get(team)
     runs.delete(team)
     if (isTeamKey(team)) closeStalePermissions(team)
-    run?.reject(new Error('Der Agent-Prozess wurde unerwartet beendet.'))
+    run?.reject(new Error(beendet.has(own) ? 'Abgebrochen.' : 'Der Agent-Prozess wurde unerwartet beendet.'))
   })
   workers.set(team, w)
   return w
@@ -565,7 +610,8 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
     const t = isTeamKey(key) && run.role === 'executor' ? pipeline.task(lane) : null
     if (!t) return
     pipeline.setSession(t.id, ev.sessionId)
-    if (run.resume && !ev.resumed) say(team, 'note', 'Master', 'Die bisherige Sitzung des Agenten war nicht mehr da. Die Ausführung beginnt neu mit dem Plan und dem Hinweis, nichts doppelt zu machen.', t.chatId)
+    // GESPRÄCH: Eine neue Nachricht ohne alte Sitzung startet still mit dem Verlauf; gemeldet wird nur eine unterbrochene Aufgabe.
+    if (run.resume && !ev.resumed && !run.gespraech) say(team, 'note', 'Master', 'Die bisherige Sitzung des Agenten war nicht mehr da. Die Ausführung beginnt neu mit dem Plan und dem Hinweis, nichts doppelt zu machen.', t.chatId)
   } else if (ev.type === 'rpc') {
     const studioTask = isTeamKey(key) ? pipeline.task(lane) : null
     const reply = (result: string): void => {
@@ -963,7 +1009,7 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
     if (isTeamKey(team) && TERMINAL_ROLLEN.has(step.role)) req.kontext = true
     else req.preset = false
     // ZUSCHAUEN und ART DIRECTOR: nur Read, nur Leserecht auf den Bildordner.
-    if ((team === 'watch' || team === 'artdirektor') && watchDir) Object.assign(req, watchRunOptions(watchDir))
+    if ((team === 'watch' || isKritikKey(team)) && watchDir) Object.assign(req, watchRunOptions(watchDir))
     if (step.tools && isTeamKey(team)) {
       const st = loadSettings(SETTINGS_FILE)
       const c = connectorsFor(st, laneTeam(team), env())
@@ -976,7 +1022,7 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
       const schreiben = !!dir && !nurEntwurf(laneTeam(team))
       Object.assign(req, {
         cwd: dir ?? work,
-        tools: schreiben ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep'],
+        tools: [...(schreiben ? ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash'] : ['Read', 'Glob', 'Grep']), ...WEB_TOOLS],
         roots: { read: [...(dir ? [dir] : []), VAULT_DIR, board.assets, work], write: schreiben && dir ? [dir] : [] },
         // Browser-Arbeit (ChatGPT, Canvas) braucht viele kleine Schritte; 25 reichten dafür nicht.
         maxTurns: step.maxTurns ?? 60,
@@ -998,9 +1044,36 @@ function runStep(team: WorkerKey, step: StepRequest, watchDir?: string): Promise
         projektwissen?.merke(runId, project.id)
       }
     }
-    runs.set(team, { runId, role: step.role, stream: step.stream, resume: step.resume, resolve, reject })
+    runs.set(team, { runId, role: step.role, stream: step.stream, resume: step.resume, gespraech: step.gespraech, resolve, reject })
     worker(team).postMessage(req)
   })
+}
+
+/**
+ * ART DIRECTOR, Kritiker und Abnahme: frischer Blick in eigenem Prozess, nur Read auf den Bildordner, mit Zeitgrenze.
+ * Jeder gleichzeitige Lauf bekommt einen freien Platz; zusätzliche Prozesse enden danach.
+ */
+async function kritikLauf(dir: string, system: string, prompt: string): Promise<string> {
+  let key: KritikKey = 'artdirektor'
+  for (let n = 2; runs.has(key); n++) key = `artdirektor~${n}`
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_ok, no) => (timer = setTimeout(() => no(new Error('Zeitgrenze erreicht')), KRITIK_MS)))
+  const run = runStep(key, { role: 'critic', model: loadSettings(SETTINGS_FILE).models.executorHeavy, system, prompt, tools: true, stream: false }, dir)
+  try {
+    return (await Promise.race([run, late])).text
+  } catch (e) {
+    // Lauf abbrechen und auf sein Ende warten (höchstens 30 s), damit die nächste Kritik nicht in ihn fällt.
+    workers.get(key)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    await Promise.race([run.catch(() => undefined), new Promise((ok) => setTimeout(ok, 30_000))])
+    throw e
+  } finally {
+    clearTimeout(timer)
+    const w = key === 'artdirektor' || runs.has(key) ? undefined : workers.get(key)
+    if (w) {
+      workers.delete(key)
+      w.kill()
+    }
+  }
 }
 
 /** 3D: Bilddatei im Probe-Ordner des Boards als Asset-Pfad (probe/blender/<name>), sonst null. */
@@ -2441,7 +2514,7 @@ function anhalten(team: TeamId, chatId: string): string {
   const lane = laneOfChat(team, chatId)
   const task = lane ? pipeline.task(lane) : null
   if (!lane || !task || task.chatId !== chatId || !pipeline.halt(task.id)) return 'In diesem Chat läuft gerade nichts, das sich anhalten lässt.'
-  workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  laufAbbrechen(lane)
   tokenFrageSchliessen(lane)
   // Läuft gerade kein Agent (etwa die Projektprüfung), hält die Aufgabe vor dem nächsten Schritt.
   if (!runs.has(lane)) say(team, 'note', 'Master', 'Wird angehalten, sobald der laufende Schritt fertig ist.', chatId)
@@ -2518,7 +2591,7 @@ function kindBeenden(parentId: string, item: TeamAuftrag, grund: string): void {
   const lane = laneOf(child)
   if (busy.has(lane) && pipeline.task(lane)?.id === child.id && (kindArbeitet(child) || !!child.paused)) {
     pipeline.abort(child.id, `Abgebrochen: ${grund}`)
-    workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    laufAbbrechen(lane)
     blenderJobs?.cancel(lane)
     tokenFrageSchliessen(lane)
     say(child.team, 'note', 'Master', `Wird abgebrochen: ${grund}`, child.chatId)
@@ -3082,7 +3155,7 @@ function videoVerbessern(karteId: unknown, wunschRoh: unknown): { chatId: string
 }
 
 /** KRITIKER: Runden (ohne Grenze), Noten je Fassung und letzte Bewertung je Aufgabe. ausfaelle: technische Fehler hintereinander, at: letzte Runde (ms). */
-const bewertungen = new Map<string, { runde: number; ausfaelle: number; at?: number; noten: { gesamt: number; karte: string }[]; letzte?: Bewertung; briefId?: string; dauer?: number; wunschGeprueft?: boolean; typ?: Videotyp }>()
+const bewertungen = new Map<string, { runde: number; ausfaelle: number; at?: number; noten: { gesamt: number; karte: string; fehlt: string[] }[]; letzte?: Bewertung; briefId?: string; dauer?: number; wunschGeprueft?: boolean; typ?: Videotyp }>()
 
 /**
  * Werkzeug video_bewerten: Brief aus dem Board, Vergleichsvideos aus der Bibliothek (Karten mit „benchmark“),
@@ -3192,7 +3265,9 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
   if (r.dauer !== undefined) bewertungen.set(key, { ...stand, ausfaelle: stand.ausfaelle + 1 })
   if (!r.bewertung) return r.text
   // LEITPLANKEN: Die Mindestlatte entscheidet, ob das Team weiter nachbessert. Keine Sperre der Aufgabe.
-  const noten = modus === 'vorher' ? stand.noten : [...stand.noten, { gesamt: r.bewertung.gesamt, karte }]
+  // ABNAHME: was dieser Fassung zur Mindestlatte fehlt. Quellen zählen hier nicht: sie fehlen im Brief, nicht im Video.
+  const offeneWuensche = v ? (r.bewertung.wuensche ?? []).filter((x) => x.status === 'offen').map((x) => `Wunsch offen: ${x.wunsch}`) : []
+  const noten = modus === 'vorher' ? stand.noten : [...stand.noten, { gesamt: r.bewertung.gesamt, karte, fehlt: [...latteCheck(r.bewertung, leit.latte).fehlt, ...offeneWuensche] }]
   if (modus !== 'vorher') {
     const latte = latteCheck(r.bewertung, leit.latte, quellenTeil ? !quellenTeil.grenzen.length : undefined)
     const n = nachLatte(r.text, r.bewertung, latte.fehlt, r.grenzen ?? [], !!v && (!r.bewertung.wuensche?.length || r.bewertung.wuensche.some((x) => x.status === 'offen')))
@@ -3228,6 +3303,98 @@ async function videoBewerten(lane: Lane, team: TeamId, p: Record<string, unknown
     board.setHerkunft(karte, { team: c.herkunft?.team ?? team, ...(briefId ? { brief: briefId } : {}), bewertung: bewertungKarte, ...(referenzIds.length ? { referenzen: referenzIds } : {}), ...(modus === 'nachher' && v ? { vorgaenger: v.alt } : {}) })
   }
   return bewertungKarte ? `${r.text}\nDie volle Bewertung liegt als Karte ${bewertungKarte} im Board, die Video-Karte nennt sie.` : r.text
+}
+
+/** ABNAHME: bewertete Bild-Runden je Aufgabe, mit den Änderungen, die der Kritiker zuletzt verlangt hat. */
+const bildRunden = new Map<string, { fassungen: Fassung[]; aenderungen: string[]; material: boolean }>()
+
+/** ABNAHME (abnahme.ts): Ist das fertige Bild oder Video gut genug? null = die Aufgabe hat keines geliefert. */
+async function abnahme(task: Task, los: () => void): Promise<Abnahme | null> {
+  if (!ABNAHME_TEAMS.has(task.team)) return null
+  const karten = (task.outputs ?? []).map((o) => board.card(o.cardId)).filter((c): c is Card => !!c)
+  const video = abnahmeVideo(karten, task.team)
+  const bilder = video ? [] : abnahmeBilder(karten)
+  if (!video && !bilder.length) return null
+  const lane = laneOf(task)
+  const stopp = new Promise<never>((_ok, no) => abnahmeStopps.set(lane, () => no(new Error('Abgebrochen.'))))
+  try {
+    return await Promise.race([video ? videoAbnahme(task, video, los) : bildAbnahme(task, bilder, los), stopp])
+  } finally {
+    abnahmeStopps.delete(lane)
+  }
+}
+
+const abnahmeTitel = (id: string): string => board.card(id)?.title || 'ohne Titel'
+
+async function videoAbnahme(task: Task, video: Card, los: () => void): Promise<Abnahme | null> {
+  // Hat das Team die letzte Fassung nicht selbst bewerten lassen, holt BaxOS das nach.
+  if (!bewertungen.get(task.id)?.noten.some((n) => n.karte === video.id)) {
+    los()
+    const text = await videoBewerten(laneOf(task), task.team, { karte: video.id, brief: bewertungen.get(task.id)?.briefId ?? video.herkunft?.brief })
+    if (!bewertungen.get(task.id)?.noten.some((n) => n.karte === video.id)) throw new Error(text.split('\n')[0].slice(0, 300))
+  }
+  const b = bewertungen.get(task.id)!
+  return abnahmeUrteil({
+    art: 'video',
+    fassungen: b.noten.map((n) => ({ gesamt: n.gesamt, karten: [n.karte], fehlt: n.fehlt })),
+    ziel: leitplanken.get().latte.gesamt,
+    aenderungen: (b.letzte?.aenderungen ?? []).map((a) => `${a.zeit}: ${a.was}`),
+    titel: abnahmeTitel
+  })
+}
+
+/** Bild verkleinert in den Ordner des Kritikers legen. Was Electron nicht lesen kann, geht unverändert hinein. */
+function bildFuerKritik(quelle: string, ordner: string, name: string): string {
+  const im = nativeImage.createFromPath(quelle)
+  const ziel = join(ordner, `${name}${im.isEmpty() ? extname(quelle).toLowerCase() : '.png'}`)
+  if (im.isEmpty()) copyFileSync(quelle, ziel)
+  else {
+    const { width, height } = im.getSize()
+    const faktor = Math.min(1, 1600 / Math.max(width, height))
+    writeFileSync(ziel, (faktor < 1 ? im.resize({ width: Math.round(width * faktor), height: Math.round(height * faktor), quality: 'best' }) : im).toPNG())
+  }
+  return ziel
+}
+
+async function bildAbnahme(task: Task, bilder: Card[], los: () => void): Promise<Abnahme | null> {
+  const ziel = leitplanken.get().latte.gesamt
+  const stand = bildRunden.get(task.id) ?? { fassungen: [], aenderungen: [], material: false }
+  const gesehen = new Set(stand.fassungen.flatMap((f) => f.karten))
+  const neu = bilder.filter((c) => !gesehen.has(c.id) && existsSync(join(board.assets, c.asset!))).slice(-ABNAHME_BILDER)
+  if (neu.length) {
+    los()
+    // Referenzen stehen in der Nachricht von Thomas: bei einem Auftrag an ein anderes Team in der obersten Aufgabe.
+    const oben = pipeline.byId(obersterAuftraggeber(task.id, (x) => pipeline.byId(x)) ?? task.id) ?? task
+    const refs = [
+      ...referenzKartenIds(oben.text).flatMap((id) => {
+        const c = board.card(id)
+        const datei = c?.kind === 'image' ? c.asset : c?.poster
+        return c && datei && !neu.includes(c) ? [{ datei: join(board.assets, datei), titel: c.title }] : []
+      }),
+      ...parseAttachmentSection(oben.text).filter((f) => fileKind(f.name) === 'bild').map((f) => ({ datei: f.path, titel: f.name }))
+    ].filter((x) => existsSync(x.datei) && !/\.svg$/i.test(x.datei)).slice(0, ABNAHME_REFERENZEN)
+    const ordner = join(WORK_DIR, 'abnahme', `${task.id}-${stand.fassungen.length + 1}`)
+    mkdirSync(ordner, { recursive: true })
+    try {
+      const auftrag = [...new Set([oben, task].map((t) => textMitAenderungen(t.original ?? ownText(t.text), t.aenderungen)))].join('\n\n')
+      const prompt = bildAbnahmePrompt({
+        auftrag,
+        bilder: neu.map((c, i) => ({ datei: bildFuerKritik(join(board.assets, c.asset!), ordner, `bild-${i + 1}`), titel: c.title })),
+        referenzen: refs.map((x, i) => ({ datei: bildFuerKritik(x.datei, ordner, `referenz-${i + 1}`), titel: x.titel })),
+        ...(stand.aenderungen.length ? { vorher: stand.aenderungen } : {})
+      })
+      const u = parseBildAbnahme(await kritikLauf(ordner, BILD_ABNAHME_SYSTEM, prompt))
+      if (!u) throw new Error('Die Antwort des Kritikers war nicht lesbar.')
+      stand.material = u.zwischenstand
+      stand.aenderungen = u.aenderungen
+      stand.fassungen.push({ gesamt: u.gesamt, karten: neu.map((c) => c.id), fehlt: u.gesamt >= ziel ? [] : [u.fehlt || `Gesamtnote ${u.gesamt} statt ${ziel}`] })
+      bildRunden.set(task.id, stand)
+    } finally {
+      rmSync(ordner, { recursive: true, force: true })
+    }
+  }
+  if (!stand.fassungen.length || stand.material) return null
+  return abnahmeUrteil({ art: 'bild', fassungen: stand.fassungen, ziel, aenderungen: stand.aenderungen, titel: abnahmeTitel })
 }
 
 /** Arbeit an ein anderes Team: neuer Chat und sofort los (neuerAuftrag.ts), für auftrag_an_team und Übergaben. */
@@ -3440,7 +3607,7 @@ function aenderungAnTeam(chatId: string, taskId: string, text: string): string {
   const lane = t ? laneOfChat(t.team, chatId) : undefined
   if (t && lane && pipeline.task(lane)?.id === t.id && pipeline.aendern(t.id, text)) {
     // Läuft gerade ein Agent, bricht er ab; sonst greift die Änderung vor dem nächsten Schritt.
-    workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    laufAbbrechen(lane)
     tokenFrageSchliessen(lane)
     return 'Ist beim Team, es macht gleich damit weiter.'
   }
@@ -3571,7 +3738,7 @@ function moveChat(chatId: string, team: TeamId): string {
   for (const id of plan.unqueue) queue.take(id)
   if (plan.abort) {
     pipeline.abort(plan.abort)
-    workers.get(task ? laneOf(task) : from)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    laufAbbrechen(task ? laneOf(task) : from)
     tokenFrageSchliessen(task ? laneOf(task) : from)
   }
   if (plan.discard) pipeline.discard(plan.discard, plan.started ? 'Abgebrochen, startet im anderen Team neu.' : 'Ins andere Team verschoben.')
@@ -3592,7 +3759,7 @@ function buildMenu(): void {
     { label: 'Bearbeiten', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     {
       label: 'Darstellung',
-      submenu: [go('Befehlspalette', 'palette', 'CmdOrCtrl+K'), go('Seitenleiste ein- oder ausblenden', 'sidebar', 'CmdOrCtrl+B'), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }]
+      submenu: [go('Befehlspalette', 'palette', 'CmdOrCtrl+K'), go('Seitenleiste ein- oder ausblenden', 'sidebar', 'CmdOrCtrl+B'), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { label: 'Ansicht neu laden', accelerator: 'CmdOrCtrl+Shift+R', click: () => win?.webContents.reload() }, { role: 'togglefullscreen' }]
     },
     {
       label: 'Gehe zu',
@@ -3670,6 +3837,7 @@ function createWindow(): void {
   })
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  fensterRettung(win, { protokoll: absturzProtokoll, fragen: (w, o) => dialog.showMessageBox(w, o) })
   // Das Fenster ist geladen: ein gerade eingesetztes Update gilt (sonst nimmt der nächste Start es zurück).
   win.webContents.once('did-finish-load', () => updater?.confirm())
   win.on('closed', () => (win = null))
@@ -3685,7 +3853,24 @@ const taskFor = (team: TeamId, taskId: unknown): Task | null => {
 // Suchpfad der Anmelde-Shell übernehmen, bevor irgendein Programm gestartet wird (Start aus dem Finder).
 const loginPath = importLoginPath()
 
+/*
+ * Nur ein BaxOS zur Zeit. Ein zweites liest dieselben Dateien, hält die laufenden Aufgaben des ersten für
+ * „durch Neustart beendet“ und überschreibt dessen Stand. Der zweite Start holt stattdessen das Fenster nach vorn.
+ */
+const einzige = app.requestSingleInstanceLock()
+if (!einzige) app.exit(0)
+app.on('second-instance', () => {
+  if (!win) return app.isReady() ? createWindow() : undefined
+  if (win.isMinimized()) win.restore()
+  win.focus()
+})
+// Grafik- und Hilfsprozesse: Chromium startet sie selbst neu, der Grund steht im Protokoll.
+app.on('child-process-gone', (_e, d) => {
+  if (d.type === 'GPU' && d.reason !== 'clean-exit') absturzProtokoll('grafik-abgestuerzt', { grund: d.reason, code: d.exitCode })
+})
+
 void Promise.all([app.whenReady(), loginPath]).then(() => {
+  if (!einzige) return
   for (const d of [ROOT, CHAT_DIR, WORK_DIR]) mkdirSync(d, { recursive: true })
   chats = new ChatStore(CHAT_DIR, join(ROOT, 'chats.json'), chatsChanged, (c) => {
     try {
@@ -3726,21 +3911,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     probeDir: join(board.assets, 'probe'),
     jpeg: (bgra, w, h) => nativeImage.createFromBitmap(Buffer.from(bgra.buffer, bgra.byteOffset, bgra.byteLength), { width: w, height: h }).toJPEG(82),
     // ART DIRECTOR: frischer Blick im eigenen Worker (Opus), nur Read auf den Bildordner, mit Zeitgrenze.
-    kritik: async (dir, system, prompt) => {
-      let timer: ReturnType<typeof setTimeout> | undefined
-      const late = new Promise<never>((_ok, no) => (timer = setTimeout(() => no(new Error('Zeitgrenze erreicht')), KRITIK_MS)))
-      const run = runStep('artdirektor', { role: 'critic', model: loadSettings(SETTINGS_FILE).models.executorHeavy, system, prompt, tools: true, stream: false }, dir)
-      try {
-        return (await Promise.race([run, late])).text
-      } catch (e) {
-        // Lauf abbrechen und auf sein Ende warten (höchstens 30 s), damit die nächste Kritik nicht in ihn fällt.
-        workers.get('artdirektor')?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
-        await Promise.race([run.catch(() => undefined), new Promise((ok) => setTimeout(ok, 30_000))])
-        throw e
-      } finally {
-        clearTimeout(timer)
-      }
-    },
+    kritik: kritikLauf,
     // Fortschritt auch an die Oberfläche (Video-Editor zeigt ihn beim eigenen Render).
     progress: (_team, text) => {
       win?.webContents.send('video:progress', text)
@@ -3845,17 +4016,19 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   })
   // Mitgelieferter Skill für „Fehler untersuchen“, nur wenn das Coding-Team ihn noch nicht hat.
   if (!skills.list('coding').some((x) => x.slug === 'fehler-untersuchen')) skills.create('coding', 'Fehler untersuchen', 'Fehler im Projekt systematisch finden, mit Test nachstellen und beheben', DEBUG_SKILL)
-  // VIDEO: mitgelieferter Skill „Video erstellen“ fürs Content-Team (resources/video/SKILL.md), auf Wunsch von Thomas.
-  seedBaxosSkills(
-    join(app.getAppPath(), 'resources', 'video'),
-    (slug) => skills.list('content').some((x) => x.slug === slug),
-    (x) => void skills.create('content', x.name, x.description, x.body)
-  )
-  // Unveränderte Fassung aus 0.32.0 auf den neuen Stand heben (ohne Erzähler, „Brag“). Vom Team geänderte bleiben.
-  for (const x of readSeedSkills(join(app.getAppPath(), 'resources', 'video'))) {
-    const cur = skills.list('content').find((k) => k.slug === x.slug)
-    if (cur && VIDEO_SKILL_OLD.includes(createHash('sha256').update(skills.body('content', x.slug).replace(/\r\n/g, '\n').trim()).digest('hex'))) skills.improve('content', x.slug, x.body, 'Neue Fassung aus BaxOS.')
-  }
+  // VIDEO: mitgelieferter Skill „Video erstellen“ fürs Content-Team (resources/content/video-erstellen), auf Wunsch von
+  // Thomas. Kurze Anleitung, das Technische liegt auf Nachschlageseiten daneben.
+  seedSkillFolders(join(app.getAppPath(), 'resources', 'content'), {
+    has: (slug) => skills.list('content').some((x) => x.slug === slug),
+    create: (x) => void skills.create('content', x.name, x.description, x.body),
+    folder: (slug) => skills.folder('content', slug)
+  })
+  // Unveränderte frühere Fassungen auf den neuen Stand heben. Vom Team oder Thomas Geändertes bleibt.
+  upgradeSeedFolder(join(app.getAppPath(), 'resources', 'content', 'video-erstellen'), {
+    body: () => skills.body('content', 'video-erstellen'),
+    install: (x) => void skills.install('content', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: kurz gefasst, Technik auf Nachschlageseiten.'),
+    folder: skills.folder('content', 'video-erstellen')
+  }, VIDEO_SKILL_OLD)
   // Instagram-Skills (ig-reel, ig-caption …) fürs Content-Team, auf Wunsch von Thomas. Original: MIT, Jake Schincariol.
   seedSkillFolders(join(app.getAppPath(), 'resources', 'instagram'), {
     has: (slug) => skills.list('content').some((x) => x.slug === slug),
@@ -3871,12 +4044,12 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   // Unveränderte frühere Fassung (ab 0.47.0) auf den neuen Stand heben. Vom Team oder Thomas Geändertes bleibt.
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'video-brief'), {
     body: () => skills.body('marketing', 'video-brief'),
-    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: vier Videotypen (Produkt-Animation, Story, Dialog, Wissen) mit eigenen Regeln, App auf Wunsch als eigene Szene, Nachbessern ohne Rundengrenze.'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: kürzer gefasst, ohne Doppeltes.'),
     folder: skills.folder('marketing', 'video-brief')
   }, VIDEO_BRIEF_ALT)
   upgradeSeedFolder(join(app.getAppPath(), 'resources', 'marketing', 'tutorial-brief'), {
     body: () => skills.body('marketing', 'tutorial-brief'),
-    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: Nachbessern ohne Rundengrenze.'),
+    install: (x) => void skills.install('marketing', x.name, x.description, x.body, 'Neue Fassung aus BaxOS: kürzer gefasst.'),
     folder: skills.folder('marketing', 'tutorial-brief')
   }, TUTORIAL_BRIEF_ALT)
   // FIGMA-ELEMENTE: mitgelieferter Skill fürs Content- und Design-Team (resources/figma/SKILL.md), vorhandene bleiben unberührt.
@@ -4169,6 +4342,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     // ENTSCHLACKT: Bei Content und Marketing sperrt nur die Safe-Zone. Erzähler und Stimmenmix sind dort Hinweise.
     gate: async (task) => (CONTENT_TEAMS.has(task.team) ? safeZoneGrenze(bewertungen.get(task.id)?.letzte) : [...(await implementer.gate(task)), ...safeZoneGrenze(bewertungen.get(task.id)?.letzte), ...videoHinweise(task)]),
     nurSperren: (task) => CONTENT_TEAMS.has(task.team),
+    abnahme,
     hinweise: async (task) => (CONTENT_TEAMS.has(task.team) ? videoHinweise(task) : []),
     handOff: (task) => implementer.handOff(task) || robloxLiefern(task),
     hasChanges: async (task) => {
@@ -4269,7 +4443,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
     chatContext: (task) => handover?.planContext(task) ?? '',
     // PROJEKTWISSEN: Standard-Skills des Teams und des Projekts stehen in jedem neuen Ausführer-Lauf.
     // LEITPLANKEN: Regeln, Hook-Ideen und Mindestlatte für Videos bei Marketing und Content.
-    executorContext: (task) => [handover?.executorContext(task) ?? '', projektwissen?.standardFuer(task) ?? '', merksaetzeBlock(merksaetze.fuer(task.team)), leitBlock(task.team)].filter(Boolean).join('\n\n'),
+    executorContext: (task, fortgesetzt) => [handover?.executorContext(task, fortgesetzt) ?? '', projektwissen?.standardFuer(task) ?? '', merksaetzeBlock(merksaetze.fuer(task.team)), leitBlock(task.team)].filter(Boolean).join('\n\n'),
     kontextFuer,
     consolidatorContext: (task) => handover?.consolidatorContext(task) ?? '',
     chatRegeln: (task) => handover?.chatRegeln(task) ?? '',
@@ -4458,7 +4632,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // ANHALTEN: Abbrechen geht vor, auch wenn die Aufgabe gerade anhält.
       const t = pipeline.task(lane)
       if (t) pipeline.cancelHalt(t.id)
-      workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+      laufAbbrechen(lane)
       tokenFrageSchliessen(lane)
     }
     // AUFTRAG: Wartet der Chat auf andere Teams, ist Stopp das Ende der Aufgabe (die Aufträge enden mit ihr).
@@ -5782,6 +5956,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   const canUpdate = app.isPackaged || !!process.env.BAXOS_UPDATE_ROOT
   ipcMain.handle('update:check', () => (canUpdate ? updater!.check() : { current: installedVersion(), state: 'aktuell' }))
   ipcMain.handle('update:download', () => (canUpdate ? updater!.download() : { current: installedVersion(), state: 'aktuell' }))
+  ipcMain.handle('ui:fehler', (_e, wo: unknown, text: unknown) => absturzProtokoll('ansicht-fehler', { wo: String(wo).slice(0, 60), fehler: String(text).slice(0, 4000) }))
   ipcMain.handle('update:restart', () => {
     app.relaunch()
     app.exit(0)

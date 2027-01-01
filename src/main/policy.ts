@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path'
+import { checkImportUrl } from './imports'
 
 /*
  * Rechte der Agent-Läufe. Alles hier ist bewusst streng: ein falsches „ask“ kostet einen Klick,
@@ -1059,6 +1060,29 @@ export class TaskGrants {
   }
 }
 
+/** WEB: Werkzeuge zum Suchen und Lesen im Internet, für alle Teams. */
+export const WEB_TOOLS = ['WebSearch', 'WebFetch']
+/** Längere Suchen und Adressen könnten Inhalte aus Dateien nach außen tragen. */
+const WEB_QUERY_MAX = 300
+const WEB_URL_MAX = 500
+/** Schlüssel bekannter Dienste oder lange Zufallsfolgen: gehören nie in eine Suche oder Adresse. */
+const GEHEIM = /\b(sk-[\w-]{16,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|AIza[\w-]{30,}|xox[abprs]-[\w-]{10,}|eyJ[\w-]{20,}\.[\w-]{10,})/
+
+/**
+ * WEB: Suchen und Lesen läuft ohne Rückfrage, damit die Teams recherchieren können. Gesperrt ist, was Daten nach außen
+ * tragen oder ins eigene Netz zeigen könnte: Schlüssel, sehr lange Texte, Adressen ohne https, mit Zugangsdaten oder im Heimnetz.
+ */
+export function webVerdict(tool: string, input: Record<string, unknown>): Decision {
+  const text = typeof input[tool === 'WebSearch' ? 'query' : 'url'] === 'string' ? (input[tool === 'WebSearch' ? 'query' : 'url'] as string).trim() : ''
+  if (!text) return deny(tool === 'WebSearch' ? 'Kein Suchbegriff angegeben.' : 'Keine Adresse angegeben.')
+  if (GEHEIM.test(text)) return deny('Darin steht etwas, das wie ein Schlüssel aussieht. Schlüssel gehen nie ins Internet.')
+  if (tool === 'WebSearch') return text.length > WEB_QUERY_MAX ? deny(`Der Suchbegriff ist zu lang (höchstens ${WEB_QUERY_MAX} Zeichen). Such nach dem Thema, nicht mit ganzen Texten.`) : ok()
+  if (text.length > WEB_URL_MAX) return deny(`Die Adresse ist zu lang (höchstens ${WEB_URL_MAX} Zeichen).`)
+  // WebFetch hebt http selbst auf https an.
+  const c = checkImportUrl(text.replace(/^http:/i, 'https:'))
+  return 'error' in c ? deny(c.error) : ok()
+}
+
 /** Urteil für jedes eingebaute Werkzeug eines Agent-Laufs. */
 export function toolVerdict(tool: string, input: Record<string, unknown>, roots: Roots): Decision {
   if (tool === 'Bash') {
@@ -1066,6 +1090,7 @@ export function toolVerdict(tool: string, input: Record<string, unknown>, roots:
     const d = bashVerdict(command, roots)
     return input.run_in_background === true ? strictest(d, ask('Der Befehl soll im Hintergrund laufen.')) : d
   }
+  if (WEB_TOOLS.includes(tool)) return webVerdict(tool, input)
   return pathVerdict(tool, input, roots)
 }
 

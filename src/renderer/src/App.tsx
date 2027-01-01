@@ -8,6 +8,7 @@ import { lastUsed, sidebarChats } from '../../shared/chats'
 import { istMedium } from '../../shared/boardShared'
 // Zeichen ohne Kachel und ohne Rand: in der Seitenleiste so groß wie möglich (das App-Symbol ist die Kachel).
 import logoUrl from '../../../resources/logo/baxos-zeichen.svg'
+import { Absturzschutz } from './Absturzschutz'
 import { Board } from './Board'
 import { Chat } from './Chat'
 import { ChatLampDot, ChatsScreen, useChats } from './Chats'
@@ -436,19 +437,21 @@ export function App(): React.JSX.Element {
       )}
       <main className={`${PAGES.has(screen.kind) ? 'main page' : 'main'}${screen.kind === 'overview' ? ' lit-main' : ''}${screen.kind === 'board' || screen.kind === 'medien' ? ' bo-main' : ''}`}>
         <TopBar calm={screen.kind === 'overview'} team={activeTeam} newChat={newChat} onNewChat={setNewChat} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenSkills={() => setScreen({ kind: 'skills' })} onOpenChat={openChat} onOpenConnections={() => openConnections('diktat')} />
-        {screen.kind === 'chat' && (shownTeam || shown) && <Chat key={shown?.id ?? `neu-${shownTeam?.id}`} team={shownTeam} chat={shown} onSend={markBusy} onOpenConnections={openConnections} />}
-        {screen.kind === 'chats' && <ChatsScreen team={TEAMS.find((t) => t.id === screen.team)!} chats={chats} onOpen={openChat} onNew={() => setNewChat(true)} />}
-        {screen.kind === 'overview' && <Overview busy={busy} chats={chats} onNewChat={() => setNewChat(true)} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
-        {screen.kind === 'termine' && <Termine onOpenConnections={() => openConnections('kalender')} />}
-        {screen.kind === 'memory' && <Memory />}
-        {screen.kind === 'master' && <Master onOpenTeam={openFromMaster} />}
-        {screen.kind === 'connections' && <Connections focus={connFocus} />}
-        {screen.kind === 'board' && <Board key="board" focus={boardFocus} inboxAt={boardInbox} onOpenTeam={openTeam} />}
-        {screen.kind === 'medien' && <Board key="medien" medien focus={boardFocus} onOpenTeam={openTeam} />}
-        {screen.kind === 'images' && <Images onOpenConnections={() => openConnections('bilder')} onOpenCard={openCard} onOpenTeam={openTeam} onSent={markBusy} />}
-        {screen.kind === 'skills' && <SkillsScreen onOpenTeam={openTeam} />}
-        {screen.kind === 'video' && <VideoEditor onOpenCard={openCard} />}
-        {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} onOpenConnections={() => openConnections('motion')} />}
+        <Absturzschutz wo={`${screen.kind} ${shownId ?? ''}`.trim()} onWeg={() => setScreen({ kind: 'overview' })}>
+          {screen.kind === 'chat' && (shownTeam || shown) && <Chat key={shown?.id ?? `neu-${shownTeam?.id}`} team={shownTeam} chat={shown} onSend={markBusy} onOpenConnections={openConnections} />}
+          {screen.kind === 'chats' && <ChatsScreen team={TEAMS.find((t) => t.id === screen.team)!} chats={chats} onOpen={openChat} onNew={() => setNewChat(true)} />}
+          {screen.kind === 'overview' && <Overview busy={busy} chats={chats} onNewChat={() => setNewChat(true)} onOpenTeam={openFromMaster} onOpenChat={openChat} onOpenCard={openCard} onOpenMaster={() => setScreen({ kind: 'master' })} onOpenBoard={() => setScreen({ kind: 'board' })} onOpenTermine={() => setScreen({ kind: 'termine' })} onOpenConnections={openConnections} onSent={markBusy} />}
+          {screen.kind === 'termine' && <Termine onOpenConnections={() => openConnections('kalender')} />}
+          {screen.kind === 'memory' && <Memory />}
+          {screen.kind === 'master' && <Master onOpenTeam={openFromMaster} />}
+          {screen.kind === 'connections' && <Connections focus={connFocus} />}
+          {screen.kind === 'board' && <Board key="board" focus={boardFocus} inboxAt={boardInbox} onOpenTeam={openTeam} />}
+          {screen.kind === 'medien' && <Board key="medien" medien focus={boardFocus} onOpenTeam={openTeam} />}
+          {screen.kind === 'images' && <Images onOpenConnections={() => openConnections('bilder')} onOpenCard={openCard} onOpenTeam={openTeam} onSent={markBusy} />}
+          {screen.kind === 'skills' && <SkillsScreen onOpenTeam={openTeam} />}
+          {screen.kind === 'video' && <VideoEditor onOpenCard={openCard} />}
+          {screen.kind === 'motion' && <Motion onOpenTeam={openTeam} onOpenConnections={() => openConnections('motion')} />}
+        </Absturzschutz>
         {(claudeUsed || screen.kind === 'claude') && <ClaudeTab hidden={screen.kind !== 'claude'} />}
       </main>
       {implIds && <ImplementDialog elementIds={implIds} onClose={() => setImplIds(null)} onStarted={openChat} />}

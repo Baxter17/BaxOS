@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createContext, runInNewContext } from 'node:vm'
 import { parseDrehbuch, UEBERGAENGE } from '../src/shared/video'
+import { videoSkill, videoSkillGanz } from './videoSkill'
 
 const res = join(process.cwd(), 'resources', 'video')
 const NEU = ['durchflug', 'blitz', 'lichtleck', 'fokus', 'abblende', 'whip-hoch', 'whip-runter', 'whip-rechts'] as const
@@ -298,8 +299,8 @@ describe('Vorlagen (api.vorlage)', () => {
 
 describe('Skill: die App lebt', () => {
   it('nennt die harten Regeln für App-Szenen', () => {
-    const s = readFileSync(join(res, 'SKILL.md'), 'utf8')
-    for (const w of ['## Die App lebt', 'Kein Screen steht länger als 1 s', 'mindestens eine Handlung', 'Kamera nah', 'Text und App passen', 'Zahlen stimmen', 'schwarzem oder leerem Display']) expect(s, w).toContain(w)
+    const s = videoSkill()
+    for (const w of ['## Die App lebt', 'Kein Screen steht länger als 1 s', 'Handlung mit Folge', 'Nah ran', 'Die App zeigt, was der Satz sagt', 'Zahlen stimmen', 'schwarzes oder leeres Display']) expect(s, w).toContain(w)
     const b = readFileSync(join(process.cwd(), 'resources', 'blender', 'SKILL.md'), 'utf8')
     for (const w of ['Display nie schwarz', 'baxos.aufleuchten(teile']) expect(b, w).toContain(w)
   })
@@ -307,7 +308,7 @@ describe('Skill: die App lebt', () => {
 
 describe('Skill erklärt Übergänge und Vorlagen', () => {
   it('nennt jeden neuen Übergang und jeden Baustein', () => {
-    const s = readFileSync(join(res, 'SKILL.md'), 'utf8')
+    const s = videoSkillGanz()
     for (const u of NEU) expect(s, u).toContain(`\`${u}\``)
     for (const b of ['titel(tl, el, at', 'rolle(el', 'zaehler(el', 'klick(tl', 'glanz(tl', 'fokus(tl', 'tiefe({', 'durchflug(tl', 'raster(tl', 'strich(tl', 'nah(tl, el, at', 'tippen(tl, ziel, at', 'heraus(karte', 'auffaechern(els', 'h.bezahlt(tl, i, at', 'h.mitteilung(tl, at', 'jedesBild(f)', 'Szenen-Vorlagen']) expect(s, b).toContain(b)
     const html = readFileSync(join(res, 'index.html'), 'utf8')

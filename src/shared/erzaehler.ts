@@ -5,19 +5,13 @@
  */
 
 export const ERZAEHLER_REGEL = [
-  'Erzähler: Er erklärt das Thema, er beschreibt nicht das Bild. Wie ein Freund, der sich auskennt und es dir in 15 Sekunden erklärt.',
-  '- Fang mit der Kernaussage an: ein Satz, was der Vermieter danach weiß oder tut. Daraus schreibst du den Sprechtext am Stück und verteilst ihn erst dann auf die Szenen.',
-  '- Er erklärt die Sache selbst: was es bedeutet, warum es wichtig ist, was man tun soll. Fachbegriffe des Themas (etwa Kaltmiete, Nebenkosten, Rendite) sagt er ruhig und erklärt sie in Alltagssprache.',
-  '- Nie beschreiben, was sich im Bild bewegt oder erscheint: kein „der Ball rollt rein“, „jetzt taucht … auf“, „wird eingeblendet“, „fliegt ins Bild“. Die Animation zeigt es schon, der Erzähler sagt, was es heißt.',
-  '- Bildtexte nicht Wort für Wort vorlesen. Dieselben Themenwörter in Bild und Ton sind gut; nur ganze Titel oder Zeilen nachsprechen ist Vorlesen.',
-  '- Alltagssprache in Du-Form, kurze Sätze, wie gesprochen. Keine Werbefloskeln, kein Amtsdeutsch.',
-  '- Keine Aufzählung ansagen: kein „Punkt 1“, „erstens“, „Schritt 2“, „Satz 3“, „Tipp Nummer …“. Übergänge wie im Gespräch („Und dann?“, „Das Gute:“).',
-  '- Nichts zitieren und sich nicht selbst kommentieren: keine Anführungszeichen, kein „wie du hier siehst“, „in diesem Video“, „auf dem Bild“, „hier steht“.',
-  '- Pausen setzt du mit <break time="0.8s" /> direkt im Text (höchstens 3 s je Zeichen), etwa nach einer Frage oder vor der Pointe. Wünscht Thomas andere Pausen, änderst du genau diese Zeichen und sprichst neu ein. sprache_erzeugen legt neben die MP3 eine Zeitliste (<name>.zeiten.json) mit Start, Ende und Pause nach jedem Satz; an ihr richtest du Schnitte und Einblendungen aus. Den Inhalt des Texts bestimmt das Thema, nie das Bild.',
-  '- „Am Stück“ heißt am Stück schreiben, nicht zwingend am Stück einsprechen. Für genaue Pausen an Schnitten sprich lieber je Szene eine Datei ein.',
-  '- Die Länge misst du am Platz in Sekunden; den Inhalt nimmst du aus dem Thema und der Kernaussage.',
-  '- Prüfung: Wer nur den Ton hört, ohne Bild, muss das Thema verstehen. Beschreibt der Text vor allem, was zu sehen ist, ist er nicht natürlich.',
-  '- Im Tutorial (YouTube, 16:9) spricht er je Kapitel am Stück und eine Datei je Kapitel. Er darf sagen, wo man klickt und warum („Tipp oben rechts auf Plus“), und Übergänge wie „Als Nächstes“ sind dort erlaubt. Was sich im Bild bewegt, beschreibt er auch dort nicht, und Kapitel zählt er nicht ab („Schritt 2“).'
+  'Erzähler: Er erklärt das Thema, er beschreibt nicht das Bild. Wie ein Freund, der sich auskennt.',
+  '- Fang mit der Kernaussage an: ein Satz, was der Vermieter danach weiß oder tut. Daraus schreibst du den Sprechtext am Stück und verteilst ihn erst dann auf die Szenen. Wer nur den Ton hört, muss das Thema verstehen.',
+  '- Alltagssprache in Du-Form, kurze Sätze, wie gesprochen. Fachwörter wie Kaltmiete sagt er ruhig und erklärt sie. Keine Werbefloskeln, kein Amtsdeutsch.',
+  '- Nicht beschreiben, was sich im Bild bewegt („der Ball rollt rein“, „jetzt taucht … auf“), und ganze Bildzeilen nicht nachsprechen. Gleiche Themenwörter sind gut.',
+  '- Nicht abzählen („Punkt 1“, „erstens“, „Schritt 2“), keine Anführungszeichen, kein „wie du hier siehst“, „in diesem Video“, „hier steht“.',
+  '- Pausen setzt du mit <break time="0.8s" /> im Text (höchstens 3 s). sprache_erzeugen legt neben die MP3 <name>.zeiten.json mit Start, Ende und Pause je Satz; daran richtest du Schnitte und Einblendungen aus. „Am Stück“ heißt am Stück schreiben; für genaue Schnitte sprich je Szene eine Datei ein.',
+  '- Im Tutorial (YouTube, 16:9) spricht er je Kapitel am Stück und eine Datei je Kapitel. Dort darf er sagen, wo man klickt und warum („Tipp oben rechts auf Plus“), und „Als Nächstes“ ist erlaubt.'
 ].join('\n')
 
 /** Format des Videos: Reel (Standard) oder Tutorial für YouTube. Im Tutorial sind Übergänge wie „Als Nächstes“ erlaubt. */

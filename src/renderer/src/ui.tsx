@@ -741,6 +741,30 @@ export function Disclosure({ summary, children, className, open, onToggle, small
 
 /* ── Fenster ─────────────────────────────────────────────────────────── */
 
+/**
+ * Esc schließt ein Fenster auch, wenn der Fokus nicht mehr darin liegt (etwa weil der geklickte Knopf verschwand).
+ * Liegt er im Fenster oder in einem aufgeklappten Menü, regeln die das selbst. Nur das oberste Fenster reagiert.
+ */
+export function useEscAussen(box: RefObject<HTMLElement | null>, close: () => void): void {
+  const fn = useRef(close)
+  fn.current = close
+  useEffect(() => {
+    const on = (e: KeyboardEvent): void => {
+      const el = box.current
+      const ziel = e.target as Node
+      if (e.key !== 'Escape' || !el || el.contains(ziel)) return
+      if (ziel !== document.body && !document.getElementById('root')?.contains(ziel)) return
+      const offen = [...document.querySelectorAll('[aria-modal="true"]')].filter((d) => !d.closest('.leaving'))
+      if (offen.at(-1) !== el) return
+      e.preventDefault()
+      e.stopPropagation()
+      fn.current()
+    }
+    window.addEventListener('keydown', on, true)
+    return () => window.removeEventListener('keydown', on, true)
+  }, [box])
+}
+
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'
 
 /**
@@ -777,6 +801,7 @@ export function Dialog({ title, titleExtra, head, size = 'm', onClose, onEscape,
   const backdrop = useExit<HTMLDivElement>()
   const closeRef = useRef(onClose)
   closeRef.current = onEscape ?? onClose
+  useEscAussen(box, () => closeRef.current())
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     const t = setTimeout(() => {

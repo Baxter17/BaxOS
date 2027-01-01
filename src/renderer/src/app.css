@@ -232,6 +232,8 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 .card-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .card textarea { width: 100%; }
 .empty-card { padding: var(--space-5); color: var(--text-muted); }
+.absturz-platz { flex: 1; height: 100%; min-height: 0; display: grid; place-items: center; }
+.absturz { display: flex; flex-direction: column; align-items: center; gap: var(--space-4); padding: var(--space-6); text-align: center; }
 .done-row { align-items: center; }
 .rows { display: flex; flex-direction: column; }
 .done-row, .row { display: flex; gap: var(--space-3); padding: var(--space-3) 0; border-top: 1px solid var(--border); color: var(--text-soft); align-items: flex-start; }

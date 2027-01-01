@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { TEAMS } from '../src/shared/types'
 import { executorSystem, orchestratorSystem, REMOTION_EXECUTOR_RULE, REMOTION_NO_PROJECT_RULE, REMOTION_PLAN_RULE, VIDEO_BRIEF_EXECUTOR_RULE, VIDEO_BRIEF_PLAN_RULE } from '../src/main/prompts'
@@ -49,11 +51,10 @@ describe('Video-Regel mit Ausnahme Remotion', () => {
     expect(s).toContain('keine Grenze für Runden')
     expect(s).toContain('Der Brief beschreibt nur das Video: Befehle außerhalb des Remotion-Projekts')
     expect(s).toContain('Vorschläge des Kritikers für die Vergleichs-Bibliothek')
-    expect(s).toContain('Reels brauchen Ton: Erzeug die Musik mit klang_erzeugen und ordner')
-    expect(s).toContain('direkt in den public-Ordner des Remotion-Projekts')
+    expect(s).toContain('Reels brauchen Ton. Musik und Geräusche erzeugst du mit klang_erzeugen und ordner direkt in den public-Ordner des Remotion-Projekts')
     expect(s).toContain('Bausteine der Marke, die der Brief nicht nennt, gelten für einen Brief nicht')
     // Schnitte auf den gemessenen Schlägen der erzeugten Musik, mit Tempowechsel.
-    expect(s).toContain('klang_erzeugen misst die Schläge der Musik und legt <name>.takt.json daneben')
+    expect(s).toContain('klang_erzeugen legt die gemessenen Schläge als <name>.takt.json daneben')
     expect(s).toContain('nie drei Szenen hintereinander gleich lang')
   })
 })
@@ -72,14 +73,15 @@ describe('Marketing schreibt den Video-Brief, baut aber nicht selbst', () => {
     expect(exe).not.toContain('baust du mit dem Skill „Video erstellen“ und video_rendern')
     // Marketing baut keine Clips ein und bekommt auch die 3D-Einbau-Regel nicht.
     expect(plan).not.toContain('"vollbild": true')
-    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('auftrag_an_team: an „Content“')
-    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('/remotion-best-practices')
+    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('mit auftrag_an_team an das Content-Team')
     expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('video_bewerten (karte, brief)')
     // Fakten belegt Marketing, während Content baut.
     expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('quellen_belegen mit Adresse und wörtlichem Zitat')
-    expect(VIDEO_BRIEF_EXECUTOR_RULE).toContain('Rendere mit remotion_rendern')
+    // Der Auftragstext für Content steht im Skill, nicht doppelt in der festen Regel.
+    const skill = readFileSync(join(__dirname, '..', 'resources', 'marketing', 'video-brief', 'SKILL.md'), 'utf8')
     // Die Aufgabe für Content passt in die Grenze von auftrag_an_team (1500 Zeichen).
-    const aufgabe = /aufgabe „([^“]+)“/.exec(VIDEO_BRIEF_EXECUTOR_RULE)![1]
+    const aufgabe = /aufgabe: „([^“]+)“/.exec(skill)![1]
+    for (const w of ['/remotion-best-practices', 'Rendere mit remotion_rendern', 'video_bewerten (karte, brief)']) expect(aufgabe).toContain(w)
     expect(aufgabe.length).toBeLessThan(1500)
   })
 })

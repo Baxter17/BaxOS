@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ERZAEHLER_REGEL, erzaehlerMaengel } from '../src/shared/erzaehler'
 import { bewertungPrompt } from '../src/shared/videoBewertung'
+import { videoSkill } from './videoSkill'
 import { RUECKSCHAU_ERSETZT, RUECKSCHAU_MERKSAETZE } from '../src/main/merksaetze'
 
 /** 0.86: Der Erzähler erklärt das Thema statt die Animation zu beschreiben (Reel Warmmiete/Kaltmiete, Türchen 15). */
@@ -44,8 +45,8 @@ describe('Erzähler erklärt das Thema', () => {
     const vorlage = readFileSync(join(root, 'marketing', 'video-brief', 'vorlage.md'), 'utf8')
     expect(vorlage).toMatch(/ERZÄHLER\nKernaussage:/)
     expect(readFileSync(join(root, 'marketing', 'video-brief', 'SKILL.md'), 'utf8')).toMatch(/Kernaussage in einem Satz/)
-    expect(readFileSync(join(root, 'video', 'SKILL.md'), 'utf8')).toMatch(/Thema erklären statt Bild beschreiben/)
-    expect(readFileSync(join(root, 'video', 'SKILL.md'), 'utf8')).not.toMatch(/was das Bild nicht zeigt/)
+    expect(videoSkill()).toMatch(/Thema erklären statt Bild beschreiben/)
+    expect(videoSkill()).not.toMatch(/was das Bild nicht zeigt/)
   })
 
   it('der alte Merksatz „das Bild ergänzen“ wird ersetzt', () => {

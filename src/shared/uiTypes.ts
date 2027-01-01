@@ -40,6 +40,8 @@ export interface MicAccess {
 }
 
 export interface UiApi {
+  /** Fehler beim Zeichnen einer Ansicht ins Absturzprotokoll. */
+  uiFehler(wo: string, text: string): Promise<void>
   health(): Promise<HealthReport>
   voiceStatus(): Promise<VoiceStatus>
   setVoice(patch: { route?: VoiceRoute; openaiModel?: string }): Promise<void>

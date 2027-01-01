@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './tokens.css'
 import './fonts.css'
 import './app.css'
+import { Absturzschutz } from './Absturzschutz'
 import { App } from './App'
 import './system.css'
 import './akzent.css'
@@ -15,6 +16,8 @@ import './bewegung.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Absturzschutz wo="app">
+      <App />
+    </Absturzschutz>
   </StrictMode>
 )

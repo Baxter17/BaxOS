@@ -164,7 +164,7 @@ describe('Verdrahtung', () => {
     const stopp = ab.slice(0, ab.indexOf('\n  })\n'))
     expect(stopp).toContain('busy.of(team).filter((l) => chatOfLane(l) === chatId) : busy.of(team)')
     const schleife = stopp.slice(stopp.indexOf('for (const lane of targets) {'))
-    expect(schleife.slice(0, schleife.indexOf('\n    }\n'))).toMatch(/type: 'cancel'[\s\S]*tokenFrageSchliessen\(lane\)/)
+    expect(schleife.slice(0, schleife.indexOf('\n    }\n'))).toMatch(/laufAbbrechen\(lane\)[\s\S]*tokenFrageSchliessen\(lane\)/)
   })
   it('der Agent-Prozess ordnet Browser und Dienste mit vollständiger Eingabe ein', () => {
     const worker = src('agentWorker.ts')
