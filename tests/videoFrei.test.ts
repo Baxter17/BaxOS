@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { videoSkillGanz } from './videoSkill'
 import { buildZeitplan, cardsOf, parseDrehbuch, FREI_MAX } from '../src/shared/video'
 import { fetchVideo } from '../src/main/imports'
 
@@ -65,13 +64,13 @@ describe('KI-Clips: Video von einer Adresse', () => {
 
 describe('Video-Skill', () => {
   it('erklärt freie Szenen, 3D, Probebilder und KI-Clips; altes Verbot ist weg', () => {
-    const t = readFileSync(join(__dirname, '..', 'resources', 'video', 'SKILL.md'), 'utf8')
+    const t = videoSkillGanz()
     for (const w of ['"typ": "frei"', 'video_probe', 'clip_import', 'api.modell', '"typ": "modell"']) expect(t).toContain(w)
     expect(t).not.toMatch(/Du baust kein eigenes HTML/)
   })
 
   it('0.77: Tempo-Kurve, Kurven mit Charakter, eigene Übergangslänge und api.takt', () => {
-    const t = readFileSync(join(__dirname, '..', 'resources', 'video', 'SKILL.md'), 'utf8')
+    const t = videoSkillGanz()
     for (const w of ['**Tempo-Kurve:**', '**Auf den Takt:**', '`rampe`', '`anlauf`', '`akzent`', '`einrasten`', '`stopp`', "api.kurve('akzent')(k)", '`takt` (`{ schlaege, achtel, periode, bpm, gemessen, naechster(l) }`', '"uebergangDauer"', '`dauer` (0,4 bis 15 s']) expect(t).toContain(w)
     expect(t).not.toContain('`dauer` (0,8 bis 15 s')
   })

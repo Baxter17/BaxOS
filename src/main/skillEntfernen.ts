@@ -12,9 +12,9 @@ import { slugify, type Skills } from './skills'
 /** Mitgelieferte Skills als „team/slug“, aus denselben Ordnern wie beim Start (index.ts). */
 export function mitgelieferteSkills(appPath: string): Set<string> {
   const out = new Set<string>(['coding/fehler-untersuchen'])
-  const dateien: [TeamId, string][] = [['content', 'video'], ['3d', 'blender'], ['baxos', 'baxos-team']]
+  const dateien: [TeamId, string][] = [['3d', 'blender'], ['baxos', 'baxos-team']]
   for (const [team, ordner] of dateien) for (const s of readSeedSkills(join(appPath, 'resources', ordner))) out.add(`${team}/${s.slug}`)
-  const ordner: [TeamId, string][] = [['content', 'instagram'], ['marketing', 'marketing']]
+  const ordner: [TeamId, string][] = [['content', 'content'], ['content', 'instagram'], ['marketing', 'marketing']]
   for (const [team, o] of ordner) {
     const dir = join(appPath, 'resources', o)
     if (!existsSync(dir)) continue

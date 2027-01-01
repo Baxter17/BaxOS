@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { videoSkill } from './videoSkill'
 import { FINISH_VORLAGEN, parseDrehbuch, parseFinish, parseStil } from '../src/shared/video'
 import { ART_DIRECTOR_SYSTEM, kritikPrompt, parseZuordnung, refZeiten, szenenText, videoDauer } from '../src/shared/artDirector'
 
@@ -75,8 +76,8 @@ describe('Art Director (video_kritik)', () => {
     expect(t).toContain('Verlauf aus drei Bildern')
   })
   it('Skill „Video erstellen“ verlangt den Look-Durchgang mit video_kritik und erklärt finish', () => {
-    const s = readFileSync(join(process.cwd(), 'resources', 'video', 'SKILL.md'), 'utf8')
-    for (const w of ['Look-Durchgang', 'video_kritik', '"finish": "kino"', 'Welt statt Leere', 'Schrift im Raum']) expect(s).toContain(w)
+    const s = videoSkill()
+    for (const w of ['**Look prüfen:**', 'video_kritik', '"finish": "kino"', 'Welt und Material', 'Schrift im Raum']) expect(s).toContain(w)
   })
 })
 

@@ -11,6 +11,7 @@ import { MERK_WUNSCH } from './merksaetze'
 import { WENDE } from '../shared/chatStand'
 import { istSchnellFrage } from '../shared/facts'
 import { ANALYZER_SYSTEM, CONSOLIDATOR_SYSTEM, analyzerPrompt, consolidatorPrompt, executorPrompt, orchestratorPrompt } from './prompts'
+import type { Abnahme } from '../shared/abnahme'
 import { aenderungPrompt, mitAenderung, textMitAenderungen, vorgabenBlock } from '../shared/vorgaben'
 
 
@@ -47,6 +48,8 @@ export interface StepRequest {
   angle?: string
   /** ANHALTEN: Fehlt die Sitzung resume, läuft der Schritt frisch mit diesem Prompt (Plan und Hinweis). */
   fallbackPrompt?: string
+  /** GESPRÄCH: resume ist die Sitzung der vorigen Nachricht dieses Chats, nicht ein unterbrochener Lauf dieser Aufgabe. */
+  gespraech?: boolean
 }
 
 export interface StepResult {
@@ -130,6 +133,11 @@ export interface PipelineDeps {
   reviewOn?: () => boolean
   /** ENTSCHLACKT: true = nur die festen Sperren aus gate zählen (Content, Marketing), keine Prüfung und Kritik danach. */
   nurSperren?(task: Task): boolean
+  /**
+   * ABNAHME: Ein Kritiker sieht sich das fertige Bild oder Video an und vergleicht es mit den Referenzen (abnahme.ts).
+   * los() meldet, dass der Kritiker anfängt. null = nichts abzunehmen. Ein Fehler heißt „ungeprüft“ und hält die Aufgabe nicht auf.
+   */
+  abnahme?(task: Task, los: () => void): Promise<Abnahme | null>
   /** ENTSCHLACKT: Hinweise, die nicht sperren (etwa Erzähler, Stimmenmix); sie stehen beim Ergebnis. */
   hinweise?(task: Task): Promise<string[]>
   /** Faktor auf das Budget je Aufgabe aus den Einstellungen (knapp 0,5, normal 1, großzügig 3). */
@@ -145,8 +153,8 @@ export interface PipelineDeps {
   // ── Stand-Datei und Todos je Chat (handover.ts) ──
   /** Stand des Chats und offene Todos für den Plan, anstelle des bisherigen „vorheriger Stand“. */
   chatContext?(task: Task): string
-  /** „So arbeiten wir“, „Offen“ und die Todos dieser Aufgabe für den Ausführer. */
-  executorContext?(task: Task): string
+  /** „So arbeiten wir“, „Offen“ und die Todos dieser Aufgabe für den Ausführer. fortgesetzt: die letzten Antworten kennt er schon. */
+  executorContext?(task: Task, fortgesetzt?: boolean): string
   /** Regeln und Entscheidungen des Chats für den Konsolidierer. */
   consolidatorContext?(task: Task): string
   /**
@@ -264,6 +272,12 @@ class Angehalten extends Error {
   }
 }
 
+const beendet = (t: Task): boolean => t.status === 'freigegeben' || t.status === 'verworfen'
+
+/** GESPRÄCH: steht vor einer neuen Nachricht in einer fortgesetzten Sitzung. */
+export const folgeHinweis = (verworfen: boolean): string =>
+  `Neue Nachricht von Thomas im selben Chat. Du kennst das bisherige Gespräch: bau darauf auf. Es zählt der neue Auftrag, alte Mängel und alte offene Punkte nur, wenn er sich darauf bezieht.${verworfen ? ' Das letzte Ergebnis hat Thomas verworfen oder abgebrochen: seine Dateien können fehlen, sieh nach, bevor du darauf aufbaust.' : ' Dateien können sich seitdem geändert haben: lies sie neu, bevor du sie änderst.'}`
+
 const fingerprint = (defects: string[]): string => [...defects].map((s) => s.toLowerCase().trim()).sort().join('|')
 
 const STEP_OF_ROLE: Partial<Record<Role, TaskStep>> = { orchestrator: 'planung', executor: 'ausfuehrung', analyzer: 'pruefung', critic: 'kritik' }
@@ -321,6 +335,9 @@ export class Pipeline {
 
   /** Aufgaben, die ohne Prüfung freigegeben werden (Meldung „Fertig.“ statt „Prüfung bestanden“). */
   private readonly unreviewed = new Set<string>()
+  /** ABNAHME: Aufgaben, die unter der Mindestnote geliefert werden, und der zuletzt abgelehnte Stand je Aufgabe. */
+  private readonly unterNote = new Set<string>()
+  private readonly abnahmeStand = new Map<string, string>()
 
   constructor(private readonly d: PipelineDeps) {}
 
@@ -735,6 +752,19 @@ export class Pipeline {
   }
 
   /**
+   * GESPRÄCH: Die zuletzt beendete Aufgabe dieses Chats, deren Sitzung weitergeführt wird, wie ein Gespräch in der
+   * Claude App. null = neue Sitzung: erste Nachricht, anderes Team, Cloud-Lauf, oder die letzte Aufgabe endete mit
+   * einem Fehler (ihre Sitzung könnte beschädigt sein). Benutzt eine offene Aufgabe die Sitzung noch, bleibt sie ihr.
+   */
+  private vorigeSitzung(task: Task): Task | null {
+    if (!task.chatId) return null
+    const chat = [...this.tasks.values()].filter((t) => t.id !== task.id && t.chatId === task.chatId && t.attempts > 0).sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+    const vor = chat.at(-1)
+    if (!vor?.sessionId || vor.team !== task.team || vor.remote || !beendet(vor)) return null
+    return chat.some((t) => t.sessionId === vor.sessionId && !beendet(t)) ? null : vor
+  }
+
+  /**
    * Ein Ausführungsversuch. Lokal: das Ergebnis des Laufs. In der Cloud: null, sobald der Job auf dem Server
    * gestartet ist. Die Aufgabe steht dann auf „cloud“, belegt das Team nicht und wartet auf resumeRemote.
    */
@@ -759,14 +789,24 @@ export class Pipeline {
     }
     // In der Cloud nennt der Auftrag den Aufgabenordner auf dem Server, nicht den lokalen.
     const workspace = remote && task.workspace ? { ...task.workspace, path: remote.dir, worktree: false } : task.workspace
+    // GESPRÄCH: Die erste Ausführung setzt das Gespräch dieses Chats fort. Nachbesserungen bleiben in der eigenen Sitzung.
+    const vor = task.attempts === 1 && !remote ? this.vorigeSitzung(task) : null
+    if (vor?.webContent) {
+      // Gelesene Webinhalte stehen weiter in der Sitzung: die Vorsicht beim Lernen gilt auch hier.
+      this.web.add(task.id)
+      this.update(task, { webContent: true })
+    }
+    const auftrag = executorPrompt(plan, task.verdict?.verletzt, workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : textMitAenderungen(task.text, task.aenderungen))
+    const mitKontext = (fortgesetzt: boolean): string => [fortgesetzt ? folgeHinweis(vor?.status === 'verworfen') : '', auftrag, this.safe(() => this.d.executorContext?.(task, fortgesetzt))].filter(Boolean).join('\n\n')
     const req: StepRequest = {
       role: 'executor',
       model: task.model!,
       system: remote ? remote.system : this.d.executorSystem(task.team),
-      prompt: [executorPrompt(plan, task.verdict?.verletzt, workspace, plan.oberflaeche ? this.d.uiBrief?.(task) : undefined, task.attempts > 1 ? undefined : textMitAenderungen(task.text, task.aenderungen)), this.safe(() => this.d.executorContext?.(task))].filter(Boolean).join('\n\n'),
+      prompt: mitKontext(!!vor),
       tools: true,
-      // Neue Sitzung je Aufgabe. Fortgesetzt wird nur bei Nachbesserungen derselben Aufgabe.
-      resume: task.attempts > 1 ? task.sessionId : undefined,
+      resume: task.attempts > 1 ? task.sessionId : vor?.sessionId,
+      // Ist die Sitzung weg (anderer Ordner, aufgeräumt), startet der Lauf neu und bekommt die letzten Antworten mit.
+      ...(vor ? { gespraech: true, fallbackPrompt: mitKontext(false) } : {}),
       stream: true,
       ...(plan.art === 'frage' ? { maxTurns: 15 } : {})
       // Keine Kostengrenze mehr: Thomas will keine Budget-Unterbrechungen. Kosten werden weiter gezählt und angezeigt.
@@ -844,6 +884,7 @@ export class Pipeline {
   private async afterExecute(task: Task, ran: StepResult): Promise<boolean> {
     const plan = task.plan!
     const exec = await this.remindCommit(task, ran)
+    this.unterNote.delete(task.id)
     this.update(task, { result: exec.text || task.result, sessionId: exec.sessionId ?? task.sessionId, status: 'pruefung' })
     // Frage: die Antwort geht direkt an Thomas, ohne Kriterien, Prüfung und Kritik.
     if (plan.art === 'frage' && exec.stopped !== 'budget') {
@@ -871,6 +912,26 @@ export class Pipeline {
     } catch {
       /* Im Zweifel mit voller Prüfung. */
     }
+    // ABNAHME: gilt auch ohne „Ergebnisse prüfen lassen“, sie ist der einzige Blick auf das fertige Bild oder Video.
+    const abnahme = gated.length ? null : await this.abnehmen(task)
+    if (abnahme && !abnahme.ok) {
+      // Hat das Team nach einer Rückgabe nichts Neues geliefert, bringt eine weitere nichts.
+      const neu = this.abnahmeStand.get(task.id) !== abnahme.stand
+      this.abnahmeStand.set(task.id, abnahme.stand)
+      const zurueck = neu && task.attempts < MAX_ATTEMPTS
+      this.update(task, { verdict: { pass: false, verletzt: abnahme.maengel, hinweise: '' }, critiques: [], ...(zurueck ? {} : { result: [abnahme.bericht, task.result ?? ''].filter(Boolean).join('\n\n') }) })
+      if (zurueck) {
+        this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...abnahme.maengel])
+        this.note(task, 'note', 'Kritiker', `${abnahme.kurz} Zurück ans Team (${task.attempts} von ${MAX_ATTEMPTS - 1}):\n${abnahme.maengel.map((v) => `• ${v}`).join('\n')}`)
+        return true
+      }
+      // Keine Sackgasse: Thomas bekommt die beste Fassung mit der ehrlichen Note.
+      this.unreviewed.add(task.id)
+      this.unterNote.add(task.id)
+      await this.approve(task, false)
+      return false
+    }
+    if (abnahme?.bericht) this.update(task, { result: [abnahme.bericht, task.result ?? ''].filter(Boolean).join('\n\n') })
     if (((this.d.reviewOn && !this.d.reviewOn()) || nurSperren) && !gated.length) {
       const tipps = this.d.hinweise ? await this.d.hinweise(task).catch(() => [] as string[]) : []
       if (tipps.length) this.note(task, 'note', 'BaxOS', `Hinweise (sperren nicht, nur zur Info):\n${tipps.map((v) => `• ${v}`).join('\n')}`)
@@ -904,6 +965,38 @@ export class Pipeline {
     this.defects.set(task.id, [...(this.defects.get(task.id) ?? []), ...defects])
     this.note(task, 'note', gated.length ? 'BaxOS' : verdict.pass ? 'Kritik' : 'Haiku', `Nachbesserung nötig:\n${defects.map((v) => `• ${v}`).join('\n')}`)
     return true
+  }
+
+  /** ABNAHME: Kritiker fragen, sichtbar als „Kritik“ in der Leiste. Fällt er aus, steht das offen im Chat. */
+  private async abnehmen(task: Task): Promise<Abnahme | null> {
+    if (!this.d.abnahme) return null
+    if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
+    this.haltNow(task, 'critic')
+    let a: Abnahme | null = null
+    let t0 = 0
+    const req = { role: 'critic' as const, angle: 'Abnahme', model: this.d.models().executorHeavy }
+    try {
+      a = await this.d.abnahme(task, () => {
+        t0 = Date.now()
+        this.begin(task, req)
+      })
+      if (t0) {
+        this.book(task, req, { text: '', tokens: 0 }, Date.now() - t0)
+        this.update(task, {})
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      if (t0) this.update(task, { agents: withAgent(task.agents, 'kritik', req.angle, () => ({ state: this.halting.has(task.id) ? 'geplant' : 'fehler', seit: undefined }), req.model) })
+      if (this.aborted.has(task.id) || message === 'Abgebrochen.') {
+        // Anhalten: „Fortsetzen“ prüft das vorhandene Ergebnis noch einmal.
+        if (!this.aborted.has(task.id)) this.haltNow(task, 'critic')
+        throw err
+      }
+      this.note(task, 'note', 'Kritiker', `Die Abnahme ist ausgefallen, das Ergebnis ist ungeprüft: ${message}`)
+    }
+    if (this.aborted.has(task.id)) throw new Error('Abgebrochen.')
+    this.haltNow(task, 'critic')
+    return a
   }
 
   // ── REMOTE: Fortsetzung nach dem Cloud-Job ──────────────────────────────────
@@ -1036,7 +1129,7 @@ export class Pipeline {
       // Steht dieser Stand schon im Verlauf (nach einer Eskalation), wird er nicht doppelt gezeigt.
       if (task.shown !== task.result) this.note(task, 'assistant', '', task.result)
     } else this.note(task, 'note', 'Master', 'Die Ausführung hat keinen Ergebnistext geliefert.')
-    this.note(task, 'note', manual || this.unreviewed.has(task.id) ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : this.unreviewed.delete(task.id) ? `Fertig.${pruefen ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}` : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${pruefen ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
+    this.note(task, 'note', manual || this.unreviewed.has(task.id) ? 'Master' : 'Haiku', manual ? (task.verdict?.pass ? 'Von dir freigegeben.' : 'Von dir ohne bestandene Prüfung übernommen.') : this.unreviewed.delete(task.id) ? `${this.unterNote.has(task.id) ? 'Fertig, aber unter der Mindestnote.' : 'Fertig.'}${pruefen ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}` : `Prüfung bestanden${task.attempts > 1 ? ` nach ${task.attempts - 1} Nachbesserung(en)` : ''}.${pruefen ? ' Die Freigabe liegt bei dir: im Master unter „Ergebnis prüfen“.' : ''}`)
     if (task.workspace && !changed) this.note(task, 'note', 'Master', 'Im Projekt hat sich nichts geändert. Es gibt nichts zu pushen.')
     if (task.team === 'baxos' && task.workspace) this.note(task, 'note', 'Master', BAXOS_DONE_NOTE)
     this.lastContext.set(this.contextKey(task), `Thomas: ${task.text.slice(0, 400)}\nErgebnis (gekürzt): ${(task.result ?? '').slice(0, 600)}`)
@@ -1076,7 +1169,8 @@ export class Pipeline {
         actions: ergebnisAktionen(task.team)
       })
     }
-    this.finish(task, !manual)
+    // ABNAHME: Unter der Mindestnote zählt in der Skill-Statistik nicht als bestanden.
+    this.finish(task, !manual && !this.unterNote.delete(task.id))
     this.d.onTask({ ...task })
   }
 

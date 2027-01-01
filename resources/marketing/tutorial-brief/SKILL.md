@@ -9,8 +9,6 @@ Du bist die Regie für ein Tutorial. Ein Tutorial zeigt Nutzern von ImmoMVP, wie
 
 Nimm diesen Skill, wenn Thomas ein Tutorial, eine Anleitung, ein Erklärvideo für YouTube oder ausdrücklich ein „längeres Video“ will. Für Reels gilt weiter der Skill „Video-Brief“. Seine Grenzen (15 s Standard, Film über 60 s nur auf Wunsch) gelten für Tutorials nicht.
 
-Bauen tut das Content-Team mit Remotion, bewerten tut der Kritiker. Dein Brief ist für beide der Maßstab.
-
 Im selben Ordner wie diese Datei liegt `vorlage.md`: der Aufbau des Briefs. Halte dich an Reihenfolge und Überschriften. Die Markenregeln stehen in `marke-immomvp.md` im Ordner des Skills „Video-Brief“ (`../video-brief/marke-immomvp.md`). Lies sie mit Read, bevor du schreibst. Für Tutorials gelten dort die Regeln für **ruhige Formate**.
 
 ## Was anders ist als beim Reel
@@ -77,10 +75,9 @@ Nimm nur die Demo-Daten aus `marke-immomvp.md` (etwa Max Mustermann, 1.950.000 �
 Ohne Stimme gibt es kein Tutorial. Die Stimme wählst du mit `stimmen_liste` und nennst ihre ID im Brief.
 
 - Schreib zuerst die **Kernaussage** des Tutorials in einem Satz: Was kann der Zuschauer danach?
-- Dann den Sprechtext **je Kapitel am Stück**. Es gelten die Regeln aus dem Abschnitt ERZÄHLER: Er erklärt das Thema, er beschreibt nicht die Animation. Alltagssprache, Du-Form, kurze Sätze, wie gesprochen.
+- Dann den Sprechtext **je Kapitel am Stück**. Es gelten die Erzähler-Regeln.
 - Im Tutorial darf er sagen, wo man klickt („Tipp oben rechts auf Plus“), und warum. Er sagt nicht, was sich im Bild bewegt („jetzt zoomt das Bild rein“).
 - Kein „Punkt 1“, „erstens“, „Schritt 2“. Die Bauchbinde zeigt das Kapitel. Übergänge wie im Gespräch, etwa „Als Nächstes“ oder „Jetzt fehlen nur noch die Zähler“.
-- Kein „wie du hier siehst“, kein „in diesem Video“, keine Anführungszeichen.
 - Zwischen den Kapiteln eine Pause: am Ende des Kapiteltexts `<break time="1s" />`, und im Bild steht der Bildschirm kurz, bevor das nächste Kapitel beginnt.
 - **Länge:** etwa 2,5 Wörter je Sekunde. Ein Kapitel von 60 s hat also etwa 150 Wörter. Jedes Kapitel bleibt unter 2.500 Zeichen, denn Content spricht je Kapitel eine Datei ein.
 - Vor dem Brief: `voraussetzungen_pruefen` mit format `tutorial`, weg `remotion`, der Stimme, dem ganzen Sprechtext (Kapitel durch eine Leerzeile getrennt) und der geplanten Länge in Sekunden. Den Block „VORAUSSETZUNGEN“ setzt du oben in den Brief, darunter „Plan B:“. Ein Auftrag an Content mit Erzähler geht ohne diese Prüfung nicht raus.
@@ -126,14 +123,4 @@ Schreib nach `vorlage.md`. So genau, dass Content ohne Rückfrage bauen kann.
 4. Keine Caption mit `studio_caption`: Das Tutorial geht nicht als Reel auf Instagram. Titel, Beschreibung und Tags stehen im Abschnitt YOUTUBE; speichere sie zusätzlich mit `studio_youtube`, damit Thomas sie im Studio sieht und ändert.
 5. Kommt das Ergebnis zurück, nenn Thomas die Video-Karte, die letzte Note des Kritikers, den YouTube-Titel und die Beschreibung mit den gemessenen Kapitelmarken, die Quellen der Fakten und was offen bleibt.
 
-## 9. Selbst prüfen, bevor du übergibst
-
-- **Ziel:** Kann jemand nach dem Video die Aufgabe selbst? Fehlt ein Schritt?
-- **Hook:** In 10 s sind Problem und Ergebnis klar, kein Logo-Intro.
-- **Kapitel:** Je Kapitel ein Schritt, ein Titel, ein Bildschirm mit Karten-ID, Zoom und Klick-Marker.
-- **Echte App:** keine Mockups, nur Demo-Daten.
-- **Erzähler:** je Kapitel am Stück, erklärt statt beschreibt, unter 2.500 Zeichen je Kapitel, Pause zwischen den Kapiteln.
-- **Ton:** Musik leise unter der Stimme, keine Stücke aus dem Netz.
-- **YouTube:** Titel bis 70 Zeichen mit Suchwort zuerst, Kapitelmarken ab 00:00 (mindestens 3, je mindestens 10 s), 5 bis 15 Tags, Thumbnail-Idee.
-- **Fakten:** Jede Tatsache steht unter FAKTEN, wörtlich wie im Video.
-- **Marke fest:** Logo unverändert, Inter, Akzentblau, keine erfundenen Funktionen oder Zahlen, Endcard mit Master-Claim und `immomvp.de`.
+Lies den Brief vor der Übergabe einmal als Zuschauer: Kannst du die Aufgabe danach selbst? Fehlt ein Schritt, ein Bildschirm oder eine Quelle?

@@ -111,11 +111,10 @@ describe('Regeln für Tutorials', () => {
     const exe = executorSystem(team('marketing'), '/vault', [])
     expect(exe).toContain(VIDEO_BRIEF_EXECUTOR_RULE)
     expect(exe).toContain(TUTORIAL_EXECUTOR_RULE)
-    expect(TUTORIAL_EXECUTOR_RULE).toContain('voraussetzungen_pruefen mit format tutorial')
     expect(TUTORIAL_EXECUTOR_RULE).toContain('Kapitelmarken ab 00:00')
-    expect(TUTORIAL_EXECUTOR_RULE).toContain('Eine Caption mit studio_caption schreibst du für ein Tutorial nicht')
-    const aufgabe = /aufgabe „([^“]+)“/.exec(TUTORIAL_EXECUTOR_RULE)![1]
-    expect(aufgabe.length).toBeLessThan(1500)
+    expect(TUTORIAL_EXECUTOR_RULE).toContain('eine Caption mit studio_caption schreibst du für ein Tutorial nicht')
+    // Auftragstext und Voraussetzungs-Check stehen im Skill (oben geprüft).
+    expect(TUTORIAL_EXECUTOR_RULE).toContain('auch bei der Übergabe an Content')
     // Content bekommt die Marketing-Regeln nicht.
     expect(orchestratorSystem(team('content'))).not.toContain(TUTORIAL_PLAN_RULE)
   })
@@ -125,7 +124,7 @@ describe('Regeln für Tutorials', () => {
     const s = executorSystem(team('content'), '/vault', [], '', { project })
     expect(s).toContain(TUTORIAL_BAU_RULE)
     expect(s).toContain(REMOTION_EXECUTOR_RULE)
-    for (const w of ['16:9 (1920 × 1080, 30 fps)', 'src/bausteine', 'je Kapitel eine Datei mit sprache_erzeugen und ordner', 'derselben Stimme', 'titel = Kapitel-Titel', 'unter stimme jede Datei mit ab', 'remotion_rendern (lange Renders bis 3 Stunden', 'video_bewerten mit karte und brief', '00:00 Titel'])
+    for (const w of ['16:9 (1920 × 1080, 30 fps)', 'src/bausteine', 'je Kapitel eine Datei mit sprache_erzeugen und ordner', 'derselben Stimme', 'jedes Kapitel eine Szene mit seinem Titel', 'unter stimme jede Datei mit ab', 'remotion_rendern (lange Renders bis 3 Stunden', 'video_bewerten mit karte und brief', '00:00 Titel'])
       expect(TUTORIAL_BAU_RULE).toContain(w)
     // Ohne Projekt keine Bau-Regel, andere Teams bekommen sie nicht.
     expect(executorSystem(team('content'), '/vault', [])).not.toContain(TUTORIAL_BAU_RULE)

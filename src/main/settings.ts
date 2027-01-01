@@ -23,6 +23,8 @@ export interface ConnectorConfig {
 
 export interface Settings {
   models: { orchestrator: string; executorDefault: string; executorHeavy: string; analyzer: string; critic: string }
+  /** Stand der Modell-Vorgabe (MODELL_STAND). Fehlt er, galt noch sonnet als Vorgabe für die Ausführung. */
+  modellStand?: number
   connectors: Record<string, ConnectorConfig>
   images: { provider: ImageProviderId; openaiModel: string; geminiModel: string; dailyLimit: number; agentsMayGenerate: boolean }
   /** Verbundene Code-Projekte. Je Team gilt das erste passende. */
@@ -65,8 +67,11 @@ const READ_ONLY = '^(get|list|search|read|find|fetch|describe|query|show|view|in
 export const ROBLOX_OHNE_RUECKFRAGE =
   '^(script_read|script_search|script_grep|search_game_tree|inspect_instance|get_studio_state|get_console_output|screen_capture|list_place|list_roblox_studios|open_place|close_place|start_stop_play|character_navigation|user_keyboard_input|user_mouse_input)$'
 
+/** 1: Die Ausführung nutzt ab Werk opus statt sonnet (Thomas, 2027-01-01). */
+export const MODELL_STAND = 1
+
 export const DEFAULT_SETTINGS: Settings = {
-  models: { orchestrator: 'opus', executorDefault: 'sonnet', executorHeavy: 'opus', analyzer: 'haiku', critic: 'sonnet' },
+  models: { orchestrator: 'opus', executorDefault: 'opus', executorHeavy: 'opus', analyzer: 'haiku', critic: 'sonnet' },
   images: { provider: 'chatgpt', openaiModel: 'gpt-image-2', geminiModel: 'gemini-3.1-flash-image', dailyLimit: 40, agentsMayGenerate: true },
   projects: [],
   accounts: {
@@ -145,6 +150,9 @@ export function loadSettings(file: string): Settings {
   const projects = Array.isArray(stored.projects) ? stored.projects.filter((p) => p && typeof p.id === 'string' && typeof p.path === 'string' && Array.isArray(p.teams)) : []
   const name = cleanName(stored.name)
   const merged: Settings = { models: { ...DEFAULT_SETTINGS.models, ...stored.models }, images: { ...DEFAULT_SETTINGS.images, ...stored.images }, connectors: { ...DEFAULT_SETTINGS.connectors }, projects, accounts, ...(name ? { name } : {}), ...(budgetLevel(stored.budget) !== 'normal' ? { budget: budgetLevel(stored.budget) } : {}), ...(stored.autoApprove === true ? { autoApprove: true } : {}), ...(stored.freigabe === 'anfrage' ? { freigabe: 'anfrage' as const } : {}), ...(stored.review === true ? { review: true } : {}), ...(tokenSchwelle(stored.tokenSchwelle) !== TOKEN_SCHWELLE_STANDARD ? { tokenSchwelle: tokenSchwelle(stored.tokenSchwelle) } : {}) }
+  // Einmalig: Die alte Vorgabe sonnet stand in jeder Datei, darum wird sie gehoben. Was danach gewählt wird, bleibt.
+  if ((stored.modellStand ?? 0) < MODELL_STAND && merged.models.executorDefault === 'sonnet') merged.models.executorDefault = 'opus'
+  merged.modellStand = Math.max(MODELL_STAND, stored.modellStand ?? 0)
   // PROJEKTWISSEN: Standard-Skills je Team, nur bekannte Teams und gültige Kurznamen.
   const std = standardSkillsOf(stored.standardSkills)
   if (std) merged.standardSkills = std

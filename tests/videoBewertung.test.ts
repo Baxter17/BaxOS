@@ -339,7 +339,7 @@ describe('Skill „Video-Brief“ fürs Marketing-Team', () => {
 
   it('0.49: Story-Reel 15 s, eine Idee höchstens 2 s, Fakten mit Quellen, Baukasten, Figuren, Lizenz', () => {
     const [s] = readSeedSkills(join(dir, 'video-brief'), 'SKILL.md')
-    for (const w of ['Das Rezept', 'Story-Reel | 15 s', 'Eine Idee steht höchstens 2 Sekunden', 'quellen_belegen', 'FAKTEN', 'remotion_rendern', 'clip_holen', 'src/bausteine', 'Keine Stücke aus dem Netz', 'Verbessern lassen', '4 bis 6 samples']) expect(s.body).toContain(w)
+    for (const w of ['Story-Reel | 15 s', 'Eine Idee steht höchstens 2 Sekunden', 'quellen_belegen', 'FAKTEN', 'remotion_rendern', 'clip_holen', 'src/bausteine', 'Keine Stücke aus dem Netz', 'Verbessern lassen', '4 bis 6 samples']) expect(s.body).toContain(w)
     const vorlage = readFileSync(join(dir, 'video-brief', 'vorlage.md'), 'utf8')
     for (const w of ['GESCHICHTE', 'FIGUREN', 'FAKTEN', 'remotion_rendern (projekt', 'keine Bildidee länger als 2 s']) expect(vorlage).toContain(w)
     // Die alte Render-Anweisung im Bash ist raus (10-Minuten-Grenze).

@@ -1,7 +1,7 @@
 import { createSdkMcpServer, getSessionInfo, query, tool, type Options } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import type { RunRequest, UsageEntry, WorkerEvent, WorkerRequest } from '../shared/types'
-import { agentEnv, draftLockVerdict, mcpReadOnly, toolVerdict, uiWriteTargets, type Decision, type Roots } from './policy'
+import { agentEnv, draftLockVerdict, mcpReadOnly, toolVerdict, uiWriteTargets, WEB_TOOLS, type Decision, type Roots } from './policy'
 import { sonderBrowser, sonderDienst, type Sonder } from './anfrageFreigabe'
 import { canvasTools } from './canvasTools'
 import { mdPaths, skillRead, toolText } from '../shared/facts'
@@ -177,7 +177,7 @@ function askMain(runId: string, ev: { tool: string; input: string; kind: 'bash' 
   })
 }
 
-const BUILTIN = new Set(['Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', 'Bash', 'NotebookEdit'])
+const BUILTIN = new Set(['Read', 'Glob', 'Grep', 'Edit', 'Write', 'MultiEdit', 'Bash', 'NotebookEdit', ...WEB_TOOLS])
 
 async function run(req: RunRequest): Promise<void> {
   const { runId } = req

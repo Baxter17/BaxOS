@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createContext, runInNewContext } from 'node:vm'
+import { videoSkillGanz } from './videoSkill'
 
 const res = join(process.cwd(), 'resources', 'video')
 const PLUGINS = ['SplitText', 'DrawSVGPlugin', 'MorphSVGPlugin', 'MotionPathPlugin', 'CustomEase', 'EasePack']
@@ -94,7 +95,7 @@ describe('GSAP-Plugins im Video-Renderer', () => {
     expect(w.baxVerwuerfeln({ textContent: '' }, 'Größe', { start: 0, dauer: 0 })(0.06)).toBe('Größe')
   })
   it('Skill erklärt die Plugins und die GSAP-Regeln', () => {
-    const s = readFileSync(join(res, 'SKILL.md'), 'utf8')
+    const s = videoSkillGanz()
     for (const w of ['api.teilen(', "mask: 'lines'", 'drawSVG', 'morphSVG', 'motionPath', 'CustomEase.create', "'expoScale(1, 20)'", 'rough({strength: 1, points: 20})', 'api.verwuerfeln(', 'immediateRender: false', "'<0.15'", 'distribute(', 'grid: [zeilen, spalten]', "Keine `'random(…)'`-Texte"]) expect(s, w).toContain(w)
   })
 })

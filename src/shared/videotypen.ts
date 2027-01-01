@@ -172,10 +172,10 @@ export function passtZumTyp(tags: string[], typ: Videotyp | undefined): boolean 
 
 const sek = (l: readonly [number, number]): string => `${l[0]} bis ${l[1]} s`
 
-/** Regel für Marketing und Content: die vier Typen und was sie für Brief und Bau bedeuten. */
+/** Regel für Content: die vier Typen und was sie für den Bau bedeuten. Marketing liest die ausführliche videotypen.md. */
 export const VIDEOTYP_REGEL = [
   '- Videotyp: Jedes Reel hat genau einen von vier Typen. Er steht im Brief als eigene Zeile „VIDEOTYP: <Name>“ und bestimmt Aufbau, Tempo, Vergleichsvideos und Maßstab des Kritikers:',
-  ...VIDEOTYP_IDS.map((id) => `  - ${VIDEOTYPEN[id].name} (${sek(VIDEOTYPEN[id].laenge)}): ${VIDEOTYPEN[id].wofuer}. ${VIDEOTYPEN[id].bau}`),
+  ...VIDEOTYP_IDS.map((id) => `  - ${VIDEOTYPEN[id].name} (${sek(VIDEOTYPEN[id].laenge)}): ${VIDEOTYPEN[id].bau}`),
   '  Nennt Thomas einen Typ, gilt er. Widersprechen die allgemeinen Regeln für Takt, Schnitte, Tempo-Kurve und höchstens 2 s je Bildidee dem Typ, geht der Typ vor. Die Regeln für den Erzähler gelten nur für einen Erzähler, nicht für das, was Figuren im Dialog sagen.'
 ].join('\n')
 

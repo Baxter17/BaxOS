@@ -392,7 +392,7 @@ function ReviewRow(): React.JSX.Element {
     <ConnRow
       id="pruefung"
       title="Ergebnisse prüfen lassen"
-      tip="Aus (empfohlen): Jede Aufgabe läuft einmal, das Ergebnis kommt direkt zu dir. An: Ein zweites Modell prüft das Ergebnis gegen Kriterien, Kritiker bewerten es, bei Mängeln wird bis zu zweimal nachgebessert. Das kostet deutlich mehr. Tests in Projekten laufen in beiden Fällen."
+      tip="Aus (empfohlen): Jede Aufgabe läuft einmal, das Ergebnis kommt direkt zu dir. Nur fertige Bilder und Videos von Design, Marketing und Content sieht sich immer ein Kritiker an: unter der Mindestnote gehen sie bis zu zweimal zurück. An: Ein zweites Modell prüft das Ergebnis gegen Kriterien, Kritiker bewerten es, bei Mängeln wird bis zu zweimal nachgebessert. Das kostet deutlich mehr. Tests in Projekten laufen in beiden Fällen."
       action={<Switch checked={on} label="Ergebnisse prüfen lassen" onChange={(v) => void window.bax.setReview(v).then(setOn)} />}
     />
   )
@@ -1390,7 +1390,7 @@ function ImageSettings({ img, ready, onChange, onJump }: { img: ImageStatus; rea
 const ROLE_TEXT: { id: keyof RoleModels; label: string; text: string }[] = [
   { id: 'orchestrator', label: 'Plan', text: 'Zerlegt den Auftrag, legt fest, was geprüft wird, und wählt die Größe der Aufgabe.' },
   { id: 'executorDefault', label: 'Ausführung', text: 'Erledigt die meisten Aufgaben.' },
-  { id: 'executorHeavy', label: 'Schwere Ausführung', text: 'Für große oder schwierige Aufgaben, wenn der Plan es so festlegt oder du „Stark“ wählst.' },
+  { id: 'executorHeavy', label: 'Schwere Ausführung', text: 'Für große oder schwierige Aufgaben, wenn der Plan es so festlegt oder du „Stark“ wählst. Auch der Kritiker für Bilder und Videos.' },
   { id: 'analyzer', label: 'Prüfung', text: 'Prüft das Ergebnis gegen die Punkte aus dem Plan.' },
   { id: 'critic', label: 'Kritik', text: 'Sieht das Ergebnis aus eigenen Blickwinkeln an und findet, was die Prüfung übersieht.' }
 ]
