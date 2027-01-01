@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { APP_ID, fensterIcon, logoPfad, taskleiste } from './logo'
+import { fensterRettung } from './fensterRettung'
 import { app, BrowserWindow, nativeImage, clipboard, ClipboardItem, dialog, ipcMain, Menu, net, type MenuItemConstructorOptions, safeStorage, Notification, webContents, protocol, shell, utilityProcess, type UtilityProcess } from 'electron'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
@@ -56,7 +57,7 @@ import { ergebnisAktionen, extractJson, Pipeline, type StepRequest, type StepRes
 import { CATEGORIZER_SYSTEM, executorSystem, FIGMA_TEAMS, LEARN_SYSTEM, orchestratorSystem, parseSendOptions, taskText } from './prompts'
 import { accountInfos, accountsFor, addCustomConnector, allowedSecrets, removeCustomConnector, browserImageBlocker, connectorInfos, BUDGET_FACTOR, budgetLevel, connectorsFor, figmaBibliothekenOf, loadSettings, saveSettings, type Settings } from './settings'
 import { ensureVault, Vault } from './vault'
-import { fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
+import { appendJsonl, fileLabel, isObject, onCorrupt, readJson, writeJson } from './store'
 import { compactDue, compactTeam, type CompactState } from './compact'
 import { parseGeneralized } from '../shared/placeholders'
 import { importLoginPath } from './health'
@@ -263,6 +264,38 @@ function hasCodex(): boolean {
 }
 const workers = new Map<WorkerKey, UtilityProcess>()
 const runs = new Map<WorkerKey, ActiveRun>()
+/** Prozesse, die BaxOS nach „Stopp“ selbst beendet hat: ihr Ende ist ein Abbruch, kein Fehler. */
+const beendet = new WeakSet<UtilityProcess>()
+/** So lange darf ein Agent-Prozess nach „Stopp“ brauchen. Danach gilt er als eingefroren. */
+const STOPP_MS = 10_000
+
+/** Lauf einer Spur abbrechen. Reagiert der Prozess nicht, wird er beendet, sonst bliebe die Aufgabe für immer auf „arbeitet“. */
+function laufAbbrechen(lane: Lane): void {
+  const w = workers.get(lane)
+  const runId = runs.get(lane)?.runId
+  w?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  if (!w || !runId) return
+  setTimeout(() => {
+    if (workers.get(lane) !== w || runs.get(lane)?.runId !== runId || !w.pid) return
+    beendet.add(w)
+    absturzProtokoll('agent-eingefroren', { team: lane })
+    try {
+      // Nicht w.kill(): das bittet unter macOS und Linux nur, ein eingefrorener Prozess hört das nicht.
+      process.kill(w.pid, 'SIGKILL')
+    } catch {
+      // schon weg
+    }
+  }, STOPP_MS)
+}
+
+/** Abstürze und Hänger mit Zeit und Grund, damit sich die Ursache hinterher finden lässt. */
+function absturzProtokoll(art: string, angaben: Record<string, unknown>): void {
+  try {
+    appendJsonl(join(ROOT, 'abstuerze.jsonl'), { at: new Date().toISOString(), version: app.getVersion(), art, ...angaben })
+  } catch {
+    // Das Protokoll darf nie selbst stören.
+  }
+}
 /** ZWISCHENFRAGE: letzte Werkzeuge und Texte je Aufgabe, nur im Speicher. */
 const aktivitaet = new Aktivitaeten()
 /** PARALLEL: belegte Spuren (Team oder Team~n). Ohne Begrenzung: jede Aufgabe hat Agent-Prozess und Arbeitskopie für sich. */
@@ -536,7 +569,7 @@ function worker(team: WorkerKey): UtilityProcess {
     const run = runs.get(team)
     runs.delete(team)
     if (isTeamKey(team)) closeStalePermissions(team)
-    run?.reject(new Error('Der Agent-Prozess wurde unerwartet beendet.'))
+    run?.reject(new Error(beendet.has(own) ? 'Abgebrochen.' : 'Der Agent-Prozess wurde unerwartet beendet.'))
   })
   workers.set(team, w)
   return w
@@ -2441,7 +2474,7 @@ function anhalten(team: TeamId, chatId: string): string {
   const lane = laneOfChat(team, chatId)
   const task = lane ? pipeline.task(lane) : null
   if (!lane || !task || task.chatId !== chatId || !pipeline.halt(task.id)) return 'In diesem Chat läuft gerade nichts, das sich anhalten lässt.'
-  workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+  laufAbbrechen(lane)
   tokenFrageSchliessen(lane)
   // Läuft gerade kein Agent (etwa die Projektprüfung), hält die Aufgabe vor dem nächsten Schritt.
   if (!runs.has(lane)) say(team, 'note', 'Master', 'Wird angehalten, sobald der laufende Schritt fertig ist.', chatId)
@@ -2518,7 +2551,7 @@ function kindBeenden(parentId: string, item: TeamAuftrag, grund: string): void {
   const lane = laneOf(child)
   if (busy.has(lane) && pipeline.task(lane)?.id === child.id && (kindArbeitet(child) || !!child.paused)) {
     pipeline.abort(child.id, `Abgebrochen: ${grund}`)
-    workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    laufAbbrechen(lane)
     blenderJobs?.cancel(lane)
     tokenFrageSchliessen(lane)
     say(child.team, 'note', 'Master', `Wird abgebrochen: ${grund}`, child.chatId)
@@ -3440,7 +3473,7 @@ function aenderungAnTeam(chatId: string, taskId: string, text: string): string {
   const lane = t ? laneOfChat(t.team, chatId) : undefined
   if (t && lane && pipeline.task(lane)?.id === t.id && pipeline.aendern(t.id, text)) {
     // Läuft gerade ein Agent, bricht er ab; sonst greift die Änderung vor dem nächsten Schritt.
-    workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    laufAbbrechen(lane)
     tokenFrageSchliessen(lane)
     return 'Ist beim Team, es macht gleich damit weiter.'
   }
@@ -3571,7 +3604,7 @@ function moveChat(chatId: string, team: TeamId): string {
   for (const id of plan.unqueue) queue.take(id)
   if (plan.abort) {
     pipeline.abort(plan.abort)
-    workers.get(task ? laneOf(task) : from)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+    laufAbbrechen(task ? laneOf(task) : from)
     tokenFrageSchliessen(task ? laneOf(task) : from)
   }
   if (plan.discard) pipeline.discard(plan.discard, plan.started ? 'Abgebrochen, startet im anderen Team neu.' : 'Ins andere Team verschoben.')
@@ -3592,7 +3625,7 @@ function buildMenu(): void {
     { label: 'Bearbeiten', submenu: [{ role: 'undo' }, { role: 'redo' }, { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }] },
     {
       label: 'Darstellung',
-      submenu: [go('Befehlspalette', 'palette', 'CmdOrCtrl+K'), go('Seitenleiste ein- oder ausblenden', 'sidebar', 'CmdOrCtrl+B'), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { role: 'togglefullscreen' }]
+      submenu: [go('Befehlspalette', 'palette', 'CmdOrCtrl+K'), go('Seitenleiste ein- oder ausblenden', 'sidebar', 'CmdOrCtrl+B'), { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }, { type: 'separator' }, { label: 'Ansicht neu laden', accelerator: 'CmdOrCtrl+Shift+R', click: () => win?.webContents.reload() }, { role: 'togglefullscreen' }]
     },
     {
       label: 'Gehe zu',
@@ -3670,6 +3703,7 @@ function createWindow(): void {
   })
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+  fensterRettung(win, { protokoll: absturzProtokoll, fragen: (w, o) => dialog.showMessageBox(w, o) })
   // Das Fenster ist geladen: ein gerade eingesetztes Update gilt (sonst nimmt der nächste Start es zurück).
   win.webContents.once('did-finish-load', () => updater?.confirm())
   win.on('closed', () => (win = null))
@@ -3685,7 +3719,24 @@ const taskFor = (team: TeamId, taskId: unknown): Task | null => {
 // Suchpfad der Anmelde-Shell übernehmen, bevor irgendein Programm gestartet wird (Start aus dem Finder).
 const loginPath = importLoginPath()
 
+/*
+ * Nur ein BaxOS zur Zeit. Ein zweites liest dieselben Dateien, hält die laufenden Aufgaben des ersten für
+ * „durch Neustart beendet“ und überschreibt dessen Stand. Der zweite Start holt stattdessen das Fenster nach vorn.
+ */
+const einzige = app.requestSingleInstanceLock()
+if (!einzige) app.exit(0)
+app.on('second-instance', () => {
+  if (!win) return app.isReady() ? createWindow() : undefined
+  if (win.isMinimized()) win.restore()
+  win.focus()
+})
+// Grafik- und Hilfsprozesse: Chromium startet sie selbst neu, der Grund steht im Protokoll.
+app.on('child-process-gone', (_e, d) => {
+  if (d.type === 'GPU' && d.reason !== 'clean-exit') absturzProtokoll('grafik-abgestuerzt', { grund: d.reason, code: d.exitCode })
+})
+
 void Promise.all([app.whenReady(), loginPath]).then(() => {
+  if (!einzige) return
   for (const d of [ROOT, CHAT_DIR, WORK_DIR]) mkdirSync(d, { recursive: true })
   chats = new ChatStore(CHAT_DIR, join(ROOT, 'chats.json'), chatsChanged, (c) => {
     try {
@@ -4458,7 +4509,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       // ANHALTEN: Abbrechen geht vor, auch wenn die Aufgabe gerade anhält.
       const t = pipeline.task(lane)
       if (t) pipeline.cancelHalt(t.id)
-      workers.get(lane)?.postMessage({ type: 'cancel' } satisfies WorkerRequest)
+      laufAbbrechen(lane)
       tokenFrageSchliessen(lane)
     }
     // AUFTRAG: Wartet der Chat auf andere Teams, ist Stopp das Ende der Aufgabe (die Aufträge enden mit ihr).
@@ -5782,6 +5833,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
   const canUpdate = app.isPackaged || !!process.env.BAXOS_UPDATE_ROOT
   ipcMain.handle('update:check', () => (canUpdate ? updater!.check() : { current: installedVersion(), state: 'aktuell' }))
   ipcMain.handle('update:download', () => (canUpdate ? updater!.download() : { current: installedVersion(), state: 'aktuell' }))
+  ipcMain.handle('ui:fehler', (_e, wo: unknown, text: unknown) => absturzProtokoll('ansicht-fehler', { wo: String(wo).slice(0, 60), fehler: String(text).slice(0, 4000) }))
   ipcMain.handle('update:restart', () => {
     app.relaunch()
     app.exit(0)

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ChatMessage } from '../../shared/types'
-import { IconButton, listDate, Tip } from './ui'
+import { IconButton, listDate, Tip, useEscAussen } from './ui'
 import './blenderShots.css'
 import { IconChevronLeft, IconChevronRight, IconCross, IconCube, IconExpandDiag } from './icons'
 import { useExit } from './bewegung'
@@ -87,6 +87,7 @@ function ShotViewer({ images, index, title, onIndex, onClose }: { images: { asse
   const box = useRef<HTMLDivElement>(null)
   const backdrop = useExit<HTMLDivElement>()
   useEffect(() => box.current?.focus(), [])
+  useEscAussen(box, onClose)
   const im = images[index]
   const go = (d: number): void => onIndex((index + d + images.length) % images.length)
   return (

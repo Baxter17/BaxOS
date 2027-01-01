@@ -3,6 +3,7 @@ import type { UiApi } from '../shared/uiTypes'
 
 /** Selbsttest und Diktat. */
 export const uiApi: UiApi = {
+  uiFehler: (wo, text) => ipcRenderer.invoke('ui:fehler', wo, text),
   health: () => ipcRenderer.invoke('health:check'),
   voiceStatus: () => ipcRenderer.invoke('voice:status'),
   setVoice: (patch) => ipcRenderer.invoke('voice:settings', patch),

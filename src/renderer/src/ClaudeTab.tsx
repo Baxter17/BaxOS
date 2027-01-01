@@ -97,9 +97,12 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
     const fail = (e: { errorCode: number; isMainFrame: boolean }): void => {
       if (e.isMainFrame && e.errorCode !== -3) setPage('fehler')
     }
+    const gone = (): void => setPage('fehler')
     w.addEventListener('did-start-loading', start)
     w.addEventListener('did-stop-loading', stop)
     w.addEventListener('did-fail-load', fail)
+    // Der Prozess von claude.ai ist weg: ohne Hinweis bliebe ein leeres Feld stehen.
+    w.addEventListener('render-process-gone', gone)
     w.addEventListener('did-navigate', nav)
     w.addEventListener('did-navigate-in-page', nav)
     w.addEventListener('page-title-updated', named)
@@ -108,6 +111,7 @@ export function ClaudeTab({ hidden }: { hidden: boolean }): React.JSX.Element {
       w.removeEventListener('did-start-loading', start)
       w.removeEventListener('did-stop-loading', stop)
       w.removeEventListener('did-fail-load', fail)
+      w.removeEventListener('render-process-gone', gone)
       w.removeEventListener('did-navigate', nav)
       w.removeEventListener('did-navigate-in-page', nav)
       w.removeEventListener('page-title-updated', named)

@@ -4,7 +4,7 @@ import { BLOCK_LABEL, istMedium, MAIN_ORIGINS, linksIn, originLabel } from '../.
 import { MAX_SEND_CARDS } from '../../shared/types'
 import { Markdown } from './Markdown'
 import { categoryFromTeam } from './labels'
-import { AutoTextarea, CARD_KIND, IconButton, InfoTip, MenuButton, niceDate, Select, teamName, Tip } from './ui'
+import { AutoTextarea, CARD_KIND, IconButton, InfoTip, MenuButton, niceDate, Select, teamName, Tip, useEscAussen } from './ui'
 import { addBoardFile, agoLabel, asset, CardPreview, CatDot, dayLabel, fileExt, fmtSize, hostOf, sourceLabel, thumbOf, useReducedMotion } from './boardMedia'
 import { BlockEditor, BlocksView, type BlockDraft } from './BoardBlocks'
 import { Viewer3D } from './Viewer3D'
@@ -862,6 +862,7 @@ function Lightbox({
   const reduced = useReducedMotion()
   const [msg, setMsg] = useState('')
   useEffect(() => box.current?.focus(), [])
+  useEscAussen(box, onClose)
   useEffect(() => setMsg(''), [card.id])
   const go = (d: number): void => onIndex((index + d + cards.length) % cards.length)
   const src = thumbOf(card)
