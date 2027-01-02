@@ -223,7 +223,7 @@ export function Board({ focus, inboxAt, onOpenTeam, medien = false }: { focus?: 
   const addLinks = useCallback(async (links: string[]): Promise<void> => {
     let ok = 0
     for (const l of links) if (await window.bax.addUrl(l)) ok++
-    // ZUSCHAUEN: Videos von YouTube, Instagram und TikTok lassen sich in der Karte laden.
+    // ZUSCHAUEN: Videos von YouTube, Instagram, TikTok und X lassen sich in der Karte laden.
     const video = links.some(isVideoLink) ? '. Videos lädst du in der Karte mit „Video laden“' : ''
     say(ok ? `${ok === 1 ? 'Ein Link' : `${ok} Links`} im Eingang${video}` : 'Der Link ist ungültig. Prüfe, ob er mit http:// oder https:// beginnt.', !ok)
   }, [])

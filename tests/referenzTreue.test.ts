@@ -34,6 +34,12 @@ describe('REFERENZ: Welche Videos hat Thomas mitgegeben?', () => {
     expect(referenzVideos('https://www.instagram.com/reel/NEU/', KARTEN).fehlt).toHaveLength(1)
     expect(referenzVideos('Siehe https://immomvp.de/preise und https://www.instagram.com/immomvp/', KARTEN)).toEqual({ videos: [], fehlt: [] })
   })
+  it('erkennt Beiträge bei X, auch über twitter.com, aber keine Profile', () => {
+    const x: ReferenzKarte = { id: 'refx', kind: 'video', title: 'Menü', source: 'link', url: 'https://x.com/AltroUIUX/status/2136634226074157075' }
+    expect(referenzVideos('So wie https://twitter.com/AltroUIUX/status/2136634226074157075/video/1?s=20', [x])).toEqual({ videos: ['refx'], fehlt: [] })
+    expect(referenzVideos('So wie https://x.com/AltroUIUX/status/99', [x]).fehlt).toHaveLength(1)
+    expect(referenzVideos('Siehe https://x.com/AltroUIUX und https://netflix.com/a/status/1', [x])).toEqual({ videos: [], fehlt: [] })
+  })
   it('zählt nur die Karten von Thomas, nicht die, die Marketing an Content hängt', () => {
     const tasks: Record<string, unknown> = {
       m: { id: 'm', team: 'marketing', text: taskText('Reel bitte', [{ id: 'ref1', title: 'Reel A' }], []) },

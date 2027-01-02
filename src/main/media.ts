@@ -159,7 +159,9 @@ export function parseLinkMeta(html: string, base: string): { title?: string; ima
     return undefined
   }
   const titleTag = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1]
-  const title = (get('og:title', 'twitter:title') ?? (titleTag ? decodeEntities(titleTag.replace(/\s+/g, ' ').trim()) : undefined))?.slice(0, 120)
+  const roh = (get('og:title', 'twitter:title') ?? (titleTag ? decodeEntities(titleTag.replace(/\s+/g, ' ').trim()) : undefined))?.slice(0, 120)
+  // X nennt ohne Anmeldung jede Seite nur „X“. Dann sagt die Adresse mit dem Namen des Kontos mehr.
+  const title = roh === 'X' && linkOrigin(base) === 'x' ? undefined : roh
   let image = get('og:image:secure_url', 'og:image', 'og:image:url', 'twitter:image', 'twitter:image:src')
   if (image) {
     try {

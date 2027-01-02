@@ -8,7 +8,7 @@ import { IconCircle, IconDownload, IconEye, IconStop } from './icons'
 
 /*
  * ZUSCHAUEN: „Teams zeigen“ und „Gesehen“ im Video-Detail, „Bildschirm aufnehmen“ im Board (Aufnahme selbst App-weit),
- * „Video laden“ bei Links von YouTube, Instagram und TikTok.
+ * „Video laden“ bei Links von YouTube, Instagram, TikTok und X.
  */
 
 // Das Main bittet über watch:split ums Zerlegen, auch wenn ein Team video_ansehen aufruft.
@@ -118,7 +118,7 @@ export function WatchPanel({ card, video }: { card: Card; video: RefObject<HTMLV
   )
 }
 
-/** „Video laden“ für Links von YouTube, Instagram und TikTok, mit einmaligem Hinweis zu den Nutzungsbedingungen. */
+/** „Video laden“ für Links von YouTube, Instagram, TikTok und X, mit einmaligem Hinweis zu den Nutzungsbedingungen. */
 export function LinkVideoButton({ card, onDone }: { card: Card; onDone?: (c: Card) => void }): React.JSX.Element | null {
   const [state, setState] = useState<'idle' | 'consent' | 'loading'>('idle')
   const [consent, setConsent] = useState('')

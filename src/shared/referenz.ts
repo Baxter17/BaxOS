@@ -29,8 +29,8 @@ export interface ReferenzKarte {
   herkunft?: { team?: string }
 }
 
-/** Adresse ohne Protokoll, www, Parameter und Schrägstrich am Ende: derselbe Link mit anderem Anhang ist dasselbe Reel. */
-const adresse = (u: string): string => u.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '')
+/** Adresse ohne Protokoll, www, Parameter und Schrägstrich am Ende: derselbe Link mit anderem Anhang ist dasselbe Reel. Bei X zählt nur die Nummer des Beitrags. */
+const adresse = (u: string): string => u.trim().toLowerCase().replace(/^https?:\/\/(www\.)?/, '').replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^(?:[\w-]+\.)*(?:x|twitter)\.com\/(?:i\/web|\w+)\/status(?:es)?\/(\d+).*$/, 'x.com/status/$1')
 
 /**
  * REFERENZ: Welche Videos hat Thomas diesem Auftrag als Referenz mitgegeben? Angehängte Karten (Abschnitt
@@ -62,4 +62,4 @@ export function referenzVideos(text: string, cards: ReferenzKarte[]): { videos: 
 }
 
 /** Links, hinter denen ein Video liegt (dieselben Dienste, die BaxOS laden kann). */
-const VIDEO_LINK = /^https?:\/\/([\w-]+\.)*(instagram\.com\/([\w.]+\/)?(reels?|p|tv)\/|tiktok\.com\/|youtube\.com\/(watch|shorts)|youtu\.be\/)/i
+const VIDEO_LINK = /^https?:\/\/([\w-]+\.)*(instagram\.com\/([\w.]+\/)?(reels?|p|tv)\/|tiktok\.com\/|youtube\.com\/(watch|shorts)|youtu\.be\/|(x|twitter)\.com\/(i\/web|\w+)\/status(es)?\/\d)/i
