@@ -11,6 +11,11 @@ describe('Schnellweg für kurze Fragen', () => {
   it('Arbeitsaufträge und lange Texte gehen den normalen Weg', () => {
     for (const t of ['Mach ein Reel für den 14.12.', 'Kannst du ein Skript schreiben?', 'Erstell drei Hooks', 'Was meinst du, sollen wir das ändern?', `Was ist ${'x '.repeat(200)}?`]) expect(istSchnellFrage(t), t).toBe(false)
   })
+  it('Wunsch mit angehängter Frage ist Arbeit', () => {
+    expect(istSchnellFrage('Die Achievements-Sounds sind echt schlecht generisch gewählt, müsste man ein bisschen dezenter machen und nicht so ins Gesicht springen.\n\nZudem wie bekomme ich das menü für alle ansichten usw?')).toBe(false)
+    expect(istSchnellFrage('Der Ton ist zu laut. Wie öffne ich das Menü?')).toBe(false)
+    expect(istSchnellFrage('Was ist der letzte PR? Danke dir')).toBe(true)
+  })
   it('Frage ohne Planer, ohne Prüfung, eine Antwort', async () => {
     const s = setup({ orchestrator: [PLAN], executor: ['Der letzte PR ist #46.'], analyzer: [PASS], consolidator: [NOTE] })
     await s.p.start(team, 'Was ist der letzte PR?')

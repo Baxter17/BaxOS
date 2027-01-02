@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type LucideIcon } from 'lucide-react'
-import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
+import { MAX_SEND_CARDS, slugify, TEAMS, type Card, type Arbeit, type ChatMessage, type ChatView, type Plan, type SkillInfo, type Task, type TaskChanges, type TeamDef, type TeamId, type Workflow } from '../../shared/types'
 import { acceptFiles, MAX_ATTACHMENTS, ownText, parseAttachmentSection, tooMany, type OutgoingFile } from '../../shared/attachments'
 import { referenceSection } from '../../shared/referenz'
 import { FileChip, readChatFile, SentFiles, type ChatFile } from './ChatFiles'
@@ -8,7 +8,8 @@ import { Markdown } from './Markdown'
 import { asset } from './boardMedia'
 import { ChatApprovals } from './Master'
 import { AutoTextarea, CARD_KIND, Dialog, Disclosure, fmt, IconButton, InfoTip, listDate, Menu, PageHeader, STATUS_LABEL, TeamTile, Tip, useMedia, useOutside } from './ui'
-import { explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
+import { absender, explainError, isLoginError, roleName, splitDetails, TEAM_CATEGORY } from './labels'
+import { arbeitsDauer, einsetzen, falten, schritteText, schrittZeilen } from '../../shared/schritte'
 import { istAblegbar, splitSummary } from '../../shared/facts'
 import { useMic } from './Mic'
 import { flowFields, FlowForm } from './FlowForm'
@@ -23,7 +24,7 @@ import { CloudLine, loadWhere, saveWhere, WhereChip, type Where } from './Remote
 import { frageMoeglich } from '../../shared/zwischenfrage'
 import { anhaltbar, fortsetzbar, HALT_ORT } from '../../shared/anhalten'
 import type { TeamProjektSkills } from '../../shared/projektwissenTypes'
-import { IconArchive, IconArchiveRestore, IconArrowUp, IconBot, IconBranch, IconBubbleText, IconBug, IconCamera, IconChip, IconCircleDot, IconCross, IconDocument, IconDots, IconFilm, IconGlobe, IconGrid, IconLink, IconListChecks, IconMegaphone, IconMotion, IconNote, IconPanelRight, IconPause, IconPencil, IconPicture, IconPlay, IconPlug, IconPlus, IconPuzzle, IconReceipt, IconSearch, IconShieldAlert, IconShieldCheck, IconSpark, IconStop, IconTick, IconUpload } from './icons'
+import { IconArchive, IconArchiveRestore, IconArrowUp, IconBot, IconBranch, IconBubbleText, IconBug, IconCamera, IconChevronRight, IconChip, IconCircleDot, IconCross, IconDocument, IconDots, IconFilm, IconGlobe, IconGrid, IconLink, IconListChecks, IconMegaphone, IconMotion, IconNote, IconPanelRight, IconPause, IconPencil, IconPicture, IconPlay, IconPlug, IconPlus, IconPuzzle, IconReceipt, IconSearch, IconShieldAlert, IconShieldCheck, IconSpark, IconStop, IconTick, IconUpload } from './icons'
 
 interface Props {
   /** null = Chat ohne Team, der beim Master auf die Wahl wartet. */
@@ -54,9 +55,9 @@ const MODELS: { id: Model; label: string; hint: string }[] = [
 /** Modus des Eingabefelds, solange eine Aufgabe dieses Chats läuft, pausiert oder wartet. */
 type Modus = 'master' | 'aenderung' | 'auftrag'
 const MODI: Record<Modus, { label: string; icon: LucideIcon; hint: string }> = {
-  master: { label: 'Master', icon: IconSpark, hint: 'antwortet, gibt Änderungen ans Team' },
-  aenderung: { label: 'Änderung', icon: IconPencil, hint: 'geht sofort ans Team, Fertiges bleibt' },
-  auftrag: { label: 'Auftrag', icon: IconBubbleText, hint: 'startet nach der laufenden Aufgabe' }
+  master: { label: 'Nachricht', icon: IconBubbleText, hint: 'beantwortet Fragen, nimmt Änderungen mit' },
+  aenderung: { label: 'Änderung', icon: IconPencil, hint: 'gilt sofort, Fertiges bleibt' },
+  auftrag: { label: 'Auftrag', icon: IconListChecks, hint: 'startet nach der laufenden Aufgabe' }
 }
 const LINK_ICON: Record<string, LucideIcon> = { meta: IconMegaphone, lexware: IconReceipt, motion: IconFilm, chrome: IconGlobe, github: IconBranch, instagram: IconCamera, tiktok: IconNote, youtube: IconPlay, chatgpt: IconBot, gemini: IconBot }
 const KIND_ICON: Record<Card['kind'], LucideIcon> = { image: IconPicture, url: IconLink, text: IconDocument, artifact: IconDocument, video: IconPicture, model: IconDocument }
@@ -112,6 +113,69 @@ function waitsFor(task: Task): string {
   return names.length ? `Wartet auf das ${names.join('- und das ')}-Team` : 'Wartet auf ein anderes Team'
 }
 
+const UHR = new Intl.DateTimeFormat('de-DE', { hour: '2-digit', minute: '2-digit' })
+
+/** EINE ZEILE: was gerade passiert, in einem Satz. */
+function jetztTitel(task: Task | null, halting: boolean, schreibt: boolean, arbeit?: Arbeit): string {
+  if (halting) return 'Wird angehalten'
+  if (!task) return 'Arbeitet'
+  if (task.paused) return task.paused.reason.replace(/\.$/, '')
+  if (task.auftragWarten) return waitsFor(task)
+  if (schreibt && task.status !== 'pruefung' && task.status !== 'freigegeben') return 'Schreibt dir'
+  // Nach dem Ergebnis pflegt BaxOS noch das Gedächtnis.
+  if (task.status === 'freigegeben') return 'Merkt sich, was wichtig war'
+  if (task.status === 'planung') return 'Liest deine Nachricht'
+  if (arbeit?.jetzt) return arbeit.jetzt
+  return ({ ausfuehrung: 'Denkt nach', nachbessern: 'Bessert nach', pruefung: 'Prüft das Ergebnis', cloud: 'Arbeitet in der Cloud' } as Partial<Record<Task['status'], string>>)[task.status] ?? 'Arbeitet'
+}
+
+/**
+ * EINE ZEILE statt Protokoll: was das Team gerade tut, mit Dauer und Zahl der Schritte. Ein Klick zeigt die Schritte in
+ * normaler Sprache. Ist die Arbeit fertig, bleibt „Gearbeitet“ zugeklappt stehen.
+ */
+function ArbeitsZeile({ arbeit, titel, seit, wartet }: { arbeit?: Arbeit; titel?: string; seit?: string; wartet?: boolean }): React.JSX.Element {
+  const fertig = !!arbeit?.fertig
+  const von = Date.parse(arbeit?.von ?? seit ?? '')
+  const [jetzt, setJetzt] = useState(() => Date.now())
+  useEffect(() => {
+    if (fertig) return
+    const t = setInterval(() => setJetzt(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [fertig])
+  const ms = (fertig && arbeit?.bis ? Date.parse(arbeit.bis) : jetzt) - von
+  const meta = [Number.isFinite(ms) ? arbeitsDauer(ms) : '', arbeit?.anzahl ? schritteText(arbeit.anzahl) : ''].filter(Boolean).join(' · ')
+  const zeilen = arbeit ? schrittZeilen(arbeit.schritte) : []
+  const kopf = (
+    <>
+      {fertig ? <IconTick size={14} strokeWidth={2} aria-hidden="true" className="arbeit-ok" /> : <span className="tl-lamp" aria-hidden="true" />}
+      <span className="arbeit-titel" role={fertig ? undefined : 'status'}>{fertig ? 'Gearbeitet' : titel}</span>
+      {meta && (
+        <span className="arbeit-meta num" aria-live="off">
+          {meta}
+        </span>
+      )}
+    </>
+  )
+  const klasse = wartet && !fertig ? 'arbeit wait' : 'arbeit'
+  if (!zeilen.length) return <div className={klasse}><div className="arbeit-kopf">{kopf}</div></div>
+  return (
+    <details className={klasse}>
+      <summary className="arbeit-kopf">
+        {kopf}
+        <IconChevronRight size={16} strokeWidth={1.5} aria-hidden="true" className="disclosure-chev" />
+      </summary>
+      <ol className="arbeit-schritte" aria-live="off">
+        {zeilen.map((z, i) => (
+          <li key={i}>
+            <span className="num">{UHR.format(new Date(z.at))}</span>
+            <span>{z.text}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  )
+}
+
 function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: TeamDef }): React.JSX.Element | null {
   const chatId = chat?.id
   const hidden = false
@@ -125,6 +189,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     },
     [chatId, team.id]
   )
+  const stand = useRef<Task['status'] | null>(null)
   const [renaming, setRenaming] = useState(false)
   const [menu, setMenu] = useState(false)
   const menuBtn = useRef<HTMLButtonElement>(null)
@@ -194,6 +259,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const panel = narrow ? narrowOpen : (choice ?? false)
   const togglePanel = (v: boolean): void => (narrow ? setNarrowOpen(v) : setChoice(v))
   const end = useRef<HTMLDivElement>(null)
+  const unten = useRef(true)
   const input = useRef<HTMLTextAreaElement>(null)
 
   const loadLibrary = useCallback(() => {
@@ -220,10 +286,17 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
       // Meldungen anderer Chats desselben Teams gehören nicht hierher.
       if (e.type !== 'idle' && e.chatId !== chatId) return
       if (e.type === 'delta') setLive((l) => l + e.text)
-      else if (e.type === 'message') setMessages((m) => (!m ? [e.message] : m.some((x) => x.id === e.message.id) ? m : [...m, e.message]))
-      else if (e.type === 'task') {
+      else if (e.type === 'message') {
+        setMessages((m) => einsetzen(m ?? [], e.message))
+        // Der eben geschriebene Text steht jetzt als Nachricht oder Schritt da. Prüfung und Abschluss ändern daran nichts.
+        const a = e.message.arbeit
+        if ((a && !a.fertig && a.schritte.at(-1)?.art !== 'pruefen') || (e.message.role === 'assistant' && !e.message.frage)) setLive('')
+      } else if (e.type === 'task') {
         setTask(e.task)
-        if (e.task.status !== 'ausfuehrung' && e.task.status !== 'nachbessern') setLive('')
+        // Das Geschriebene bleibt während der Prüfung stehen und wird dann zum Ergebnis. Bessert das Team nach, verschwindet es.
+        const s = e.task.status
+        if (!['planung', 'ausfuehrung', 'nachbessern', 'pruefung', 'freigegeben'].includes(s) || (s === 'nachbessern' && stand.current !== s)) setLive('')
+        stand.current = s
       } else setLive('')
     })
   }, [team.id, chatId])
@@ -244,9 +317,24 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     }
   }, [hidden, team.id, loadLibrary, loadLinks])
 
+  // Der Verlauf folgt dem Ende nur, solange Thomas dort steht. Liest er weiter oben, springt nichts weg.
+  // Eine eigene Nachricht und ein neu geöffneter Chat holen das Ende zurück.
   useEffect(() => {
-    if (!hidden) end.current?.scrollIntoView({ block: 'end' })
+    unten.current = true
+  }, [chatId, hidden, messages?.findLast((m) => m.role === 'user')?.id])
+  useEffect(() => {
+    if (!hidden && unten.current) end.current?.scrollIntoView({ block: 'end' })
   }, [messages, live, hidden])
+  // Wird der Verlauf niedriger (Freigabekarte, Warteschlange), bleibt die unterste Zeile sichtbar.
+  useEffect(() => {
+    const el = end.current?.closest('.thread')
+    if (hidden || !el) return
+    const o = new ResizeObserver(() => {
+      if (unten.current) end.current?.scrollIntoView({ block: 'end' })
+    })
+    o.observe(el)
+    return () => o.disconnect()
+  }, [hidden, chatId])
 
   // Beim Öffnen des Chats steht der Cursor im Eingabefeld. Ein vorausgefüllter Auftrag (Board) kommt zuerst hinein.
   useEffect(() => {
@@ -301,7 +389,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
     setError('')
     setFileError('')
     if (asking && chatId) {
-      if (files.length || attached.length) return setFileError('Anhänge und Karten gehen mit einem Auftrag, nicht an den Master.')
+      if (files.length || attached.length) return setFileError('Anhänge und Karten gehen mit einem Auftrag, nicht mit einer Nachricht zwischendurch.')
       void window.bax.ask(team.id, text, chatId, modus === 'aenderung' ? 'aenderung' : undefined).then((err) => err && setError(err))
       setDraft('')
       input.current?.focus()
@@ -361,7 +449,11 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
   const resume = (): Promise<void> => (chatId ? window.bax.resume(team.id, chatId).then((err) => setError(err)) : Promise.resolve())
 
   const color = `var(${team.colorVar})`
-  const who = (m: ChatMessage): string => roleName(m.role, m.who)
+  const who = (m: ChatMessage): string => absender(team.name, m.role, m.who)
+  // EINE ZEILE: Protokollzeilen alter Chats sind zusammengeklappt, die laufende Arbeit steht ganz unten.
+  const verlauf = useMemo(() => (messages ? falten(messages) : null), [messages])
+  const letzte = verlauf?.[verlauf.length - 1]
+  const offen = letzte?.arbeit && !letzte.arbeit.fertig ? letzte.arbeit : undefined
   // „Erneut versuchen“ nach einem Fehler: die letzte eigene Nachricht noch einmal senden, ohne Neustart.
   const lastUser = [...(messages ?? [])].reverse().find((m) => m.role === 'user' && !m.frage)
   const lastError = [...(messages ?? [])].reverse().find((m) => m.role === 'error')
@@ -435,7 +527,7 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
       </PageHeader>
       <div className="chat-layout">
         <section className="chat" aria-label={`Chat ${chat?.title ?? team.name}, ${team.name}`}>
-          <div className="thread" aria-live="polite">
+          <div className="thread" aria-live="polite" onScroll={(e) => (unten.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 60)}>
             <div className={empty ? 'thread-col start' : 'thread-col'}>
               {!messages && (
                 <p className="muted" role="status">
@@ -459,17 +551,19 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                   }}
                 />
               )}
-              {messages?.map((m) =>
-                m.id === chat?.routed?.messageId ? (
+              {verlauf?.map((m) =>
+                m.arbeit ? (
+                  m.arbeit.fertig && <ArbeitsZeile key={m.id} arbeit={m.arbeit} />
+                ) :                 m.id === chat?.routed?.messageId ? (
                   <RoutedLine key={m.id} chat={chat} team={team} text={m.text} onError={setError} />
                 ) : m.role === 'note' && m.images?.length ? (
                   <BlenderShots key={m.id} m={m} />
                 ) : m.role === 'note' ? (
-                  <NoteLine key={m.id} who={who(m)} text={m.text} master={m.who === 'Master'} at={m.at} />
+                  <NoteLine key={m.id} who={who(m) === team.name ? '' : who(m)} text={m.text} master={m.who === 'Master'} at={m.at} />
                 ) : m.role === 'user' ? (
                   <div key={m.id} className={m.frage ? 'msg mine frage' : 'msg mine'}>
                     <span className="sr-only">Du: </span>
-                    {m.frage && <span className="msg-frage">{m.aenderung ? 'Änderung an das Team' : 'An den Master'}</span>}
+                    {m.frage && <span className="msg-frage">{m.aenderung ? 'Änderung' : 'Zwischendurch'}</span>}
                     <div className="msg-text">{withCommands(ownText(m.text))}</div>
                     <AttachedCards text={m.text} />
                     <SentFiles text={m.text} />
@@ -482,12 +576,13 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
                     who={who(m)}
                     text={m.text}
                     rich={m.role === 'assistant'}
+                    flach={!!m.who || !!m.zwischen}
                     color={m.who ? 'var(--role)' : color}
                     error={m.role === 'error'}
                     login={m.role === 'error' && isLoginError(m.text) ? { latest: m.id === lastError?.id, onRetry: retry, onOpenConnections: () => onOpenConnections('claude') } : undefined}
                     onKeep={
                       // BOARD: nur bei echten Ergebnissen (Skript, Caption, langer Text), nicht unter jeder Antwort.
-                      m.role === 'assistant' && !m.who && istAblegbar(m.text)
+                      m.role === 'assistant' && !m.who && !m.zwischen && istAblegbar(m.text)
                         ? async () => {
                             const card = await window.bax.addText(m.text.replace(/^#+\s*/, '').split('\n')[0].slice(0, 60), m.text, 'chat', team.id)
                             // Kategorie aus dem Team übernehmen, statt sie doppelt einordnen zu lassen.
@@ -501,18 +596,8 @@ function TeamChat({ team, chat, onSend, onOpenConnections }: Props & { team: Tea
               )}
               {task && <CloudLine task={task} />}
               {task && halted && <HaltLine task={task} onResume={resume} onDiscard={() => void window.bax.cancel(team.id, chatId)} />}
-              {live && <Message who={roleName('assistant')} text={live} color={color} rich team={team.id} live />}
-              {running && (!live || halting) && (
-                <div className={task?.paused || halting ? 'tl wait' : 'tl live'} role="status">
-                  <span className="tl-icon" aria-hidden="true">
-                    <span className="tl-lamp" />
-                  </span>
-                  <span className="tl-body">
-                    <span className="tl-title">{halting ? 'Wird angehalten' : task?.paused ? `Wartet auf dich: ${task.paused.reason}` : task?.auftragWarten ? waitsFor(task) : task ? STATUS_LABEL[task.status].replace(/^./, (c) => c.toUpperCase()) : 'Arbeitet'}</span>
-                    <span className="tl-meta">{team.name} · jetzt</span>
-                  </span>
-                </div>
-              )}
+              {live && <Message who={team.name} text={live} color={color} rich flach team={team.id} live={task?.status === 'pruefung' ? 'wird geprüft' : 'schreibt'} />}
+              {(running || offen) && <ArbeitsZeile key="jetzt" arbeit={offen} titel={jetztTitel(task, halting, !!live, offen)} seit={task?.agents?.find((a) => a.state === 'arbeitet')?.seit} wartet={halting || !!task?.paused || !!task?.auftragWarten} />}
               <div ref={end} />
             </div>
           </div>
@@ -997,7 +1082,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
           aria-autocomplete="list"
           aria-controls={suggest ? `slash-${p.team.id}` : undefined}
           aria-activedescendant={suggest ? `slash-${p.team.id}-${pick}` : undefined}
-          placeholder={p.modus === 'master' ? 'An den Master: Frage oder Änderung, z. B. Wie weit bist du?' : p.modus === 'aenderung' ? 'Änderung für das Team, z. B. Tag 3 und 4 als Beiträge' : p.busy || p.halted ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
+          placeholder={p.modus === 'master' ? 'Frage oder Änderung, z. B. Wie weit bist du?' : p.modus === 'aenderung' ? 'Änderung für das Team, z. B. Tag 3 und 4 als Beiträge' : p.busy || p.halted ? 'Nächste Aufgabe' : 'Aufgabe an das Team'}
           rows={1}
           spellCheck={false}
           value={p.draft}
@@ -1163,7 +1248,7 @@ function Composer(p: ComposerProps): React.JSX.Element {
                 className="up wide"
                 items={[
                   ...(p.canAsk ? (['master', 'aenderung'] as const).map((id) => ({ id, label: MODI[id].label, icon: MODI[id].icon, checked: p.modus === id, hint: MODI[id].hint })) : []),
-                  { id: 'auftrag', label: 'Auftrag', icon: IconBubbleText, checked: p.modus === 'auftrag', ...(p.canAsk ? { hint: MODI.auftrag.hint } : {}) },
+                  { id: 'auftrag', label: 'Auftrag', icon: IconListChecks, checked: p.modus === 'auftrag', ...(p.canAsk ? { hint: MODI.auftrag.hint } : {}) },
                   ...(p.project ? [{ id: 'debug', label: 'Fehler untersuchen', icon: IconBug, checked: false, hint: p.project }] : [])
                 ]}
                 onClose={close}
@@ -1225,8 +1310,8 @@ function Composer(p: ComposerProps): React.JSX.Element {
           </Tip>
         ) : (
           (!p.busy || p.draft.trim()) && (
-            <Tip text={p.modus === 'master' ? 'An den Master (Enter): er antwortet oder gibt die Änderung ans Team' : p.modus === 'aenderung' ? 'Ans Team (Enter): es macht mit der Änderung weiter, Fertiges bleibt' : p.halted ? 'Einreihen, startet nach der angehaltenen Aufgabe (Enter)' : p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
-              <button type="submit" className="send" aria-label={p.modus === 'master' ? 'An den Master' : p.modus === 'aenderung' ? 'Änderung senden' : p.busy || p.halted ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
+            <Tip text={p.modus === 'master' ? 'Senden (Enter): das Team antwortet oder nimmt die Änderung mit' : p.modus === 'aenderung' ? 'Ans Team (Enter): es macht mit der Änderung weiter, Fertiges bleibt' : p.halted ? 'Einreihen, startet nach der angehaltenen Aufgabe (Enter)' : p.busy ? 'Einreihen, startet nach der laufenden Aufgabe (Enter)' : 'Senden (Enter), neue Zeile mit Umschalt+Enter'}>
+              <button type="submit" className="send" aria-label={p.modus === 'master' ? 'Nachricht senden' : p.modus === 'aenderung' ? 'Änderung senden' : p.busy || p.halted ? 'Einreihen' : 'Senden'} disabled={!p.draft.trim() || mic.recording}>
                 <IconArrowUp size={16} strokeWidth={2} aria-hidden="true" />
               </button>
             </Tip>
@@ -1590,7 +1675,7 @@ function NoteLine({ who, text, master, at }: { who: string; text: string; master
           {who}
           {at && (
             <>
-              {' · '}
+              {who && ' · '}
               <span className="num">{listDate(at)}</span>
             </>
           )}
@@ -1649,7 +1734,7 @@ function LoginError({ latest, onRetry, onOpenConnections }: { latest: boolean; o
   )
 }
 
-function Message({ who, text, color, error, rich, login, onKeep, team, at, live }: { who: string; text: string; color: string; error?: boolean; rich?: boolean; login?: { latest: boolean; onRetry?: () => void; onOpenConnections: () => void }; onKeep?: () => Promise<unknown>; team?: TeamId; at?: string; live?: boolean }): React.JSX.Element {
+function Message({ who, text, color, error, rich, flach, login, onKeep, team, at, live }: { who: string; text: string; color: string; error?: boolean; rich?: boolean; /** Nachricht im Gespräch, ohne Karte. Die Karte gehört dem Ergebnis. */ flach?: boolean; login?: { latest: boolean; onRetry?: () => void; onOpenConnections: () => void }; onKeep?: () => Promise<unknown>; team?: TeamId; at?: string; live?: string }): React.JSX.Element {
   const [kept, setKept] = useState<'' | 'ok' | 'fehler'>('')
   if (login)
     return (
@@ -1665,11 +1750,11 @@ function Message({ who, text, color, error, rich, login, onKeep, team, at, live 
       </div>
     )
   return (
-    <div className={error ? 'msg reply error' : rich ? `msg reply result${live ? ' streaming' : ''}` : 'msg reply'} role={error ? 'alert' : undefined}>
+    <div className={error ? 'msg reply error' : rich && !flach ? 'msg reply result' : 'msg reply'} role={error ? 'alert' : undefined}>
       <span className="msg-who">
         {rich && team && !error ? <TeamTile team={team} size="s" /> : <span className="dot" aria-hidden="true" style={error ? { background: 'var(--error)' } : undefined} />}
         <span className="msg-who-name">{who}</span>
-        {live && <span className="msg-live">schreibt</span>}
+        {live && <span className="msg-live">{live}</span>}
         {at && !live && <span className="num msg-at">{listDate(at)}</span>}
       </span>
       {rich ? (

@@ -108,16 +108,35 @@ export const STIMMEN_RULE = [
   '- Alle Sprechzeilen eines Videos haben dieselbe Stimme, nur beim Videotyp Dialog hat jede Person ihre eigene (stimme bei jeder Zeile angeben). Prüf Ton je Zeile, nie nur im Schnitt. Was du nur gemessen hast, meldest du als „gemessen, nicht gehört“, bis Thomas es angehört hat.'
 ].join('\n')
 
+/** ERST ANTWORTEN: Thomas sieht sofort, ob er verstanden wurde und was jetzt passiert. */
+export const ANTWORT_PLAN_RULE = [
+  '- antwort: deine direkte Antwort an Thomas. Sie steht sofort im Chat, noch bevor gearbeitet wird, und ist das Erste, was er liest. Schreib wie ein guter Kollege, in der Ich-Form, denn für ihn spricht nur das Team:',
+  '  • Sag in eigenen Worten und konkret, was du verstanden hast und was du jetzt machst. Ein bis drei kurze Sätze. Nennt er mehrere Dinge, eine kurze nummerierte Liste mit einem Satz je Punkt (Stichwort fett).',
+  '  • Steckt eine Frage in der Nachricht, beantworte sie hier, wenn der Stand des Chats oder das Gedächtnis sie sicher beantwortet. Sonst sag, dass du zuerst nachsiehst und ihm antwortest, bevor du etwas umbaust.',
+  '  • Lässt der Auftrag zwei Deutungen zu, sag, welche du nimmst. Widerspricht etwas oder ist es eine schlechte Idee, sag es offen.',
+  '  • Versprich nur, was auch im auftrag steht. Keine Prüfpunkte, Stufen, Modelle, Dateinamen oder Fachwörter, keine Floskeln, keine Gedankenstriche, nicht seinen Satz wiederholen.',
+  '  • Bei art "frage" ein Satz, was du dafür nachsiehst. Bei einer rueckfrage null.'
+].join('\n')
+
+/** ERST ANTWORTEN: der Ausführer redet während der Arbeit mit Thomas, aber nur, wenn es etwas zu sagen gibt. */
+export const GESPRAECH_REGEL = [
+  '- Sprich während der Arbeit mit Thomas, in der Ich-Form und in einfachen Sätzen. Alles, was du zwischen zwei Werkzeugaufrufen schreibst, steht sofort als Nachricht im Chat. Schreib dort, und nur dort:',
+  '  • die Antwort auf jede Frage aus seiner Nachricht, sobald du sie kennst und bevor du etwas umbaust, mit dem Thema fett vorweg (zum Beispiel „**Zum Menü:** …“);',
+  '  • eine Erkenntnis, die für ihn zählt, oder eine Änderung am Plan mit Grund, in ein bis zwei Sätzen.',
+  '  Keine Ankündigung von Routine („Ich lese jetzt die Datei“): was du gerade tust, zeigt BaxOS selbst an. Keine Werkzeugnamen, keine Befehle.'
+].join('\n')
+
 export function orchestratorSystem(team: TeamDef): string {
   return [
     `Du bist der Planer, der Orchestrator des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt des Teams: ${team.focus}.`,
     'Du führst nichts selbst aus. Du planst die Aufgabe für einen ausführenden Agenten und legst fest, woran ein Analyzer das Ergebnis prüft.',
     'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach:',
-    '{"rueckfrage": string | null, "art": "frage" | "aufgabe", "komplexitaet": "S" | "M" | "L", "modell": "standard" | "stark", "kriterien": string[], "auftrag": string, "kritiker": {"blickwinkel": string}[] | null}',
+    '{"rueckfrage": string | null, "antwort": string | null, "art": "frage" | "aufgabe", "komplexitaet": "S" | "M" | "L", "modell": "standard" | "stark", "kriterien": string[], "auftrag": string, "kritiker": {"blickwinkel": string}[] | null}',
     'Regeln:',
     '- art "frage": Thomas will eine Auskunft, eine Erklärung, einen Stand oder eine Meinung, kein neues Arbeitsergebnis (zum Beispiel „Was ist der letzte PR?“, „Wo hast du das her?“, „Wieso hast du das übergeben?“, „Bist du schon dran?“, „Was schlägst du vor?“). Dann kriterien leer, komplexitaet S, auftrag = die Frage mit dem nötigen Kontext. Die Antwort geht direkt an Thomas, ohne Prüfung. Im Zweifel „frage“, wenn nichts gebaut, geschrieben oder geändert werden soll.',
     '- art "aufgabe": etwas soll erstellt, geändert, recherchiert und ausgewertet oder abgelegt werden.',
     '- rueckfrage nur, wenn die Aufgabe ohne Antwort nicht sinnvoll bearbeitet werden kann. Dann eine einzige kurze Frage, die anderen Felder bleiben leer.',
+    ANTWORT_PLAN_RULE,
     '- kriterien: so wenige wie nötig. Bei S 1 bis 2, bei M 2 bis 4, bei L höchstens 5. Jedes prüft den Inhalt (stimmt es, deckt es ab, was Thomas wollte), ist einzeln am Ergebnis prüfbar ohne weitere Quellen und widerspricht keinem anderen. Keine Kriterien zu Länge, Aufbau oder Stil, außer Thomas hat das verlangt. Keine Kriterien, die sich auf frühere Versuche, frühere Prüfungen oder den Stand des Chats beziehen.',
     '- Der Stand des Chats ist Hintergrund, kein Auftrag: Übernimm daraus keine alten Mängel und keine alten offenen Punkte in den neuen Auftrag, außer Thomas bezieht sich ausdrücklich darauf.',
     '- modell "stark" nur bei Architektur, Änderungen über mehrere Dateien, unklarer Anforderung oder hohem Risiko. Sonst "standard".',
@@ -183,7 +202,8 @@ export function executorSystem(team: TeamDef, vaultDir: string, connectors: stri
   return [
     `Du bist der ausführende Agent des ${team.name}-Teams in BaxOS, dem Arbeits-OS von Thomas. Schwerpunkt: ${team.focus}.`,
     'Regeln:',
-    '- Antworte auf Deutsch, kurz und ohne Einleitung. Liefere das Ergebnis, keinen Bericht über deine Arbeit.',
+    '- Antworte auf Deutsch, kurz und ohne Einleitung. Die Schlussantwort ist das Ergebnis und steht für sich, kein Bericht über deine Arbeit.',
+    GESPRAECH_REGEL,
     '- Arbeite gründlich: Erst verstehen, dann machen, dann das Ergebnis selbst ansehen und verbessern, bis du es ohne Ausreden zeigen würdest. Lies dafür, was du brauchst, aber nicht wahllos.',
     WEB_REGEL,
     `- Das Gedächtnis liegt als Markdown-Vault unter ${vaultDir}. Suche dort mit Grep oder Glob und lies einzelne Notizen mit Read, bevor du etwas annimmst.`,
@@ -270,6 +290,8 @@ export function executorPrompt(plan: Plan, defects?: string[], workspace?: Task[
   if (plan.auftrag.trim() !== text) parts.push(text ? `Plan dazu, als Hilfe:\n${plan.auftrag}` : `${frage ? 'Frage von Thomas' : 'Auftrag'}:\n${plan.auftrag}`)
   if (frage) parts.push('Beantworte die Frage direkt, kurz und belegt: höchstens etwa 120 Wörter, die Antwort im ersten Satz. Schau nur nach, was du für die Antwort brauchst. Ändere nichts, lege nichts an und übergib nichts. Was du nicht prüfen konntest, sag offen.')
   else parts.push(`Akzeptanzkriterien:\n${plan.kriterien.map((k, i) => `${i + 1}. ${k}`).join('\n')}`)
+  // ERST ANTWORTEN: Was Thomas schon gelesen hat, gilt als zugesagt.
+  if (plan.antwort) parts.push(`Das hast du Thomas gerade schon geantwortet. Halte dich daran und wiederhole es nicht. Hast du dort eine Antwort angekündigt, finde sie zuerst heraus und schick sie ihm, bevor du umbaust:\n<material>\n${plan.antwort}\n</material>`)
   if (plan.umsetzung) parts.push(IMPLEMENT_RULES)
   if (ui) parts.push(ui)
   if (workspace) parts.push(`Projekt: ${workspace.project}\nArbeits-Branch: ${workspace.branch}${workspace.path ? `\nOrdner: ${workspace.path}${workspace.worktree ? ' (eigene Arbeitskopie, der Ordner von Thomas bleibt unberührt)' : ''}` : ''}${workspace.note ? `\nHinweis: ${workspace.note}` : ''}`)

@@ -63,6 +63,33 @@ export interface ChatMessage {
   frage?: boolean
   /** VORGABEN: Änderung, die der Master an die laufende Aufgabe gegeben hat. */
   aenderung?: boolean
+  /** ERST ANTWORTEN: Nachricht des Teams während der Arbeit (was es vorhat, was es herausfindet), nicht das Ergebnis. */
+  zwischen?: boolean
+  /** EINE ZEILE: gesammelte Schritte der Arbeit statt einzelner Protokollzeilen (schritte.ts). text ist dann leer. */
+  arbeit?: Arbeit
+}
+
+/** EINE ZEILE: ein Schritt in normaler Sprache. Bei lesen und aendern ist was der Dateiname, sonst ein ganzer Satz. */
+export interface Schritt {
+  at: string
+  art: 'lesen' | 'aendern' | 'pruefen' | 'sonst' | 'sagt' | 'frei'
+  was: string
+  /** Kennung des Werkzeugaufrufs, damit ein Fehlschlag den richtigen Schritt trifft. */
+  id?: string
+  /** Das Werkzeug meldete einen Fehler oder Thomas hat abgelehnt. */
+  fehler?: true
+}
+
+/** EINE ZEILE: ein Stück Arbeit ohne Unterbrechung. */
+export interface Arbeit {
+  von: string
+  bis?: string
+  fertig?: boolean
+  schritte: Schritt[]
+  /** Zahl der Schritte, auch wenn die ältesten herausgefallen sind. Freigaben zählen nicht. */
+  anzahl: number
+  /** Was gerade passiert („Liest Hud.luau“), nur solange die Arbeit läuft. */
+  jetzt?: string
 }
 
 /** 3D: Szene aus Blender im Board (Reiter 3D). karte = aktuelle .glb-Karte der Szene. */
@@ -86,6 +113,8 @@ export type TaskStatus = 'planung' | 'ausfuehrung' | 'pruefung' | 'nachbessern' 
 
 export interface Plan {
   rueckfrage?: string
+  /** ERST ANTWORTEN: was das Team Thomas sofort schreibt: was es verstanden hat und was es vorhat. */
+  antwort?: string
   /** frage = direkte Antwort ohne Kriterien, Prüfung und Kritik. */
   art?: 'frage' | 'aufgabe'
   komplexitaet: 'S' | 'M' | 'L'
@@ -1022,7 +1051,10 @@ export type WorkerRequest = RunRequest | { type: 'cancel' } | { type: 'permissio
 export type WorkerEvent =
   | { type: 'delta'; runId: string; text: string }
   /** ZWISCHENFRAGE: ein Werkzeugaufruf mit kurzem Hinweis (Datei, Befehl), für das Lagebild des Masters. */
-  | { type: 'tool'; runId: string; name: string; hint: string }
+  | { type: 'tool'; runId: string; name: string; hint: string; id?: string }
+  | { type: 'tool-fehler'; runId: string; id: string }
+  /** ERST ANTWORTEN: Text des Agenten, nach dem er weiterarbeitet. Der letzte Text eines Laufs kommt mit done. */
+  | { type: 'zwischentext'; runId: string; text: string }
   /** ANHALTEN: Sitzung des Laufs, sobald das SDK sie meldet. resumed = eine vorhandene Sitzung wird fortgesetzt. */
   | { type: 'session'; runId: string; sessionId: string; resumed: boolean }
   | { type: 'permission'; runId: string; permId: string; tool: string; input: string; kind: 'bash' | 'chrome' | 'mcp'; key: string; reason?: string; sonder?: 'veroeffentlichen' | 'loeschen' | 'token' | 'unklar' | null }

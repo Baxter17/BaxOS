@@ -68,9 +68,9 @@ describe('Pipeline', () => {
     expect(s.items[0]).toMatchObject({ kind: 'eskalation', team })
     expect(s.items[0].actions.map((a) => a.id)).toEqual(['retry-strong', 'approve', 'discard'])
     // Der letzte Stand steht im Verlauf, damit Thomas nicht blind entscheidet, und erscheint bei der Übernahme nicht doppelt.
-    expect(s.said.filter((m) => m.startsWith('assistant::'))).toEqual(['assistant::v3'])
+    expect(s.said.filter((m) => m.startsWith('assistant::') && !m.includes('Verstanden, ich fange an.'))).toEqual(['assistant::v3'])
     await s.p.resolve(s.p.task(team)!.id, 'approve')
-    expect(s.said.filter((m) => m.startsWith('assistant::'))).toEqual(['assistant::v3'])
+    expect(s.said.filter((m) => m.startsWith('assistant::') && !m.includes('Verstanden, ich fange an.'))).toEqual(['assistant::v3'])
   })
 
   it('eskaliert sofort, wenn derselbe Mangel zweimal auftritt', async () => {
