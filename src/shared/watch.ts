@@ -149,7 +149,7 @@ export interface WatchApi {
   watchSources(): Promise<WatchSource[]>
   /** Wählt die Quelle für das nächste getDisplayMedia. mic = Mikrofon mit aufnehmen. */
   watchPickSource(id: string, mic: boolean): Promise<string>
-  /** Link-Video laden (YouTube, Instagram, TikTok). Ohne Einverständnis kommt der Hinweis zurück. */
+  /** Link-Video laden (YouTube, Instagram, TikTok, X). Ohne Einverständnis kommt der Hinweis zurück. */
   watchLoadLink(cardId: string, accept?: boolean): Promise<{ card?: Card; error?: string; consent?: string }>
 }
 
@@ -543,9 +543,12 @@ export function blockDraft(result: WatchResult, card: { id: string; title: strin
 // ── Links (yt-dlp) ──────────────────────────────────────────────────────────
 
 /** Nur diese Plattformen lädt BaxOS herunter. */
-export const VIDEO_HOSTS = ['youtube.com', 'youtu.be', 'youtube-nocookie.com', 'instagram.com', 'tiktok.com'] as const
+export const VIDEO_HOSTS = ['youtube.com', 'youtu.be', 'youtube-nocookie.com', 'instagram.com', 'tiktok.com', 'x.com', 'twitter.com'] as const
 
-/** true = https-Link auf YouTube, Instagram oder TikTok (auch Unterdomains wie www. oder m.). */
+/** Bei X liegt ein Video immer hinter einem einzelnen Beitrag, nie hinter einem Profil oder einer Suche. */
+const X_BEITRAG = /^\/(?:i\/web|\w+)\/status(?:es)?\/\d+/
+
+/** true = https-Link auf YouTube, Instagram, TikTok oder einen Beitrag bei X (auch Unterdomains wie www. oder m.). */
 export function isVideoLink(raw: string | undefined): boolean {
   if (!raw) return false
   let u: URL
@@ -557,7 +560,9 @@ export function isVideoLink(raw: string | undefined): boolean {
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return false
   if (u.username || u.password || u.port) return false
   const host = u.hostname.toLowerCase().replace(/\.$/, '')
-  return VIDEO_HOSTS.some((h) => host === h || host.endsWith(`.${h}`))
+  const auf = (h: string): boolean => host === h || host.endsWith(`.${h}`)
+  if (auf('x.com') || auf('twitter.com')) return X_BEITRAG.test(u.pathname)
+  return VIDEO_HOSTS.some(auf)
 }
 
 /** YouTube verlangt für die besseren Formate eine JavaScript-Laufzeit (etwa Deno), die BaxOS nicht mitbringt. */
@@ -574,8 +579,8 @@ export const isYoutube = (url: string): boolean => {
 
 /**
  * Argumente für yt-dlp: ein Format ohne Zusammenführen (also ohne ffmpeg), keine Konfiguration, keine Plugins,
- * nur die Extraktoren der drei Plattformen, keine Playlist.
+ * nur die Extraktoren der vier Plattformen, keine Playlist.
  */
 export function ytdlpArgs(url: string, outFile: string): string[] {
-  return ['--ignore-config', '--no-plugin-dirs', '--use-extractors', 'youtube,instagram,tiktok', '--no-playlist', '--max-filesize', '2048M', '--match-filter', 'duration<?1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part', '--restrict-filenames', '-o', outFile, '--', url]
+  return ['--ignore-config', '--no-plugin-dirs', '--use-extractors', 'youtube,instagram,tiktok,twitter', '--no-playlist', '--max-filesize', '2048M', '--match-filter', 'duration<?1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part', '--restrict-filenames', '-o', outFile, '--', url]
 }

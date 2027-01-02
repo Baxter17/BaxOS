@@ -93,6 +93,8 @@ describe('Link-Vorschau', () => {
     const html = '<html><head><title>Fallback</title><meta property="og:title" content="Ruhiges &amp; klares Dashboard"><meta name="twitter:image" content="/bild.png"></head></html>'
     expect(parseLinkMeta(html, 'https://beispiel.de/seite')).toEqual({ title: 'Ruhiges & klares Dashboard', image: 'https://beispiel.de/bild.png' })
     expect(parseLinkMeta('<title> Nur \n Titel </title>', 'https://a.de')).toEqual({ title: 'Nur Titel' })
+    expect(parseLinkMeta('<title>X</title>', 'https://x.com/a/status/12')).toEqual({})
+    expect(parseLinkMeta('<title>X</title>', 'https://a.de')).toEqual({ title: 'X' })
   })
 
   it('holt Seite und Vorschaubild über den sicheren Abruf und gibt ohne Zugang nichts zurück', async () => {

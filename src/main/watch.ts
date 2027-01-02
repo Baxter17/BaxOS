@@ -103,7 +103,7 @@ export function watchAssetFile(assets: string, pathname: string): string | null 
 }
 
 const CONSENT =
-  'Videos von YouTube, Instagram und TikTok lädt BaxOS nur für deine eigene Auswertung auf diesen Rechner. Die Nutzungsbedingungen der Plattformen erlauben das Herunterladen oft nicht. Lade nur Videos, bei denen du das darfst, zum Beispiel eigene.'
+  'Videos von YouTube, Instagram, TikTok und X lädt BaxOS nur für deine eigene Auswertung auf diesen Rechner. Die Nutzungsbedingungen der Plattformen erlauben das Herunterladen oft nicht. Lade nur Videos, bei denen du das darfst, zum Beispiel eigene.'
 
 const isJpeg = (b: ArrayBuffer): boolean => {
   const u = new Uint8Array(b, 0, Math.min(3, b.byteLength))
@@ -407,7 +407,7 @@ export class Watcher {
   async loadLink(cardId: string, accept: boolean): Promise<{ card?: Card; error?: string; consent?: string }> {
     const card = this.d.board.card(cardId)
     if (!card || card.kind !== 'url' || !card.url) return { error: 'Link-Karte nicht gefunden.' }
-    if (!isVideoLink(card.url)) return { error: 'BaxOS lädt Videos nur von YouTube, Instagram und TikTok.' }
+    if (!isVideoLink(card.url)) return { error: 'BaxOS lädt Videos nur von YouTube, Instagram, TikTok und aus einzelnen Beiträgen bei X.' }
     const state = readJson<{ tosAccepted?: boolean }>(this.consentFile(), {}, { valid: (v): v is { tosAccepted?: boolean } => isObject(v) })
     if (!state.tosAccepted) {
       if (!accept) return { consent: CONSENT }

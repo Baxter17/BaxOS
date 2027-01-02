@@ -6,7 +6,7 @@ import { writeFileAtomic } from './store'
 import { isYoutube, YOUTUBE_HINT, ytdlpArgs } from '../shared/watch'
 
 /*
- * Videos von Links (YouTube, Instagram, TikTok) über yt-dlp. BaxOS lädt die Einzelbinärdatei bei Bedarf
+ * Videos von Links (YouTube, Instagram, TikTok, X) über yt-dlp. BaxOS lädt die Einzelbinärdatei bei Bedarf
  * nach ROOT/tools und prüft sie gegen die fest eingetragene Prüfsumme. Ein Format ohne Zusammenführen,
  * also kein ffmpeg. Aufruf mit execFile ohne Shell.
  */
@@ -83,7 +83,7 @@ export function ytdlpError(out: string, timedOut = false, youtube = false): stri
       ? 'Das Video ist größer als 2 GB.'
       : /does not pass filter|duration</.test(s)
         ? 'Das Video ist länger als 20 Minuten.'
-        : /unsupported url|no video formats|not available|unavailable|http error 404|\b404\b/.test(s)
+        : /unsupported url|no video formats|no video could be found|not available|unavailable|http error 404|\b404\b/.test(s)
           ? 'Unter diesem Link wurde kein Video gefunden.'
           : /sign in|log ?in|private video|cookies|age.restricted|\binappropriate\b|confirm you/.test(s)
             ? 'Die Plattform verlangt eine Anmeldung oder das Video ist privat.'

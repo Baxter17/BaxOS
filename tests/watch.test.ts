@@ -310,14 +310,14 @@ describe('Ablegen', () => {
 })
 
 describe('Links: yt-dlp', () => {
-  it('nur YouTube, Instagram und TikTok', () => {
-    for (const ok of ['https://www.youtube.com/watch?v=abc', 'https://youtu.be/abc', 'https://m.youtube.com/shorts/x', 'https://www.instagram.com/reel/x/', 'https://www.tiktok.com/@a/video/1', 'https://vm.tiktok.com/x']) expect(isVideoLink(ok)).toBe(true)
-    for (const bad of ['https://evilyoutube.com/x', 'https://youtube.com.evil.example/x', 'file:///etc/passwd', 'https://user:pw@youtube.com/x', 'https://youtube.com:8443/x', 'https://vimeo.com/1', 'nonsense', undefined]) expect(isVideoLink(bad)).toBe(false)
+  it('nur YouTube, Instagram, TikTok und Beiträge bei X', () => {
+    for (const ok of ['https://www.youtube.com/watch?v=abc', 'https://youtu.be/abc', 'https://m.youtube.com/shorts/x', 'https://www.instagram.com/reel/x/', 'https://www.tiktok.com/@a/video/1', 'https://vm.tiktok.com/x', 'https://x.com/AltroUIUX/status/2136634226074157075', 'https://x.com/a/status/12?s=20', 'https://x.com/i/status/12', 'https://x.com/i/web/status/12', 'https://mobile.twitter.com/a/status/12/video/1']) expect(isVideoLink(ok)).toBe(true)
+    for (const bad of ['https://evilyoutube.com/x', 'https://youtube.com.evil.example/x', 'file:///etc/passwd', 'https://user:pw@youtube.com/x', 'https://youtube.com:8443/x', 'https://vimeo.com/1', 'https://x.com/AltroUIUX', 'https://x.com/search?q=/a/status/12', 'https://netflix.com/a/status/12', 'https://x.com.evil.example/a/status/12', 'nonsense', undefined]) expect(isVideoLink(bad)).toBe(false)
   })
 
   it('Argumente: ohne Konfiguration, ohne Playlist, Grenzen, ein Format, URL nach --', () => {
     const a = ytdlpArgs('https://youtu.be/x', '/tmp/v/video.%(ext)s')
-    expect(a.slice(0, 13)).toEqual(['--ignore-config', '--no-plugin-dirs', '--use-extractors', 'youtube,instagram,tiktok', '--no-playlist', '--max-filesize', '2048M', '--match-filter', 'duration<?1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part'])
+    expect(a.slice(0, 13)).toEqual(['--ignore-config', '--no-plugin-dirs', '--use-extractors', 'youtube,instagram,tiktok,twitter', '--no-playlist', '--max-filesize', '2048M', '--match-filter', 'duration<?1200', '-f', 'b[ext=mp4]/b', '--no-progress', '--no-part'])
     expect(a.slice(-2)).toEqual(['--', 'https://youtu.be/x'])
     expect(a).not.toContain('--merge-output-format')
   })
@@ -353,6 +353,7 @@ describe('Links: yt-dlp', () => {
     expect(ytdlpError('Sign in to confirm you’re not a bot')).toMatch(/Anmeldung/)
     expect(ytdlpError('', true)).toMatch(/zu lange/)
     expect(ytdlpError('ERROR: [generic] fehlt: Unable to download webpage: HTTP Error 404: File not found')).toMatch(/kein Video gefunden/)
+    expect(ytdlpError('ERROR: [twitter] 20: No video could be found in this tweet')).toMatch(/kein Video gefunden/)
     expect(ytdlpError('ERROR: Private video. Sign in if you\'ve been granted access')).toMatch(/Anmeldung/)
     // YouTube ohne JS-Laufzeit: Hinweis auf niedrige Auflösung, bei anderen Plattformen nicht.
     expect(ytdlpError('ERROR: [youtube] x: Requested format is not available', false, true)).toContain(YOUTUBE_HINT)
