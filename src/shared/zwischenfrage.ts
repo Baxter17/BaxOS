@@ -61,6 +61,7 @@ export function werkzeugHinweis(name: string, input: unknown): string {
     }
   }
   if (name === 'WebSearch') return kurz(s('query'), 60)
+  if (name === 'Skill') return kurz(s('skill') || s('command'), 60)
   for (const k of ['komposition', 'titel', 'title', 'name', 'query', 'suche', 'prompt', 'text']) if (s(k)) return kurz(s(k), 60)
   return ''
 }
@@ -176,7 +177,7 @@ export function lagebild(task: Task, lauf: Lauf, chat: ChatMessage[], now = Date
   if (lauf.werkzeuge.length) out.push(`Letzte Werkzeuge (älteste zuerst):\n${lauf.werkzeuge.map((w) => `- ${uhr(w.at)} ${ROLLE[w.rolle]}: ${w.werkzeug}${w.hinweis ? ` ${w.hinweis}` : ''}`).join('\n')}`)
   else out.push('Letzte Werkzeuge: keine bekannt.')
   if (lauf.text.trim()) out.push(`Zuletzt geschriebener Text der Agenten:\n<<<\n${lauf.text.trim()}\n>>>`)
-  const zeilen = chat.slice(-10).map((m) => `- ${uhr(m.at)} ${m.role === 'user' ? (m.aenderung ? 'Thomas (Änderung)' : m.frage ? 'Thomas (an den Master)' : 'Thomas') : m.role === 'error' ? 'Fehler' : (m.who ?? 'Ausführung')}: ${kurz(m.text, 300)}`)
+  const zeilen = chat.filter((m) => !m.arbeit).slice(-10).map((m) => `- ${uhr(m.at)} ${m.role === 'user' ? (m.aenderung ? 'Thomas (Änderung)' : m.frage ? 'Thomas (an den Master)' : 'Thomas') : m.role === 'error' ? 'Fehler' : (m.who ?? 'Ausführung')}: ${kurz(m.text, 300)}`)
   if (zeilen.length) out.push(`Letzte Zeilen im Chat:\n${zeilen.join('\n')}`)
   return out.join('\n\n')
 }
@@ -189,10 +190,11 @@ function kurzText(s: string, n: number): string {
 export const FRAGE_SYSTEM = [
   'Du bist der Master von BaxOS und koordinierst die Teams. Thomas schreibt dir zu einer Aufgabe, die gerade läuft.',
   'Entscheide zuerst, was er will:',
-  '- "aenderung": Das Team soll etwas anders machen als bisher (korrigieren, ergänzen, weglassen, eine Vorgabe ändern oder zurückholen, zum Beispiel „Behalte die Beiträge, abwechselnd Reels und Beiträge“). Dann gibst du die Änderung an das Team weiter: es macht in seiner Sitzung damit weiter, Fertiges bleibt. aenderung ist die Änderung als klare Anweisung an das Team, vollständig und in seinen Worten, ohne etwas dazuzuerfinden. antwort ist ein kurzer Satz an Thomas, was du weitergibst; steckt auch eine Frage darin, beantworte sie mit.',
+  '- "aenderung": Das Team soll etwas anders machen als bisher (korrigieren, ergänzen, weglassen, eine Vorgabe ändern oder zurückholen, zum Beispiel „Behalte die Beiträge, abwechselnd Reels und Beiträge“). Dann gibst du die Änderung an das Team weiter: es macht in seiner Sitzung damit weiter, Fertiges bleibt. aenderung ist die Änderung als klare Anweisung an das Team, vollständig und in seinen Worten, ohne etwas dazuzuerfinden. antwort ist ein kurzer Satz an Thomas, was du übernimmst; steckt auch eine Frage darin, beantworte sie mit.',
   '- "frage": alles andere (Stand, Dauer, Kosten, Meinung, ob sich Abbrechen lohnt). Dann beantwortest du nur die Frage und die Aufgabe läuft ungestört weiter.',
   '- Anhalten, Abbrechen oder Ausschalten löst du nie selbst aus: das ist eine "frage", erkläre die Knöpfe.',
   'Antworte ausschließlich mit einem JSON-Objekt, ohne Text davor oder danach: {"art": "frage" | "aenderung", "antwort": string, "aenderung": string | null}',
+  'Im Chat spricht nur eine Stimme, das Team: Schreib antwort in der Ich-Form des Teams („Ich nehme das mit“) und nenne dich nie Master.',
   'antwort auf Deutsch, kurz und klar, höchstens vier kurze Sätze, ohne Überschriften und ohne Aufzählungszeichen. Die Statuszeile mit Schritt, Dauer und Kosten hängt BaxOS selbst an: wiederhole sie nicht.',
   'Stütze dich nur auf das Lagebild. Was dort nicht steht, weißt du nicht: sag das offen, statt zu raten.',
   'Restdauer nur schätzen, wenn das Lagebild Fortschritt zeigt (fertige Teile, Karten, Werkzeuge, Text der Agenten), grob und als Schätzung gekennzeichnet. Rechne nie aus den Kosten auf den Fortschritt hoch. Ohne Anhaltspunkt sag, dass du es nicht abschätzen kannst.',

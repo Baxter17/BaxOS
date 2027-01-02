@@ -5,6 +5,7 @@ import type { ChatInfo, ChatMessage, SendOptions, Task, TeamId } from '../shared
 import { ownText, parseAttachmentSection } from '../shared/attachments'
 import type { QueueEntry } from './tasks'
 import { isObject, readJson, writeJson } from './store'
+import { abschliessen, einsetzen } from '../shared/schritte'
 
 /*
  * Mehrere Chats je Team. Die Liste liegt in chats.json, der Verlauf je Chat in chats/<id>.json.
@@ -28,6 +29,8 @@ const now = (): string => new Date().toISOString()
 export class ChatStore {
   private list: ChatInfo[]
   private files = new Map<string, ChatFile>()
+  /** EINE ZEILE: Chats, deren laufende Arbeitszeile noch nicht auf der Platte ist. */
+  private offen = new Map<string, NodeJS.Timeout>()
   /** Der Chat, den du gerade siehst: neue Antworten dort sind gleich gelesen. */
   private viewing: string | null = null
 
@@ -82,6 +85,7 @@ export class ChatStore {
       if (existsSync(this.file(id))) {
         try {
           f = readJson<ChatFile>(this.file(id), f, { valid })
+          if (f.messages.some((m) => m.arbeit && !m.arbeit.fertig)) f.messages = f.messages.map(abschliessen)
         } catch {
           // nicht lesbar: leer weiter, die Datei ist gesichert
         }
@@ -100,15 +104,31 @@ export class ChatStore {
     const c = this.list.find((x) => x.id === id)
     if (!c) return
     const f = this.data(id)
-    f.messages.push(message)
-    writeJson(this.file(id), f)
+    f.messages = einsetzen(f.messages, message)
+    this.write(id, f)
     c.updatedAt = message.at
     if (message.role === 'user') c.usedAt = message.at
     const titled = message.role === 'user' && !c.named && c.title === DEFAULT_TITLE
     if (titled) c.title = titleFrom(message.text)
-    if ((message.role === 'assistant' || message.role === 'error') && this.viewing !== id) c.unread = true
+    // Zwischenmeldungen machen den Chat nicht ungelesen, erst Ergebnis, Rückfrage oder Fehler.
+    if (!message.zwischen && (message.role === 'assistant' || message.role === 'error') && this.viewing !== id) c.unread = true
     this.save()
     if (titled) this.onUpdate({ ...c })
+  }
+
+  /** EINE ZEILE: laufende Arbeitszeile einsetzen oder nachführen. Geschrieben wird gebündelt, fertig sofort. */
+  arbeit(id: string, message: ChatMessage): void {
+    if (!this.get(id)) return
+    const f = this.data(id)
+    f.messages = einsetzen(f.messages, message)
+    if (message.arbeit?.fertig) return this.write(id, f)
+    if (!this.offen.has(id)) this.offen.set(id, setTimeout(() => this.write(id, f), 2000))
+  }
+
+  private write(id: string, f: ChatFile): void {
+    clearTimeout(this.offen.get(id))
+    this.offen.delete(id)
+    writeJson(this.file(id), f)
   }
 
   update(id: string, patch: Partial<Omit<ChatInfo, 'id' | 'createdAt'>>): ChatInfo | null {

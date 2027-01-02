@@ -244,7 +244,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--border-focus-sof
 .main > .scroll, .main > .overview, .main > .set-layout, .main > .chat-layout, .main > .board, .main > .bo-detail-wrap { animation-delay: 30ms; }
 .set-body, .sk-sug, .ov2-card { animation: view-in var(--view-in) var(--ease) backwards; }
 /* Neue Nachricht im Chat */
-.thread-col > :is(.msg, .tl, .routed-line) { animation: view-in var(--view-in) var(--ease) backwards; }
+.thread-col > :is(.msg, .tl, .arbeit, .routed-line) { animation: view-in var(--view-in) var(--ease) backwards; }
 /* Karte im Board öffnen: aus der Kachel heraus wachsen, ohne Ursprung nur einblenden */
 .bo-detail-wrap.opening { animation: card-open var(--open-in) var(--ease) backwards; }
 .bo-detail-wrap.fading { animation: fade-in var(--open-in) var(--ease) backwards; }

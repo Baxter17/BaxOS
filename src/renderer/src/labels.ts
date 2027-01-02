@@ -15,6 +15,13 @@ export function roleName(role: 'user' | 'assistant' | 'error' | 'note', who?: st
   return 'Ausführung'
 }
 
+/** EINE STIMME: Im Chat spricht das Team. Seine inneren Rollen stehen nicht als Absender da, nur echte andere (Blender, ein anderes Team). */
+const INNEN = new Set(['Plan', 'Prüfung', 'Kritik', 'Kritiker', 'Master', 'BaxOS', 'Ausführung'])
+export function absender(team: string, role: 'user' | 'assistant' | 'error' | 'note', who?: string): string {
+  const name = roleName(role, who)
+  return INNEN.has(name) ? team : name
+}
+
 /** Trennt technische Angaben (Stufe, Modell, Branch) vom Satz für den Menschen. */
 export function splitDetails(text: string): { main: string; details: string[] } {
   const details: string[] = []

@@ -450,7 +450,7 @@ export function istAblegbar(text: string): boolean {
 }
 
 /** Wörter, die Arbeit verlangen statt einer Auskunft. */
-const ARBEIT = /(?<!\p{L})(mach|macht|mache|erstell\w*|bau\w*|schreib\w*|render\w*|generier\w*|erzeug\w*|post\w*|veröffentlich\w*|änder\w*|aender\w*|füg\w*|lösch\w*|entfern\w*|aktualisier\w*|implementier\w*|programmier\w*|fix\w*|behebe?\w*|repariere?\w*|übernimm|übernehm\w*|leg\w* an|schick\w*|send\w*|plan\w*|recherchier\w*|analysier\w*|prüf\w*|teste?\w*|dreh\w*|schneid\w*|übersetz\w*|formulier\w*|entwirf|entwerf\w*|überarbeit\w*|optimier\w*|verbesser\w*)(?!\p{L})/iu
+const ARBEIT = /(?<!\p{L})(mach|macht|mache|machen|erstell\w*|bau\w*|schreib\w*|render\w*|generier\w*|erzeug\w*|post\w*|veröffentlich\w*|änder\w*|aender\w*|füg\w*|lösch\w*|entfern\w*|aktualisier\w*|implementier\w*|programmier\w*|fix\w*|behebe?\w*|repariere?\w*|übernimm|übernehm\w*|leg\w* an|schick\w*|send\w*|plan\w*|recherchier\w*|analysier\w*|prüf\w*|teste?\w*|dreh\w*|schneid\w*|übersetz\w*|formulier\w*|entwirf|entwerf\w*|überarbeit\w*|optimier\w*|verbesser\w*)(?!\p{L})/iu
 const FRAGEWORT = /^\s*(wie|was|warum|wieso|weshalb|wo|wann|wer|welche[rsmn]?|wieviel\w*|ist|sind|gibt es|hast du|habt ihr|kannst du mir sagen|weißt du|stimmt es|bist du)\b/i
 
 /**
@@ -461,5 +461,6 @@ export function istSchnellFrage(text: string): boolean {
   const t = (text ?? '').trim()
   if (!t || t.length > 300 || t.split('\n').length > 3) return false
   if (ARBEIT.test(t)) return false
-  return /\?\s*$/.test(t) || FRAGEWORT.test(t)
+  // Jeder Satz muss fragen. „Der Ton ist zu laut. Und wie öffne ich das Menü?“ ist Arbeit mit einer Frage dahinter.
+  return t.split(/(?<=[.!?])\s+|\n+/).filter(Boolean).every((s, i) => /\?\s*$/.test(s) || FRAGEWORT.test(s) || (i > 0 && s.split(/\s+/).length <= 2))
 }

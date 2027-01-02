@@ -22,7 +22,7 @@ const kurz = (t: string, max: number): string => (t.length <= max ? t : `${t.sli
  * davor. Hinweise von BaxOS (role note), Fehler und Zwischenfragen zählen nicht. Leer ohne frühere Antwort.
  */
 export function letzteAntworten(messages: ChatMessage[], n = VERLAUF_ANTWORTEN, je = VERLAUF_JE, gesamt = VERLAUF_GESAMT): string {
-  const liste = messages.filter((m) => !m.frage && (m.role === 'assistant' || m.role === 'user'))
+  const liste = messages.filter((m) => !m.frage && !m.zwischen && (m.role === 'assistant' || m.role === 'user'))
   const paare: { frage: string; antwort: string; at: string }[] = []
   for (let i = liste.length - 1; i >= 0 && paare.length < n; i--) {
     const m = liste[i]

@@ -99,7 +99,7 @@ export interface PipelineDeps {
   memoryIndex(team: TeamId, task?: string): string
   noteIds(): string[]
   /** chatId: Chat der Aufgabe. Fehlt er, gilt der zuletzt benutzte Chat des Teams. */
-  say(team: TeamId, role: ChatMessage['role'], who: string, text: string, chatId?: string): void
+  say(team: TeamId, role: ChatMessage['role'], who: string, text: string, chatId?: string, extra?: Pick<ChatMessage, 'zwischen'>): void
   onTask(task: Task): void
   attention(item: Omit<AttentionItem, 'id' | 'at'>): void
   saveSessionNote(team: TeamId, task: Task, note: SessionNote): string | null
@@ -241,12 +241,14 @@ export function parsePlan(text: string, task: string, team?: TeamId): Plan {
   const j = extractJson<Record<string, unknown>>(text)
   const kriterien = strings(j?.kriterien)
   const rueckfrage = typeof j?.rueckfrage === 'string' && j.rueckfrage.trim() ? j.rueckfrage.trim() : undefined
+  const antwort = typeof j?.antwort === 'string' && !rueckfrage ? j.antwort.trim() : ''
   const kritiker = cleanAngles(j?.kritiker)
   const ui = uiPlanField(j, task, team)
   // Fragen bekommen eine direkte Antwort. Sobald Oberfläche gebaut werden soll, ist es keine Frage.
   const frage = j?.art === 'frage' && !ui.oberflaeche && !rueckfrage
   return {
     rueckfrage,
+    ...(antwort ? { antwort } : {}),
     ...(frage ? { art: 'frage' as const } : {}),
     komplexitaet: j?.komplexitaet === 'S' || j?.komplexitaet === 'L' ? j.komplexitaet : 'M',
     modell: j?.modell === 'stark' ? 'stark' : 'standard',
@@ -337,6 +339,8 @@ export class Pipeline {
   private readonly unreviewed = new Set<string>()
   /** ABNAHME: Aufgaben, die unter der Mindestnote geliefert werden, und der zuletzt abgelehnte Stand je Aufgabe. */
   private readonly unterNote = new Set<string>()
+  /** ERST ANTWORTEN: Zwischenmeldungen je laufender Aufgabe. */
+  private readonly gesagt = new Map<string, string[]>()
   private readonly abnahmeStand = new Map<string, string>()
 
   constructor(private readonly d: PipelineDeps) {}
@@ -374,8 +378,26 @@ export class Pipeline {
   }
 
   /** Zeile im Chat der Aufgabe. */
-  private note(task: Task, role: ChatMessage['role'], who: string, text: string): void {
-    this.d.say(task.team, role, who, text, task.chatId)
+  private note(task: Task, role: ChatMessage['role'], who: string, text: string, extra?: Pick<ChatMessage, 'zwischen'>): void {
+    this.d.say(task.team, role, who, text, task.chatId, extra)
+  }
+
+  /**
+   * ERST ANTWORTEN: Nachricht des Teams während der Arbeit. Sie steht sofort im Chat und zählt bei Prüfung und Kritik
+   * mit: Eine dort schon beantwortete Frage fehlt in der Schlussantwort nicht.
+   */
+  zwischenmeldung(taskId: string, text: string): void {
+    const task = this.tasks.get(taskId)
+    const t = text.trim()
+    if (!task || !t) return
+    this.gesagt.set(taskId, [...(this.gesagt.get(taskId) ?? []), t].slice(-20))
+    this.note(task, 'assistant', '', t, { zwischen: true })
+  }
+
+  /** Ergebnis für Prüfung und Kritik, mit dem, was Thomas während der Arbeit schon bekommen hat. */
+  private mitGesagtem(task: Task, result: string): string {
+    const g = this.gesagt.get(task.id)
+    return g?.length ? `${result}\n\nDas hat Thomas während der Arbeit schon als Nachricht bekommen (zählt mit):\n${g.join('\n\n').slice(-4000)}` : result
   }
 
   /** Master-Eintrag, der in den Chat der Aufgabe führt. */
@@ -532,6 +554,7 @@ export class Pipeline {
         this.update(task, { plan, model, budget: BUDGET[plan.komplexitaet], budgetUsd: this.sized(task, plan.komplexitaet), workflowId: preset.workflowId })
         this.update(task, this.planned(task, plan))
         this.note(task, 'note', 'Master', `Workflow „${preset.name}“ gestartet, ohne neuen Plan (Modell ${model}${choice.modell ? ', von dir gewählt' : ''}).`)
+        if (preset.workflowId) this.zwischenmeldung(task.id, `Ich starte den Workflow „${preset.name}“.`)
         await this.loop(task)
         return
       }
@@ -568,7 +591,8 @@ export class Pipeline {
       system: this.d.orchestratorSystem(team),
       prompt: orchestratorPrompt(textMitAenderungen(task.text, task.aenderungen), this.d.memoryIndex(team, task.text), previous, this.d.today?.() ?? '', chat, this.safe(() => this.d.merksaetze?.(team)) ?? ''),
       tools: false,
-      stream: false
+      // ERST ANTWORTEN: Die Antwort steht im Plan vorn und erscheint schon, während der Rest entsteht.
+      stream: true
     })
     const parsed = parsePlan(planned.text, task.text, team)
     const plan = parsed.rueckfrage || !choice.modell ? parsed : { ...parsed, modell: choice.modell }
@@ -591,6 +615,7 @@ export class Pipeline {
     const c = criticsFor(plan, team)
     const critics = c.combined ? '' : `\nKritik: ${c.angles.map((a) => `„${a}“`).join(', ')}.`
     this.note(task, 'note', 'Planer', `Plan steht (Stufe ${plan.komplexitaet}, Modell ${model}${choice.modell ? ', von dir gewählt' : ''}). Geprüft wird:\n${plan.kriterien.map((k) => `• ${k}`).join('\n')}${critics}`)
+    this.zwischenmeldung(task.id, plan.antwort || (plan.art === 'frage' ? '' : `Verstanden, ich fange an. Am Ende muss stimmen:\n${plan.kriterien.map((k) => `- ${k}`).join('\n')}`))
     await this.loop(task)
   }
 
@@ -940,7 +965,7 @@ export class Pipeline {
       await this.approve(task, false)
       return false
     }
-    const { verdict, critiques } = gated.length ? { verdict: { pass: false, verletzt: gated, hinweise: '' }, critiques: [] as Critique[] } : await this.check(task, plan, exec.text, changes, artifacts)
+    const { verdict, critiques } = gated.length ? { verdict: { pass: false, verletzt: gated, hinweise: '' }, critiques: [] as Critique[] } : await this.check(task, plan, this.mitGesagtem(task, exec.text), changes, artifacts)
     const fromCritic = defectsFrom(critiques)
     const defects = [...verdict.verletzt, ...fromCritic]
     const ok = verdict.pass && fromCritic.length === 0
@@ -1176,6 +1201,7 @@ export class Pipeline {
 
   /** Meldet den Ausgang genau einmal je Aufgabe. */
   private finish(task: Task, passed: boolean): void {
+    this.gesagt.delete(task.id)
     if (this.outcomes.has(task.id)) return
     this.outcomes.add(task.id)
     const named = this.d.skillsOf ? namedSkills([task.text, task.plan?.auftrag ?? ''], this.d.skillsOf(task.team)) : []

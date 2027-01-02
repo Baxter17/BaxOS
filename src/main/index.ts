@@ -12,6 +12,8 @@ import { watch } from 'chokidar'
 import { ACCOUNT_IDS, CATEGORIES, IMAGE_PROVIDERS, RATIOS, TEAMS, type AccountId, type AttentionItem, type CalendarStatus, type CalendarView, type EventInput, type Plan, type AgentEvent, type Card, type ImageProviderId, type ProjectInfo, type Ratio, type ChatMessage, type ChatTarget, type NewChatResult, type RunRequest, type SendOptions, type Task, type TaskChanges, type TeamAuftrag, type TeamDef, type TeamId, type Lane, laneOf, laneTeam, type WorkerEvent, type WorkerRequest } from '../shared/types'
 import { chatIdFromUrl, chatUrl, isMarkColor, MARK_COLORS } from '../shared/chatmarks'
 import { Attention } from './attention'
+import { ArbeitsZeilen } from './arbeit'
+import { istAnsage, leiseMeldung, teilFeld, werkzeugSchritt } from '../shared/schritte'
 import { ASSET_NAME, Board, isCategory } from './board'
 import { codexProvider, geminiProvider, Images, openaiProvider } from './images'
 import { assetCors, assetResponse, ownOrigin } from './assetProtocol'
@@ -230,6 +232,8 @@ interface ActiveRun {
   resume?: string
   /** GESPRÄCH: resume gehört zur vorigen Nachricht des Chats. */
   gespraech?: boolean
+  /** ERST ANTWORTEN: bisheriges JSON des Planers und wie viel der Antwort daraus schon im Fenster steht. */
+  plan?: { json: string; gezeigt: number }
   resolve(r: StepResult): void
   reject(e: Error): void
 }
@@ -310,6 +314,12 @@ function absturzProtokoll(art: string, angaben: Record<string, unknown>): void {
 }
 /** ZWISCHENFRAGE: letzte Werkzeuge und Texte je Aufgabe, nur im Speicher. */
 const aktivitaet = new Aktivitaeten()
+/** EINE ZEILE: Schritte der laufenden Aufgaben im Chat (arbeit.ts). */
+const arbeitsZeilen = new ArbeitsZeilen((chatId, message) => {
+  chats.arbeit(chatId, message)
+  const team = chats.get(chatId)?.team
+  if (team) emit({ team, chatId, type: 'message', message })
+})
 /** PARALLEL: belegte Spuren (Team oder Team~n). Ohne Begrenzung: jede Aufgabe hat Agent-Prozess und Arbeitskopie für sich. */
 const busy = new LaneBook()
 /** Wer gerade direkt im Projektordner arbeitet (Modus „Im Projektordner“). Weitere Aufgaben bekommen eine Arbeitskopie. */
@@ -547,14 +557,22 @@ function chatOf(team: TeamId): string {
 }
 
 /** Zeile im Chat. Ohne chatId landet sie im Chat der laufenden Aufgabe des Teams. Gibt die Nachricht zurück. */
-function say(team: TeamId, role: ChatMessage['role'], who: string, text: string, chatId?: string): ChatMessage {
+function say(team: TeamId, role: ChatMessage['role'], who: string, text: string, chatId?: string, extra?: Pick<ChatMessage, 'zwischen'>): ChatMessage {
   const id = chatId && chats.get(chatId) ? chatId : chatOf(team)
-  return sayTo(id, role, who, text)
+  // EINE ZEILE: Freigaben und technische Meldungen gehören in die Schritte der Aufgabe, nicht als Zeile in den Chat.
+  const leise = leiseMeldung({ role, who, text })
+  const task = leise ? pipeline.byChat(id) : null
+  if (leise && task && (arbeitsZeilen.schritt(task, leise) || !leise.was)) return nachricht(role, who, text)
+  return sayTo(id, role, who, text, extra)
+}
+
+function nachricht(role: ChatMessage['role'], who: string, text: string): ChatMessage {
+  return { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString() }
 }
 
 /** Zeile in einem bestimmten Chat, auch in einem ohne Team (Rückfrage des Masters). */
-function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene' | 'frage' | 'aenderung'> = {}): ChatMessage {
-  const message: ChatMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, role, who: who || undefined, text, at: new Date().toISOString(), ...extra }
+function sayTo(chatId: string, role: ChatMessage['role'], who: string, text: string, extra: Pick<ChatMessage, 'images' | 'scene' | 'frage' | 'aenderung' | 'zwischen'> = {}): ChatMessage {
+  const message: ChatMessage = { ...nachricht(role, who, text), ...extra }
   chats.push(chatId, message)
   const team = chats.get(chatId)?.team
   if (team) emit({ team, chatId, type: 'message', message })
@@ -595,7 +613,21 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
   if (!run || run.runId !== ev.runId) return
   // PROJEKTWISSEN: was der Ausführer beim Start im Projekt geladen hat.
   if (projektwissen?.event(ev)) return
-  if (ev.type === 'delta') {
+  if (ev.type === 'delta' && run.role === 'orchestrator') {
+    // ERST ANTWORTEN: Der Planer schreibt JSON. Ins Fenster geht nur seine Antwort an Thomas, schon während er plant.
+    if (!run.stream || !isTeamKey(key)) return
+    const p = (run.plan ??= { json: '', gezeigt: 0 })
+    p.json += ev.text
+    const antwort = teilFeld(p.json, 'antwort')
+    if (antwort.length > p.gezeigt) emit({ team, chatId: pipeline.task(lane)?.chatId, type: 'delta', text: antwort.slice(p.gezeigt) })
+    p.gezeigt = Math.max(p.gezeigt, antwort.length)
+  } else if (ev.type === 'zwischentext') {
+    const t = isTeamKey(key) && run.role === 'executor' ? pipeline.task(lane) : null
+    if (!t) return
+    // Reine Ansagen („Ich lese jetzt …“) gehören zu den Schritten, alles andere ist eine Nachricht an Thomas.
+    if (istAnsage(ev.text)) arbeitsZeilen.schritt(t, { art: 'sagt', was: ev.text.replace(/:$/, '.') })
+    else pipeline.zwischenmeldung(t.id, ev.text)
+  } else if (ev.type === 'delta') {
     if (run.stream && isTeamKey(key)) emit({ team, chatId: pipeline.task(lane)?.chatId, type: 'delta', text: ev.text })
     // ZWISCHENFRAGE: was die Agenten zuletzt geschrieben haben, für das Lagebild des Masters.
     const t = isTeamKey(key) ? pipeline.task(lane) : null
@@ -603,8 +635,13 @@ function onWorkerEvent(key: WorkerKey, ev: WorkerEvent): void {
   } else if (ev.type === 'tool') {
     const t = isTeamKey(key) ? pipeline.task(lane) : null
     if (t) aktivitaet.werkzeug(t.id, run.role, ev.name, ev.hint)
+    const s = t && run.role === 'executor' ? werkzeugSchritt(ev.name, ev.hint) : null
+    if (t && s) arbeitsZeilen.schritt(t, { ...s, ...(ev.id ? { id: ev.id } : {}) })
     // STUDIO: nur der Ausführer arbeitet am Video (Planer und Prüfer lesen nur).
     if (t && run.role === 'executor') studio.werkzeug(t, ev.name, ev.hint)
+  } else if (ev.type === 'tool-fehler') {
+    const t = isTeamKey(key) ? pipeline.task(lane) : null
+    if (t) arbeitsZeilen.fehler(t, ev.id)
   } else if (ev.type === 'session') {
     // ANHALTEN: Sitzung des Ausführers sofort an der Aufgabe merken (tasks.json), nicht erst am Ende des Laufs.
     const t = isTeamKey(key) && run.role === 'executor' ? pipeline.task(lane) : null
@@ -3609,10 +3646,10 @@ function aenderungAnTeam(chatId: string, taskId: string, text: string): string {
     // Läuft gerade ein Agent, bricht er ab; sonst greift die Änderung vor dem nächsten Schritt.
     laufAbbrechen(lane)
     tokenFrageSchliessen(lane)
-    return 'Ist beim Team, es macht gleich damit weiter.'
+    return 'Ich mache gleich damit weiter.'
   }
   // Wartet die Aufgabe auf andere Teams, geht die Änderung mit, sobald sie zurück sind (nicht als zweite Aufgabe daneben).
-  if (t && pipeline.aendernNachAuftraegen(t.id, text)) return 'Ist gemerkt. Die Aufgabe wartet noch auf ein anderes Team und macht danach mit deiner Änderung weiter.'
+  if (t && pipeline.aendernNachAuftraegen(t.id, text)) return 'Ist gemerkt. Ich warte noch auf ein anderes Team und mache danach mit deiner Änderung weiter.'
   // In der Cloud lässt sich die Aufgabe nicht unterbrechen; eine zweite Aufgabe daneben würde doppelt arbeiten.
   if (t?.status === 'cloud') return 'Die Aufgabe läuft gerade in der Cloud und lässt sich dort nicht ändern. Schick die Änderung als Auftrag, sobald das Ergebnis da ist.'
   const team = chats.get(chatId)?.team
@@ -3657,7 +3694,7 @@ function zwischenfrage(chatId: string, text: string, art?: 'aenderung'): string 
       if (u.art === 'aenderung' && u.aenderung) {
         // Die Fassung des Masters geht mit dem Wortlaut von Thomas ans Team: Prüfung und Kritik messen am Original.
         const weiter = aenderungAnTeam(chatId, t.id, aenderungMitWortlaut(u.aenderung, frage))
-        sayTo(chatId, 'assistant', 'Master', `${u.antwort ? `${u.antwort}\n\n` : ''}An das Team: „${u.aenderung}“\n${weiter}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
+        sayTo(chatId, 'assistant', 'Master', `${u.antwort ? `${u.antwort}\n\n` : ''}Übernommen: „${u.aenderung}“\n${weiter}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
         return
       }
       sayTo(chatId, 'assistant', 'Master', `${u.antwort || 'Dazu kann ich aus dem Stand der Aufgabe nichts sagen.'}\n\n${statusZeile(pipeline.byId(t.id) ?? t)}`, { frage: true })
@@ -4378,6 +4415,7 @@ void Promise.all([app.whenReady(), loginPath]).then(() => {
       }
     },
     onTask: (task) => {
+      arbeitsZeilen.stand(task)
       implementer?.onTask(task)
       // STUDIO: Stand der Aufgabe in ihrer Produktion (läuft, wartet, fertig).
       studio.aufgabe(task)

@@ -184,6 +184,9 @@ async function run(req: RunRequest): Promise<void> {
   const own = new AbortController()
   abort = own
   let text = ''
+  /** ERST ANTWORTEN: Text seit dem letzten Werkzeugaufruf, und der zuletzt als Zwischenmeldung verschickte. */
+  let offen = ''
+  let verschickt = ''
   /** Werkzeuge, die der Lauf benutzt hat (für „Webinhalte gelesen“). */
   const used = new Set<string>()
   /** Gelesene Skills als „team/slug“, für „Benutzt“ in der rechten Leiste. */
@@ -316,11 +319,20 @@ async function run(req: RunRequest): Promise<void> {
         // PROJEKTWISSEN: was das SDK im Projekt geladen hat, für die Anzeige in Verbindungen.
         if (req.projekt) port.postMessage({ type: 'wissen', runId, skills: msg.skills ?? [], agents: msg.agents ?? [], commands: msg.slash_commands ?? [], mcp: (msg.mcp_servers ?? []).map((s) => s.name) })
       } else if (msg.type === 'assistant') {
+        const eigen = msg.parent_tool_use_id === null
         for (const b of msg.message.content) {
+          if (b.type === 'text' && eigen) offen += `${offen ? '\n\n' : ''}${b.text}`
           if (b.type !== 'tool_use') continue
+          // ERST ANTWORTEN: Nach diesem Text arbeitet der Agent weiter, also ist er eine eigene Nachricht, kein Ergebnis.
+          if (eigen && offen.trim()) {
+            port.postMessage({ type: 'zwischentext', runId, text: offen.trim() })
+            verschickt = offen.trim()
+            offen = ''
+            text = ''
+          }
           used.add(b.name)
           // ZWISCHENFRAGE: nur Name und kurzer Hinweis, nie Dateiinhalte.
-          port.postMessage({ type: 'tool', runId, name: b.name, hint: werkzeugHinweis(b.name, b.input) })
+          port.postMessage({ type: 'tool', runId, name: b.name, hint: werkzeugHinweis(b.name, b.input), id: b.id })
           const read = skillRead(b.name, b.input) ?? skillAufruf(b.name, b.input)
           if (read) skillReads.add(read)
           const file = (b.input as { file_path?: unknown } | null)?.file_path
@@ -331,11 +343,18 @@ async function run(req: RunRequest): Promise<void> {
         // Ergebnisse von Grep/Glob: Pfade von Markdown-Dateien merken (Gedächtnissuche im Vault).
         const content = (msg.message as { content?: unknown }).content
         for (const b of Array.isArray(content) ? content : []) {
-          if (!b || typeof b !== 'object' || (b as { type?: unknown }).type !== 'tool_result' || !searches.has(String((b as { tool_use_id?: unknown }).tool_use_id))) continue
+          if (!b || typeof b !== 'object' || (b as { type?: unknown }).type !== 'tool_result') continue
+          const id = String((b as { tool_use_id?: unknown }).tool_use_id)
+          if ((b as { is_error?: unknown }).is_error === true) port.postMessage({ type: 'tool-fehler', runId, id })
+          if (!searches.has(id)) continue
           for (const path of mdPaths(toolText((b as { content?: unknown }).content))) if (reads.size < 500) reads.add(path)
         }
       } else if (msg.type === 'stream_event') {
         const ev = msg.event
+        if (msg.parent_tool_use_id === null && ev.type === 'content_block_start' && ev.content_block.type === 'text' && text) {
+          text += '\n\n'
+          port.postMessage({ type: 'delta', runId, text: '\n\n' })
+        }
         if (msg.parent_tool_use_id === null && ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
           text += ev.delta.text
           port.postMessage({ type: 'delta', runId, text: ev.delta.text })
@@ -343,12 +362,12 @@ async function run(req: RunRequest): Promise<void> {
       } else if (msg.type === 'result') {
         if (msg.subtype === 'error_max_budget_usd') {
           // Kein Fehler: die Aufgabe pausiert und Thomas entscheidet über mehr Budget.
-          port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'budget', skills: [...skillReads], reads: [...reads] })
+          port.postMessage({ type: 'done', runId, text: text.trim() ? text : verschickt, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'budget', skills: [...skillReads], reads: [...reads] })
           return
         }
         if (msg.subtype === 'error_max_turns') {
           // Kein Fehler: die Pipeline setzt dieselbe Sitzung fort (Thomas will keine Abbrüche wegen vieler Schritte).
-          port.postMessage({ type: 'done', runId, text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'turns', skills: [...skillReads], reads: [...reads] })
+          port.postMessage({ type: 'done', runId, text: text.trim() ? text : verschickt, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], stopped: 'turns', skills: [...skillReads], reads: [...reads] })
           return
         }
         if (msg.subtype !== 'success') {
@@ -360,7 +379,7 @@ async function run(req: RunRequest): Promise<void> {
           port.postMessage({ type: 'error', runId, message: `${msg.result}${hint}` })
           return
         }
-        port.postMessage({ type: 'done', runId, text: msg.result || text, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], skills: [...skillReads], reads: [...reads] })
+        port.postMessage({ type: 'done', runId, text: msg.result || text || verschickt, sessionId: msg.session_id, usage: usageOf(msg), tools: [...used], skills: [...skillReads], reads: [...reads] })
         return
       }
     }
